@@ -1221,10 +1221,9 @@ impl Stream {
 
             buffers.push(Buffer {
                 id,
-                offset,
-                size,
                 metas,
                 datas,
+                mixes: 0,
             });
         }
 
@@ -1243,7 +1242,6 @@ impl Stream {
             mix_id,
             flags,
             buffers,
-            available: 0,
         };
 
         node.ports

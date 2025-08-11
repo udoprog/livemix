@@ -90,8 +90,15 @@ impl MixId {
     }
 
     /// Convert the `MixId` into a `usize`.
+    #[inline]
     pub(crate) fn index(self) -> usize {
         self.0 as usize
+    }
+
+    /// Convert the `MixId` into a `u32`.
+    #[inline]
+    pub(crate) fn into_u32(self) -> u32 {
+        self.0
     }
 }
 
@@ -172,23 +179,13 @@ where
 pub struct PortBuffers {
     /// The buffers associated with the port.
     buffers: Vec<Buffers>,
-    /// Bit sets, one per mix, indicating whether a buffer is currently in use
-    /// with a particular "mix" or peer.
-    mixes: Vec<u128>,
 }
 
 impl PortBuffers {
     /// Construct a new set of buffers with a pre-determined size of mixes.
     pub fn new(direction: Direction) -> Self {
-        let mixes_len = if direction == Direction::OUTPUT {
-            64
-        } else {
-            0
-        };
-
         Self {
             buffers: Vec::new(),
-            mixes: vec![0; mixes_len],
         }
     }
 }
@@ -216,41 +213,23 @@ impl PortBuffers {
 
     /// The given mix id has been removed, so clear any reservations that are present on it.
     pub(crate) fn free_all(&mut self, mix_id: MixId) {
-        debug_assert_ne!(mix_id, MixId::INVALID);
-
-        let Some(mix) = self.mixes.get_mut(mix_id.index()) else {
-            return;
-        };
-
-        let mix = mem::take(mix);
-
-        let Some(buf) = self.buffers.first_mut() else {
-            return;
-        };
-
-        debug_assert_eq!(buf.mix_id, MixId::INVALID);
-
-        for buffer_id in mix.iter_ones() {
-            if self.mixes.iter().all(|m| !m.test_bit(buffer_id)) {
-                buf.available.clear_bit(buffer_id);
+        for buf in &mut self.buffers {
+            for b in &mut buf.buffers {
+                b.mixes.clear_bit(mix_id.into_u32());
             }
         }
     }
 
     /// Free the given buffer by id.
-    fn free(&mut self, mix_id: MixId, buffer_id: u32) {
-        if let Some(mix) = self.mixes.get_mut(mix_id.index()) {
-            mix.clear_bit(buffer_id);
-        }
-
+    fn free_output(&mut self, mix_id: MixId, buffer_id: u32) {
         let Some(buf) = self.buffers.first_mut() else {
             return;
         };
 
         debug_assert_eq!(buf.mix_id, MixId::INVALID);
 
-        if self.mixes.iter().all(|m| !m.test_bit(buffer_id)) {
-            buf.available.clear_bit(buffer_id);
+        if let Some(buf) = buf.buffers.get_mut(buffer_id as usize) {
+            buf.mixes.clear_bit(mix_id.into_u32());
         }
     }
 
@@ -265,25 +244,28 @@ impl PortBuffers {
             let target_id = unsafe { volatile!(buf.region, buffer_id).read() };
 
             if status & Status::NEED_DATA && target_id >= 0 {
-                self.free(buf.mix_id, target_id as u32);
+                self.free_output(buf.mix_id, target_id as u32);
             }
         }
 
         let buf = self.buffers.first_mut()?;
         debug_assert_eq!(buf.mix_id, MixId::INVALID);
 
-        let id = buf.available.iter_zeros().next()?;
-        let b = buf.buffers.get_mut(id as usize)?;
+        let buf = 'buf: {
+            for buf in &mut buf.buffers {
+                if buf.mixes == 0 {
+                    for mix in &mixes.buffers {
+                        buf.mixes.set_bit(mix.mix_id.into_u32())
+                    }
 
-        buf.available.set_bit(id);
-
-        for io_buffer in &mixes.buffers {
-            if let Some(mix) = self.mixes.get_mut(io_buffer.mix_id.index()) {
-                mix.set_bit(id);
+                    break 'buf buf;
+                }
             }
-        }
 
-        let b = NonNull::from(b);
+            return None;
+        };
+
+        let b = NonNull::from(buf);
         let port_buffers = NonNull::from(self);
 
         Some(PortOutputBuffer {
@@ -349,7 +331,7 @@ impl PortOutputBuffer<'_, '_> {
             let status = unsafe { volatile!(buf.region, status).read() };
 
             if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                port_buffers.free(buf.mix_id, id);
+                port_buffers.free_output(buf.mix_id, id);
                 continue;
             }
 

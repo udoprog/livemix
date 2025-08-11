@@ -62,10 +62,13 @@ impl Data {
 #[non_exhaustive]
 pub struct Buffer {
     pub id: u32,
-    pub offset: usize,
-    pub size: usize,
     pub metas: Vec<Meta>,
     pub datas: Vec<Data>,
+    /// Internal bit set indicating which mix is using this buffer.
+    ///
+    /// A value of `0` indicates that the buffer is available. This is only used
+    /// for output buffers.
+    pub(crate) mixes: u128,
 }
 
 #[derive(Debug)]
@@ -76,6 +79,4 @@ pub struct Buffers {
     pub mix_id: MixId,
     pub flags: u32,
     pub buffers: Vec<Buffer>,
-    /// The buffers which are available in this set.
-    pub available: u128,
 }
