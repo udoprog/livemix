@@ -31,6 +31,30 @@ impl Poll {
         }
     }
 
+    /// Set the poller to non-blocking mode.
+    pub fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()> {
+        // SAFETY: We're just using c-apis as intended.
+        unsafe {
+            let flags = libc::fcntl(self.fd.as_raw_fd(), libc::F_GETFL);
+
+            if flags == -1 {
+                return Err(io::Error::last_os_error());
+            }
+
+            let new_flags = if nonblocking {
+                flags | libc::O_NONBLOCK
+            } else {
+                flags & !libc::O_NONBLOCK
+            };
+
+            if libc::fcntl(self.fd.as_raw_fd(), libc::F_SETFL, new_flags) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+
+            Ok(())
+        }
+    }
+
     /// Add interest for a file descriptor.
     #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
     pub fn add(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
@@ -86,7 +110,7 @@ impl Poll {
     }
 
     /// Poll for the next events.
-    pub fn poll(&mut self, out: &mut impl Events<PollEvent>) -> io::Result<()> {
+    pub fn poll(&self, out: &mut impl Events<PollEvent>) -> io::Result<()> {
         // SAFETY: We're ensuring safety through type invariants.
         unsafe {
             let mut events = [mem::zeroed(); 4];

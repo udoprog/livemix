@@ -11,6 +11,6 @@ client = { path = "../client" }
 anyhow = "1.0.98"
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
-tokio = { version = "1.45", features = ["full"] }
+tokio = { version = "1.45", features = ["full", "net"] }
 axum = { version = "0.6", features = ["json"] }
 hound = "3.5.1"
