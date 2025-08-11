@@ -59,12 +59,18 @@ impl ExampleApplication {
                 continue;
             }
 
+            let mut bufs = Vec::new();
+
             for mix in port.mixes.iter_mut() {
-                let Some(mut ib) = port.port_buffers.next_input(mix) else {
+                let Some(ib) = port.port_buffers.next_input(mix) else {
                     self.stats.no_input_buffer += 1;
                     continue;
                 };
 
+                bufs.push(ib);
+            }
+
+            for ib in bufs {
                 let b = match self.inputs.entry((port.id, ib.mix_id())) {
                     Entry::Occupied(mut e) => {
                         if e.get().format != *format {
@@ -80,7 +86,7 @@ impl ExampleApplication {
                     }),
                 };
 
-                let buffer = ib.buffer_mut();
+                let buffer = ib.buffer();
                 let _ = &buffer.metas[0];
                 let data = &buffer.datas[0];
 
@@ -105,6 +111,8 @@ impl ExampleApplication {
             }
         }
 
+        let mut bufs = Vec::new();
+
         for port in node.ports.outputs_mut() {
             let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                 continue;
@@ -115,12 +123,16 @@ impl ExampleApplication {
                 continue;
             }
 
-            let Some(mut ob) = port.port_buffers.next_output(&mut port.mixes) else {
+            let Some(ob) = port.port_buffers.next_output(&mut port.mixes) else {
                 self.stats.no_output_buffer += 1;
                 continue;
             };
 
-            let accumulator = self.accumulators.entry(port.id).or_default();
+            bufs.push((port.id, ob, format));
+        }
+
+        for (port_id, mut ob, format) in bufs {
+            let accumulator = self.accumulators.entry(port_id).or_default();
 
             let b = ob.buffer_mut();
 
@@ -335,6 +347,10 @@ fn main() -> Result<()> {
                 }) => {
                     tracing::info!("Removed format parameter from port {direction}/{port_id}");
                     app.formats.remove(&(direction, port_id));
+                }
+                StreamEvent::UpdateProperties(ev) => {
+                    let node = stream.node(ev.node_id)?;
+                    tracing::info!(?node.props);
                 }
                 _ => {
                     // Other events, ignore.

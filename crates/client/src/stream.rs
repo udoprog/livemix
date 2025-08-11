@@ -38,10 +38,7 @@ use tracing::Level;
 
 use crate::activation::PeerActivation;
 use crate::buffer::{self, Buffer};
-use crate::events::{
-    ObjectKind, RemoveNodeParamEvent, RemovePortParamEvent, SetNodeParamEvent, SetPortParamEvent,
-    StreamEvent,
-};
+use crate::events::{self, ObjectKind, StreamEvent};
 use crate::ports::PortMix;
 use crate::ports::PortParam;
 use crate::ptr::{atomic, volatile};
@@ -254,37 +251,38 @@ impl Stream {
                         )?;
                     }
 
-                    if let Some(what) = what {
-                        let ev = match what {
-                            NodeUpdateWhat::SetNodeParam(param) => {
-                                StreamEvent::SetNodeParam(SetNodeParamEvent { node_id, param })
-                            }
-                            NodeUpdateWhat::RemoveNodeParam(param) => {
-                                StreamEvent::RemoveNodeParam(RemoveNodeParamEvent {
-                                    node_id,
-                                    param,
-                                })
-                            }
-                            NodeUpdateWhat::SetPortParam(direction, port_id, param) => {
-                                StreamEvent::SetPortParam(SetPortParamEvent {
-                                    node_id,
-                                    direction,
-                                    port_id,
-                                    param,
-                                })
-                            }
-                            NodeUpdateWhat::RemovePortParam(direction, port_id, param) => {
-                                StreamEvent::RemovePortParam(RemovePortParamEvent {
-                                    node_id,
-                                    direction,
-                                    port_id,
-                                    param,
-                                })
-                            }
-                        };
+                    let ev = match what {
+                        NodeUpdateWhat::Properties => {
+                            StreamEvent::UpdateProperties(events::UpdatePropertiesEvent { node_id })
+                        }
+                        NodeUpdateWhat::SetNodeParam(param) => {
+                            StreamEvent::SetNodeParam(events::SetNodeParamEvent { node_id, param })
+                        }
+                        NodeUpdateWhat::RemoveNodeParam(param) => {
+                            StreamEvent::RemoveNodeParam(events::RemoveNodeParamEvent {
+                                node_id,
+                                param,
+                            })
+                        }
+                        NodeUpdateWhat::SetPortParam(direction, port_id, param) => {
+                            StreamEvent::SetPortParam(events::SetPortParamEvent {
+                                node_id,
+                                direction,
+                                port_id,
+                                param,
+                            })
+                        }
+                        NodeUpdateWhat::RemovePortParam(direction, port_id, param) => {
+                            StreamEvent::RemovePortParam(events::RemovePortParamEvent {
+                                node_id,
+                                direction,
+                                port_id,
+                                param,
+                            })
+                        }
+                    };
 
-                        return Ok(Some(ev));
-                    }
+                    return Ok(Some(ev));
                 }
                 Op::NodeStart { node_id } => {
                     let node = self.client_nodes.get_mut(node_id)?;
@@ -516,12 +514,6 @@ impl Stream {
     pub fn client_node_set_active(&mut self, node_id: ClientNodeId, active: bool) -> Result<()> {
         let node = self.client_nodes.get(node_id)?;
         self.c.client_node_set_active(node.id, active)?;
-
-        self.ops.push_back(Op::NodeUpdate {
-            node_id,
-            what: None,
-        });
-
         Ok(())
     }
 
@@ -900,7 +892,7 @@ impl Stream {
                     {
                         self.ops.push_back(Op::NodeUpdate {
                             node_id,
-                            what: None,
+                            what: NodeUpdateWhat::Properties,
                         });
                     }
                 }
@@ -1014,10 +1006,7 @@ impl Stream {
             NodeUpdateWhat::RemoveNodeParam(id)
         };
 
-        self.ops.push_back(Op::NodeUpdate {
-            node_id,
-            what: Some(what),
-        });
+        self.ops.push_back(Op::NodeUpdate { node_id, what });
         Ok(())
     }
 
@@ -1147,10 +1136,7 @@ impl Stream {
             NodeUpdateWhat::RemovePortParam(direction, port_id, id)
         };
 
-        self.ops.push_back(Op::NodeUpdate {
-            node_id,
-            what: Some(what),
-        });
+        self.ops.push_back(Op::NodeUpdate { node_id, what });
         Ok(())
     }
 
@@ -1495,6 +1481,7 @@ enum Kind {
 
 #[derive(Debug)]
 enum NodeUpdateWhat {
+    Properties,
     SetNodeParam(id::Param),
     RemoveNodeParam(id::Param),
     SetPortParam(Direction, PortId, id::Param),
@@ -1515,7 +1502,7 @@ enum Op {
     },
     NodeUpdate {
         node_id: ClientNodeId,
-        what: Option<NodeUpdateWhat>,
+        what: NodeUpdateWhat,
     },
     NodeStart {
         node_id: ClientNodeId,

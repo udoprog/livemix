@@ -195,7 +195,7 @@ impl PortBuffers {
 
 impl PortBuffers {
     /// Get the next input buffer.
-    pub fn next_input<'io>(&mut self, mix: &'io mut PortMix) -> Option<PortInputBuffer<'io, '_>> {
+    pub fn next_input<'io>(&self, mix: &'io mut PortMix) -> Option<PortInputBuffer<'io, '_>> {
         let status = unsafe { volatile!(mix.region, status).read() };
 
         if !(status & Status::HAVE_DATA) {
@@ -203,15 +203,15 @@ impl PortBuffers {
         }
 
         let id = unsafe { volatile!(mix.region, buffer_id).read() };
-        let buffer = self.get_mut(mix.mix_id, id as u32)?;
+        let buffer = self.get(mix.mix_id, id as u32)?;
         Some(PortInputBuffer { mix, buffer })
     }
 
     /// Just get the specified buffer by id.
-    pub(crate) fn get_mut(&mut self, mix_id: MixId, buffer_id: u32) -> Option<&mut Buffer> {
+    pub(crate) fn get(&self, mix_id: MixId, buffer_id: u32) -> Option<&Buffer> {
         let index = usize::try_from(buffer_id).ok()?;
-        let b = self.buffers.iter_mut().find(|b| b.mix_id == mix_id)?;
-        b.buffers.get_mut(index)
+        let b = self.buffers.iter().find(|b| b.mix_id == mix_id)?;
+        b.buffers.get(index)
     }
 
     /// The given mix id has been removed, so clear any reservations that are present on it.
@@ -301,12 +301,12 @@ pub struct PortInputBuffer<'io, 'buf> {
     /// The IO buffers for the port.
     mix: &'io mut PortMix,
     /// The buffer that is being read.
-    buffer: &'buf mut Buffer,
+    buffer: &'buf Buffer,
 }
 
 impl PortInputBuffer<'_, '_> {
     /// Access the underlying buffer mutably.
-    pub fn buffer_mut(&mut self) -> &mut Buffer {
+    pub fn buffer(&self) -> &Buffer {
         self.buffer
     }
 

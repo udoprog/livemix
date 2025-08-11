@@ -2,6 +2,14 @@ use protocol::{consts::Direction, id::Param};
 
 use crate::{ClientNodeId, PortId};
 
+/// An event indicating that properties of a client node have been updated on
+/// the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UpdatePropertiesEvent {
+    pub node_id: ClientNodeId,
+}
+
 /// A parameter for a client node has been set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -54,6 +62,7 @@ pub enum StreamEvent {
     Started,
     Process(ClientNodeId),
     ObjectCreated(ObjectKind),
+    UpdateProperties(UpdatePropertiesEvent),
     SetNodeParam(SetNodeParamEvent),
     RemoveNodeParam(RemoveNodeParamEvent),
     SetPortParam(SetPortParamEvent),
