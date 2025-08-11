@@ -1,9 +1,9 @@
 use core::time::Duration;
 
 use anyhow::Result;
-use protocol::EventFd;
 use protocol::consts::Activation;
 use protocol::ffi;
+use system::EventFd;
 use tracing::Level;
 
 use crate::memory::Region;

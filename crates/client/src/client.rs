@@ -5,14 +5,12 @@ use alloc::vec::Vec;
 
 use anyhow::Result;
 use pod::{AsSlice, Object};
-use protocol::buf::RecvBuf;
-use protocol::buf::SendBuf;
 use protocol::consts;
 use protocol::flags;
 use protocol::id;
 use protocol::op;
-use protocol::poll::{ChangeInterest, Interest};
 use protocol::{Connection, Properties};
+use system::{ChangeInterest, Interest, RecvBuf, SendBuf};
 use tracing::Level;
 
 use crate::ports::PortParam;

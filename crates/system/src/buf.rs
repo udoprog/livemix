@@ -24,18 +24,3 @@ impl fmt::Display for AllocError {
         write!(f, "Allocation error")
     }
 }
-
-/// Capacity overflow when writing to an [`ArrayVec`].
-#[derive(Debug)]
-#[cfg_attr(test, derive(PartialEq))]
-#[non_exhaustive]
-pub struct CapacityError;
-
-impl error::Error for CapacityError {}
-
-impl fmt::Display for CapacityError {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Buffer capacity exceeded")
-    }
-}

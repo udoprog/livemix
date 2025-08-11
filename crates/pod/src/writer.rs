@@ -1,4 +1,5 @@
-use crate::utils::BytesInhabited;
+use zerocopy::BytesInhabited;
+
 use crate::{Error, Slice};
 
 mod sealed {

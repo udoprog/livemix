@@ -7,9 +7,10 @@ use core::slice;
 
 use alloc::alloc;
 
+use zerocopy::BytesInhabited;
+
 use crate::Slice;
 use crate::SplitReader;
-use crate::utils::BytesInhabited;
 use crate::writer::Pos;
 use crate::{AsSlice, Error, ErrorKind, Writer};
 

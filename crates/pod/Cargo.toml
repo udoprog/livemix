@@ -9,6 +9,7 @@ std = ["alloc"]
 alloc = []
 
 [dependencies]
+zerocopy = { path = "../zerocopy", version = "0.0.0" }
 pod-macros = { path = "../pod-macros", version = "0.0.0" }
 
 [dev-dependencies]

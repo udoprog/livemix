@@ -1,9 +1,9 @@
-use crate::Error;
+use crate::AllocError;
 
 use super::RecvBuf;
 
 #[test]
-fn test_as_bytes_mut() -> Result<(), Error> {
+fn test_as_bytes_mut() -> Result<(), AllocError> {
     let expected = [1, 2, 3, 4, 5, 6, 7, 8];
 
     let mut buf = RecvBuf::new();

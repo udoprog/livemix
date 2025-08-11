@@ -1,13 +1,12 @@
 use core::mem;
+
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
 use libc::{
     EPOLL_CTL_ADD, EPOLL_CTL_DEL, EPOLL_CTL_MOD, epoll_create1, epoll_ctl, epoll_event, epoll_wait,
 };
-use tracing::Level;
 
-use crate::events::Events;
 use crate::poll::{Interest, PollEvent, Token};
 
 /// A poll structure.
@@ -56,7 +55,6 @@ impl Poll {
     }
 
     /// Add interest for a file descriptor.
-    #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
     pub fn add(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
@@ -74,7 +72,6 @@ impl Poll {
     }
 
     /// Modify interest for the given file descriptor.
-    #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
     pub fn modify(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
@@ -92,7 +89,6 @@ impl Poll {
     }
 
     /// Delete interest for the given file descriptor.
-    #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
     pub fn delete(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
@@ -110,25 +106,29 @@ impl Poll {
     }
 
     /// Poll for the next events.
-    pub fn poll(&self, out: &mut impl Events<PollEvent>) -> io::Result<()> {
+    pub fn poll(&self, out: &mut [PollEvent]) -> io::Result<usize> {
         // SAFETY: We're ensuring safety through type invariants.
         unsafe {
             let mut events = [mem::zeroed(); 4];
-            let len = events.len().min(out.remaining_mut());
+            let len = events.len().min(out.len());
             let ready = epoll_wait(self.fd.as_raw_fd(), events.as_mut_ptr(), len as i32, -1);
 
             if ready == -1 {
                 return Err(io::Error::last_os_error());
             }
 
-            for e in events.get(..ready as usize).unwrap_or_default() {
-                out.push(PollEvent {
+            let n = ready as usize;
+
+            let valid = events.get(..n).unwrap_or_default();
+
+            for (e, o) in valid.iter().zip(out) {
+                *o = PollEvent {
                     token: Token(e.u64),
                     interest: Interest(e.events),
-                });
+                };
             }
 
-            Ok(())
+            Ok(n)
         }
     }
 }

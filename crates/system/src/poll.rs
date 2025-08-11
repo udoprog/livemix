@@ -54,6 +54,14 @@ pub struct PollEvent {
     pub interest: Interest,
 }
 
+impl PollEvent {
+    /// An empty poll event.
+    pub const EMPTY: Self = Self {
+        token: Token::new(0),
+        interest: Interest::EMPTY,
+    };
+}
+
 /// Collection of events.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Interest(u32);

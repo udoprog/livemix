@@ -5,13 +5,14 @@ edition = "2024"
 
 [features]
 default = ["std"]
-std = ["alloc", "pod/std", "protocol/std", "libc/std"]
-alloc = ["pod/alloc", "protocol/alloc"]
+std = ["alloc", "pod/std", "protocol/std", "system/std", "libc/std"]
+alloc = ["pod/alloc", "protocol/alloc", "system/alloc"]
 test-pipewire-sys = ["dep:libspa-sys", "dep:pipewire-sys"]
 
 [dependencies]
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
+system = { path = "../system" }
 
 anyhow = "1.0.98"
 tracing = "0.1.41"

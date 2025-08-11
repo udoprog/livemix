@@ -7,13 +7,13 @@ use std::vec::Vec;
 
 use anyhow::{Result, bail};
 use pod::{AsSlice, DynamicBuf, Object};
+use protocol::Properties;
 use protocol::consts::Activation;
 use protocol::ffi;
 use protocol::flags::{self, Status};
 use protocol::id::{self, Param};
-use protocol::poll::Token;
-use protocol::{EventFd, Properties};
 use slab::Slab;
+use system::{EventFd, Token};
 
 use crate::activation;
 use crate::memory::Region;

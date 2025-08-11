@@ -19,17 +19,6 @@ pub use self::connection::Connection;
 
 pub mod types;
 
-mod events;
-
-pub mod poll;
-pub use self::poll::Poll;
-
-mod event_fd;
-pub use self::event_fd::EventFd;
-
-mod timer_fd;
-pub use self::timer_fd::TimerFd;
-
 pub mod consts;
 pub mod op;
 
@@ -40,9 +29,6 @@ pub mod flags;
 pub mod id;
 pub mod object;
 pub mod param;
-
-#[cfg(feature = "alloc")]
-pub mod buf;
 
 pub mod prop;
 pub use self::prop::Prop;

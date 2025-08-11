@@ -1,20 +1,20 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::mem::{self, MaybeUninit};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, MixId, Port, PortId, Stats};
-use pod::buf::ArrayVec;
 use pod::{ChoiceType, Type};
-use protocol::buf::RecvBuf;
+use protocol::Connection;
 use protocol::consts::Direction;
+use protocol::ffi;
 use protocol::flags::ChunkFlags;
-use protocol::poll::PollEvent;
+use protocol::object;
+use protocol::param;
 use protocol::prop;
-use protocol::{Connection, Poll, TimerFd, ffi, object, param};
 use protocol::{Properties, id};
+use system::{Poll, PollEvent, RecvBuf};
 use tokio::io::unix::AsyncFd;
 
 const BUFFER_SAMPLES: u32 = 128;
@@ -187,7 +187,7 @@ impl AudioBackend {
 
         let mut stream = client::Stream::new(c, properties)?;
 
-        let mut events = ArrayVec::<PollEvent, 4>::new();
+        let mut events = [PollEvent::EMPTY; 4];
         let mut recv = RecvBuf::new();
 
         loop {
@@ -208,16 +208,7 @@ impl AudioBackend {
                     StreamEvent::ObjectCreated(kind) => match kind {
                         ObjectKind::Node(node_id) => {
                             let node = stream.node_mut(node_id)?;
-
-                            node.params.set_writable(id::Param::ENUM_FORMAT);
-                            node.params.set_writable(id::Param::FORMAT);
-                            node.params.set_writable(id::Param::PROP_INFO);
                             node.params.set_writable(id::Param::PROPS);
-                            node.params.set_writable(id::Param::ENUM_PORT_CONFIG);
-                            node.params.set_writable(id::Param::PORT_CONFIG);
-                            node.params.set_writable(id::Param::LATENCY);
-                            node.params.set_writable(id::Param::PROCESS_LATENCY);
-                            node.params.set_writable(id::Param::TAG);
 
                             let port = node.ports.insert(Direction::INPUT)?;
 
@@ -283,6 +274,10 @@ impl AudioBackend {
                         let node = stream.node(ev.node_id)?;
                         tracing::info!(?node.props);
                     }
+                    StreamEvent::SetNodeParam(ev) => {
+                        let value = stream.node(ev.node_id)?.params.get(ev.param);
+                        tracing::warn!(?ev.param, ?value);
+                    }
                     _ => {
                         // Other events, ignore.
                     }
@@ -291,12 +286,12 @@ impl AudioBackend {
 
             let mut guard = poll.readable().await?;
 
-            match guard.try_io(|poll| poll.get_ref().poll(&mut events)) {
+            let n = match guard.try_io(|poll| poll.get_ref().poll(&mut events)) {
                 Ok(err) => err?,
                 Err(_) => continue,
-            }
+            };
 
-            while let Some(e) = events.pop() {
+            for &e in &events[..n] {
                 if e.interest.is_error() || e.interest.is_hup() {
                     bail!(
                         "File descriptor with token {:?} and interest {:?} unexpectedly errored or huped",

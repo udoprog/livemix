@@ -1,6 +1,8 @@
 use core::mem::MaybeUninit;
 
-use crate::utils::{self, UninitAlign};
+use zerocopy::UninitAlign;
+
+use crate::utils::{self};
 use crate::{AsSlice, BufferUnderflow, Error, Slice, Type, Visitor};
 
 mod sealed {

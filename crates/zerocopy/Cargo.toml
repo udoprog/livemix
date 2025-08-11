@@ -1,0 +1,9 @@
+[package]
+name = "zerocopy"
+edition = "2024"
+publish = false
+
+[features]
+default = ["std"]
+std = ["alloc"]
+alloc = []

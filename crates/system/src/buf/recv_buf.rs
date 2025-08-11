@@ -7,7 +7,7 @@ use core::slice;
 
 use alloc::alloc;
 
-use pod::utils::BytesInhabited;
+use zerocopy::BytesInhabited;
 
 use super::AllocError;
 

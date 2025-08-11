@@ -7,6 +7,7 @@ publish = false
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
 client = { path = "../client" }
+system = { path = "../system" }
 
 anyhow = "1.0.98"
 tracing = "0.1.41"

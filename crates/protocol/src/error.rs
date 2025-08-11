@@ -5,7 +5,7 @@ use core::fmt;
 use std::io;
 
 #[cfg(feature = "alloc")]
-use crate::buf::AllocError;
+use system::AllocError;
 
 #[non_exhaustive]
 pub struct Error {

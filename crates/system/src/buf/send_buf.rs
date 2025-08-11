@@ -6,8 +6,7 @@ use core::slice;
 
 use alloc::alloc;
 
-use pod::utils::BytesInhabited;
-use pod::utils::UninitAlign;
+use zerocopy::{BytesInhabited, UninitAlign};
 
 use super::AllocError;
 

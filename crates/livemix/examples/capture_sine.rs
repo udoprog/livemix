@@ -10,15 +10,16 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, MixId, Port, PortId, Stats, Stream};
-use pod::buf::ArrayVec;
 use pod::{ChoiceType, Type};
-use protocol::buf::RecvBuf;
+use protocol::Connection;
 use protocol::consts::Direction;
+use protocol::ffi;
 use protocol::flags::ChunkFlags;
-use protocol::poll::{Interest, PollEvent};
+use protocol::object;
+use protocol::param;
 use protocol::prop;
-use protocol::{Connection, Poll, TimerFd, ffi, object, param};
 use protocol::{Properties, id};
+use system::{Interest, Poll, PollEvent, RecvBuf, TimerFd};
 
 const BUFFER_SAMPLES: u32 = 128;
 const M_PI_M2: f32 = std::f32::consts::PI * 2.0;
@@ -246,7 +247,7 @@ fn main() -> Result<()> {
     let timer_token = stream.token()?;
     poll.add(timer.as_raw_fd(), timer_token, Interest::READ)?;
 
-    let mut events = ArrayVec::<PollEvent, 4>::new();
+    let mut events = [PollEvent::EMPTY; 4];
     let mut recv = RecvBuf::new();
 
     let stats = Stats::default();
@@ -354,9 +355,9 @@ fn main() -> Result<()> {
             }
         }
 
-        poll.poll(&mut events)?;
+        let n = poll.poll(&mut events)?;
 
-        while let Some(e) = events.pop() {
+        for &e in &events[..n] {
             if e.interest.is_error() || e.interest.is_hup() {
                 bail!(
                     "File descriptor with token {:?} and interest {:?} unexpectedly errored or huped",

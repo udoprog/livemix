@@ -2,7 +2,8 @@ use core::fmt;
 use core::mem::{self, MaybeUninit};
 use core::slice;
 
-use crate::utils::BytesInhabited;
+use zerocopy::BytesInhabited;
+
 use crate::writer::Pos;
 use crate::{AsSlice, Error, ErrorKind, Slice, SplitReader, Writer};
 

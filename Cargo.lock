@@ -225,6 +225,7 @@ dependencies = [
  "pod",
  "protocol",
  "slab",
+ "system",
  "tracing",
 ]
 
@@ -460,6 +461,7 @@ dependencies = [
  "hound",
  "pod",
  "protocol",
+ "system",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -650,6 +652,7 @@ version = "0.0.0"
 dependencies = [
  "pod-macros",
  "protocol",
+ "zerocopy",
 ]
 
 [[package]]
@@ -677,11 +680,12 @@ name = "protocol"
 version = "0.0.0"
 dependencies = [
  "bittle",
- "libc",
  "libspa-sys",
  "pipewire-sys",
  "pod",
+ "system",
  "tracing",
+ "zerocopy",
 ]
 
 [[package]]
@@ -896,6 +900,14 @@ name = "sync_wrapper"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2047c6ded9c721764247e62cd3b03c09ffc529b2ba5b10ec482ae507a4a70160"
+
+[[package]]
+name = "system"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "zerocopy",
+]
 
 [[package]]
 name = "system-deps"
@@ -1313,3 +1325,7 @@ checksum = "fe5c30ade05e61656247b2e334a031dfd0cc466fadef865bdcdea8d537951bf1"
 dependencies = [
  "winapi",
 ]
+
+[[package]]
+name = "zerocopy"
+version = "0.0.0"
