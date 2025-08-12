@@ -34,9 +34,7 @@ impl<B> Value<B> {
     pub(crate) const fn new(buf: B, size: usize, ty: Type) -> Self {
         Self { buf, size, ty }
     }
-}
 
-impl<B> Value<B> {
     /// Get the type of the pod.
     ///
     /// # Examples
@@ -98,13 +96,7 @@ impl<'de> Value<Slice<'de>> {
     {
         let (size, ty) = buf.header()?;
         let slice = buf.split(size).ok_or(BufferUnderflow)?;
-
-        let pod = Value {
-            buf: slice,
-            size,
-            ty,
-        };
-
+        let pod = Self::new(slice, size, ty);
         Ok((pod, buf))
     }
 }

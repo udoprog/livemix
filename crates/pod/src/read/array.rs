@@ -71,6 +71,16 @@ pub struct Array<B> {
 }
 
 impl<B> Array<B> {
+    #[inline]
+    fn new(buf: B, child_size: usize, child_type: Type, remaining: usize) -> Self {
+        Self {
+            buf,
+            child_size,
+            child_type,
+            remaining,
+        }
+    }
+
     /// Return the type of the child element.
     #[inline]
     pub fn child_type(&self) -> Type {
@@ -130,16 +140,6 @@ impl<'de, B> Array<B>
 where
     B: Reader<'de>,
 {
-    #[inline]
-    fn new(buf: B, child_size: usize, child_type: Type, remaining: usize) -> Self {
-        Self {
-            buf,
-            child_size,
-            child_type,
-            remaining,
-        }
-    }
-
     #[inline]
     pub(crate) fn from_reader(mut buf: B) -> Result<Self, Error> {
         let (child_size, child_type) = buf.header()?;

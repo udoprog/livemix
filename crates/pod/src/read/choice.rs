@@ -51,6 +51,25 @@ pub struct Choice<B> {
 }
 
 impl<B> Choice<B> {
+    #[inline]
+    pub fn new(
+        buf: B,
+        choice_type: ChoiceType,
+        flags: u32,
+        child_size: usize,
+        child_type: Type,
+        remaining: usize,
+    ) -> Self {
+        Self {
+            buf,
+            choice_type,
+            flags,
+            child_size,
+            child_type,
+            remaining,
+        }
+    }
+
     /// Return the type of the choice.
     ///
     /// # Examples
@@ -144,25 +163,6 @@ impl<'de, B> Choice<B>
 where
     B: Reader<'de>,
 {
-    #[inline]
-    pub fn new(
-        buf: B,
-        choice_type: ChoiceType,
-        flags: u32,
-        child_size: usize,
-        child_type: Type,
-        remaining: usize,
-    ) -> Self {
-        Self {
-            buf,
-            choice_type,
-            flags,
-            child_size,
-            child_type,
-            remaining,
-        }
-    }
-
     #[inline]
     pub(crate) fn from_reader(mut buf: B) -> Result<Self, Error> {
         let [choice_type, flags, child_size, child_type] = buf.read::<[u32; 4]>()?;

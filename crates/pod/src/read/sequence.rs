@@ -18,6 +18,11 @@ pub struct Sequence<B> {
 }
 
 impl<B> Sequence<B> {
+    #[inline]
+    pub(crate) fn new(buf: B, unit: u32, pad: u32) -> Self {
+        Self { buf, unit, pad }
+    }
+
     /// Get the unit of the sequence.
     ///
     /// # Examples
@@ -74,19 +79,9 @@ where
     B: Reader<'de>,
 {
     #[inline]
-    pub fn new(buf: B, unit: u32, pad: u32) -> Self {
-        Self { buf, unit, pad }
-    }
-
-    #[inline]
-    pub(crate) fn from_reader(mut reader: B) -> Result<Self, Error> {
-        let [unit, pad] = reader.read::<[u32; 2]>()?;
-
-        Ok(Self {
-            buf: reader,
-            unit,
-            pad,
-        })
+    pub(crate) fn from_reader(mut buf: B) -> Result<Self, Error> {
+        let [unit, pad] = buf.read::<[u32; 2]>()?;
+        Ok(Self::new(buf, unit, pad))
     }
 
     /// Test if the decoder is empty.
