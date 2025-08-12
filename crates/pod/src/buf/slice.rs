@@ -1,11 +1,13 @@
 use core::fmt;
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
+use core::mem::{self, MaybeUninit};
 use core::ptr::NonNull;
 use core::slice;
 
+#[cfg(feature = "alloc")]
+use crate::DynamicBuf;
 use crate::error::BufferUnderflow;
-use crate::{AsSlice, DynamicBuf, Reader, SplitReader};
+use crate::{AsSlice, Reader, TakeSlice};
 
 use super::AllocError;
 
@@ -27,6 +29,24 @@ pub struct Slice<'de> {
 }
 
 impl<'de> Slice<'de> {
+    /// Construct an empty slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let slice = pod::buf::Slice::empty();
+    /// assert_eq!(slice.len(), 0);
+    /// assert_eq!(slice.as_bytes(), &[]);
+    /// ```
+    pub const fn empty() -> Self {
+        Self {
+            ptr: NonNull::dangling(),
+            len: 0,
+            off: 0,
+            _marker: PhantomData,
+        }
+    }
+
     /// Construct a new slice buffer from a slice.
     ///
     /// # Examples
@@ -36,6 +56,7 @@ impl<'de> Slice<'de> {
     /// assert_eq!(slice.len(), 4);
     /// assert_eq!(slice.as_bytes(), &[1, 2, 3, 4]);
     /// ```
+    #[inline]
     pub fn new(slice: &[u8]) -> Self {
         // SAFETY: The pointer is guaranteed to be valid since it was created
         // from a slice.
@@ -56,6 +77,8 @@ impl<'de> Slice<'de> {
     /// let buf = slice.to_owned()?;
     /// # Ok::<_, pod::Error>(())
     /// ```
+    #[cfg(feature = "alloc")]
+    #[inline]
     pub fn to_owned(&self) -> Result<DynamicBuf, AllocError> {
         DynamicBuf::from_slice(self.as_bytes())
     }
@@ -367,21 +390,10 @@ impl<'de> Reader<'de> for Slice<'de> {
     }
 }
 
-impl SplitReader for Slice<'_> {
-    type TakeReader<'this>
-        = Slice<'this>
-    where
-        Self: 'this;
-
+impl TakeSlice for Slice<'_> {
     #[inline]
-    fn take_reader(&mut self) -> Self::TakeReader<'_> {
-        let out = *self;
-
-        let len = self.len;
-        self.ptr = unsafe { wrapping_add(self.ptr, len) };
-        self.len = 0;
-        self.offset(len);
-        out
+    fn take_slice(&mut self) -> Slice<'_> {
+        mem::replace(self, Slice::empty())
     }
 }
 

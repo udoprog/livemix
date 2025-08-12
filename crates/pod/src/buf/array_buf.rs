@@ -5,7 +5,7 @@ use core::slice;
 use zerocopy::BytesInhabited;
 
 use crate::writer::Pos;
-use crate::{AsSlice, Error, ErrorKind, Slice, SplitReader, Writer};
+use crate::{AsSlice, Error, ErrorKind, Slice, TakeSlice, Writer};
 
 use super::CapacityError;
 
@@ -589,11 +589,9 @@ impl<const N: usize> AsSlice for ArrayBuf<N> {
     }
 }
 
-impl<const N: usize> SplitReader for ArrayBuf<N> {
-    type TakeReader<'this> = Slice<'this>;
-
+impl<const N: usize> TakeSlice for ArrayBuf<N> {
     #[inline]
-    fn take_reader(&mut self) -> Self::TakeReader<'_> {
+    fn take_slice(&mut self) -> Slice<'_> {
         let ptr = self.data.as_ptr().cast::<u8>();
         let len = mem::take(&mut self.len);
         // SAFETY: The buffer is guaranteed to be initialized up to `len`.

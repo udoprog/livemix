@@ -88,8 +88,8 @@ pub use self::writer::Writer;
 mod as_slice;
 pub use self::as_slice::AsSlice;
 
-mod split_reader;
-pub use self::split_reader::SplitReader;
+mod take_slice;
+pub use self::take_slice::TakeSlice;
 
 mod reader;
 pub use self::reader::Reader;

@@ -10,7 +10,7 @@ use alloc::alloc;
 use zerocopy::BytesInhabited;
 
 use crate::Slice;
-use crate::SplitReader;
+use crate::TakeSlice;
 use crate::writer::Pos;
 use crate::{AsSlice, Error, ErrorKind, Writer};
 
@@ -312,11 +312,9 @@ impl AsSlice for DynamicBuf {
     }
 }
 
-impl SplitReader for DynamicBuf {
-    type TakeReader<'this> = Slice<'this>;
-
+impl TakeSlice for DynamicBuf {
     #[inline]
-    fn take_reader(&mut self) -> Self::TakeReader<'_> {
+    fn take_slice(&mut self) -> Slice<'_> {
         let ptr = self.data.as_ptr().cast_const();
         let len = mem::take(&mut self.len);
         // SAFETY: The buffer is guaranteed to be initialized up to `len`.

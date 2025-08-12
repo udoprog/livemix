@@ -7,8 +7,8 @@ use crate::Object;
 use crate::PodSink;
 use crate::ReadPod;
 use crate::Slice;
-use crate::SplitReader;
 use crate::Struct;
+use crate::TakeSlice;
 use crate::WriterSlice;
 #[cfg(feature = "alloc")]
 use crate::buf::AllocError;
@@ -214,7 +214,7 @@ where
 
 impl<B> Builder<B>
 where
-    B: SplitReader,
+    B: TakeSlice,
 {
     /// Split a builder off.
     ///
@@ -233,8 +233,8 @@ where
     /// # Ok::<_, pod::Error>(())
     /// ```
     #[inline]
-    pub fn take(&mut self) -> Pod<B::TakeReader<'_>> {
-        Pod::new(self.buf.take_reader())
+    pub fn take(&mut self) -> Pod<Slice<'_>> {
+        Pod::new(self.buf.take_slice())
     }
 }
 
