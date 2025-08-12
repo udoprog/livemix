@@ -94,9 +94,6 @@ pub use self::split_reader::SplitReader;
 mod reader;
 pub use self::reader::Reader;
 
-mod visitor;
-pub use self::visitor::Visitor;
-
 mod error;
 pub use self::error::{BufferUnderflow, Error};
 use self::error::{ErrorKind, SizeOverflow, WordOverflow};

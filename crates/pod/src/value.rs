@@ -15,7 +15,7 @@ use crate::utils;
 use crate::{
     AsSlice, Bitmap, BufferUnderflow, Error, ErrorKind, Fd, Fraction, Id, PackedPod, Pod, PodItem,
     Pointer, Reader, Rectangle, SizedReadable, Slice, Type, UnsizedReadable, UnsizedWritable,
-    Visitor, Writer,
+    Writer,
 };
 
 /// A value inside of a [`Pod`].
@@ -222,31 +222,6 @@ where
     /// pod.as_mut().write_unsized(&b"hello world"[..])?;
     ///
     /// let pod = pod.as_ref().into_value()?;
-    /// assert_eq!(pod.visit_unsized(<[u8]>::to_owned)?, b"hello world");
-    /// # Ok::<_, pod::Error>(())
-    /// ```
-    #[inline]
-    pub fn visit_unsized<T, V>(self, visitor: V) -> Result<V::Ok, Error>
-    where
-        T: ?Sized + UnsizedReadable<'de>,
-        V: Visitor<'de, T>,
-    {
-        if T::TYPE != self.ty {
-            return Err(Error::expected(T::TYPE, self.ty, self.size));
-        }
-
-        T::read_content(self.buf, self.size, visitor)
-    }
-
-    /// Read the next unsized value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let mut pod = pod::array();
-    /// pod.as_mut().write_unsized(&b"hello world"[..])?;
-    ///
-    /// let pod = pod.as_ref().into_value()?;
     /// assert_eq!(pod.read_unsized::<[u8]>()?, b"hello world");
     /// # Ok::<_, pod::Error>(())
     /// ```
@@ -259,7 +234,7 @@ where
             return Err(Error::expected(T::TYPE, self.ty, self.size));
         }
 
-        T::read_borrowed(self.buf, self.size)
+        T::read_content(self.buf, self.size)
     }
 
     /// Read the next optional value.
@@ -691,80 +666,36 @@ where
             ($expr:expr) => {
                 match $expr {
                     Ok(value) => value,
-                    Err(e) => return e.fmt(f),
+                    Err(e) => return f.debug_tuple("Err").field(&e).finish(),
                 }
             };
-        }
-
-        macro_rules! decode {
-            ($ty:ty, $pat:pat => $expr:expr) => {
-                match self.as_ref().read_sized::<$ty>() {
-                    Ok($pat) => $expr,
-                    Err(e) => e.fmt(f),
-                }
-            };
-        }
-
-        macro_rules! visit_unsized {
-            ($ty:ty, $pat:pat => $expr:expr) => {{
-                let mut outer = Ok(());
-
-                let result = self.as_ref().visit_unsized(|$pat: &$ty| {
-                    outer = $expr;
-                });
-
-                if let Err(e) = result {
-                    return e.fmt(f);
-                }
-
-                outer
-            }};
         }
 
         match self.ty {
             Type::NONE => f.write_str("None"),
-            Type::BOOL => {
-                decode!(bool, value => write!(f, "{value:?}"))
-            }
-            Type::ID => {
-                decode!(Id<u32>, value => write!(f, "{value:?}"))
-            }
-            Type::INT => {
-                decode!(i32, value => write!(f, "{value:?}"))
-            }
-            Type::LONG => {
-                decode!(i64, value => write!(f, "{value:?}"))
-            }
-            Type::FLOAT => {
-                decode!(f32, value => write!(f, "{value:?}"))
-            }
-            Type::DOUBLE => {
-                decode!(f64, value => write!(f, "{value:?}"))
-            }
-            Type::STRING => {
-                visit_unsized!(CStr, value => write!(f, "{value:?}"))
-            }
-            Type::BYTES => {
-                visit_unsized!([u8], value => write!(f, "{:?}", BStr::new(value)))
-            }
-            Type::RECTANGLE => {
-                decode!(Rectangle, value => value.fmt(f))
-            }
-            Type::FRACTION => {
-                decode!(Fraction, value => value.fmt(f))
-            }
-            Type::BITMAP => {
-                visit_unsized!(Bitmap, value => value.fmt(f))
-            }
+            Type::BOOL => tri!(self.as_ref().read_sized::<bool>()).fmt(f),
+            Type::ID => tri!(self.as_ref().read_sized::<Id<u32>>()).fmt(f),
+            Type::INT => tri!(self.as_ref().read_sized::<i32>()).fmt(f),
+            Type::LONG => tri!(self.as_ref().read_sized::<i64>()).fmt(f),
+            Type::FLOAT => tri!(self.as_ref().read_sized::<f32>()).fmt(f),
+            Type::DOUBLE => tri!(self.as_ref().read_sized::<f64>()).fmt(f),
+            Type::STRING => tri!(self.as_ref().read_unsized::<CStr>()).fmt(f),
+            Type::BYTES => BStr::new(tri!(self.as_ref().read_unsized::<[u8]>())).fmt(f),
+            Type::RECTANGLE => tri!(self.as_ref().read_sized::<Rectangle>()).fmt(f),
+            Type::FRACTION => tri!(self.as_ref().read_sized::<Fraction>()).fmt(f),
+            Type::BITMAP => tri!(self.as_ref().read_unsized::<Bitmap>()).fmt(f),
             Type::ARRAY => tri!(self.as_ref().read_array()).fmt(f),
             Type::STRUCT => tri!(self.as_ref().read_struct()).fmt(f),
             Type::OBJECT => tri!(self.as_ref().read_object()).fmt(f),
             Type::SEQUENCE => tri!(self.as_ref().read_sequence()).fmt(f),
-            Type::POINTER => decode!(Pointer, value => value.fmt(f)),
-            Type::FD => decode!(Fd, value => value.fmt(f)),
+            Type::POINTER => tri!(self.as_ref().read_sized::<Pointer>()).fmt(f),
+            Type::FD => tri!(self.as_ref().read_sized::<Fd>()).fmt(f),
             Type::CHOICE => tri!(self.as_ref().read_choice()).fmt(f),
             Type::POD => tri!(tri!(self.as_ref().read_pod()).into_value()).fmt(f),
-            ty => write!(f, "{{{ty:?}}}"),
+            ty => f
+                .debug_tuple("Err")
+                .field(&Error::new(ErrorKind::ReadNotSupported { ty }))
+                .finish(),
         }
     }
 }

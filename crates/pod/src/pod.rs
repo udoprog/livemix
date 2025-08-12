@@ -5,7 +5,7 @@ use crate::buf::AllocError;
 use crate::{
     Array, ArrayBuf, AsSlice, BufferUnderflow, Choice, Error, Object, PackedPod, PodStream,
     ReadPod, Readable, Reader, Sequence, SizedReadable, Slice, Struct, Type, UnsizedReadable,
-    UnsizedWritable, Value, Visitor, Writer,
+    UnsizedWritable, Value, Writer,
 };
 #[cfg(feature = "alloc")]
 use crate::{DynamicBuf, PaddedPod};
@@ -289,25 +289,6 @@ where
         T: ?Sized + UnsizedReadable<'de>,
     {
         self.into_value()?.read_unsized()
-    }
-
-    /// Read an unsized value from the pod.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let mut pod = pod::array();
-    /// pod.as_mut().write_unsized(&b"hello world"[..])?;
-    /// assert_eq!(pod.as_ref().visit_unsized::<[u8], _>(<[u8]>::to_owned)?, b"hello world");
-    /// # Ok::<_, pod::Error>(())
-    /// ```
-    #[inline]
-    pub fn visit_unsized<T, V>(self, visitor: V) -> Result<V::Ok, Error>
-    where
-        T: ?Sized + UnsizedReadable<'de>,
-        V: Visitor<'de, T>,
-    {
-        self.into_value()?.visit_unsized(visitor)
     }
 
     /// Read an optional value from the pod.

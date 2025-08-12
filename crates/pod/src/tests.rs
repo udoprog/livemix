@@ -453,7 +453,16 @@ fn test_format_buggy() -> Result<(), Error> {
     let pod = Pod::new(array.as_bytes());
     assert_eq!(
         format!("{pod:?}"),
-        "Choice { type: Range, child_type: Unknown(255), child_size: 4, entries: [{Unknown(255)}, {Unknown(255)}, {Unknown(255)}] }"
+        "Choice { \
+            type: Range, \
+            child_type: Unknown(255), \
+            child_size: 4, \
+            entries: [\
+                Err(ReadNotSupported { ty: Unknown(255) }), \
+                Err(ReadNotSupported { ty: Unknown(255) }), \
+                Err(ReadNotSupported { ty: Unknown(255) })\
+            ] \
+        }"
     );
     Ok(())
 }

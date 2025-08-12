@@ -116,7 +116,6 @@ pub(crate) enum ErrorKind {
     NonTerminatedString,
     NullContainingString,
     NotUtf8,
-    NotSupportedRef,
     InvalidArrayLength,
     UnsizedTypeInArray {
         ty: Type,
@@ -272,7 +271,6 @@ impl fmt::Display for Error {
                 "Tried to encode UTF-8 string containing an encoded null byte"
             ),
             ErrorKind::NotUtf8 => write!(f, "String does not contain valid UTF-8"),
-            ErrorKind::NotSupportedRef => write!(f, "Decoding into reference is not supported"),
             ErrorKind::InvalidArrayLength => write!(f, "Invalid array length"),
             ErrorKind::UnsizedTypeInArray { ty } => write!(
                 f,

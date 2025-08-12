@@ -5,7 +5,7 @@ use core::ptr::NonNull;
 use core::slice;
 
 use crate::error::BufferUnderflow;
-use crate::{AsSlice, DynamicBuf, Error, Reader, SplitReader, Visitor};
+use crate::{AsSlice, DynamicBuf, Reader, SplitReader};
 
 use super::AllocError;
 
@@ -349,18 +349,6 @@ impl<'de> Reader<'de> for Slice<'de> {
         self.len = self.len.wrapping_sub(out.len());
         self.offset(out.len());
         Ok(())
-    }
-
-    #[inline]
-    fn read_bytes<V>(&mut self, len: usize, visitor: V) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, [u8]>,
-    {
-        let (head, tail) = self.split_at_checked(len).ok_or(BufferUnderflow)?;
-        // SAFETY: The head is guaranteed to be valid since it was split from the original slice.
-        let ok = visitor.visit_borrowed(head.as_bytes())?;
-        *self = tail;
-        Ok(ok)
     }
 
     #[inline]

@@ -322,7 +322,7 @@ impl<'de, const N: usize> SizedReadable<'de> for [u8; N] {
 
         let mut buf = ArrayVec::<u8, N>::new();
 
-        <[u8]>::read_content(reader, N, |data: &[u8]| buf.extend_from_slice(data))??;
+        buf.extend_from_slice(<[u8]>::read_content(reader, N)?)?;
 
         let Some(array) = buf.into_inner() else {
             return Err(Error::new(ErrorKind::InvalidArrayLength));
@@ -353,7 +353,7 @@ impl<'de> SizedReadable<'de> for CString {
             return Err(Error::expected(Type::STRING, ty, size));
         }
 
-        CStr::read_content(reader, size, CStr::to_owned)
+        Ok(CStr::to_owned(CStr::read_content(reader, size)?))
     }
 }
 
@@ -384,7 +384,7 @@ impl<'de> SizedReadable<'de> for String {
             return Err(Error::expected(Type::STRING, ty, size));
         }
 
-        str::read_content(reader, size, str::to_owned)
+        Ok(str::to_owned(str::read_content(reader, size)?))
     }
 }
 
@@ -415,7 +415,7 @@ impl<'de> SizedReadable<'de> for Vec<u8> {
             return Err(Error::expected(Type::BYTES, ty, size));
         }
 
-        <[u8]>::read_content(reader, size, <[u8]>::to_vec)
+        Ok(<[u8]>::to_vec(<[u8]>::read_content(reader, size)?))
     }
 }
 
@@ -443,7 +443,7 @@ impl<'de> SizedReadable<'de> for OwnedBitmap {
             return Err(Error::expected(Type::BITMAP, ty, size));
         }
 
-        Bitmap::read_content(reader, size, Bitmap::to_owned)
+        Ok(Bitmap::to_owned(Bitmap::read_content(reader, size)?))
     }
 }
 

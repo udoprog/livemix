@@ -1,6 +1,6 @@
 use core::ffi::CStr;
 
-use crate::{Bitmap, Error, ErrorKind, Reader, Type, Visitor};
+use crate::{Bitmap, BufferUnderflow, Error, ErrorKind, Reader, Type};
 
 mod sealed {
     use core::ffi::CStr;
@@ -23,29 +23,7 @@ where
     const TYPE: Type;
 
     #[doc(hidden)]
-    fn read_content<V>(reader: impl Reader<'de>, size: usize, visitor: V) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, Self>;
-
-    #[inline]
-    #[doc(hidden)]
-    fn read_borrowed(reader: impl Reader<'de>, size: usize) -> Result<&'de Self, Error> {
-        struct LocalVisitor;
-
-        impl<'de, T> Visitor<'de, T> for LocalVisitor
-        where
-            T: 'de + ?Sized,
-        {
-            type Ok = &'de T;
-
-            #[inline]
-            fn visit_borrowed(self, value: &'de T) -> Result<Self::Ok, Error> {
-                Ok(value)
-            }
-        }
-
-        Self::read_content(reader, size, LocalVisitor)
-    }
+    fn read_content(reader: impl Reader<'de>, size: usize) -> Result<&'de Self, Error>;
 }
 
 /// [`UnsizedReadable`] implementation for an unsized [`CStr`].
@@ -63,45 +41,14 @@ impl<'de> UnsizedReadable<'de> for CStr {
     const TYPE: Type = Type::STRING;
 
     #[inline]
-    fn read_content<V>(
-        mut reader: impl Reader<'de>,
-        size: usize,
-        visitor: V,
-    ) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, Self>,
-    {
-        struct LocalVisitor<V> {
-            visitor: V,
-        }
+    fn read_content(mut reader: impl Reader<'de>, size: usize) -> Result<&'de Self, Error> {
+        let slice = reader.split(size).ok_or(BufferUnderflow)?;
 
-        impl<'de, V> Visitor<'de, [u8]> for LocalVisitor<V>
-        where
-            V: Visitor<'de, CStr>,
-        {
-            type Ok = V::Ok;
+        let Ok(str) = Self::from_bytes_with_nul(slice.as_bytes()) else {
+            return Err(Error::new(ErrorKind::NonTerminatedString));
+        };
 
-            #[inline]
-            fn visit_borrowed(self, bytes: &'de [u8]) -> Result<Self::Ok, Error> {
-                let Ok(str) = CStr::from_bytes_with_nul(bytes) else {
-                    return Err(Error::new(ErrorKind::NonTerminatedString));
-                };
-
-                self.visitor.visit_borrowed(str)
-            }
-
-            #[inline]
-            fn visit_ref(self, bytes: &[u8]) -> Result<Self::Ok, Error> {
-                let Ok(str) = CStr::from_bytes_with_nul(bytes) else {
-                    return Err(Error::new(ErrorKind::NonTerminatedString));
-                };
-
-                self.visitor.visit_ref(str)
-            }
-        }
-
-        let visitor = LocalVisitor { visitor };
-        reader.read_bytes(size, visitor)
+        Ok(str)
     }
 }
 
@@ -119,34 +66,9 @@ impl<'de> UnsizedReadable<'de> for str {
     const TYPE: Type = Type::STRING;
 
     #[inline]
-    fn read_content<V>(
-        mut reader: impl Reader<'de>,
-        size: usize,
-        visitor: V,
-    ) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, Self>,
-    {
-        struct LocalVisitor<V>(V);
-
-        impl<'de, V> Visitor<'de, [u8]> for LocalVisitor<V>
-        where
-            V: Visitor<'de, str>,
-        {
-            type Ok = V::Ok;
-
-            #[inline]
-            fn visit_borrowed(self, bytes: &'de [u8]) -> Result<Self::Ok, Error> {
-                self.0.visit_borrowed(read_string(bytes)?)
-            }
-
-            #[inline]
-            fn visit_ref(self, bytes: &[u8]) -> Result<Self::Ok, Error> {
-                self.0.visit_ref(read_string(bytes)?)
-            }
-        }
-
-        reader.read_bytes(size, LocalVisitor(visitor))
+    fn read_content(mut reader: impl Reader<'de>, size: usize) -> Result<&'de str, Error> {
+        let slice = reader.split(size).ok_or(BufferUnderflow)?;
+        Ok(read_string(slice.as_bytes())?)
     }
 }
 
@@ -164,15 +86,8 @@ impl<'de> UnsizedReadable<'de> for [u8] {
     const TYPE: Type = Type::BYTES;
 
     #[inline]
-    fn read_content<V>(
-        mut reader: impl Reader<'de>,
-        size: usize,
-        visitor: V,
-    ) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, Self>,
-    {
-        reader.read_bytes(size, visitor)
+    fn read_content(mut reader: impl Reader<'de>, size: usize) -> Result<&'de [u8], Error> {
+        Ok(reader.split(size).ok_or(BufferUnderflow)?.as_bytes())
     }
 }
 
@@ -192,34 +107,10 @@ impl<'de> UnsizedReadable<'de> for Bitmap {
     const TYPE: Type = Type::BITMAP;
 
     #[inline]
-    fn read_content<V>(
-        mut reader: impl Reader<'de>,
-        size: usize,
-        visitor: V,
-    ) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, Self>,
-    {
-        struct LocalVisitor<V>(V);
-
-        impl<'de, V> Visitor<'de, [u8]> for LocalVisitor<V>
-        where
-            V: Visitor<'de, Bitmap>,
-        {
-            type Ok = V::Ok;
-
-            #[inline]
-            fn visit_borrowed(self, value: &'de [u8]) -> Result<Self::Ok, Error> {
-                self.0.visit_borrowed(Bitmap::new(value))
-            }
-
-            #[inline]
-            fn visit_ref(self, value: &[u8]) -> Result<Self::Ok, Error> {
-                self.0.visit_ref(Bitmap::new(value))
-            }
-        }
-
-        reader.read_bytes(size, LocalVisitor(visitor))
+    fn read_content(mut reader: impl Reader<'de>, size: usize) -> Result<&'de Self, Error> {
+        Ok(Bitmap::new(
+            reader.split(size).ok_or(BufferUnderflow)?.as_bytes(),
+        ))
     }
 }
 

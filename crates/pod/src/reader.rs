@@ -3,7 +3,7 @@ use core::mem::MaybeUninit;
 use zerocopy::UninitAlign;
 
 use crate::utils::{self};
-use crate::{AsSlice, BufferUnderflow, Error, Slice, Type, Visitor};
+use crate::{AsSlice, BufferUnderflow, Error, Slice, Type};
 
 mod sealed {
     use crate::{ArrayBuf, Reader, Slice};
@@ -48,11 +48,6 @@ where
 
     /// Peek words into the provided buffer.
     fn read_words_uninit(&mut self, out: &mut [MaybeUninit<u8>]) -> Result<(), BufferUnderflow>;
-
-    /// Read the given number of bytes from the input.
-    fn read_bytes<V>(&mut self, len: usize, visitor: V) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, [u8]>;
 
     /// Returns the bytes of the buffer.
     ///
@@ -203,14 +198,6 @@ where
     #[inline]
     fn read_words_uninit(&mut self, out: &mut [MaybeUninit<u8>]) -> Result<(), BufferUnderflow> {
         (**self).read_words_uninit(out)
-    }
-
-    #[inline]
-    fn read_bytes<V>(&mut self, len: usize, visitor: V) -> Result<V::Ok, Error>
-    where
-        V: Visitor<'de, [u8]>,
-    {
-        (**self).read_bytes(len, visitor)
     }
 
     #[inline]
