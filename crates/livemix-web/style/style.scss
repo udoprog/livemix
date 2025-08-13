@@ -1,0 +1,193 @@
+@import "_reset";
+@import "_mixins";
+
+$slider-base-height: 1000px;
+$slider-base-width: 140px;
+
+$thumb-base-height: 400px;
+$thumb-base-width: 200px;
+
+$slider-height: 380px;
+$slider-width: calc(($slider-height * $slider-base-width) / $slider-base-height);
+$thumb-height: calc($slider-height * (140 / 1000));
+$thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
+
+:root {
+    --text-color: #d9d9d9;
+    --background-color: #2a2a2a;
+
+    --button-mute-color: #ad3636;
+    --button-mute-border-color: #d56161;
+    --button-mute-hover-color: #ff4d4d;
+    --button-solo-color:#767735;
+    --button-solo-border-color: #bbbb76;
+    --button-solo-hover-color:  #f6f86a;
+    --button-border-color: #525252;
+
+    --slider-background-color: #1d1b1b;
+    --section-margin: 1em;
+}
+
+html {
+    width: 100%;
+    height: 100%;
+}
+
+body {
+    width: 100%;
+    height: 100%;
+    overflow-y: scroll;
+    font-size: 18px;
+    font-family: Arial, sans-serif;
+    color: var(--text-color);
+    background-color: var(--background-color);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+    color: var(--heading-color);
+    @include block-margin(var(--section-margin));
+}
+
+h1,
+h2,
+h3,
+h4 {
+    font-size: 1.5em;
+}
+
+h5,
+h6 {
+    font-size: 1.2em;
+}
+
+.container {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 1em;
+}
+
+.rows {
+    display: flex;
+    flex-direction: column;
+
+    &-container {
+        height: 100%;
+    }
+
+    &-gap {
+        gap: 1rem;
+    }
+
+    &-sgap {
+        gap: 0.2rem;
+    }
+
+    &-center {
+        align-items: center;
+    }
+}
+
+.columns {
+    display: flex;
+    flex-direction: row;
+
+    &-container {
+        width: 100%;
+    }
+
+    &-gap {
+        gap: 1rem;
+    }
+
+    &-sgap {
+        gap: 0.2rem;
+    }
+
+    &-push {
+        margin-top: auto;
+    }
+
+    &-end {
+        align-items: end;
+    }
+
+    .column {
+        flex-grow: 1;
+    }
+}
+
+.btn {
+    border: 2px solid var(--button-border-color);
+    border-radius: 20%;
+    cursor: pointer;
+
+    &-solo {
+        background-color: var(--button-solo-color);
+        border-color: var(--button-solo-border-color);
+
+        &:hover {
+            background-color: var(--button-solo-hover-color);
+        }
+    }
+
+    &-mute {
+        background-color: var(--button-mute-color);
+        border-color: var(--button-mute-border-color);
+
+        &:hover {
+            background-color: var(--button-mute-hover-color);
+        }
+    }
+
+    &-square {
+        height: 4em;
+        width: 4em;
+        font-size: 60%;
+        font-weight: bold;
+    }
+}
+
+@include until($mobile) {}
+
+@include from($mobile) {}
+
+input[type=range][orient=vertical].slider {
+    writing-mode: vertical-lr;
+    direction: rtl;
+    appearance: slider-vertical;
+    width: $slider-width;
+    vertical-align: bottom;
+    height: $slider-height;
+
+    background: url('/assets/notches.svg') no-repeat center center;
+    // background-color: var(--slider-background-color);
+    background-size: auto 100%;
+
+    &::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        background: url('/assets/thumb.svg') no-repeat center center;
+        background-size: auto 100%;
+        appearance: none;
+        width: $thumb-width;
+        height: $thumb-height;
+        border: 0;
+        border-radius: 0;
+        cursor: pointer;
+    }
+
+    &::-moz-range-thumb {
+        background: url('/assets/thumb.svg') no-repeat center center;
+        background-size: auto 100%;
+        width: $thumb-width;
+        height: $thumb-height;
+        border: 0;
+        border-radius: 0;
+        cursor: pointer;
+    }
+}

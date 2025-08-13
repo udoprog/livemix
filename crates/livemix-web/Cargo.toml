@@ -1,0 +1,11 @@
+[package]
+name = "livemix-web"
+edition = "2024"
+publish = false
+
+[dependencies]
+log = "0.4.27"
+wasm-bindgen = "0.2.100"
+wasm-logger = "0.2.0"
+web-sys = "0.3.77"
+yew = { version = "0.21.0", features = ["csr"] }
