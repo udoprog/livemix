@@ -10,24 +10,30 @@ pub(crate) enum Msg {
     SetInput(u32),
 }
 
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    #[prop_or_default]
+    pub(crate) onvolume: Callback<f32>,
+}
+
 pub(crate) struct Slider {
     value: u32,
 }
 
 impl Component for Slider {
     type Message = Msg;
-    type Properties = ();
+    type Properties = Props;
 
     fn create(_: &Context<Self>) -> Self {
         Self { value: 0 }
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetInput(input) => {
                 let value = crate::gain::to_gain(input, &gain::SLIDER_STEPS);
-                let value2 = crate::gain::from_gain(value, &gain::SLIDER_STEPS);
-                log::info!("Slider input changed: {input} => {value} <> {value2}");
+                let _ = crate::gain::from_gain(value, &gain::SLIDER_STEPS);
+                ctx.props().onvolume.emit(value);
             }
         }
 

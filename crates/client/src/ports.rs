@@ -45,7 +45,7 @@ impl PortId {
     ///
     /// Since it was constructed from a `usize`, it can always be safely coerced
     /// into one.
-    fn index(self) -> usize {
+    pub fn index(self) -> usize {
         self.0 as usize
     }
 }

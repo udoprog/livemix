@@ -3,6 +3,7 @@ use std::collections::hash_map::Entry;
 use std::mem::{self, MaybeUninit};
 
 use anyhow::{Context, Result, bail};
+use bittle::Bits;
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, MixId, Port, PortId, Stats};
 use pod::{ChoiceType, Type};
@@ -17,10 +18,12 @@ use protocol::{Properties, id};
 use system::{Poll, PollEvent, RecvBuf};
 use tokio::io::unix::AsyncFd;
 
+use crate::Shared;
+
 const BUFFER_SAMPLES: u32 = 128;
 const M_PI_M2: f32 = std::f32::consts::PI * 2.0;
 const DEFAULT_RATE: u32 = 48000;
-const DEFAULT_VOLUME: f32 = 0.1;
+const DEFAULT_VOLUME: f32 = 0.0;
 const TONE: f32 = 440.0;
 
 struct InputBuffer {
@@ -34,16 +37,20 @@ pub struct AudioBackend {
     accumulators: HashMap<PortId, f32>,
     inputs: HashMap<(PortId, MixId), InputBuffer>,
     stats: Stats,
+    shared: Shared,
+    volumes: Vec<f32>,
 }
 
 impl AudioBackend {
-    pub fn new() -> Self {
+    pub fn new(shared: Shared) -> Self {
         AudioBackend {
             tick: 0,
             formats: HashMap::new(),
             accumulators: HashMap::new(),
             inputs: HashMap::new(),
             stats: Stats::default(),
+            shared,
+            volumes: vec![DEFAULT_VOLUME; 64],
         }
     }
 
@@ -149,8 +156,12 @@ impl AudioBackend {
             let mut region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
             let samples = region.len().min(duration as usize);
 
+            let Some(volume) = self.volumes.get(port_id.index()).copied() else {
+                continue;
+            };
+
             for d in region.as_slice_mut().iter_mut().take(samples) {
-                d.write(accumulator.sin() * DEFAULT_VOLUME);
+                d.write(accumulator.sin() * volume);
                 *accumulator += M_PI_M2 * TONE / format.rate as f32;
 
                 if *accumulator >= M_PI_M2 {
@@ -284,23 +295,34 @@ impl AudioBackend {
                 }
             }
 
-            let mut guard = poll.readable().await?;
-
-            let n = match guard.try_io(|poll| poll.get_ref().poll(&mut events)) {
-                Ok(err) => err?,
-                Err(_) => continue,
-            };
-
-            for &e in &events[..n] {
-                if e.interest.is_error() || e.interest.is_hup() {
-                    bail!(
-                        "File descriptor with token {:?} and interest {:?} unexpectedly errored or huped",
-                        e.token,
-                        e.interest
-                    );
+            tokio::select! {
+                changes = self.shared.notified() => {
+                    for port in changes.iter_ones() {
+                        if let Some(volume) = self.shared.volume(Direction::OUTPUT, port as usize) {
+                            self.volumes[port as usize] = volume;
+                        }
+                    }
                 }
+                guard = poll.readable() => {
+                    let mut guard = guard?;
+                    let n = guard.get_ref().get_ref().poll(&mut events)?;
 
-                stream.drive(&mut recv, e)?;
+                    if n == 0 {
+                        guard.clear_ready();
+                    }
+
+                    for &e in &events[..n] {
+                        if e.interest.is_error() || e.interest.is_hup() {
+                            bail!(
+                                "File descriptor with token {:?} and interest {:?} unexpectedly errored or huped",
+                                e.token,
+                                e.interest
+                            );
+                        }
+
+                        stream.drive(&mut recv, e)?;
+                    }
+                }
             }
         }
     }

@@ -111,10 +111,14 @@ impl Poll {
         unsafe {
             let mut events = [mem::zeroed(); 4];
             let len = events.len().min(out.len());
-            let ready = epoll_wait(self.fd.as_raw_fd(), events.as_mut_ptr(), len as i32, -1);
+            let ready = epoll_wait(self.fd.as_raw_fd(), events.as_mut_ptr(), len as i32, 0);
 
             if ready == -1 {
                 return Err(io::Error::last_os_error());
+            }
+
+            if ready == 0 {
+                return Ok(0);
             }
 
             let n = ready as usize;
