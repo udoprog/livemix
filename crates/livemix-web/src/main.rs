@@ -9,6 +9,7 @@ use yew::prelude::*;
 enum Msg {
     WebSocket(ws::Msg),
     WebSocketError(ws::Error),
+    ConnectionUpdate(ws::State),
     SetVolume(usize, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
     StateUpdate(ws::Packet<api::State>),
@@ -38,6 +39,9 @@ struct App {
     set_volume: ws::Request<api::SetVolume>,
     sliders: Vec<SliderState>,
     _state: ws::Listener<api::State>,
+    _updates: ws::StateListener,
+    open: bool,
+    ready: bool,
 }
 
 impl Component for App {
@@ -50,6 +54,7 @@ impl Component for App {
         service.connect();
 
         let _state = handle.listen(ctx, Msg::StateUpdate);
+        let _updates = handle.state_changes(ctx, Msg::ConnectionUpdate);
 
         Self {
             service,
@@ -57,6 +62,9 @@ impl Component for App {
             set_volume: ws::Request::empty(),
             sliders: vec![SliderState { volume: 0.0 }],
             _state,
+            _updates,
+            open: false,
+            ready: false,
         }
     }
 
@@ -69,6 +77,15 @@ impl Component for App {
             Msg::WebSocketError(error) => {
                 log::error!("WebSocket error: {error}");
                 false
+            }
+            Msg::ConnectionUpdate(state) => {
+                self.open = matches!(state, ws::State::Open);
+
+                if matches!(state, ws::State::Closed) {
+                    self.ready = false;
+                }
+
+                true
             }
             Msg::SetVolume(port, volume) => {
                 let req = api::SetVolumeRequest {
@@ -97,6 +114,10 @@ impl Component for App {
                 };
 
                 match state {
+                    api::StateBody::Started => {
+                        self.ready = true;
+                        return true;
+                    }
                     api::StateBody::SetVolume(api::SetVolumeRequest { port_id, volume }) => {
                         if let Some(slider) = self.sliders.get_mut(port_id as usize) {
                             slider.volume = volume;
@@ -111,15 +132,25 @@ impl Component for App {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let started = if self.ready { "Ready" } else { "Not ready" };
+
+        let status = if self.open {
+            html! { <p class="success">{format!("Connected / {started}")}</p> }
+        } else {
+            html! { <p class="danger">{format!("Disconnected / {started}")}</p> }
+        };
+
         html! {
             <div class="container">
                 <div class="rows rows-container rows-gap">
                     <h1>{"LiveMix Web"}</h1>
 
+                    {status}
+
                     <div class="columns columns-container columns-sgap columns-push columns-end">
                         {for self.sliders.iter().enumerate().map(|(index, s)| {
                             let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(index, v));
-                            html!(<Slider {onvolume} volume={s.volume} />)
+                            html!(<Slider {onvolume} volume={s.volume} disabled={!self.ready} />)
                         })}
                     </div>
                 </div>

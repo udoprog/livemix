@@ -16,6 +16,8 @@ pub(crate) struct Props {
     pub(crate) onvolume: Callback<f32>,
     #[prop_or_default]
     pub(crate) volume: f32,
+    #[prop_or_default]
+    pub(crate) disabled: bool,
 }
 
 pub(crate) struct Slider {
@@ -125,7 +127,7 @@ impl Component for Slider {
                 <button class="btn btn-square btn-solo">{"SOLO"}</button>
 
                 <section class="columns">
-                    <input ref={&self.node} class="slider" type="range" orient="vertical" min="0" max={MAX_STRING} {onwheel} {oninput} {onchange} />
+                    <input ref={&self.node} class="slider" type="range" min="0" max={MAX_STRING} disabled={ctx.props().disabled} {onwheel} {oninput} {onchange} />
                 </section>
             </div>
         }

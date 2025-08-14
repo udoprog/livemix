@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use client::PortId;
-use parking_lot::Mutex;
+use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use protocol::consts::Direction;
 use slab::Slab;
 use tokio::sync::Notify;
@@ -32,6 +32,30 @@ impl Drop for ClientInner {
     }
 }
 
+/// Accessor for full shared state.
+pub struct SharedState {
+    inner: Arc<Inner>,
+}
+
+impl SharedState {
+    /// Lock and return information on all ports.
+    pub fn ports(&self) -> MappedMutexGuard<'_, [Port]> {
+        MutexGuard::map(self.inner.ports.lock(), |ports| ports.as_mut_slice())
+    }
+
+    /// Iterate over input volumes.
+    pub fn volumes(&self) -> impl Iterator<Item = (u32, f32)> + '_ {
+        self.inner
+            .volumes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, volume)| {
+                let volume = f32::from_bits(volume.load(Ordering::Acquire));
+                Some((index as u32, volume))
+            })
+    }
+}
+
 /// A shared client.
 #[derive(Clone)]
 pub struct SharedClient {
@@ -51,24 +75,24 @@ impl SharedClient {
         }
     }
 
+    /// Get the full shared state.
+    pub fn state(&self) -> Option<SharedState> {
+        let inner = self.inner.inner.upgrade()?;
+        Some(SharedState { inner })
+    }
+
     /// Get the index of the client.
     pub fn index(&self) -> usize {
         self.inner.index
     }
 
     /// Set the volume for a port.
-    pub fn set_volume(&self, direction: Direction, port_id: PortId, volume: f32) {
+    pub fn set_volume(&self, port_id: u32, volume: f32) {
         let Some(inner) = self.inner.inner.upgrade() else {
             return;
         };
 
-        let volumes = match direction {
-            Direction::INPUT => &inner.inputs,
-            Direction::OUTPUT => &inner.outputs,
-            _ => return,
-        };
-
-        if let Some(v) = volumes.get(port_id.index() as usize) {
+        if let Some(v) = inner.volumes.get(port_id as usize) {
             v.store(volume.to_bits(), Ordering::Release);
         }
 
@@ -82,25 +106,16 @@ impl SharedClient {
                 continue;
             };
 
-            inner
-                .changes
-                .fetch_or(1 << port_id.index(), Ordering::AcqRel);
+            inner.changes.fetch_or(1 << port_id, Ordering::AcqRel);
 
             inner.notify.notify_one();
         }
     }
 
     /// Get the volume for the specified port and direction.
-    pub fn volume(&self, direction: Direction, port_id: usize) -> Option<f32> {
+    pub fn volume(&self, port_id: u32) -> Option<f32> {
         let inner = self.inner.inner.upgrade()?;
-
-        let volumes = match direction {
-            Direction::INPUT => &inner.inputs,
-            Direction::OUTPUT => &inner.outputs,
-            _ => return None,
-        };
-
-        let volume = volumes.get(port_id)?;
+        let volume = inner.volumes.get(port_id as usize)?;
         Some(f32::from_bits(volume.load(Ordering::Acquire)))
     }
 
@@ -114,11 +129,16 @@ impl SharedClient {
     }
 }
 
+struct Port {
+    name: String,
+    direction: Direction,
+    port_id: PortId,
+}
+
 struct Inner {
-    // Input volumes.
-    inputs: Vec<AtomicU32>,
+    ports: Mutex<Vec<Port>>,
     // Output volumes.
-    outputs: Vec<AtomicU32>,
+    volumes: Vec<AtomicU32>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
@@ -132,11 +152,11 @@ pub struct Shared {
 impl Shared {
     /// Construct new shared.
     #[inline]
-    pub fn new(inputs: usize, outputs: usize) -> Self {
+    pub fn new(volumes: usize) -> Self {
         Self {
             inner: Arc::new(Inner {
-                inputs: (0..inputs).map(|_| AtomicU32::new(0)).collect(),
-                outputs: (0..outputs).map(|_| AtomicU32::new(0)).collect(),
+                ports: Mutex::new(Vec::new()),
+                volumes: (0..volumes).map(|_| AtomicU32::new(0)).collect(),
                 clients: Mutex::new(Slab::new()),
             }),
         }

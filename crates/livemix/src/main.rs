@@ -6,7 +6,7 @@ use livemix::Shared;
 async fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
 
-    let shared = Shared::new(64, 64);
+    let shared = Shared::new(64);
 
     let mut audio_backend = AudioBackend::new();
 

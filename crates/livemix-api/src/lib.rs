@@ -18,6 +18,9 @@ pub struct Empty;
 /// to the client.
 #[derive(Debug, Encode, Decode)]
 pub enum StateBody {
+    /// A client is fully connected.
+    Started,
+    /// A streamed volume update request.
     SetVolume(SetVolumeRequest),
 }
 

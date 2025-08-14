@@ -296,7 +296,7 @@ impl AudioBackend {
             tokio::select! {
                 () = client.notified() => {
                     for port in client.changes().iter_ones() {
-                        if let Some(volume) = client.volume(Direction::OUTPUT, port as usize) {
+                        if let Some(volume) = client.volume(port) {
                             self.volumes[port as usize] = volume;
                         }
                     }

@@ -26,6 +26,9 @@ $thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
 
     --slider-background-color: #1d1b1b;
     --section-margin: 1em;
+
+    --danger-color: #ad3636;
+    --success-color: #2d741f;
 }
 
 html {
@@ -157,37 +160,53 @@ h6 {
 
 @include from($mobile) {}
 
-input[type=range][orient=vertical].slider {
+input[type=range].slider {
+    -webkit-appearance: none;
+    appearance: none;
     writing-mode: vertical-lr;
     direction: rtl;
-    appearance: slider-vertical;
-    width: $slider-width;
+
     vertical-align: bottom;
+    width: $slider-width;
     height: $slider-height;
 
+    background: transparent;
     background: url('/assets/notches.svg') no-repeat center center;
-    // background-color: var(--slider-background-color);
     background-size: auto 100%;
+
+    &::-webkit-slider-runnable-track {
+        -webkit-appearance: none;
+        appearance: none;
+    }
 
     &::-webkit-slider-thumb {
         -webkit-appearance: none;
+        appearance: none;
         background: url('/assets/thumb.svg') no-repeat center center;
         background-size: auto 100%;
-        appearance: none;
         width: $thumb-width;
         height: $thumb-height;
         border: 0;
-        border-radius: 0;
+        border-radius: 0.5rem;
         cursor: pointer;
     }
 
     &::-moz-range-thumb {
+        appearance: none;
         background: url('/assets/thumb.svg') no-repeat center center;
         background-size: auto 100%;
         width: $thumb-width;
         height: $thumb-height;
         border: 0;
-        border-radius: 0;
+        border-radius: 0.5rem;
         cursor: pointer;
     }
+}
+
+.danger {
+    color: var(--danger-color);
+}
+
+.success {
+    color: var(--success-color);
 }

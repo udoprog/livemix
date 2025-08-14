@@ -1,4 +1,3 @@
-use std::error::Error;
 use std::net::SocketAddr;
 use std::pin::pin;
 
@@ -9,11 +8,9 @@ use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::any;
 use bittle::Bits;
-use client::PortId;
 use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
-use protocol::consts::Direction;
 use tokio::net::TcpListener;
 use tracing::Instrument;
 
@@ -36,56 +33,66 @@ async fn handler(
     State(shared): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
+    async fn run(socket: WebSocket, client: SharedClient) -> Result<()> {
+        let mut server = pin!(axum08::server(
+            socket,
+            MyHandler {
+                client: client.clone()
+            }
+        ));
+
+        if let Some(state) = client.state() {
+            for (port_id, volume) in state.volumes() {
+                server
+                    .as_mut()
+                    .broadcast(api::StateBody::SetVolume(api::SetVolumeRequest {
+                        port_id,
+                        volume,
+                    }))
+                    .await?;
+            }
+        }
+
+        server.as_mut().broadcast(api::StateBody::Started).await?;
+
+        loop {
+            tokio::select! {
+                () = client.notified() => {
+                    for port in client.changes().iter_ones() {
+                        let Some(volume) = client.volume(port) else {
+                            continue;
+                        };
+
+                        server.as_mut().broadcast(api::StateBody::SetVolume(api::SetVolumeRequest { port_id: port, volume })).await?;
+                    }
+                }
+                result = server.as_mut().run() => {
+                    result?;
+                    break;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     ws.on_upgrade(move |socket: WebSocket| {
         let client = shared.client();
         let span = tracing::info_span!("websocket", ?addr, client.index = client.index());
 
         let future = async move {
-            tracing::info!("Connection established");
+            tracing::info!("Connection open");
 
-            let mut server = pin!(axum08::server(
-                socket,
-                MyHandler {
-                    client: client.clone()
+            if let Err(error) = run(socket, client).await {
+                tracing::error!("Failed to broadcast volume update: {error}");
+
+                let mut source = error.source();
+
+                while let Some(e) = source.take() {
+                    tracing::error!("Caused by: {e}");
+                    source = e.source();
                 }
-            ));
-
-            loop {
-                tokio::select! {
-                    () = client.notified() => {
-                        for port in client.changes().iter_ones() {
-                            let Some(volume) = client.volume(Direction::OUTPUT, port as usize) else {
-                                continue;
-                            };
-
-                            if let Err(error) = server.as_mut().broadcast(api::StateBody::SetVolume(api::SetVolumeRequest { port_id: port, volume })).await {
-                                tracing::error!("Failed to broadcast volume update: {error}");
-
-                                let mut source = error.source();
-
-                                while let Some(e) = source.take() {
-                                    tracing::error!("Caused by: {e}");
-                                    source = e.source();
-                                }
-                            }
-                        }
-                    }
-                    result = server.as_mut().run() => {
-                        if let Err(error) = result {
-                            tracing::error!("WebSocket server error: {error}");
-
-                            let mut source = error.source();
-
-                            while let Some(e) = source.take() {
-                                tracing::error!("Caused by: {e}");
-                                source = e.source();
-                            }
-                        }
-
-                        break;
-                    }
-                }
-            }
+            };
 
             tracing::info!("Connection closed");
         };
@@ -113,11 +120,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.set_volume(
-                    Direction::OUTPUT,
-                    PortId::new(volume.port_id),
-                    volume.volume,
-                );
+                self.client.set_volume(volume.port_id, volume.volume);
 
                 outgoing.write(api::Empty);
             }
