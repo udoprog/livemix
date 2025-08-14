@@ -4,4 +4,4 @@ pub use audio_backend::AudioBackend;
 pub mod web;
 
 mod shared;
-pub use shared::Shared;
+pub use shared::{Shared, SharedClient};

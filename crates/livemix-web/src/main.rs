@@ -9,8 +9,9 @@ use yew::prelude::*;
 enum Msg {
     WebSocket(ws::Msg),
     WebSocketError(ws::Error),
-    SetVolume(u32, f32),
+    SetVolume(usize, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
+    StateUpdate(ws::Packet<api::State>),
 }
 
 impl From<ws::Msg> for Msg {
@@ -27,10 +28,16 @@ impl From<ws::Error> for Msg {
     }
 }
 
+struct SliderState {
+    volume: f32,
+}
+
 struct App {
     service: ws::Service<Self>,
     handle: ws::Handle,
     set_volume: ws::Request<api::SetVolume>,
+    sliders: Vec<SliderState>,
+    _state: ws::Listener<api::State>,
 }
 
 impl Component for App {
@@ -42,10 +49,14 @@ impl Component for App {
 
         service.connect();
 
+        let _state = handle.listen(ctx, Msg::StateUpdate);
+
         Self {
             service,
             handle,
             set_volume: ws::Request::empty(),
+            sliders: vec![SliderState { volume: 0.0 }],
+            _state,
         }
     }
 
@@ -60,14 +71,17 @@ impl Component for App {
                 false
             }
             Msg::SetVolume(port, volume) => {
-                log::info!("set volume {volume}");
-
                 let req = api::SetVolumeRequest {
-                    port_id: port,
+                    port_id: port as u32,
                     volume,
                 };
 
                 self.set_volume = self.handle.request(ctx, req, Msg::OnSetVolume);
+
+                if let Some(slider) = self.sliders.get_mut(port) {
+                    slider.volume = volume;
+                }
+
                 false
             }
             Msg::OnSetVolume(packet) => {
@@ -77,19 +91,36 @@ impl Component for App {
 
                 false
             }
+            Msg::StateUpdate(packet) => {
+                let Some(state) = packet.decode_broadcast(ctx) else {
+                    return false;
+                };
+
+                match state {
+                    api::StateBody::SetVolume(api::SetVolumeRequest { port_id, volume }) => {
+                        if let Some(slider) = self.sliders.get_mut(port_id as usize) {
+                            slider.volume = volume;
+                            return true;
+                        }
+                    }
+                }
+
+                false
+            }
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let onvolume = ctx.link().callback(|v| Msg::SetVolume(0, v));
-
         html! {
             <div class="container">
                 <div class="rows rows-container rows-gap">
                     <h1>{"LiveMix Web"}</h1>
 
                     <div class="columns columns-container columns-sgap columns-push columns-end">
-                        <Slider {onvolume} />
+                        {for self.sliders.iter().enumerate().map(|(index, s)| {
+                            let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(index, v));
+                            html!(<Slider {onvolume} volume={s.volume} />)
+                        })}
                     </div>
                 </div>
             </div>

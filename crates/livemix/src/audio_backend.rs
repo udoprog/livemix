@@ -18,7 +18,7 @@ use protocol::{Properties, id};
 use system::{Poll, PollEvent, RecvBuf};
 use tokio::io::unix::AsyncFd;
 
-use crate::Shared;
+use crate::SharedClient;
 
 const BUFFER_SAMPLES: u32 = 128;
 const M_PI_M2: f32 = std::f32::consts::PI * 2.0;
@@ -37,19 +37,17 @@ pub struct AudioBackend {
     accumulators: HashMap<PortId, f32>,
     inputs: HashMap<(PortId, MixId), InputBuffer>,
     stats: Stats,
-    shared: Shared,
     volumes: Vec<f32>,
 }
 
 impl AudioBackend {
-    pub fn new(shared: Shared) -> Self {
+    pub fn new() -> Self {
         AudioBackend {
             tick: 0,
             formats: HashMap::new(),
             accumulators: HashMap::new(),
             inputs: HashMap::new(),
             stats: Stats::default(),
-            shared,
             volumes: vec![DEFAULT_VOLUME; 64],
         }
     }
@@ -185,7 +183,7 @@ impl AudioBackend {
     }
 
     /// Run the audio backend asynchronously.
-    pub async fn run(&mut self) -> Result<()> {
+    pub async fn run(&mut self, client: &SharedClient) -> Result<()> {
         let mut poll = Poll::new()?;
         poll.set_nonblocking(true)?;
         let mut poll = AsyncFd::new(poll)?;
@@ -296,9 +294,9 @@ impl AudioBackend {
             }
 
             tokio::select! {
-                changes = self.shared.notified() => {
-                    for port in changes.iter_ones() {
-                        if let Some(volume) = self.shared.volume(Direction::OUTPUT, port as usize) {
+                () = client.notified() => {
+                    for port in client.changes().iter_ones() {
+                        if let Some(volume) = client.volume(Direction::OUTPUT, port as usize) {
                             self.volumes[port as usize] = volume;
                         }
                     }

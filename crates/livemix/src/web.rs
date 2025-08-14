@@ -8,6 +8,7 @@ use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::any;
+use bittle::Bits;
 use client::PortId;
 use musli_web::api::Endpoint;
 use musli_web::axum08;
@@ -16,7 +17,7 @@ use protocol::consts::Direction;
 use tokio::net::TcpListener;
 use tracing::Instrument;
 
-use crate::Shared;
+use crate::{Shared, SharedClient};
 
 /// Set up the server that interacts with livemix.
 pub async fn serve(shared: Shared) -> Result<()> {
@@ -36,23 +37,57 @@ async fn handler(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
     ws.on_upgrade(move |socket: WebSocket| {
-        let span = tracing::info_span!("websocket", ?addr);
+        let client = shared.client();
+        let span = tracing::info_span!("websocket", ?addr, client.index = client.index());
 
         let future = async move {
             tracing::info!("Connection established");
 
-            let server = pin!(axum08::server(socket, MyHandler { shared }));
+            let mut server = pin!(axum08::server(
+                socket,
+                MyHandler {
+                    client: client.clone()
+                }
+            ));
 
-            if let Err(error) = server.run().await {
-                tracing::error!("WebSocket server error: {error}");
+            loop {
+                tokio::select! {
+                    () = client.notified() => {
+                        for port in client.changes().iter_ones() {
+                            let Some(volume) = client.volume(Direction::OUTPUT, port as usize) else {
+                                continue;
+                            };
 
-                let mut source = error.source();
+                            if let Err(error) = server.as_mut().broadcast(api::StateBody::SetVolume(api::SetVolumeRequest { port_id: port, volume })).await {
+                                tracing::error!("Failed to broadcast volume update: {error}");
 
-                while let Some(e) = source.take() {
-                    tracing::error!("Caused by: {e}");
-                    source = e.source();
+                                let mut source = error.source();
+
+                                while let Some(e) = source.take() {
+                                    tracing::error!("Caused by: {e}");
+                                    source = e.source();
+                                }
+                            }
+                        }
+                    }
+                    result = server.as_mut().run() => {
+                        if let Err(error) = result {
+                            tracing::error!("WebSocket server error: {error}");
+
+                            let mut source = error.source();
+
+                            while let Some(e) = source.take() {
+                                tracing::error!("Caused by: {e}");
+                                source = e.source();
+                            }
+                        }
+
+                        break;
+                    }
                 }
             }
+
+            tracing::info!("Connection closed");
         };
 
         future.instrument(span)
@@ -60,7 +95,7 @@ async fn handler(
 }
 
 struct MyHandler {
-    shared: Shared,
+    client: SharedClient,
 }
 
 impl ws::Handler for MyHandler {
@@ -78,7 +113,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.shared.set_volume(
+                self.client.set_volume(
                     Direction::OUTPUT,
                     PortId::new(volume.port_id),
                     volume.volume,

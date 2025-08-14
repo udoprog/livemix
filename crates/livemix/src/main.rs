@@ -8,10 +8,12 @@ async fn main() -> Result<()> {
 
     let shared = Shared::new(64, 64);
 
-    let mut audio_backend = AudioBackend::new(shared.clone());
+    let mut audio_backend = AudioBackend::new();
 
     let serve = livemix::web::serve(shared.clone());
-    let audio = audio_backend.run();
+
+    let audio_client = shared.client();
+    let audio = audio_backend.run(&audio_client);
 
     tokio::select! {
         result = serve => {

@@ -2,7 +2,7 @@ use musli::{Decode, Encode};
 use musli_web::api;
 
 /// Set the volume of a port.
-#[derive(Encode, Decode)]
+#[derive(Debug, Encode, Decode)]
 pub struct SetVolumeRequest {
     /// The port to set the volume for.
     pub port_id: u32,
@@ -11,15 +11,14 @@ pub struct SetVolumeRequest {
 }
 
 /// Empty response after a volume change has been processed.
-#[derive(Encode, Decode)]
+#[derive(Debug, Encode, Decode)]
 pub struct Empty;
 
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
-#[derive(Encode, Decode)]
-pub struct InitializeBody<'de> {
-    /// The name of the server.
-    pub name: &'de str,
+#[derive(Debug, Encode, Decode)]
+pub enum StateBody {
+    SetVolume(SetVolumeRequest),
 }
 
 api::define! {
@@ -28,7 +27,7 @@ api::define! {
         response<'de> = Empty;
     }
 
-    broadcast Initialize {
-        body<'de> = InitializeBody<'de>;
+    broadcast State {
+        body<'de> = StateBody;
     }
 }

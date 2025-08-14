@@ -14,10 +14,12 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) onvolume: Callback<f32>,
+    #[prop_or_default]
+    pub(crate) volume: f32,
 }
 
 pub(crate) struct Slider {
-    value: u32,
+    node: NodeRef,
 }
 
 impl Component for Slider {
@@ -25,19 +27,30 @@ impl Component for Slider {
     type Properties = Props;
 
     fn create(_: &Context<Self>) -> Self {
-        Self { value: 0 }
+        Self {
+            node: NodeRef::default(),
+        }
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetInput(input) => {
                 let value = crate::gain::to_gain(input, &gain::SLIDER_STEPS);
-                let _ = crate::gain::from_gain(value, &gain::SLIDER_STEPS);
                 ctx.props().onvolume.emit(value);
             }
         }
 
         false
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, _old_props: &Self::Properties) -> bool {
+        if let Some(input) = self.node.cast::<HtmlInputElement>() {
+            let value = crate::gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
+            let value = value.to_string();
+            input.set_value(&value);
+        }
+
+        true
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -51,7 +64,8 @@ impl Component for Slider {
                     return;
                 };
 
-                link.send_message(Msg::SetInput(value))
+                e.prevent_default();
+                link.send_message(Msg::SetInput(value));
             }
         });
 
@@ -65,6 +79,7 @@ impl Component for Slider {
                     return;
                 };
 
+                e.prevent_default();
                 link.send_message(Msg::SetInput(value));
             }
         });
@@ -110,7 +125,7 @@ impl Component for Slider {
                 <button class="btn btn-square btn-solo">{"SOLO"}</button>
 
                 <section class="columns">
-                    <input class="slider" type="range" orient="vertical" min="0" max={MAX_STRING} value={self.value.to_string()} {onwheel} {oninput} {onchange} />
+                    <input ref={&self.node} class="slider" type="range" orient="vertical" min="0" max={MAX_STRING} {onwheel} {oninput} {onchange} />
                 </section>
             </div>
         }
