@@ -10,7 +10,6 @@ use axum::routing::any;
 use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
-use protocol::consts::Direction;
 use tokio::net::TcpListener;
 use tracing::Instrument;
 
@@ -50,7 +49,7 @@ async fn handler(
             for port in input_ports {
                 server
                     .as_mut()
-                    .broadcast(api::StateBody::AddPort(api::AddPortRequest {
+                    .broadcast(api::StateBody::PortAdded(api::PortAddedEvent {
                         direction: api::Direction::Input,
                         name: &port.name,
                     }))
@@ -60,7 +59,7 @@ async fn handler(
             for port in output_ports {
                 server
                     .as_mut()
-                    .broadcast(api::StateBody::AddPort(api::AddPortRequest {
+                    .broadcast(api::StateBody::PortAdded(api::PortAddedEvent {
                         direction: api::Direction::Output,
                         name: &port.name,
                     }))
@@ -153,12 +152,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let direction = match request.direction {
-                    api::Direction::Input => Direction::INPUT,
-                    api::Direction::Output => Direction::OUTPUT,
-                };
-
-                self.client.add_port(direction, request.name);
+                self.client.add_port(request.direction);
                 outgoing.write(api::AddPortResponse);
             }
             _ => {}

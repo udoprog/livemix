@@ -41,8 +41,6 @@ async fn main() -> Result<()> {
             _ = timer.as_mut(), if timer_active => {
                 timer_active = false;
 
-                tracing::info!("Timer notified");
-
                 if let Some(file) = config.serialize() {
                     tokio::task::spawn_blocking(move || {
                         if let Err(error) = file.save() {

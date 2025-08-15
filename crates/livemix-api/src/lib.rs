@@ -12,7 +12,14 @@ pub struct SetVolumeRequest {
 
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
-pub struct AddPortRequest<'de> {
+pub struct AddPortRequest {
+    /// The direction of the port to add.
+    pub direction: Direction,
+}
+
+/// Add a new port.
+#[derive(Debug, Encode, Decode)]
+pub struct PortAddedEvent<'de> {
     /// The name of the port to add.
     pub name: &'de str,
     /// The direction of the port to add.
@@ -25,6 +32,16 @@ pub enum Direction {
     Input,
     /// The port is in the output direction.
     Output,
+}
+
+impl Direction {
+    /// Get a short string for the given direction.
+    pub fn short(&self) -> &'static str {
+        match self {
+            Direction::Input => "input",
+            Direction::Output => "output",
+        }
+    }
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -45,7 +62,7 @@ pub enum StateBody<'de> {
     /// A streamed volume update request.
     SetVolume(SetVolumeRequest),
     /// A port has been added.
-    AddPort(AddPortRequest<'de>),
+    PortAdded(PortAddedEvent<'de>),
 }
 
 api::define! {
@@ -55,7 +72,7 @@ api::define! {
     }
 
     endpoint AddPort {
-        request<'de> = AddPortRequest<'de>;
+        request<'de> = AddPortRequest;
         response<'de> = AddPortResponse;
     }
 

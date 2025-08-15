@@ -150,7 +150,7 @@ impl Component for App {
                             slider.volume = volume;
                         }
                     }
-                    api::StateBody::AddPort(api::AddPortRequest { direction, name }) => {
+                    api::StateBody::PortAdded(api::PortAddedEvent { direction, name }) => {
                         match direction {
                             api::Direction::Input => {
                                 self.state.input_ports.borrow_mut().push(Port {

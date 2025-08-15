@@ -24,17 +24,6 @@ pub(crate) enum Direction {
     Output,
 }
 
-impl Direction {
-    /// Get a long description of the direction.
-    #[inline]
-    pub(crate) fn long(&self) -> &'static str {
-        match self {
-            Direction::Input => "Input",
-            Direction::Output => "Output",
-        }
-    }
-}
-
 impl fmt::Display for Direction {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

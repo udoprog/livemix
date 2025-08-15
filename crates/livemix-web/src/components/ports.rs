@@ -66,7 +66,7 @@ impl Component for Ports {
                 let mut ports = self.state.ports(ctx.props().direction).borrow_mut();
 
                 let new_port = Port {
-                    name: format!("{} Port #{}", ctx.props().direction.long(), ports.len() + 1),
+                    name: format!("{}/{}", ctx.props().direction, ports.len()),
                 };
 
                 let direction = match ctx.props().direction {
@@ -74,14 +74,10 @@ impl Component for Ports {
                     Direction::Output => api::Direction::Output,
                 };
 
-                self.add_port = ctx.props().ws.request(
-                    ctx,
-                    api::AddPortRequest {
-                        name: &new_port.name,
-                        direction,
-                    },
-                    Msg::OnAddPort,
-                );
+                self.add_port =
+                    ctx.props()
+                        .ws
+                        .request(ctx, api::AddPortRequest { direction }, Msg::OnAddPort);
                 ports.push(new_port);
                 true
             }
@@ -102,6 +98,10 @@ impl Component for Ports {
 
         html! {
             <div class="rows gap-s page">
+                <div>
+                    <button class="btn primary" {onclick}>{"Add Port"}</button>
+                </div>
+
                 {for ports.iter().enumerate().map(|(index, port)| {
                     html! {
                         <div key={index} class="columns gap-s">
@@ -118,10 +118,6 @@ impl Component for Ports {
                         <span class="text warning">{"No ports"}</span>
                     </div>
                 })}
-
-                <div>
-                    <button class="btn primary" {onclick}>{"Add Port"}</button>
-                </div>
             </div>
         }
     }

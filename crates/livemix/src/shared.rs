@@ -4,7 +4,6 @@ use std::sync::{Arc, Weak};
 use anyhow::Result;
 use bittle::{Bits, BitsMut};
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
-use protocol::consts::Direction;
 use slab::Slab;
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
@@ -155,22 +154,19 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn add_port(&self, direction: Direction, name: &str) {
+    pub fn add_port(&self, direction: api::Direction) {
         let Some(inner) = self.inner.shared.upgrade() else {
             return;
         };
 
         let (mut ports, mask) = match direction {
-            Direction::INPUT => (inner.input_ports.lock(), ClientMask::INPUT_PORTS),
-            Direction::OUTPUT => (inner.output_ports.lock(), ClientMask::OUTPUT_PORTS),
-            _ => return,
+            api::Direction::Input => (inner.input_ports.lock(), ClientMask::INPUT_PORTS),
+            api::Direction::Output => (inner.output_ports.lock(), ClientMask::OUTPUT_PORTS),
         };
 
-        ports.push(Port {
-            name: name.to_string(),
-        });
-
-        inner.notify(self.inner.index, mask);
+        let name = format!("{}/{}", direction.short(), ports.len());
+        ports.push(Port { name });
+        inner.notify(usize::MAX, mask);
     }
 
     /// Return the set of volumes that have been changed.
