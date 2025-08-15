@@ -7,6 +7,7 @@ use std::mem;
 use anyhow::Result;
 use api::{Direction, PortUuid};
 use musli::{Decode, Encode};
+use rand::Rng;
 use tempfile::NamedTempFile;
 
 use crate::SharedClient;
@@ -14,10 +15,15 @@ use crate::shared::ClientEvent;
 
 const PATH: &str = "livemix.json";
 
-#[derive(Default, Debug)]
+const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
+
+#[derive(Debug)]
 pub struct Config {
+    /// Machine id.
+    pub id: String,
     /// Volumes
-    pub port_gains: BTreeMap<(Direction, PortUuid), f32>,
+    pub gains: BTreeMap<(Direction, PortUuid), f32>,
     /// Ports.
     pub ports: Vec<Port>,
     /// If the config in-memory has been modified.
@@ -25,6 +31,17 @@ pub struct Config {
 }
 
 impl Config {
+    /// Derive a machine id from the configured id.
+    pub(crate) fn machine_id(&self) -> [u8; 6] {
+        let mut base = BASE;
+
+        for (n, b) in self.id.as_bytes().iter().enumerate() {
+            base[n % base.len()] ^= b;
+        }
+
+        base
+    }
+
     /// Save the config to a file.
     pub fn update_from_shared(&mut self, client: &SharedClient) -> Result<()> {
         let state = client.shared();
@@ -57,7 +74,7 @@ impl Config {
                         .retain(|p| p.direction != direction || p.id != port_uuid);
                 }
                 ClientEvent::VolumeChanged(port_uuid, gain) => {
-                    match self.port_gains.entry((Direction::Output, port_uuid)) {
+                    match self.gains.entry((Direction::Output, port_uuid)) {
                         Entry::Occupied(mut e) => {
                             if *e.get() == gain {
                                 continue;
@@ -92,11 +109,12 @@ impl Config {
         }
 
         let mut config = FileConfig::default();
+        config.id = Some(self.id.clone());
 
-        for ((direction, port_id), volume) in &self.port_gains {
-            config.port_gains.push(PortVolume {
+        for ((direction, id), volume) in &self.gains {
+            config.gains.push(PortVolume {
                 direction: *direction,
-                port_id: *port_id,
+                id: *id,
                 volume: *volume,
             });
         }
@@ -109,9 +127,7 @@ impl Config {
 
 /// Load a configuration from default paths.
 pub fn from_config() -> Result<Config> {
-    let mut config = Config::default();
-
-    match fs::read_to_string(PATH) {
+    let config = match fs::read_to_string(PATH) {
         Ok(data) => {
             let mut out = String::with_capacity(data.len());
 
@@ -126,20 +142,48 @@ pub fn from_config() -> Result<Config> {
             }
 
             let file_config: FileConfig = musli::json::from_str(&out)?;
+            let mut gains = BTreeMap::new();
 
-            for volume in file_config.port_gains {
-                config
-                    .port_gains
-                    .insert((volume.direction, volume.port_id), volume.volume);
+            for volume in file_config.gains {
+                gains.insert((volume.direction, volume.id), volume.volume);
             }
 
-            config.ports = file_config.ports;
+            let ports = file_config.ports;
+
+            let (id, changed) = match file_config.id {
+                Some(id) => (id, false),
+                None => (random_id(), true),
+            };
+
+            Config {
+                id,
+                gains,
+                ports,
+                changed,
+            }
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Config {
+            id: random_id(),
+            gains: BTreeMap::new(),
+            ports: Vec::new(),
+            changed: true,
+        },
         Err(e) => return Err(anyhow::Error::new(e)),
-    }
+    };
 
     Ok(config)
+}
+
+/// Generate a random identifier.
+pub(crate) fn random_id() -> String {
+    let mut rng = rand::rng();
+    let mut id = String::new();
+
+    for _ in 0..16 {
+        id.push(ID_ALPHABET[rng.random_range(0..ID_ALPHABET.len())] as char);
+    }
+
+    id
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -147,7 +191,7 @@ struct PortVolume {
     /// The port id the volume is associated with.
     direction: Direction,
     /// The port the volume setting is associated with.
-    port_id: PortUuid,
+    id: PortUuid,
     /// The configured volume.
     volume: f32,
 }
@@ -164,9 +208,14 @@ pub struct Port {
 
 #[derive(Default, Debug, Encode, Decode)]
 pub struct FileConfig {
+    /// The unique identifier for the instance.
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    id: Option<String>,
     /// Port gains.
-    port_gains: Vec<PortVolume>,
+    #[musli(default)]
+    gains: Vec<PortVolume>,
     /// Ports.
+    #[musli(default)]
     ports: Vec<Port>,
 }
 

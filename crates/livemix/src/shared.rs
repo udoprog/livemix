@@ -269,7 +269,7 @@ pub struct Shared {
 impl Shared {
     /// Construct new shared.
     #[inline]
-    pub fn from_config(machine_id: [u8; 6], config: &Config) -> Result<Self> {
+    pub fn from_config(config: &Config) -> Result<Self> {
         fn to_shared(port: &model::Port) -> Port {
             Port {
                 id: port.id,
@@ -293,7 +293,7 @@ impl Shared {
 
         let mut volumes = BTreeMap::new();
 
-        for (&(direction, port_id), &gain) in config.port_gains.iter() {
+        for (&(direction, port_id), &gain) in config.gains.iter() {
             if direction == Direction::Output {
                 volumes.insert(port_id, gain);
             }
@@ -301,36 +301,13 @@ impl Shared {
 
         Ok(Self {
             inner: Arc::new(SharedInner {
-                machine_id,
+                machine_id: config.machine_id(),
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
                 volumes: Mutex::new(volumes),
                 clients: Mutex::new(Slab::new()),
             }),
         })
-    }
-
-    /// Serialize the configuration to JSON.
-    pub fn serialize(&self) -> Result<model::Config> {
-        let mut config = model::Config::default();
-
-        for (_, port) in self.inner.input_ports.lock().iter() {
-            config.ports.push(model::Port {
-                direction: Direction::Input,
-                id: port.id,
-                name: port.name.clone(),
-            });
-        }
-
-        for (_, port) in self.inner.output_ports.lock().iter() {
-            config.ports.push(model::Port {
-                direction: Direction::Output,
-                id: port.id,
-                name: port.name.clone(),
-            });
-        }
-
-        Ok(config)
     }
 
     /// Set up a new client.
