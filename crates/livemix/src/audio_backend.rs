@@ -179,13 +179,6 @@ impl AudioBackend {
         current_node: Option<ClientNodeId>,
         stream: &mut Stream,
     ) -> Result<()> {
-        fn resize_with(port: &mut Port) -> Result<()> {
-            port.props
-                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-            add_port_params(port)?;
-            Ok(())
-        }
-
         let mask = client.mask();
 
         if mask.is_empty() {
@@ -193,11 +186,11 @@ impl AudioBackend {
         }
 
         if mask & ClientMask::VOLUMES {
-            for port in client.volumes() {
-                let volume = client.volume(port);
+            for port_id in client.volumes() {
+                let volume = client.volume(port_id);
 
                 if let Some(volume) = volume {
-                    self.volumes[port as usize] = volume;
+                    self.volumes[port_id.index()] = volume;
                 }
             }
         }
@@ -208,38 +201,40 @@ impl AudioBackend {
 
         let state = client.shared();
 
-        if mask & ClientMask::INPUT_PORTS || mask & ClientMask::OUTPUT_PORTS {
+        if mask & ClientMask::PORTS {
             let ports = state.ports();
+            let node = stream.node_mut(node_id)?;
 
-            if mask & ClientMask::INPUT_PORTS {
-                let node = stream.node_mut(node_id)?;
-                node.ports
-                    .resize_inputs(ports.inputs().len(), resize_with)?;
-
-                for port in node.ports.inputs_mut() {
-                    let Some(p) = ports.inputs().get(port.id.index()) else {
-                        continue;
-                    };
-
-                    if port.props.get(prop::PORT_NAME) != Some(&p.name) {
-                        port.props.insert(prop::PORT_NAME, &p.name);
-                    }
+            fn api_direction(direction: api::Direction) -> Direction {
+                match direction {
+                    api::Direction::Input => Direction::INPUT,
+                    api::Direction::Output => Direction::OUTPUT,
                 }
             }
 
-            if mask & ClientMask::OUTPUT_PORTS {
-                let node = stream.node_mut(node_id)?;
-                node.ports
-                    .resize_outputs(ports.outputs().len(), resize_with)?;
+            for (direction, shared_port_id) in client.modified_ports() {
+                let port_id = PortId::new(shared_port_id.into_u32());
+                let d = api_direction(direction);
+                let port = node.ports.get_mut(d, port_id)?;
 
-                for port in node.ports.outputs_mut() {
-                    let Some(p) = ports.outputs().get(port.id.index()) else {
-                        continue;
-                    };
-
+                if let Some(p) = ports.get(direction, shared_port_id) {
                     if port.props.get(prop::PORT_NAME) != Some(&p.name) {
                         port.props.insert(prop::PORT_NAME, &p.name);
                     }
+
+                    if !mem::replace(&mut port.used, true) {
+                        port.props
+                            .insert(prop::FORMAT_DSP, "32 bit float mono audio");
+                        add_port_params(port)?;
+                    }
+
+                    node.changes.insert_updated(d, port_id);
+                } else {
+                    if mem::replace(&mut port.used, false) {
+                        port.clear();
+                    }
+
+                    node.changes.insert_removed(d, port_id);
                 }
             }
         }
@@ -298,6 +293,8 @@ impl AudioBackend {
                         ObjectKind::Node(node_id) => {
                             let node = stream.node_mut(node_id)?;
                             node.params.set_writable(id::Param::PROPS);
+                            node.ports.resize(Direction::INPUT, 64)?;
+                            node.ports.resize(Direction::OUTPUT, 64)?;
                             stream.client_node_set_active(node_id, true)?;
                             current_node = Some(node_id);
                             client.initialize();

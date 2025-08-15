@@ -29,7 +29,7 @@ impl Default for Entry {
 
 /// A collection of parameters for pipewire objects.
 pub struct Parameters {
-    values: BTreeMap<id::Param, Entry>,
+    data: BTreeMap<id::Param, Entry>,
     modified: bool,
 }
 
@@ -37,7 +37,7 @@ impl Parameters {
     /// Construct a new collection of parameters.
     pub fn new() -> Self {
         Self {
-            values: BTreeMap::new(),
+            data: BTreeMap::new(),
             modified: false,
         }
     }
@@ -45,10 +45,11 @@ impl Parameters {
     /// Clear the collection of parameters.
     #[inline]
     pub fn clear(&mut self) {
-        if !self.values.is_empty() {
-            self.values.clear();
-            self.modified = true;
+        if !self.data.is_empty() {
+            self.data.clear();
         }
+
+        self.modified = false;
     }
 
     /// Test if the parameters collection has been modified.
@@ -63,13 +64,13 @@ impl Parameters {
 
     /// Set a parameter flag.
     pub fn set_readable(&mut self, id: id::Param) {
-        self.values.entry(id).or_default().flags |= flags::ParamFlags::READ;
+        self.data.entry(id).or_default().flags |= flags::ParamFlags::READ;
         self.modified = true;
     }
 
     /// Set that a parameter is writable.
     pub fn set_writable(&mut self, id: id::Param) {
-        self.values.entry(id).or_default().flags |= flags::ParamFlags::WRITE;
+        self.data.entry(id).or_default().flags |= flags::ParamFlags::WRITE;
         self.modified = true;
     }
 
@@ -84,7 +85,7 @@ impl Parameters {
         PortParam<S>: From<V::Item>,
         S: AsSlice,
     {
-        let e = self.values.entry(id).or_default();
+        let e = self.data.entry(id).or_default();
 
         for param in values {
             let param = PortParam::from(param);
@@ -112,7 +113,7 @@ impl Parameters {
     {
         let value = PortParam::from(value);
         let id = value.value.object_id();
-        let e = self.values.entry(id).or_default();
+        let e = self.data.entry(id).or_default();
 
         e.values.push(PortParam::with_flags(
             value.value.as_ref().to_owned()?,
@@ -128,7 +129,7 @@ impl Parameters {
     /// parameter if it exists.
     #[inline]
     pub fn remove(&mut self, id: id::Param) -> bool {
-        let e = self.values.entry(id).or_default();
+        let e = self.data.entry(id).or_default();
         let removed = !e.values.is_empty();
 
         e.values.clear();
@@ -141,7 +142,7 @@ impl Parameters {
 
     /// Get the values of a parameter.
     pub fn get(&self, id: id::Param) -> &[PortParam<DynamicBuf>] {
-        match self.values.get(&id) {
+        match self.data.get(&id) {
             Some(entry) => entry.values.as_slice(),
             None => &[],
         }
@@ -149,12 +150,12 @@ impl Parameters {
 
     /// Get parameters from the port.
     pub(crate) fn values(&self) -> impl ExactSizeIterator<Item = &[PortParam<DynamicBuf>]> {
-        self.values.values().map(|e| e.values.as_slice())
+        self.data.values().map(|e| e.values.as_slice())
     }
 
     /// Get parameters from the port.
     pub(crate) fn flags(&self) -> impl ExactSizeIterator<Item = (id::Param, flags::ParamFlags)> {
-        self.values.iter().map(|(id, e)| (*id, e.flags))
+        self.data.iter().map(|(id, e)| (*id, e.flags))
     }
 }
 
@@ -162,7 +163,7 @@ impl fmt::Debug for Parameters {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Parameters")
-            .field("values", &self.values)
+            .field("values", &self.data)
             .field("modified", &self.modified)
             .finish()
     }

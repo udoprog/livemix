@@ -4,6 +4,7 @@ mod state;
 
 use std::fmt::Write;
 
+use api::PortId;
 use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -108,7 +109,7 @@ impl Component for App {
             Msg::SetVolume(port, volume) => {
                 let req = api::SetVolumeRequest {
                     direction: api::Direction::Output,
-                    port_id: port as u32,
+                    port_id: PortId::new(port as u32),
                     volume,
                 };
 
@@ -150,7 +151,7 @@ impl Component for App {
                     }) => {
                         if direction == api::Direction::Output
                             && let Some(slider) =
-                                self.global.sliders.borrow_mut().get_mut(port_id as usize)
+                                self.global.sliders.borrow_mut().get_mut(port_id.index())
                         {
                             slider.volume = volume;
                         }

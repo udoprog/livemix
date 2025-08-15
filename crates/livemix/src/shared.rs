@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::Direction;
+use api::{Direction, PortId};
 use bittle::Bits;
-use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -18,10 +18,8 @@ pod::macros::flags! {
         NONE;
         /// Volumes has been modified.
         VOLUMES = 1 << 0;
-        /// Input ports have changed.
-        INPUT_PORTS = 1 << 1;
-        /// Output ports have changed.
-        OUTPUT_PORTS = 1 << 2;
+        /// Ports have been modified.
+        PORTS = 1 << 1;
     }
 }
 
@@ -80,8 +78,8 @@ pub struct SharedState<'a> {
 impl SharedState<'_> {
     /// Lock and return information on input ports.
     pub fn ports(&self) -> SharedPorts<'_> {
-        let inputs = MutexGuard::map(self.inner.input_ports.lock(), |ports| ports.as_mut_slice());
-        let outputs = MutexGuard::map(self.inner.output_ports.lock(), |ports| ports.as_mut_slice());
+        let inputs = self.inner.input_ports.lock();
+        let outputs = self.inner.output_ports.lock();
         SharedPorts { inputs, outputs }
     }
 
@@ -100,27 +98,27 @@ impl SharedState<'_> {
 
 /// Shared access to input and output ports.
 pub struct SharedPorts<'a> {
-    inputs: MappedMutexGuard<'a, [Port]>,
-    outputs: MappedMutexGuard<'a, [Port]>,
+    inputs: MutexGuard<'a, Slab<Port>>,
+    outputs: MutexGuard<'a, Slab<Port>>,
 }
 
 impl SharedPorts<'_> {
     /// Get a reference to a port.
-    pub fn get(&self, direction: Direction, port_id: u32) -> Option<&Port> {
+    pub fn get(&self, direction: Direction, port_id: PortId) -> Option<&Port> {
         match direction {
-            Direction::Input => self.inputs.get(port_id as usize),
-            Direction::Output => self.outputs.get(port_id as usize),
+            Direction::Input => self.inputs.get(port_id.index()),
+            Direction::Output => self.outputs.get(port_id.index()),
         }
     }
 
-    /// Get a reference to input ports.
-    pub fn inputs(&self) -> &[Port] {
-        self.inputs.as_ref()
+    /// Get a reference to an input port.
+    pub fn input(&self, port_id: PortId) -> Option<&Port> {
+        self.inputs.get(port_id.index())
     }
 
-    /// Get a reference to output ports.
-    pub fn outputs(&self) -> &[Port] {
-        self.outputs.as_ref()
+    /// Get a reference to an output port.
+    pub fn output(&self, port_id: PortId) -> Option<&Port> {
+        self.outputs.get(port_id.index())
     }
 }
 
@@ -170,8 +168,8 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn set_volume(&self, port_id: u32, volume: f32) {
-        if let Some(v) = self.inner.shared.volumes.get(port_id as usize) {
+    pub fn set_volume(&self, port_id: PortId, volume: f32) {
+        if let Some(v) = self.inner.shared.volumes.get(port_id.index()) {
             v.store(volume.to_bits(), Ordering::Release);
         }
 
@@ -185,7 +183,9 @@ impl SharedClient {
                 continue;
             };
 
-            inner.volumes.fetch_or(1 << port_id, Ordering::AcqRel);
+            inner
+                .volumes
+                .fetch_or(1 << port_id.index(), Ordering::AcqRel);
             inner
                 .mask
                 .fetch_or(ClientMask::VOLUMES.into_raw(), Ordering::AcqRel);
@@ -195,60 +195,64 @@ impl SharedClient {
 
     /// Set the volume for a port.
     pub fn add_port(&self, direction: api::Direction) {
-        let (mut ports, mask) = match direction {
-            api::Direction::Input => (
-                self.inner.shared.input_ports.lock(),
-                ClientMask::INPUT_PORTS,
-            ),
-            api::Direction::Output => (
-                self.inner.shared.output_ports.lock(),
-                ClientMask::OUTPUT_PORTS,
-            ),
+        let mut ports = match direction {
+            api::Direction::Input => self.inner.shared.input_ports.lock(),
+            api::Direction::Output => self.inner.shared.output_ports.lock(),
         };
 
-        let index = ports.len();
-        let name = format!("{}/{index}", direction.short());
-        ports.push(Port { name });
+        let port_id = PortId::new(ports.vacant_key() as u32);
+        let name = format!("{}/{port_id}", direction.short());
+        ports.insert(Port { id: port_id, name });
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
         self.inner
             .shared
-            .notify(usize::MAX, mask, |client| match direction {
+            .notify(usize::MAX, ClientMask::PORTS, |client| match direction {
                 api::Direction::Input => {
-                    client.input_ports.fetch_or(1 << index, Ordering::AcqRel);
+                    client
+                        .input_ports
+                        .fetch_or(1 << port_id.index(), Ordering::AcqRel);
                 }
                 api::Direction::Output => {
-                    client.output_ports.fetch_or(1 << index, Ordering::AcqRel);
+                    client
+                        .output_ports
+                        .fetch_or(1 << port_id.index(), Ordering::AcqRel);
                 }
             });
     }
 
     /// Return the set of volumes that have been changed.
-    pub fn volumes(&self) -> impl Iterator<Item = u32> + '_ {
-        self.inner.volumes.swap(0, Ordering::AcqRel).iter_ones()
+    pub fn volumes(&self) -> impl Iterator<Item = PortId> + '_ {
+        self.inner
+            .volumes
+            .swap(0, Ordering::AcqRel)
+            .iter_ones()
+            .map(PortId::new)
     }
 
     /// Return modified ports.
-    pub fn modified_ports(&self) -> impl Iterator<Item = (Direction, u32)> + '_ {
+    pub fn modified_ports(&self) -> impl Iterator<Item = (Direction, PortId)> + '_ {
         let a = self
             .inner
             .input_ports
             .swap(0, Ordering::AcqRel)
             .iter_ones()
-            .map(|port_id| (Direction::Input, port_id));
+            .map(|port_id| (Direction::Input, PortId::new(port_id)));
+
         let b = self
             .inner
             .output_ports
             .swap(0, Ordering::AcqRel)
             .iter_ones()
-            .map(|port_id| (Direction::Output, port_id));
+            .map(|port_id| (Direction::Output, PortId::new(port_id)));
+
         a.chain(b)
     }
 
     /// Get the volume for the specified port and direction.
-    pub fn volume(&self, port_id: u32) -> Option<f32> {
-        let volume = self.inner.shared.volumes.get(port_id as usize)?;
+    pub fn volume(&self, port_id: PortId) -> Option<f32> {
+        let volume = self.inner.shared.volumes.get(port_id.index())?;
         Some(f32::from_bits(volume.load(Ordering::Acquire)))
     }
 
@@ -270,13 +274,15 @@ impl SharedClient {
 
 #[derive(Clone)]
 pub struct Port {
+    /// The port identifier.
+    pub id: PortId,
     /// The name of the input port.
     pub name: String,
 }
 
 struct SharedInner {
-    input_ports: Mutex<Vec<Port>>,
-    output_ports: Mutex<Vec<Port>>,
+    input_ports: Mutex<Slab<Port>>,
+    output_ports: Mutex<Slab<Port>>,
     // Output volumes.
     volumes: Vec<AtomicU32>,
     // Connected clients to update.
@@ -312,36 +318,36 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub fn from_config(config: &Config) -> Result<Self> {
-        let mut input_ports = Vec::new();
-
-        for (_, port) in config.input_ports.iter().enumerate() {
-            input_ports.push(Port {
+        fn to_shared(port: &model::Port) -> Port {
+            Port {
+                id: port.id,
                 name: port.name.clone(),
-            });
+            }
         }
 
-        let mut output_ports = Vec::new();
-
-        for (_, port) in config.output_ports.iter().enumerate() {
-            output_ports.push(Port {
-                name: port.name.clone(),
-            });
-        }
+        let input_ports = config
+            .ports
+            .iter()
+            .filter(|p| p.direction == Direction::Input)
+            .map(|p| (p.id.index(), to_shared(p)))
+            .collect::<Slab<_>>();
+        let output_ports = config
+            .ports
+            .iter()
+            .filter(|p| p.direction == Direction::Output)
+            .map(|p| (p.id.index(), to_shared(p)))
+            .collect::<Slab<_>>();
 
         let mut volumes = (0..128).map(|_| AtomicU32::new(0)).collect::<Vec<_>>();
 
-        for (&(direction, index), &gain) in config.port_gains.iter() {
+        for (&(direction, port_id), &gain) in config.port_gains.iter() {
             let gain = f32::to_bits(gain);
 
-            if direction != model::Direction::Output {
-                continue;
+            if direction == Direction::Output
+                && let Some(v) = volumes.get_mut(port_id.index())
+            {
+                *v = AtomicU32::new(gain);
             }
-
-            let Some(v) = volumes.get_mut(index as usize) else {
-                continue;
-            };
-
-            *v = AtomicU32::new(gain);
         }
 
         Ok(Self {
@@ -358,14 +364,18 @@ impl Shared {
     pub fn serialize(&self) -> Result<model::Config> {
         let mut config = model::Config::default();
 
-        for port in self.inner.input_ports.lock().iter() {
-            config.input_ports.push(model::Port {
+        for (_, port) in self.inner.input_ports.lock().iter() {
+            config.ports.push(model::Port {
+                direction: Direction::Input,
+                id: port.id,
                 name: port.name.clone(),
             });
         }
 
-        for port in self.inner.output_ports.lock().iter() {
-            config.output_ports.push(model::Port {
+        for (_, port) in self.inner.output_ports.lock().iter() {
+            config.ports.push(model::Port {
+                direction: Direction::Output,
+                id: port.id,
                 name: port.name.clone(),
             });
         }

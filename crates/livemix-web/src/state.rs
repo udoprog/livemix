@@ -1,20 +1,22 @@
-use core::fmt;
 use std::cell::RefCell;
+use std::fmt;
 use std::ops::Deref;
 use std::rc::Rc;
 use std::str::FromStr;
 
+use api::PortId;
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Port {
     /// The server-side port id.
-    pub(crate) port_id: u32,
+    pub(crate) port_id: PortId,
     /// The name of the port.
     pub(crate) name: String,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Slider {
-    pub(crate) port_id: u32,
+    pub(crate) port_id: PortId,
     pub(crate) volume: f32,
 }
 

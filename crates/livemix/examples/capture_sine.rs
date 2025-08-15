@@ -278,20 +278,24 @@ fn main() -> Result<()> {
                         node.params.set_writable(id::Param::TAG);
 
                         let port = node.ports.insert(Direction::INPUT)?;
+                        port.used = true;
 
                         port.props.insert(prop::PORT_NAME, "input");
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
 
                         add_port_params(port)?;
+                        node.changes.insert_updated(Direction::OUTPUT, port.id);
 
                         let port = node.ports.insert(Direction::OUTPUT)?;
+                        port.used = true;
 
                         port.props.insert(prop::PORT_NAME, "output");
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
 
                         add_port_params(port)?;
+                        node.changes.insert_updated(Direction::INPUT, port.id);
 
                         stream.client_node_set_active(node_id, true)?;
                     }

@@ -3,10 +3,8 @@ use core::marker::PhantomData;
 use core::mem;
 use core::ptr::NonNull;
 
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
-use std::collections::VecDeque;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use alloc::string::String;
 use alloc::vec;
@@ -31,7 +29,7 @@ use crate::ptr::volatile;
 use crate::{Buffers, Region};
 
 /// The identifier of a port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct PortId(u32);
 
@@ -389,6 +387,8 @@ pub struct Port {
     pub mix_info: PortMixInfo,
     pub props: Properties,
     pub params: Parameters,
+    /// Port is not used.
+    pub used: bool,
 }
 
 impl Port {
@@ -403,7 +403,15 @@ impl Port {
             props: Properties::new(),
             params: Parameters::new(),
             mix_info: PortMixInfo::default(),
+            used: false,
         }
+    }
+
+    /// Clear data associated with the port.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.props.clear();
+        self.params.clear();
     }
 
     /// Take the modified state of the port.
@@ -481,8 +489,6 @@ macro_rules! get_direction_mut {
 pub struct Ports {
     input_ports: Vec<Port>,
     output_ports: Vec<Port>,
-    last_input_len: usize,
-    last_output_len: usize,
 }
 
 impl Ports {
@@ -492,69 +498,19 @@ impl Ports {
         Self {
             input_ports: Vec::new(),
             output_ports: Vec::new(),
-            last_input_len: 0,
-            last_output_len: 0,
         }
     }
 
-    /// Resize the input ports.
-    ///
-    /// Any ports which exist and fall outside of the specified range will be
-    /// removed.
+    /// Resize the collection of ports in the given direction.
     #[inline]
-    pub fn resize_inputs<E>(
-        &mut self,
-        len: usize,
-        mut resize_with: impl FnMut(&mut Port) -> Result<(), E> + Copy,
-    ) -> Result<(), E> {
-        if len < self.input_ports.len() {
-            self.input_ports.truncate(len);
-        } else {
-            for n in self.input_ports.len()..len {
-                let mut port = Port::new(Direction::INPUT, PortId::new(n as u32));
-                resize_with(&mut port)?;
-                self.input_ports.push(port);
-            }
+    pub fn resize(&mut self, direction: Direction, size: usize) -> Result<()> {
+        let ports = get_direction_mut!(self, direction)?;
+
+        for id in ports.len()..size {
+            ports.push(Port::new(direction, PortId(id as u32)));
         }
 
-        self.last_input_len = self.last_input_len.max(len);
         Ok(())
-    }
-
-    /// Resize the output ports.
-    ///
-    /// Any ports which exist and fall outside of the specified range will be
-    /// removed.
-    #[inline]
-    pub fn resize_outputs<E>(
-        &mut self,
-        len: usize,
-        mut resize_with: impl FnMut(&mut Port) -> Result<(), E> + Copy,
-    ) -> Result<(), E> {
-        if len < self.output_ports.len() {
-            self.output_ports.truncate(len);
-        } else {
-            for n in self.output_ports.len()..len {
-                let mut port = Port::new(Direction::OUTPUT, PortId::new(n as u32));
-                resize_with(&mut port)?;
-                self.output_ports.push(port);
-            }
-        }
-
-        self.last_output_len = self.last_output_len.max(len);
-        Ok(())
-    }
-
-    /// Iterate over input ports that should be removed.
-    #[inline]
-    pub fn removed(&mut self) -> impl Iterator<Item = (Direction, PortId)> {
-        let last = mem::replace(&mut self.last_input_len, self.input_ports.len());
-        let a = (self.input_ports.len()..last).map(|id| (Direction::INPUT, PortId::new(id as u32)));
-
-        let last = mem::replace(&mut self.last_output_len, self.output_ports.len());
-        let b =
-            (self.output_ports.len()..last).map(|id| (Direction::OUTPUT, PortId::new(id as u32)));
-        a.chain(b)
     }
 
     /// Access input ports.

@@ -31,8 +31,9 @@ impl Properties {
     pub fn clear(&mut self) {
         if !self.data.is_empty() {
             self.data.clear();
-            self.modified = true;
         }
+
+        self.modified = false;
     }
 
     /// Test if the properties collection has been modified.

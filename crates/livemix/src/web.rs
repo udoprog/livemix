@@ -42,7 +42,7 @@ async fn handler(
 
         let mut events = Vec::new();
 
-        if mask & ClientMask::INPUT_PORTS || mask & ClientMask::OUTPUT_PORTS {
+        if mask & ClientMask::PORTS {
             let ports = shared.ports();
 
             for (direction, port_id) in client.modified_ports() {
@@ -62,14 +62,14 @@ async fn handler(
         }
 
         if mask & ClientMask::VOLUMES {
-            for port in client.volumes() {
-                let Some(volume) = client.volume(port) else {
+            for port_id in client.volumes() {
+                let Some(volume) = client.volume(port_id) else {
                     continue;
                 };
 
                 events.push(api::StateBody::SetVolume(api::SetVolumeRequest {
                     direction: api::Direction::Output,
-                    port_id: port,
+                    port_id,
                     volume,
                 }));
             }

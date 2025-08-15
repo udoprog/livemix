@@ -5,6 +5,7 @@ use std::io;
 use std::mem;
 
 use anyhow::Result;
+use api::{Direction, PortId};
 use musli::{Decode, Encode};
 use tempfile::NamedTempFile;
 
@@ -16,11 +17,9 @@ const PATH: &str = "livemix.json";
 #[derive(Default, Debug)]
 pub struct Config {
     /// Volumes
-    pub port_gains: BTreeMap<(Direction, u32), f32>,
-    /// Input ports.
-    pub input_ports: Vec<Port>,
-    /// Output ports.
-    pub output_ports: Vec<Port>,
+    pub port_gains: BTreeMap<(Direction, PortId), f32>,
+    /// Ports.
+    pub ports: Vec<Port>,
     /// If the config in-memory has been modified.
     pub changed: bool,
 }
@@ -30,11 +29,11 @@ impl Config {
     pub fn update_from_shared(&mut self, client: &SharedClient) -> Result<()> {
         let state = client.shared();
 
-        for index in client.volumes() {
-            let Some(volume) = client.volume(index) else {
+        for port_id in client.volumes() {
+            let Some(volume) = client.volume(port_id) else {
                 if self
                     .port_gains
-                    .remove(&(Direction::Output, index))
+                    .remove(&(Direction::Output, port_id))
                     .is_some()
                 {
                     self.changed = true;
@@ -43,7 +42,7 @@ impl Config {
                 continue;
             };
 
-            match self.port_gains.entry((Direction::Output, index)) {
+            match self.port_gains.entry((Direction::Output, port_id)) {
                 Entry::Occupied(mut e) => {
                     if *e.get() == volume {
                         continue;
@@ -68,29 +67,20 @@ impl Config {
 
         let mask = client.mask();
 
-        if mask & ClientMask::INPUT_PORTS {
+        if mask & ClientMask::PORTS {
             let ports = state.ports();
 
-            self.input_ports.clear();
-
-            for port in ports.inputs() {
-                self.input_ports.push(Port {
-                    name: port.name.clone(),
-                });
-            }
-
-            self.changed = true;
-        }
-
-        if mask & ClientMask::OUTPUT_PORTS {
-            let ports = state.ports();
-
-            self.output_ports.clear();
-
-            for port in ports.outputs() {
-                self.output_ports.push(Port {
-                    name: port.name.clone(),
-                });
+            for (direction, port_id) in client.modified_ports() {
+                if let Some(port) = ports.get(direction, port_id) {
+                    self.ports.push(Port {
+                        direction,
+                        id: port.id,
+                        name: port.name.clone(),
+                    });
+                } else {
+                    self.ports
+                        .retain(|p| p.id != port_id && p.direction != direction);
+                }
             }
 
             self.changed = true;
@@ -107,16 +97,16 @@ impl Config {
 
         let mut config = FileConfig::default();
 
-        for ((direction, index), volume) in &self.port_gains {
+        for ((direction, port_id), volume) in &self.port_gains {
             config.port_gains.push(PortVolume {
                 direction: *direction,
-                index: *index,
+                port_id: *port_id,
                 volume: *volume,
             });
         }
 
-        config.input_ports = self.input_ports.clone();
-        config.output_ports = self.output_ports.clone();
+        config.ports = self.ports.clone();
+        config.ports.sort_by_key(|p| (p.direction, p.id));
         Some(config)
     }
 }
@@ -144,11 +134,10 @@ pub fn from_config() -> Result<Config> {
             for volume in file_config.port_gains {
                 config
                     .port_gains
-                    .insert((volume.direction, volume.index), volume.volume);
+                    .insert((volume.direction, volume.port_id), volume.volume);
             }
 
-            config.input_ports = file_config.input_ports;
-            config.output_ports = file_config.output_ports;
+            config.ports = file_config.ports;
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(anyhow::Error::new(e)),
@@ -157,26 +146,22 @@ pub fn from_config() -> Result<Config> {
     Ok(config)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
-pub enum Direction {
-    /// The port is in the input direction.
-    Input,
-    /// The port is in the output direction.
-    Output,
-}
-
 #[derive(Debug, Encode, Decode)]
 struct PortVolume {
     /// The port id the volume is associated with.
     direction: Direction,
     /// The port the volume setting is associated with.
-    index: u32,
+    port_id: PortId,
     /// The configured volume.
     volume: f32,
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
 pub struct Port {
+    /// The direction of the port.
+    pub direction: Direction,
+    /// The port identifiers.
+    pub id: PortId,
     /// The name of the output port.
     pub name: String,
 }
@@ -185,10 +170,8 @@ pub struct Port {
 pub struct FileConfig {
     /// Port gains.
     port_gains: Vec<PortVolume>,
-    /// Input ports.
-    input_ports: Vec<Port>,
-    /// Output ports.
-    output_ports: Vec<Port>,
+    /// Ports.
+    ports: Vec<Port>,
 }
 
 impl FileConfig {
