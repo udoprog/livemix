@@ -25,6 +25,25 @@ impl EventFd {
         }
     }
 
+    /// Set the eventfd as nonblocking.
+    pub fn set_nonblocking(&self) -> io::Result<()> {
+        unsafe {
+            let flags = libc::fcntl(self.fd.as_raw_fd(), libc::F_GETFL);
+
+            if flags == -1 {
+                return Err(io::Error::last_os_error());
+            }
+
+            let res = libc::fcntl(self.fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+
+            if res == -1 {
+                return Err(io::Error::last_os_error());
+            }
+
+            Ok(())
+        }
+    }
+
     /// Write a value to the event.
     pub fn write(&self, n: u64) -> io::Result<bool> {
         // SAFETY: We're just using c-apis as intended.
@@ -43,14 +62,14 @@ impl EventFd {
     ///
     /// Note that if an event is not available, this will block until one is
     /// sent.
-    pub fn read(&self) -> io::Result<Option<u64>> {
+    pub fn read(&self) -> io::Result<u64> {
         unsafe {
             let mut value = mem::MaybeUninit::<u64>::uninit();
             let n = libc::read(self.fd.as_raw_fd(), value.as_mut_ptr() as *mut _, 8);
 
             if n == -1 {
                 match io::Error::last_os_error() {
-                    e if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                    e if e.kind() == io::ErrorKind::WouldBlock => return Ok(0),
                     e => return Err(e),
                 }
             }
@@ -59,7 +78,7 @@ impl EventFd {
                 return Err(io::Error::other("expected 8 bytes"));
             }
 
-            Ok(Some(value.assume_init()))
+            Ok(value.assume_init())
         }
     }
 }

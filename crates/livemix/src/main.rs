@@ -1,7 +1,8 @@
-use std::pin::pin;
+use std::{pin::pin, sync::Arc};
 
 use anyhow::{Context, Result};
 use livemix::{AudioBackend, Shared, model};
+use system::EventFd;
 use tokio::{signal::ctrl_c, time};
 
 #[tokio::main]
@@ -13,19 +14,28 @@ async fn main() -> Result<()> {
 
     let mut serve = pin!(livemix::web::serve(shared.clone()));
 
-    let audio_client = shared.client();
+    let audio_notify = Arc::new(EventFd::new(0)?);
+    audio_notify.set_nonblocking()?;
+    let audio_shutdown = Arc::new(EventFd::new(0)?);
+    audio_shutdown.set_nonblocking()?;
+    let audio_client = shared.event_fd_client(audio_notify.clone());
 
-    let mut audio = tokio::spawn(async move {
-        let mut audio_backend = AudioBackend::new();
-        audio_backend.run(&audio_client).await?;
-        Ok::<_, anyhow::Error>(())
+    let mut audio = tokio::task::spawn_blocking({
+        let audio_shutdown = audio_shutdown.clone();
+
+        move || {
+            let mut audio_backend = AudioBackend::new();
+            audio_backend.run(&audio_shutdown, &audio_notify, &audio_client)?;
+            Ok::<_, anyhow::Error>(())
+        }
     });
 
-    let client = shared.client();
+    let client = shared.notify_client();
 
     let mut timer = pin!(time::sleep(time::Duration::from_secs(0)));
     let mut timer_active = false;
     let mut shutdown = pin!(ctrl_c());
+    let mut audio_is_running = true;
 
     loop {
         tokio::select! {
@@ -57,9 +67,18 @@ async fn main() -> Result<()> {
             result = &mut audio => {
                 tracing::info!("Audio backend shut down");
                 result??;
+                audio_is_running = false;
                 break;
             },
         }
+    }
+
+    if audio_is_running {
+        tracing::info!("Waiting for audio backend to finish");
+        audio_shutdown.write(1)?;
+        audio
+            .await?
+            .context("waiting for audio backend to finish")?;
     }
 
     if let Some(file) = config.serialize() {

@@ -398,8 +398,3 @@ impl MemMap {
 impl DataFlag {
     pub const READWRITE: Self = Self(Self::READABLE.0 | Self::WRITABLE.0);
 }
-
-impl CoreInfoChangeFlags {
-    /// All flags.
-    pub const ALL: Self = Self(Self::PROPS.0);
-}

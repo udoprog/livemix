@@ -1,12 +1,13 @@
+use std::future;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use bittle::{Bits, BitsMut};
+use bittle::Bits;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use slab::Slab;
+use system::EventFd;
 use tokio::sync::Notify;
-use tokio::sync::futures::Notified;
 
 pod::macros::flags! {
     #[examples = [INPUT_PORTS]]
@@ -14,25 +15,48 @@ pod::macros::flags! {
     #[module = livemix::shared]
     pub struct ClientMask(u64) {
         NONE;
+        /// Volumes has been modified.
+        VOLUMES = 1 << 0;
         /// Input ports have changed.
-        INPUT_PORTS = 1 << 0;
+        INPUT_PORTS = 1 << 1;
         /// Output ports have changed.
-        OUTPUT_PORTS = 1 << 1;
+        OUTPUT_PORTS = 1 << 2;
     }
 }
 
 use crate::model::{self, Config};
 
+enum ClientNotify {
+    /// Asynchronous notification.
+    Notify(Notify),
+    /// Write to event fd.
+    EventFd(Arc<EventFd>),
+}
+
+impl ClientNotify {
+    #[inline]
+    fn notify(&self) {
+        match self {
+            ClientNotify::Notify(notify) => notify.notify_one(),
+            ClientNotify::EventFd(event_fd) => {
+                if let Err(error) = event_fd.write(1) {
+                    tracing::error!("Failed to notify client: {error}");
+                }
+            }
+        }
+    }
+}
+
 struct ClientInner {
     index: usize,
-    // Notification for the given client.
-    notify: Notify,
+    // Weak reference to inner collection.
+    shared: Weak<SharedInner>,
+    // How to notify the specific client.
+    notify: ClientNotify,
     // Bitset of ports that have been changed.
     volumes: AtomicU64,
     // The current mask of changes.
     mask: AtomicU64,
-    // Weak reference to inner collection.
-    shared: Weak<SharedInner>,
 }
 
 impl Drop for ClientInner {
@@ -86,14 +110,14 @@ pub struct SharedClient {
 
 impl SharedClient {
     #[inline]
-    fn new(index: usize, inner: Weak<SharedInner>) -> Self {
+    fn new(index: usize, shared: Weak<SharedInner>, notify: ClientNotify) -> Self {
         Self {
             inner: Arc::new(ClientInner {
                 index,
-                notify: Notify::new(),
+                shared,
+                notify,
                 volumes: AtomicU64::new(0),
                 mask: AtomicU64::new(0),
-                shared: inner,
             }),
         }
     }
@@ -101,19 +125,9 @@ impl SharedClient {
     /// Mark the client as initialized, which will cause all updates to be signaled.
     #[inline]
     pub fn initialize(&self) {
-        let Some(shared) = self.inner.shared.upgrade() else {
-            return;
-        };
-
-        let mut volumes = 0u64;
-
-        for (i, _) in shared.volumes.iter().enumerate() {
-            volumes.set_bit(i as u32);
-        }
-
-        let mask = ClientMask::INPUT_PORTS | ClientMask::OUTPUT_PORTS;
-        self.inner.volumes.store(volumes, Ordering::Release);
-        self.inner.mask.store(mask.into_raw(), Ordering::Release);
+        let mask = ClientMask::ALL;
+        self.inner.volumes.store(u64::MAX, Ordering::SeqCst);
+        self.inner.mask.store(mask.into_raw(), Ordering::SeqCst);
     }
 
     /// Get the full shared state.
@@ -149,7 +163,10 @@ impl SharedClient {
             };
 
             inner.volumes.fetch_or(1 << port_id, Ordering::AcqRel);
-            inner.notify.notify_one();
+            inner
+                .mask
+                .fetch_or(ClientMask::VOLUMES.into_raw(), Ordering::AcqRel);
+            inner.notify.notify();
         }
     }
 
@@ -181,10 +198,17 @@ impl SharedClient {
         Some(f32::from_bits(volume.load(Ordering::Acquire)))
     }
 
-    /// Wait until shared state is notified.
-    pub fn notified(&self) -> Notified<'_> {
-        self.inner.notify.notified()
+    /// Return a future that can be awaited for notification.
+    ///
+    /// Note that if this client is not an asynchronous client, this will block
+    /// forever.
+    pub async fn notified(&self) {
+        match &self.inner.notify {
+            ClientNotify::Notify(notify) => notify.notified().await,
+            ClientNotify::EventFd(..) => future::pending().await,
+        }
     }
+
     pub fn mask(&self) -> ClientMask {
         ClientMask::from_raw(self.inner.mask.swap(0, Ordering::AcqRel))
     }
@@ -218,7 +242,7 @@ impl SharedInner {
             };
 
             inner.mask.fetch_or(mask.into_raw(), Ordering::AcqRel);
-            inner.notify.notify_one();
+            inner.notify.notify();
         }
     }
 }
@@ -252,6 +276,8 @@ impl Shared {
         let mut volumes = (0..128).map(|_| AtomicU32::new(0)).collect::<Vec<_>>();
 
         for (&(direction, index), &gain) in config.port_gains.iter() {
+            let gain = f32::to_bits(gain);
+
             if direction != model::Direction::Output {
                 continue;
             }
@@ -260,7 +286,7 @@ impl Shared {
                 continue;
             };
 
-            *v = AtomicU32::new(f32::to_bits(gain));
+            *v = AtomicU32::new(gain);
         }
 
         Ok(Self {
@@ -294,10 +320,22 @@ impl Shared {
 
     /// Set up a new client.
     #[inline]
-    pub fn client(&self) -> SharedClient {
+    pub fn notify_client(&self) -> SharedClient {
+        self.client_inner(ClientNotify::Notify(Notify::new()))
+    }
+
+    /// Set up a new client.
+    #[inline]
+    pub fn event_fd_client(&self, event_fd: Arc<EventFd>) -> SharedClient {
+        self.client_inner(ClientNotify::EventFd(event_fd))
+    }
+
+    /// Set up a new client.
+    #[inline]
+    fn client_inner(&self, notify: ClientNotify) -> SharedClient {
         let inner = Arc::downgrade(&self.inner);
         let mut clients = self.inner.clients.lock();
-        let client = SharedClient::new(clients.vacant_key(), inner);
+        let client = SharedClient::new(clients.vacant_key(), inner, notify);
         clients.insert(Arc::downgrade(&client.inner));
         client
     }

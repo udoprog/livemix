@@ -473,11 +473,10 @@ impl Stream {
             bail!("No read file descriptor for client");
         };
 
-        let Some(ev) = read_fd.read()? else {
-            return Ok(());
-        };
+        if read_fd.read()? > 0 {
+            self.process_set.set(node_id.into_u32());
+        }
 
-        self.process_set.set(node_id.into_u32());
         Ok(())
     }
 
@@ -757,7 +756,11 @@ impl Stream {
             CREATE_CLIENT_NODE => {
                 tracing::trace!(id, seq, "Client node created");
             }
-            id => {
+            // Sent when connected for some reason.
+            -1 => {
+                tracing::trace!(seq, "Initial core done done event");
+            }
+            _ => {
                 tracing::warn!(id, seq, "Unknown core done event id");
             }
         }

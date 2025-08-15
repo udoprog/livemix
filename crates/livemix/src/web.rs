@@ -101,7 +101,7 @@ async fn handler(
     }
 
     ws.on_upgrade(move |socket: WebSocket| {
-        let client = shared.client();
+        let client = shared.notify_client();
         let span = tracing::info_span!("websocket", ?addr, client.index = client.index());
 
         let future = async move {

@@ -19,9 +19,9 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
         }
         Route::PortRouting { direction, port } => {
             let text = if let Some(p) = state.ports(direction).borrow().get(port) {
-                format!("Routing for Port: {} ({direction}/{port})", p.name)
+                format!("Routing for port: {}", p.name)
             } else {
-                format!("Routing for Port: {direction}/{port}")
+                format!("Routing for port: {direction}/{port}")
             };
 
             html! {

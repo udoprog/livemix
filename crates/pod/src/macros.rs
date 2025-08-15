@@ -447,6 +447,9 @@ macro_rules! __flags {
                 $(#[doc = $none_doc])*
                 $vis const $none: Self = Self(0);
 
+                /// All flags set.
+                $vis const ALL: Self = Self(0 $(| $value)*);
+
                 $(
                     #[doc = concat!("Flag with value `", stringify!($value), "`.")]
                     ///
