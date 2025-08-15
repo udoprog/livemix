@@ -3,6 +3,9 @@ name = "livemix"
 edition = "2024"
 publish = false
 
+[features]
+test-pipewire-sys = []
+
 [dependencies]
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }

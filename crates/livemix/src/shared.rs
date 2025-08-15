@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use client::PortId;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
+use protocol::consts::Direction;
 use slab::Slab;
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
@@ -16,6 +16,8 @@ struct ClientInner {
     notify: Notify,
     // Bitset of ports that have been changed.
     changes: AtomicU64,
+    added_inputs: AtomicU64,
+    added_outputs: AtomicU64,
     // Weak reference to inner collection.
     inner: Weak<Inner>,
 }
@@ -40,9 +42,14 @@ pub struct SharedState {
 }
 
 impl SharedState {
-    /// Lock and return information on all ports.
+    /// Lock and return information on input ports.
     pub fn input_ports(&self) -> MappedMutexGuard<'_, [Port]> {
         MutexGuard::map(self.inner.input_ports.lock(), |ports| ports.as_mut_slice())
+    }
+
+    /// Lock and return information on output ports.
+    pub fn output_ports(&self) -> MappedMutexGuard<'_, [Port]> {
+        MutexGuard::map(self.inner.output_ports.lock(), |ports| ports.as_mut_slice())
     }
 
     /// Iterate over input volumes.
@@ -72,12 +79,15 @@ impl SharedClient {
                 index,
                 notify: Notify::new(),
                 changes: AtomicU64::new(0),
+                added_inputs: AtomicU64::new(0),
+                added_outputs: AtomicU64::new(0),
                 inner,
             }),
         }
     }
 
     /// Get the full shared state.
+    #[inline]
     pub fn state(&self) -> Option<SharedState> {
         let inner = self.inner.inner.upgrade()?;
         Some(SharedState { inner })
@@ -109,9 +119,37 @@ impl SharedClient {
             };
 
             inner.changes.fetch_or(1 << port_id, Ordering::AcqRel);
-
             inner.notify.notify_one();
         }
+    }
+
+    /// Set the volume for a port.
+    pub fn add_port(&self, direction: Direction, name: &str) {
+        let Some(inner) = self.inner.inner.upgrade() else {
+            return;
+        };
+
+        let mut ports = match direction {
+            Direction::INPUT => inner.input_ports.lock(),
+            Direction::OUTPUT => inner.output_ports.lock(),
+            _ => return,
+        };
+
+        let len = ports.len();
+
+        ports.push(Port {
+            name: name.to_string(),
+        });
+
+        inner.notify(self.inner.index, |inner| match direction {
+            Direction::INPUT => {
+                inner.added_inputs.fetch_add(1 << len, Ordering::AcqRel);
+            }
+            Direction::OUTPUT => {
+                inner.added_outputs.fetch_add(1 << len, Ordering::AcqRel);
+            }
+            _ => {}
+        });
     }
 
     /// Get the volume for the specified port and direction.
@@ -129,13 +167,19 @@ impl SharedClient {
     pub fn changes(&self) -> u64 {
         self.inner.changes.swap(0, Ordering::AcqRel)
     }
+
+    pub fn added_inputs(&self) -> u64 {
+        self.inner.added_inputs.swap(0, Ordering::AcqRel)
+    }
+
+    pub fn added_outputs(&self) -> u64 {
+        self.inner.added_outputs.swap(0, Ordering::AcqRel)
+    }
 }
 
 pub struct Port {
     /// The name of the input port.
     pub name: String,
-    /// The identifier of the input port.
-    pub port_id: PortId,
 }
 
 struct Inner {
@@ -145,6 +189,24 @@ struct Inner {
     volumes: Vec<AtomicU32>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
+}
+
+impl Inner {
+    fn notify(&self, this: usize, set: impl Fn(&ClientInner)) {
+        for (index, client) in self.clients.lock().iter() {
+            // Don't notify the client which made the change.
+            if index == this {
+                continue;
+            }
+
+            let Some(inner) = client.upgrade() else {
+                continue;
+            };
+
+            set(&inner);
+            inner.notify.notify_one();
+        }
+    }
 }
 
 /// Shared state for the server.
@@ -161,20 +223,14 @@ impl Shared {
 
         let mut input_ports = Vec::new();
 
-        for (id, port) in config.input_ports.into_iter().enumerate() {
-            input_ports.push(Port {
-                name: port.name,
-                port_id: PortId::new(id as u32),
-            });
+        for (_, port) in config.input_ports.into_iter().enumerate() {
+            input_ports.push(Port { name: port.name });
         }
 
         let mut output_ports = Vec::new();
 
-        for (id, port) in config.output_ports.into_iter().enumerate() {
-            output_ports.push(Port {
-                name: port.name,
-                port_id: PortId::new(id as u32),
-            });
+        for (_, port) in config.output_ports.into_iter().enumerate() {
+            output_ports.push(Port { name: port.name });
         }
 
         Ok(Self {

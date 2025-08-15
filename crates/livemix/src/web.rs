@@ -11,6 +11,7 @@ use bittle::Bits;
 use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
+use protocol::consts::Direction;
 use tokio::net::TcpListener;
 use tracing::Instrument;
 
@@ -121,8 +122,20 @@ impl ws::Handler for MyHandler {
                 };
 
                 self.client.set_volume(volume.port_id, volume.volume);
+                outgoing.write(api::SetVolumeResponse);
+            }
+            api::AddPort::KIND => {
+                let Some(request) = incoming.read::<api::AddPortRequest>() else {
+                    return Ok(());
+                };
 
-                outgoing.write(api::Empty);
+                let direction = match request.direction {
+                    api::Direction::Input => Direction::INPUT,
+                    api::Direction::Output => Direction::OUTPUT,
+                };
+
+                self.client.add_port(direction, request.name);
+                outgoing.write(api::AddPortResponse);
             }
             _ => {}
         }

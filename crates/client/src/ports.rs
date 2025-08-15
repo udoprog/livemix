@@ -392,6 +392,20 @@ pub struct Port {
 }
 
 impl Port {
+    fn new(direction: Direction, id: PortId) -> Self {
+        Self {
+            direction,
+            id,
+            port_buffers: PortBuffers::new(direction),
+            io_clock: None,
+            io_position: None,
+            mixes: PortMixes::default(),
+            props: Properties::new(),
+            params: Parameters::new(),
+            mix_info: PortMixInfo::default(),
+        }
+    }
+
     /// Take the modified state of the port.
     #[inline]
     pub(crate) fn is_modified(&mut self) -> bool {
@@ -499,6 +513,26 @@ impl Ports {
         &mut self.output_ports
     }
 
+    /// Get existing or insert a new port.
+    pub fn get_or_insert(&mut self, direction: Direction, id: PortId) -> Result<&mut Port> {
+        let ports = get_direction_mut!(self, direction)?;
+
+        let id = if id.index() < ports.len() {
+            id
+        } else {
+            let Ok(id) = u32::try_from(ports.len()) else {
+                bail!("Too many ports in {direction:?} direction");
+            };
+
+            let id = PortId(id);
+            let mut port = Port::new(direction, id);
+            ports.push(port);
+            id
+        };
+
+        Ok(&mut ports[id.index()])
+    }
+
     /// Insert a new port in the specified direction and return the inserted
     /// port for configuration.
     pub fn insert(&mut self, direction: Direction) -> Result<&mut Port> {
@@ -509,19 +543,7 @@ impl Ports {
         };
 
         let id = PortId(id);
-
-        let mut port = Port {
-            direction,
-            id,
-            port_buffers: PortBuffers::new(direction),
-            io_clock: None,
-            io_position: None,
-            mixes: PortMixes::default(),
-            props: Properties::new(),
-            params: Parameters::new(),
-            mix_info: PortMixInfo::default(),
-        };
-
+        let mut port = Port::new(direction, id);
         ports.push(port);
         Ok(&mut ports[id.index()])
     }

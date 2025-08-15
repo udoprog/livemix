@@ -10,9 +10,29 @@ pub struct SetVolumeRequest {
     pub volume: f32,
 }
 
+/// Add a new port.
+#[derive(Debug, Encode, Decode)]
+pub struct AddPortRequest<'de> {
+    /// The name of the port to add.
+    pub name: &'de str,
+    /// The direction of the port to add.
+    pub direction: Direction,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub enum Direction {
+    /// The port is in the input direction.
+    Input,
+    /// The port is in the output direction.
+    Output,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct AddPortResponse;
+
 /// Empty response after a volume change has been processed.
 #[derive(Debug, Encode, Decode)]
-pub struct Empty;
+pub struct SetVolumeResponse;
 
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
@@ -27,7 +47,12 @@ pub enum StateBody {
 api::define! {
     endpoint SetVolume {
         request = SetVolumeRequest;
-        response<'de> = Empty;
+        response<'de> = SetVolumeResponse;
+    }
+
+    endpoint AddPort {
+        request<'de> = AddPortRequest<'de>;
+        response<'de> = AddPortResponse;
     }
 
     broadcast State {

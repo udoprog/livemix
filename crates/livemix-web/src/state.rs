@@ -24,6 +24,17 @@ pub(crate) enum Direction {
     Output,
 }
 
+impl Direction {
+    /// Get a long description of the direction.
+    #[inline]
+    pub(crate) fn long(&self) -> &'static str {
+        match self {
+            Direction::Input => "Input",
+            Direction::Output => "Output",
+        }
+    }
+}
+
 impl fmt::Display for Direction {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -51,13 +62,9 @@ impl State {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            sliders: RefCell::new(vec![Slider { volume: 0.0 }]),
-            input_ports: RefCell::new(vec![Port {
-                name: "Input 1".into(),
-            }]),
-            output_ports: RefCell::new(vec![Port {
-                name: "Output 1".into(),
-            }]),
+            sliders: RefCell::new(Vec::new()),
+            input_ports: RefCell::new(Vec::new()),
+            output_ports: RefCell::new(Vec::new()),
         }
     }
 

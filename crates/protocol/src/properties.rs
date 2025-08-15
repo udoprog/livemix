@@ -26,6 +26,15 @@ impl Properties {
         }
     }
 
+    /// Clear the collection of properties.
+    #[inline]
+    pub fn clear(&mut self) {
+        if !self.data.is_empty() {
+            self.data.clear();
+            self.modified = true;
+        }
+    }
+
     /// Test if the properties collection has been modified.
     pub fn is_modified(&self) -> bool {
         self.modified

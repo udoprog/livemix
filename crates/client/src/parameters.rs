@@ -42,6 +42,15 @@ impl Parameters {
         }
     }
 
+    /// Clear the collection of parameters.
+    #[inline]
+    pub fn clear(&mut self) {
+        if !self.values.is_empty() {
+            self.values.clear();
+            self.modified = true;
+        }
+    }
+
     /// Test if the parameters collection has been modified.
     pub(crate) fn is_modified(&self) -> bool {
         self.modified

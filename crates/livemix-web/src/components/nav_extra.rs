@@ -14,7 +14,7 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
     let state = use_context::<Rc<State>>().expect("missing state");
 
     match route {
-        Route::Main | Route::Inputs | Route::Outputs => {
+        Route::Main | Route::Ports { .. } => {
             html!()
         }
         Route::PortRouting { direction, port } => {

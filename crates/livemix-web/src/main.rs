@@ -15,10 +15,8 @@ use yew_router::prelude::*;
 pub(crate) enum Route {
     #[at("/")]
     Main,
-    #[at("/in")]
-    Inputs,
-    #[at("/out")]
-    Outputs,
+    #[at("/:direction")]
+    Ports { direction: Direction },
     #[at("/:direction/routing/:port")]
     PortRouting { direction: Direction, port: usize },
     #[not_found]
@@ -122,7 +120,7 @@ impl Component for App {
                 true
             }
             Msg::OnSetVolume(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
+                let Some(api::SetVolumeResponse) = packet.decode(ctx) else {
                     return false;
                 };
 
@@ -193,11 +191,8 @@ impl Component for App {
                 Route::Main => html! {
                     <Mix {ready} ws={ws.clone()} onvolume={onvolume.clone()} />
                 },
-                Route::Inputs => html! {
-                    <Ports {ready} direction={Direction::Input} />
-                },
-                Route::Outputs => html! {
-                    <Ports {ready} direction={Direction::Output} />
+                Route::Ports { direction } => html! {
+                    <Ports {ready} ws={ws.clone()} {direction} />
                 },
                 Route::PortRouting { direction, port } => {
                     html! {
@@ -218,8 +213,8 @@ impl Component for App {
                     <div class="container rows">
                         <div class="columns nav">
                             <NavLink to={Route::Main}>{"Mix"}</NavLink>
-                            <NavLink to={Route::Inputs}>{"Input Ports"}</NavLink>
-                            <NavLink to={Route::Outputs}>{"Output Ports"}</NavLink>
+                            <NavLink to={Route::Ports { direction: Direction::Input }}>{"Input Ports"}</NavLink>
+                            <NavLink to={Route::Ports { direction: Direction::Output }}>{"Output Ports"}</NavLink>
                             <NavExtra />
                         </div>
 

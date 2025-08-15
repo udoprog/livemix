@@ -181,6 +181,14 @@ impl Stream {
         None
     }
 
+    #[inline]
+    pub fn node_updated(&mut self, node: ClientNodeId) {
+        self.ops.push_back(Op::NodeUpdate {
+            node_id: node,
+            what: NodeUpdateWhat::None,
+        });
+    }
+
     #[tracing::instrument(skip(self))]
     fn process_operations(&mut self) -> Result<Option<StreamEvent>> {
         while let Some(op) = self.ops.pop_front() {
@@ -249,6 +257,9 @@ impl Stream {
                     }
 
                     let ev = match what {
+                        NodeUpdateWhat::None => {
+                            continue;
+                        }
                         NodeUpdateWhat::Properties => {
                             StreamEvent::UpdateProperties(events::UpdatePropertiesEvent { node_id })
                         }
@@ -1476,6 +1487,7 @@ enum Kind {
 
 #[derive(Debug)]
 enum NodeUpdateWhat {
+    None,
     Properties,
     SetNodeParam(id::Param),
     RemoveNodeParam(id::Param),

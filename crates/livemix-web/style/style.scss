@@ -32,6 +32,7 @@ $thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
 
     --danger-text-color: #b9b9b9;
     --danger-color: #ad3636;
+    --warning-color: #d9a300;
     --success-color: #2d741f;
     --primary-color: #2d741f;
 
@@ -287,6 +288,10 @@ input[type=range].slider {
 
 .danger {
     color: var(--danger-color);
+}
+
+.warning {
+    color: var(--warning-color);
 }
 
 .success {

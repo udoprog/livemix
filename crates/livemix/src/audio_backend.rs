@@ -199,6 +199,8 @@ impl AudioBackend {
         let mut events = [PollEvent::EMPTY; 4];
         let mut recv = RecvBuf::new();
 
+        let mut current_node = None;
+
         loop {
             while let Some(ev) = stream.run(poll.get_mut(), &mut recv)? {
                 match ev {
@@ -218,24 +220,8 @@ impl AudioBackend {
                         ObjectKind::Node(node_id) => {
                             let node = stream.node_mut(node_id)?;
                             node.params.set_writable(id::Param::PROPS);
-
-                            let port = node.ports.insert(Direction::INPUT)?;
-
-                            port.props.insert(prop::PORT_NAME, "input");
-                            port.props
-                                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-
-                            add_port_params(port)?;
-
-                            let port = node.ports.insert(Direction::OUTPUT)?;
-
-                            port.props.insert(prop::PORT_NAME, "output");
-                            port.props
-                                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-
-                            add_port_params(port)?;
-
                             stream.client_node_set_active(node_id, true)?;
+                            current_node = Some(node_id);
                         }
                         _ => {
                             bail!("Unsupported object kind {kind:?}");
@@ -300,6 +286,48 @@ impl AudioBackend {
                             self.volumes[port as usize] = volume;
                         }
                     }
+
+                    let input_set = client.added_inputs();
+
+                    if let Some(state) = client.state() && let Some(node_id) = current_node {
+                        let node = stream.node_mut(node_id)?;
+                        let inputs = state.input_ports();
+
+                        for id in input_set.iter_ones() {
+                            let Some(p) = inputs.get(id as usize) else {
+                                continue;
+                            };
+
+                            let port = node.ports.get_or_insert(Direction::INPUT, PortId::new(id))?;
+                            port.props.clear();
+                            port.props.insert(prop::PORT_NAME, &p.name);
+                            port.props.insert(prop::FORMAT_DSP, "32 bit float mono audio");
+                            add_port_params(port)?;
+                        }
+                    }
+
+                    let output_set = client.added_outputs();
+
+                    if let Some(state) = client.state() && let Some(node_id) = current_node {
+                        let node = stream.node_mut(node_id)?;
+                        let outputs = state.output_ports();
+
+                        for id in output_set.iter_ones() {
+                            let Some(p) = outputs.get(id as usize) else {
+                                continue;
+                            };
+
+                            tracing::warn!(id);
+
+                            let port = node.ports.get_or_insert(Direction::OUTPUT, PortId::new(id))?;
+                            port.props.clear();
+                            port.props.insert(prop::PORT_NAME, &p.name);
+                            port.props.insert(prop::FORMAT_DSP, "32 bit float mono audio");
+                            add_port_params(port)?;
+                        }
+
+                        stream.node_updated(node_id);
+                    }
                 }
                 guard = poll.readable() => {
                     let mut guard = guard?;
@@ -327,6 +355,8 @@ impl AudioBackend {
 }
 
 fn add_port_params(port: &mut Port) -> Result<()> {
+    port.params.clear();
+
     let mut pod = pod::array();
 
     port.params.push(pod.clear_mut().embed_object(
