@@ -1,12 +1,11 @@
-use anyhow::Result;
-use livemix::AudioBackend;
-use livemix::Shared;
+use anyhow::{Context, Result};
+use livemix::{AudioBackend, Shared};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
 
-    let shared = Shared::new(64);
+    let shared = Shared::from_config().context("loading config from file")?;
 
     let mut audio_backend = AudioBackend::new();
 

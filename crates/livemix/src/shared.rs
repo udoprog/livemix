@@ -1,12 +1,14 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
+use anyhow::Result;
 use client::PortId;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
-use protocol::consts::Direction;
 use slab::Slab;
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
+
+use crate::model;
 
 struct ClientInner {
     index: usize,
@@ -39,8 +41,8 @@ pub struct SharedState {
 
 impl SharedState {
     /// Lock and return information on all ports.
-    pub fn ports(&self) -> MappedMutexGuard<'_, [Port]> {
-        MutexGuard::map(self.inner.ports.lock(), |ports| ports.as_mut_slice())
+    pub fn input_ports(&self) -> MappedMutexGuard<'_, [Port]> {
+        MutexGuard::map(self.inner.input_ports.lock(), |ports| ports.as_mut_slice())
     }
 
     /// Iterate over input volumes.
@@ -129,14 +131,16 @@ impl SharedClient {
     }
 }
 
-struct Port {
-    name: String,
-    direction: Direction,
-    port_id: PortId,
+pub struct Port {
+    /// The name of the input port.
+    pub name: String,
+    /// The identifier of the input port.
+    pub port_id: PortId,
 }
 
 struct Inner {
-    ports: Mutex<Vec<Port>>,
+    input_ports: Mutex<Vec<Port>>,
+    output_ports: Mutex<Vec<Port>>,
     // Output volumes.
     volumes: Vec<AtomicU32>,
     // Connected clients to update.
@@ -152,14 +156,54 @@ pub struct Shared {
 impl Shared {
     /// Construct new shared.
     #[inline]
-    pub fn new(volumes: usize) -> Self {
-        Self {
+    pub fn from_config() -> Result<Self> {
+        let config = crate::model::from_config()?;
+
+        let mut input_ports = Vec::new();
+
+        for (id, port) in config.input_ports.into_iter().enumerate() {
+            input_ports.push(Port {
+                name: port.name,
+                port_id: PortId::new(id as u32),
+            });
+        }
+
+        let mut output_ports = Vec::new();
+
+        for (id, port) in config.output_ports.into_iter().enumerate() {
+            output_ports.push(Port {
+                name: port.name,
+                port_id: PortId::new(id as u32),
+            });
+        }
+
+        Ok(Self {
             inner: Arc::new(Inner {
-                ports: Mutex::new(Vec::new()),
-                volumes: (0..volumes).map(|_| AtomicU32::new(0)).collect(),
+                input_ports: Mutex::new(input_ports),
+                output_ports: Mutex::new(output_ports),
+                volumes: (0..128).map(|_| AtomicU32::new(0)).collect(),
                 clients: Mutex::new(Slab::new()),
             }),
+        })
+    }
+
+    /// Serialize the configuration to JSON.
+    pub fn serialize(&self) -> Result<model::Config> {
+        let mut config = model::Config::default();
+
+        for port in self.inner.input_ports.lock().iter() {
+            config.input_ports.push(model::Port {
+                name: port.name.clone(),
+            });
         }
+
+        for port in self.inner.output_ports.lock().iter() {
+            config.output_ports.push(model::Port {
+                name: port.name.clone(),
+            });
+        }
+
+        Ok(config)
     }
 
     /// Set up a new client.

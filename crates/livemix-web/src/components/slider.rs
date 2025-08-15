@@ -45,14 +45,24 @@ impl Component for Slider {
         false
     }
 
-    fn changed(&mut self, ctx: &Context<Self>, _old_props: &Self::Properties) -> bool {
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if old.volume != ctx.props().volume {
+            if let Some(input) = self.node.cast::<HtmlInputElement>() {
+                let value = crate::gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
+                let value = value.to_string();
+                input.set_value(&value);
+            }
+        }
+
+        old.volume != ctx.props().volume || old.disabled != ctx.props().disabled
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if let Some(input) = self.node.cast::<HtmlInputElement>() {
             let value = crate::gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
             let value = value.to_string();
             input.set_value(&value);
         }
-
-        true
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -122,12 +132,21 @@ impl Component for Slider {
         });
 
         html! {
-            <div class="rows rows-center rows-sgap">
-                <button class="btn btn-square btn-mute">{"MUTE"}</button>
-                <button class="btn btn-square btn-solo">{"SOLO"}</button>
+            <div class="rows center gap-xs">
+                <button class="btn square mute">{"MUTE"}</button>
+                <button class="btn square solo">{"SOLO"}</button>
 
                 <section class="columns">
-                    <input ref={&self.node} class="slider" type="range" min="0" max={MAX_STRING} disabled={ctx.props().disabled} {onwheel} {oninput} {onchange} />
+                    <input
+                        ref={&self.node}
+                        class="slider"
+                        type="range"
+                        min="0"
+                        max={MAX_STRING}
+                        disabled={ctx.props().disabled}
+                        {onwheel}
+                        {oninput}
+                        {onchange} />
                 </section>
             </div>
         }

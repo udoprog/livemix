@@ -1,18 +1,39 @@
 mod components;
-use self::components::Slider;
+use std::{fmt::Write, rc::Rc};
+
+use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
 
 mod gain;
+mod state;
+pub(crate) use self::state::{Direction, State};
 
 use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
+use yew_router::prelude::*;
+
+#[derive(Routable, Clone, Debug, PartialEq)]
+pub(crate) enum Route {
+    #[at("/")]
+    Main,
+    #[at("/in")]
+    Inputs,
+    #[at("/out")]
+    Outputs,
+    #[at("/:direction/routing/:port")]
+    PortRouting { direction: Direction, port: usize },
+    #[not_found]
+    #[at("/404")]
+    NotFound,
+}
 
 enum Msg {
     WebSocket(ws::Msg),
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
+    StateUpdate(ws::Packet<api::State>),
     SetVolume(usize, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
-    StateUpdate(ws::Packet<api::State>),
+    ClearError,
 }
 
 impl From<ws::Msg> for Msg {
@@ -29,19 +50,16 @@ impl From<ws::Error> for Msg {
     }
 }
 
-struct SliderState {
-    volume: f32,
-}
-
 struct App {
     service: ws::Service<Self>,
-    handle: ws::Handle,
-    set_volume: ws::Request<api::SetVolume>,
-    sliders: Vec<SliderState>,
+    ws: ws::Handle,
     _state: ws::Listener<api::State>,
     _updates: ws::StateListener,
     open: bool,
     ready: bool,
+    error: String,
+    state: Rc<State>,
+    set_volume: ws::Request<api::SetVolume>,
 }
 
 impl Component for App {
@@ -58,13 +76,14 @@ impl Component for App {
 
         Self {
             service,
-            handle,
-            set_volume: ws::Request::empty(),
-            sliders: vec![SliderState { volume: 0.0 }],
+            ws: handle,
             _state,
             _updates,
             open: false,
             ready: false,
+            error: String::new(),
+            state: Rc::new(State::new()),
+            set_volume: ws::Request::empty(),
         }
     }
 
@@ -75,8 +94,9 @@ impl Component for App {
                 false
             }
             Msg::WebSocketError(error) => {
-                log::error!("WebSocket error: {error}");
-                false
+                self.error.clear();
+                _ = write!(self.error, "{error}");
+                true
             }
             Msg::ConnectionUpdate(state) => {
                 self.open = matches!(state, ws::State::Open);
@@ -93,20 +113,20 @@ impl Component for App {
                     volume,
                 };
 
-                self.set_volume = self.handle.request(ctx, req, Msg::OnSetVolume);
+                self.set_volume = self.ws.request(ctx, req, Msg::OnSetVolume);
 
-                if let Some(slider) = self.sliders.get_mut(port) {
+                if let Some(slider) = self.state.sliders.borrow_mut().get_mut(port) {
                     slider.volume = volume;
                 }
 
-                false
+                true
             }
             Msg::OnSetVolume(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
-                false
+                true
             }
             Msg::StateUpdate(packet) => {
                 let Some(state) = packet.decode_broadcast(ctx) else {
@@ -116,45 +136,101 @@ impl Component for App {
                 match state {
                     api::StateBody::Started => {
                         self.ready = true;
-                        return true;
                     }
                     api::StateBody::SetVolume(api::SetVolumeRequest { port_id, volume }) => {
-                        if let Some(slider) = self.sliders.get_mut(port_id as usize) {
+                        if let Some(slider) =
+                            self.state.sliders.borrow_mut().get_mut(port_id as usize)
+                        {
                             slider.volume = volume;
-                            return true;
                         }
                     }
                 }
 
-                false
+                true
+            }
+            Msg::ClearError => {
+                self.error.clear();
+                true
             }
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let error = if !self.error.is_empty() {
+            let onclick = ctx.link().callback(|_| Msg::ClearError);
+            html! { <><span>{" / "}</span><span class="danger clickable" {onclick}>{self.error.clone()}</span></> }
+        } else {
+            html! {}
+        };
+
         let started = if self.ready { "Ready" } else { "Not ready" };
 
         let status = if self.open {
-            html! { <p class="success">{format!("Connected / {started}")}</p> }
+            html! {
+                <div class="status success">
+                    {format!("Connected / {started}")}
+                    {error}
+                </div>
+            }
         } else {
-            html! { <p class="danger">{format!("Disconnected / {started}")}</p> }
+            html! {
+                <div class="status danger">
+                    {format!("Disconnected / {started}")}
+                    {error}
+                </div>
+            }
         };
 
+        let ready = self.ready;
+        let ws = self.ws.clone();
+
+        let onvolume = ctx
+            .link()
+            .callback(|(port, volume)| Msg::SetVolume(port, volume));
+
+        let switch = Callback::from(move |route: Route| -> Html {
+            match route {
+                Route::Main => html! {
+                    <Mix {ready} ws={ws.clone()} onvolume={onvolume.clone()} />
+                },
+                Route::Inputs => html! {
+                    <Ports {ready} direction={Direction::Input} />
+                },
+                Route::Outputs => html! {
+                    <Ports {ready} direction={Direction::Output} />
+                },
+                Route::PortRouting { direction, port } => {
+                    html! {
+                        <Routing {ready} {direction} {port} />
+                    }
+                }
+                Route::NotFound => {
+                    html! {
+                        <div id="content" class="container">{"There is nothing here"}</div>
+                    }
+                }
+            }
+        });
+
         html! {
-            <div class="container">
-                <div class="rows rows-container rows-gap">
-                    <h1>{"LiveMix Web"}</h1>
+            <ContextProvider<Rc<State>> context={self.state.clone()}>
+                <BrowserRouter>
+                    <div class="container rows">
+                        <div class="columns nav">
+                            <NavLink to={Route::Main}>{"Mix"}</NavLink>
+                            <NavLink to={Route::Inputs}>{"Input Ports"}</NavLink>
+                            <NavLink to={Route::Outputs}>{"Output Ports"}</NavLink>
+                            <NavExtra />
+                        </div>
 
-                    {status}
+                        {status}
 
-                    <div class="columns columns-container columns-sgap columns-push columns-end">
-                        {for self.sliders.iter().enumerate().map(|(index, s)| {
-                            let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(index, v));
-                            html!(<Slider {onvolume} volume={s.volume} disabled={!self.ready} />)
-                        })}
+                        <div class="rows gap fill padding-s">
+                            <Switch<Route> render={switch} />
+                        </div>
                     </div>
-                </div>
-            </div>
+                </BrowserRouter>
+            </ContextProvider<Rc<State>>>
         }
     }
 }

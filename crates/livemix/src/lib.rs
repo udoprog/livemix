@@ -5,3 +5,5 @@ pub mod web;
 
 mod shared;
 pub use shared::{Shared, SharedClient};
+
+mod model;
