@@ -150,6 +150,8 @@ pub struct ClientNode {
     stats: Stats,
 }
 
+unsafe impl Send for ClientNode {}
+
 impl ClientNode {
     pub(crate) fn new(
         id: LocalId,

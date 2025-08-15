@@ -40,6 +40,9 @@ pub struct AudioBackend {
     volumes: Vec<f32>,
 }
 
+// SAFETY: Sending the audio backend across threads is not an issue.
+unsafe impl Send for AudioBackend {}
+
 impl AudioBackend {
     pub fn new() -> Self {
         AudioBackend {

@@ -21,6 +21,9 @@ pub struct RecvBuf {
     write: usize,
 }
 
+// SAFETY: Just a regular container of bytes.
+unsafe impl Send for RecvBuf {}
+
 impl RecvBuf {
     /// Construct a new empty buffer.
     ///

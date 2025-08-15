@@ -86,6 +86,9 @@ pub struct Stream {
     modify_interest: VecDeque<(RawFd, Token, Interest)>,
 }
 
+// SAFETY: Sending the stream across threads is not an issue.
+unsafe impl Send for Stream {}
+
 impl Stream {
     pub fn new(connection: Connection, props: Properties) -> Result<Self> {
         let mut ids = IdSet::new();

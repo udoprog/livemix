@@ -11,11 +11,15 @@ async fn main() -> Result<()> {
     let mut config = model::from_config().context("loading configuration from file")?;
     let shared = Shared::from_config(&config).context("setting up shared state from config")?;
 
-    let mut audio_backend = AudioBackend::new();
     let mut serve = pin!(livemix::web::serve(shared.clone()));
 
     let audio_client = shared.client();
-    let mut audio = pin!(audio_backend.run(&audio_client));
+
+    let mut audio = tokio::spawn(async move {
+        let mut audio_backend = AudioBackend::new();
+        audio_backend.run(&audio_client).await?;
+        Ok::<_, anyhow::Error>(())
+    });
 
     let client = shared.client();
 
@@ -52,9 +56,9 @@ async fn main() -> Result<()> {
                 result?;
                 break;
             },
-            result = audio.as_mut() => {
+            result = &mut audio => {
                 tracing::info!("Audio backend shut down");
-                result?;
+                result??;
                 break;
             },
         }

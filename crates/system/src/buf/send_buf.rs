@@ -18,6 +18,9 @@ pub struct SendBuf {
     write: usize,
 }
 
+// SAFETY: Just a regular container of bytes.
+unsafe impl Send for SendBuf {}
+
 impl SendBuf {
     /// Construct a new empty buffer.
     ///
