@@ -1,3 +1,4 @@
+use api::PortUuid;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
@@ -10,7 +11,7 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) direction: Direction,
-    pub(crate) port: usize,
+    pub(crate) port: PortUuid,
     pub(crate) ready: bool,
 }
 
@@ -47,7 +48,7 @@ impl Component for Routing {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ports = self.global.ports(ctx.props().direction).borrow();
 
-        let Some(port) = ports.get(ctx.props().port) else {
+        let Some(port) = ports.get(&ctx.props().port) else {
             return html! {
                 <div class="page banner warning">
                     {"Port not found"}

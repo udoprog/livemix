@@ -232,9 +232,7 @@ impl Stream {
                         )?;
                     }
 
-                    for (direction, port_id) in node.changes.updated() {
-                        let port = node.ports.get_mut(direction, port_id)?;
-
+                    for port in node.ports.iter_mut() {
                         if !port.is_modified() {
                             continue;
                         }
@@ -248,7 +246,7 @@ impl Stream {
                         )?;
                     }
 
-                    for (direction, port_id) in node.changes.removed() {
+                    for (direction, port_id) in node.ports.removed() {
                         self.c
                             .client_node_port_destroy(node.id, direction, port_id)?;
                     }

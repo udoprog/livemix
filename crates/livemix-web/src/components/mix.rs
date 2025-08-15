@@ -1,3 +1,4 @@
+use api::PortUuid;
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -7,14 +8,14 @@ use crate::components::Slider;
 
 pub(crate) enum Msg {
     SetGlobal(Global),
-    SetVolume(usize, f32),
+    SetVolume(PortUuid, f32),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
     pub(crate) ws: ws::Handle,
-    pub(crate) onvolume: Callback<(usize, f32)>,
+    pub(crate) onvolume: Callback<(PortUuid, f32)>,
 }
 
 pub(crate) struct Mix {
@@ -54,8 +55,9 @@ impl Component for Mix {
     fn view(&self, ctx: &Context<Self>) -> Html {
         html! {
             <div class="columns push gap-xs">
-                {for self.global.sliders.borrow().iter().enumerate().map(|(index, s)| {
-                    let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(index, v));
+                {for self.global.sliders.borrow().values().map(|s| {
+                    let port_id = s.port_id;
+                    let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(port_id, v));
                     html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} />)
                 })}
             </div>

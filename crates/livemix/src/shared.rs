@@ -1,14 +1,14 @@
+use std::collections::{BTreeMap, VecDeque};
 use std::future;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::{Direction, PortId};
-use bittle::Bits;
+use api::{Direction, PortUuid};
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 use system::EventFd;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 pod::macros::flags! {
     #[examples = [INPUT_PORTS]]
@@ -46,20 +46,24 @@ impl ClientNotify {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum ClientEvent {
+    /// A port has been added.
+    PortUpdated(api::Direction, PortUuid),
+    /// A port has been removed.
+    PortRemoved(api::Direction, PortUuid),
+    /// The volume of a port has been changed.
+    VolumeChanged(PortUuid, f32),
+}
+
 struct ClientInner {
     index: usize,
     // Weak reference to inner collection.
     shared: Arc<SharedInner>,
     // How to notify the specific client.
     notify: ClientNotify,
-    // Bitset of ports that have been changed.
-    volumes: AtomicU64,
-    // Bitset of input ports that have been changed.
-    input_ports: AtomicU64,
-    // Bitset of output ports that have been changed.
-    output_ports: AtomicU64,
-    // The current mask of changes.
-    mask: AtomicU64,
+    // Queue of client events.
+    queue: Mutex<VecDeque<ClientEvent>>,
 }
 
 impl Drop for ClientInner {
@@ -83,42 +87,41 @@ impl SharedState<'_> {
         SharedPorts { inputs, outputs }
     }
 
-    /// Iterate over input volumes.
-    pub fn volumes(&self) -> impl Iterator<Item = (u32, f32)> + '_ {
-        self.inner
-            .volumes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, volume)| {
-                let volume = f32::from_bits(volume.load(Ordering::Acquire));
-                Some((index as u32, volume))
-            })
+    /// Write volumes to the given iterator in port uuid order.
+    pub fn write_volumes(&self, out: &mut Vec<f32>) {
+        let volumes = self.inner.volumes.lock();
+
+        out.resize(volumes.len(), 0.0);
+
+        for (o, v) in out.iter_mut().zip(volumes.values()) {
+            *o = *v;
+        }
     }
 }
 
 /// Shared access to input and output ports.
 pub struct SharedPorts<'a> {
-    inputs: MutexGuard<'a, Slab<Port>>,
-    outputs: MutexGuard<'a, Slab<Port>>,
+    inputs: MutexGuard<'a, BTreeMap<PortUuid, Port>>,
+    outputs: MutexGuard<'a, BTreeMap<PortUuid, Port>>,
 }
 
 impl SharedPorts<'_> {
     /// Get a reference to a port.
-    pub fn get(&self, direction: Direction, port_id: PortId) -> Option<&Port> {
+    pub fn get(&self, direction: Direction, port_id: PortUuid) -> Option<&Port> {
         match direction {
-            Direction::Input => self.inputs.get(port_id.index()),
-            Direction::Output => self.outputs.get(port_id.index()),
+            Direction::Input => self.inputs.get(&port_id),
+            Direction::Output => self.outputs.get(&port_id),
         }
     }
 
     /// Get a reference to an input port.
-    pub fn input(&self, port_id: PortId) -> Option<&Port> {
-        self.inputs.get(port_id.index())
+    pub fn input(&self, port_id: PortUuid) -> Option<&Port> {
+        self.inputs.get(&port_id)
     }
 
     /// Get a reference to an output port.
-    pub fn output(&self, port_id: PortId) -> Option<&Port> {
-        self.outputs.get(port_id.index())
+    pub fn output(&self, port_id: PortUuid) -> Option<&Port> {
+        self.outputs.get(&port_id)
     }
 }
 
@@ -136,22 +139,35 @@ impl SharedClient {
                 index,
                 shared,
                 notify,
-                volumes: AtomicU64::new(0),
-                input_ports: AtomicU64::new(0),
-                output_ports: AtomicU64::new(0),
-                mask: AtomicU64::new(0),
+                queue: Mutex::new(VecDeque::new()),
             }),
         }
     }
 
-    /// Mark the client as initialized, which will cause all updates to be signaled.
-    #[inline]
+    /// Initialize client with events.
     pub fn initialize(&self) {
-        let mask = ClientMask::ALL;
-        self.inner.volumes.store(u64::MAX, Ordering::SeqCst);
-        self.inner.input_ports.store(u64::MAX, Ordering::SeqCst);
-        self.inner.output_ports.store(u64::MAX, Ordering::SeqCst);
-        self.inner.mask.store(mask.into_raw(), Ordering::SeqCst);
+        let shared = self.shared();
+        let ports = shared.ports();
+
+        let mut queue = self.inner.queue.lock();
+
+        for port in ports.inputs.values() {
+            queue.push_back(ClientEvent::PortUpdated(Direction::Input, port.id));
+        }
+
+        for port in ports.outputs.values() {
+            queue.push_back(ClientEvent::PortUpdated(Direction::Output, port.id));
+        }
+
+        for (port_id, volume) in shared.inner.volumes.lock().iter() {
+            queue.push_back(ClientEvent::VolumeChanged(*port_id, *volume));
+        }
+    }
+
+    /// Get the next event for the client.
+    #[inline]
+    pub fn next(&self) -> Option<ClientEvent> {
+        self.inner.queue.lock().pop_front()
     }
 
     /// Get the full shared state.
@@ -168,29 +184,12 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn set_volume(&self, port_id: PortId, volume: f32) {
-        if let Some(v) = self.inner.shared.volumes.get(port_id.index()) {
-            v.store(volume.to_bits(), Ordering::Release);
-        }
-
-        for (index, client) in self.inner.shared.clients.lock().iter() {
-            // Don't notify the client which made the change.
-            if index == self.inner.index {
-                continue;
-            }
-
-            let Some(inner) = client.upgrade() else {
-                continue;
-            };
-
-            inner
-                .volumes
-                .fetch_or(1 << port_id.index(), Ordering::AcqRel);
-            inner
-                .mask
-                .fetch_or(ClientMask::VOLUMES.into_raw(), Ordering::AcqRel);
-            inner.notify.notify();
-        }
+    pub fn set_volume(&self, port_id: PortUuid, volume: f32) {
+        self.inner.shared.volumes.lock().insert(port_id, volume);
+        self.inner.shared.notify(
+            self.inner.index,
+            ClientEvent::VolumeChanged(port_id, volume),
+        );
     }
 
     /// Set the volume for a port.
@@ -200,60 +199,16 @@ impl SharedClient {
             api::Direction::Output => self.inner.shared.output_ports.lock(),
         };
 
-        let port_id = PortId::new(ports.vacant_key() as u32);
-        let name = format!("{}/{port_id}", direction.short());
-        ports.insert(Port { id: port_id, name });
+        let port_id = PortUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
+        let n = ports.len();
+        let name = format!("{}/{n}", direction.short());
+        ports.insert(port_id, Port { id: port_id, name });
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
         self.inner
             .shared
-            .notify(usize::MAX, ClientMask::PORTS, |client| match direction {
-                api::Direction::Input => {
-                    client
-                        .input_ports
-                        .fetch_or(1 << port_id.index(), Ordering::AcqRel);
-                }
-                api::Direction::Output => {
-                    client
-                        .output_ports
-                        .fetch_or(1 << port_id.index(), Ordering::AcqRel);
-                }
-            });
-    }
-
-    /// Return the set of volumes that have been changed.
-    pub fn volumes(&self) -> impl Iterator<Item = PortId> + '_ {
-        self.inner
-            .volumes
-            .swap(0, Ordering::AcqRel)
-            .iter_ones()
-            .map(PortId::new)
-    }
-
-    /// Return modified ports.
-    pub fn modified_ports(&self) -> impl Iterator<Item = (Direction, PortId)> + '_ {
-        let a = self
-            .inner
-            .input_ports
-            .swap(0, Ordering::AcqRel)
-            .iter_ones()
-            .map(|port_id| (Direction::Input, PortId::new(port_id)));
-
-        let b = self
-            .inner
-            .output_ports
-            .swap(0, Ordering::AcqRel)
-            .iter_ones()
-            .map(|port_id| (Direction::Output, PortId::new(port_id)));
-
-        a.chain(b)
-    }
-
-    /// Get the volume for the specified port and direction.
-    pub fn volume(&self, port_id: PortId) -> Option<f32> {
-        let volume = self.inner.shared.volumes.get(port_id.index())?;
-        Some(f32::from_bits(volume.load(Ordering::Acquire)))
+            .notify(usize::MAX, ClientEvent::PortUpdated(direction, port_id));
     }
 
     /// Return a future that can be awaited for notification.
@@ -266,31 +221,29 @@ impl SharedClient {
             ClientNotify::EventFd(..) => future::pending().await,
         }
     }
-
-    pub fn mask(&self) -> ClientMask {
-        ClientMask::from_raw(self.inner.mask.swap(0, Ordering::AcqRel))
-    }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Port {
     /// The port identifier.
-    pub id: PortId,
+    pub id: PortUuid,
     /// The name of the input port.
     pub name: String,
 }
 
 struct SharedInner {
-    input_ports: Mutex<Slab<Port>>,
-    output_ports: Mutex<Slab<Port>>,
+    /// Unique machine identifier.
+    machine_id: [u8; 6],
+    input_ports: Mutex<BTreeMap<PortUuid, Port>>,
+    output_ports: Mutex<BTreeMap<PortUuid, Port>>,
     // Output volumes.
-    volumes: Vec<AtomicU32>,
+    volumes: Mutex<BTreeMap<PortUuid, f32>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
 
 impl SharedInner {
-    fn notify(&self, this: usize, mask: ClientMask, mut f: impl FnMut(&ClientInner)) {
+    fn notify(&self, this: usize, event: ClientEvent) {
         for (index, client) in self.clients.lock().iter() {
             // Don't notify the client which made the change.
             if index == this {
@@ -301,8 +254,7 @@ impl SharedInner {
                 continue;
             };
 
-            f(&inner);
-            inner.mask.fetch_or(mask.into_raw(), Ordering::AcqRel);
+            inner.queue.lock().push_back(event);
             inner.notify.notify();
         }
     }
@@ -317,7 +269,7 @@ pub struct Shared {
 impl Shared {
     /// Construct new shared.
     #[inline]
-    pub fn from_config(config: &Config) -> Result<Self> {
+    pub fn from_config(machine_id: [u8; 6], config: &Config) -> Result<Self> {
         fn to_shared(port: &model::Port) -> Port {
             Port {
                 id: port.id,
@@ -329,32 +281,30 @@ impl Shared {
             .ports
             .iter()
             .filter(|p| p.direction == Direction::Input)
-            .map(|p| (p.id.index(), to_shared(p)))
-            .collect::<Slab<_>>();
+            .map(|p| (p.id, to_shared(p)))
+            .collect::<BTreeMap<_, _>>();
+
         let output_ports = config
             .ports
             .iter()
             .filter(|p| p.direction == Direction::Output)
-            .map(|p| (p.id.index(), to_shared(p)))
-            .collect::<Slab<_>>();
+            .map(|p| (p.id, to_shared(p)))
+            .collect::<BTreeMap<_, _>>();
 
-        let mut volumes = (0..128).map(|_| AtomicU32::new(0)).collect::<Vec<_>>();
+        let mut volumes = BTreeMap::new();
 
         for (&(direction, port_id), &gain) in config.port_gains.iter() {
-            let gain = f32::to_bits(gain);
-
-            if direction == Direction::Output
-                && let Some(v) = volumes.get_mut(port_id.index())
-            {
-                *v = AtomicU32::new(gain);
+            if direction == Direction::Output {
+                volumes.insert(port_id, gain);
             }
         }
 
         Ok(Self {
             inner: Arc::new(SharedInner {
+                machine_id,
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
-                volumes,
+                volumes: Mutex::new(volumes),
                 clients: Mutex::new(Slab::new()),
             }),
         })

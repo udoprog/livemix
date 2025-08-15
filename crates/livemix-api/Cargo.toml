@@ -4,5 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-musli = { version = "0.0.133" }
+musli = { version = "0.0.133", features = ["serde"] }
 musli-web = { version = "0.0.133", features = ["api"] }
+uuid = { version = "1.18.0", features = ["serde"] }
+yew = { version = "0.21.0" }

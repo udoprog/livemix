@@ -4,7 +4,7 @@ mod state;
 
 use std::fmt::Write;
 
-use api::PortId;
+use api::PortUuid;
 use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -18,8 +18,11 @@ pub(crate) enum Route {
     Main,
     #[at("/:direction")]
     Ports { direction: Direction },
-    #[at("/:direction/routing/:port")]
-    PortRouting { direction: Direction, port: usize },
+    #[at("/:direction/routing/:port_id")]
+    PortRouting {
+        direction: Direction,
+        port_id: PortUuid,
+    },
     #[not_found]
     #[at("/404")]
     NotFound,
@@ -30,7 +33,7 @@ enum Msg {
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
-    SetVolume(usize, f32),
+    SetVolume(PortUuid, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
     ClearError,
 }
@@ -106,16 +109,16 @@ impl Component for App {
 
                 true
             }
-            Msg::SetVolume(port, volume) => {
+            Msg::SetVolume(port_id, volume) => {
                 let req = api::SetVolumeRequest {
                     direction: api::Direction::Output,
-                    port_id: PortId::new(port as u32),
+                    port_id,
                     volume,
                 };
 
                 self.set_volume = self.ws.request(ctx, req, Msg::OnSetVolume);
 
-                if let Some(slider) = self.global.sliders.borrow_mut().get_mut(port) {
+                if let Some(slider) = self.global.sliders.borrow_mut().get_mut(&port_id) {
                     slider.volume = volume;
                 }
 
@@ -150,8 +153,7 @@ impl Component for App {
                         volume,
                     }) => {
                         if direction == api::Direction::Output
-                            && let Some(slider) =
-                                self.global.sliders.borrow_mut().get_mut(port_id.index())
+                            && let Some(slider) = self.global.sliders.borrow_mut().get_mut(&port_id)
                         {
                             slider.volume = volume;
                         }
@@ -162,41 +164,41 @@ impl Component for App {
                         name,
                     }) => match direction {
                         api::Direction::Input => {
-                            self.global.input_ports.borrow_mut().push(Port {
+                            self.global.input_ports.borrow_mut().insert(
                                 port_id,
-                                name: name.to_owned(),
-                            });
+                                Port {
+                                    id: port_id,
+                                    name: name.to_owned(),
+                                },
+                            );
                         }
                         api::Direction::Output => {
-                            self.global.output_ports.borrow_mut().push(Port {
+                            self.global.output_ports.borrow_mut().insert(
                                 port_id,
-                                name: name.to_owned(),
-                            });
+                                Port {
+                                    id: port_id,
+                                    name: name.to_owned(),
+                                },
+                            );
 
-                            self.global.sliders.borrow_mut().push(Slider {
+                            self.global.sliders.borrow_mut().insert(
                                 port_id,
-                                volume: 0.0,
-                            });
+                                Slider {
+                                    port_id,
+                                    volume: 0.0,
+                                },
+                            );
                         }
                     },
                     api::StateBody::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
                         match direction {
                             api::Direction::Input => {
-                                self.global
-                                    .input_ports
-                                    .borrow_mut()
-                                    .retain(|p| p.port_id != port_id);
+                                self.global.input_ports.borrow_mut().remove(&port_id);
                             }
                             api::Direction::Output => {
-                                self.global
-                                    .output_ports
-                                    .borrow_mut()
-                                    .retain(|p| p.port_id != port_id);
+                                self.global.output_ports.borrow_mut().remove(&port_id);
 
-                                self.global
-                                    .sliders
-                                    .borrow_mut()
-                                    .retain(|s| s.port_id != port_id);
+                                self.global.sliders.borrow_mut().remove(&port_id);
                             }
                         }
                     }
@@ -254,7 +256,10 @@ impl Component for App {
                 Route::Ports { direction } => html! {
                     <Ports {ready} ws={ws.clone()} {direction} />
                 },
-                Route::PortRouting { direction, port } => {
+                Route::PortRouting {
+                    direction,
+                    port_id: port,
+                } => {
                     html! {
                         <Routing {ready} {direction} {port} />
                     }

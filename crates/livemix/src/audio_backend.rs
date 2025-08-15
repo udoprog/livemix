@@ -18,7 +18,7 @@ use protocol::{Properties, id};
 use system::{EventFd, Interest, Poll, PollEvent, RecvBuf};
 
 use crate::SharedClient;
-use crate::shared::ClientMask;
+use crate::shared::ClientEvent;
 
 const BUFFER_SAMPLES: u32 = 128;
 const M_PI_M2: f32 = std::f32::consts::PI * 2.0;
@@ -38,6 +38,7 @@ pub struct AudioBackend {
     inputs: HashMap<(PortId, MixId), InputBuffer>,
     stats: Stats,
     volumes: Vec<f32>,
+    shared_to_local: HashMap<(api::Direction, api::PortUuid), PortId>,
 }
 
 // SAFETY: Sending the audio backend across threads is not an issue.
@@ -52,6 +53,7 @@ impl AudioBackend {
             inputs: HashMap::new(),
             stats: Stats::default(),
             volumes: vec![DEFAULT_VOLUME; 64],
+            shared_to_local: HashMap::new(),
         }
     }
 
@@ -179,19 +181,10 @@ impl AudioBackend {
         current_node: Option<ClientNodeId>,
         stream: &mut Stream,
     ) -> Result<()> {
-        let mask = client.mask();
-
-        if mask.is_empty() {
-            return Ok(());
-        }
-
-        if mask & ClientMask::VOLUMES {
-            for port_id in client.volumes() {
-                let volume = client.volume(port_id);
-
-                if let Some(volume) = volume {
-                    self.volumes[port_id.index()] = volume;
-                }
+        fn api_direction(direction: api::Direction) -> Direction {
+            match direction {
+                api::Direction::Input => Direction::INPUT,
+                api::Direction::Output => Direction::OUTPUT,
             }
         }
 
@@ -199,47 +192,63 @@ impl AudioBackend {
             return Ok(());
         };
 
-        let state = client.shared();
+        let mut changed = false;
 
-        if mask & ClientMask::PORTS {
-            let ports = state.ports();
-            let node = stream.node_mut(node_id)?;
+        while let Some(ev) = client.next() {
+            changed = true;
 
-            fn api_direction(direction: api::Direction) -> Direction {
-                match direction {
-                    api::Direction::Input => Direction::INPUT,
-                    api::Direction::Output => Direction::OUTPUT,
-                }
-            }
+            match ev {
+                ClientEvent::PortUpdated(direction, port_uuid) => {
+                    let shared = client.shared();
+                    let ports = shared.ports();
+                    let node = stream.node_mut(node_id)?;
 
-            for (direction, shared_port_id) in client.modified_ports() {
-                let port_id = PortId::new(shared_port_id.into_u32());
-                let d = api_direction(direction);
-                let port = node.ports.get_mut(d, port_id)?;
+                    let Some(p) = ports.get(direction, port_uuid) else {
+                        // Port has already been removed.
+                        continue;
+                    };
 
-                if let Some(p) = ports.get(direction, shared_port_id) {
-                    if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                    if let Some(local_id) =
+                        self.shared_to_local.get(&(direction, port_uuid)).copied()
+                    {
+                        let port = node.ports.get_mut(api_direction(direction), local_id)?;
+
+                        if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                            port.props.insert(prop::PORT_NAME, &p.name);
+                        }
+                    } else {
+                        let port = node.ports.insert(api_direction(direction))?;
+
                         port.props.insert(prop::PORT_NAME, &p.name);
-                    }
-
-                    if !mem::replace(&mut port.used, true) {
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                         add_port_params(port)?;
-                    }
 
-                    node.changes.insert_updated(d, port_id);
-                } else {
-                    if mem::replace(&mut port.used, false) {
-                        port.clear();
+                        self.shared_to_local.insert((direction, port_uuid), port.id);
                     }
+                }
+                ClientEvent::PortRemoved(direction, port_id) => {
+                    let Some(local_id) = self.shared_to_local.remove(&(direction, port_id)) else {
+                        continue;
+                    };
 
-                    node.changes.insert_removed(d, port_id);
+                    let node = stream.node_mut(node_id)?;
+                    let _port = node.ports.remove(api_direction(direction), local_id)?;
+                    // TODO: Free stuff related to port.
+                }
+                ClientEvent::VolumeChanged(port_id, volume) => {
+                    let Some(local_id) =
+                        self.shared_to_local.get(&(api::Direction::Output, port_id))
+                    else {
+                        continue;
+                    };
+
+                    self.volumes[local_id.index()] = volume;
                 }
             }
         }
 
-        if !mask.is_empty() {
+        if changed {
             stream.node_updated(node_id);
         }
 
@@ -293,8 +302,6 @@ impl AudioBackend {
                         ObjectKind::Node(node_id) => {
                             let node = stream.node_mut(node_id)?;
                             node.params.set_writable(id::Param::PROPS);
-                            node.ports.resize(Direction::INPUT, 64)?;
-                            node.ports.resize(Direction::OUTPUT, 64)?;
                             stream.client_node_set_active(node_id, true)?;
                             current_node = Some(node_id);
                             client.initialize();

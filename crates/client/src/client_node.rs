@@ -123,44 +123,6 @@ impl fmt::Debug for ClientNodeId {
     }
 }
 
-/// Buffered changers to apply to a client node.
-pub struct ClientNodeChanges {
-    updated: BTreeSet<(Direction, PortId)>,
-    removed: BTreeSet<(Direction, PortId)>,
-}
-
-impl ClientNodeChanges {
-    #[inline]
-    pub fn new() -> Self {
-        Self {
-            updated: BTreeSet::new(),
-            removed: BTreeSet::new(),
-        }
-    }
-
-    /// Iterate over input ports that should be removed.
-    #[inline]
-    pub fn updated(&mut self) -> impl Iterator<Item = (Direction, PortId)> {
-        std::iter::from_fn(move || self.updated.pop_first())
-    }
-
-    /// Iterate over input ports that should be removed.
-    #[inline]
-    pub fn removed(&mut self) -> impl Iterator<Item = (Direction, PortId)> {
-        std::iter::from_fn(move || self.removed.pop_first())
-    }
-
-    pub fn insert_updated(&mut self, direction: Direction, id: PortId) {
-        self.updated.insert((direction, id));
-        self.removed.remove(&(direction, id));
-    }
-
-    pub fn insert_removed(&mut self, direction: Direction, id: PortId) {
-        self.updated.remove(&(direction, id));
-        self.removed.insert((direction, id));
-    }
-}
-
 /// A client node.
 #[non_exhaustive]
 pub struct ClientNode {
@@ -174,7 +136,6 @@ pub struct ClientNode {
     pub ports: Ports,
     pub params: Parameters,
     pub props: Properties,
-    pub changes: ClientNodeChanges,
     pub(super) read_fd: Option<EventFd>,
     pub(super) read_token: Token,
     pub(super) write_fd: Option<EventFd>,
@@ -217,7 +178,6 @@ impl ClientNode {
             modified: true,
             then: 0,
             stats: Stats::default(),
-            changes: ClientNodeChanges::new(),
         })
     }
 

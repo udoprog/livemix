@@ -2,6 +2,7 @@ use std::{pin::pin, sync::Arc};
 
 use anyhow::{Context, Result};
 use livemix::{AudioBackend, Shared, model};
+use rand::prelude::*;
 use system::EventFd;
 use tokio::{signal::ctrl_c, time};
 
@@ -9,8 +10,12 @@ use tokio::{signal::ctrl_c, time};
 async fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
 
+    let mut rng = rand::rng();
+    let machine_id = rng.random();
+
     let mut config = model::from_config().context("loading configuration from file")?;
-    let shared = Shared::from_config(&config).context("setting up shared state from config")?;
+    let shared =
+        Shared::from_config(machine_id, &config).context("setting up shared state from config")?;
 
     let mut serve = pin!(livemix::web::serve(shared.clone()));
 

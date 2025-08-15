@@ -13,7 +13,7 @@ use musli_web::ws;
 use tokio::net::TcpListener;
 use tracing::Instrument;
 
-use crate::shared::ClientMask;
+use crate::shared::ClientEvent;
 use crate::{Shared, SharedClient};
 
 /// Set up the server that interacts with livemix.
@@ -37,41 +37,38 @@ async fn handler(
         mut server: Pin<&mut ws::Server<axum08::AxumServer, impl ws::Handler>>,
         client: &SharedClient,
     ) -> Result<()> {
-        let mask = client.mask();
         let shared = client.shared();
 
         let mut events = Vec::new();
 
-        if mask & ClientMask::PORTS {
-            let ports = shared.ports();
+        while let Some(ev) = client.next() {
+            match ev {
+                ClientEvent::PortUpdated(direction, port_id) => {
+                    let ports = shared.ports();
 
-            for (direction, port_id) in client.modified_ports() {
-                if let Some(port) = ports.get(direction, port_id) {
+                    let Some(p) = ports.get(direction, port_id) else {
+                        continue;
+                    };
+
                     events.push(api::StateBody::PortAdded(api::PortAddedEvent {
                         direction,
                         port_id,
-                        name: port.name.clone(),
+                        name: p.name.clone(),
                     }));
-                } else {
+                }
+                ClientEvent::PortRemoved(direction, port_id) => {
                     events.push(api::StateBody::PortRemoved(api::PortRemovedEvent {
                         direction,
                         port_id,
                     }));
-                };
-            }
-        }
-
-        if mask & ClientMask::VOLUMES {
-            for port_id in client.volumes() {
-                let Some(volume) = client.volume(port_id) else {
-                    continue;
-                };
-
-                events.push(api::StateBody::SetVolume(api::SetVolumeRequest {
-                    direction: api::Direction::Output,
-                    port_id,
-                    volume,
-                }));
+                }
+                ClientEvent::VolumeChanged(port_id, gain) => {
+                    events.push(api::StateBody::SetVolume(api::SetVolumeRequest {
+                        direction: api::Direction::Output,
+                        port_id,
+                        volume: gain,
+                    }));
+                }
             }
         }
 

@@ -1,41 +1,45 @@
-use core::fmt;
+use std::fmt;
+use std::str::FromStr;
 
 use musli::{Decode, Encode};
 use musli_web::api;
+use uuid::Uuid;
+use yew::virtual_dom::Key;
 
 /// The identifier of a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[repr(transparent)]
 #[musli(transparent)]
-pub struct PortId(u32);
+pub struct PortUuid(#[musli(with = musli::serde)] Uuid);
 
-impl PortId {
+impl PortUuid {
     /// Construct a new port identifier.
     #[inline]
-    pub fn new(id: u32) -> Self {
-        Self(id)
-    }
-
-    /// Get the index of the port.
-    ///
-    /// Since it was constructed from a `usize`, it can always be safely coerced
-    /// into one.
-    #[inline]
-    pub fn index(self) -> usize {
-        self.0 as usize
-    }
-
-    /// Coerce into a `u32`.
-    #[inline]
-    pub fn into_u32(self) -> u32 {
-        self.0
+    pub fn new(uuid: Uuid) -> Self {
+        Self(uuid)
     }
 }
 
-impl fmt::Display for PortId {
+impl FromStr for PortUuid {
+    type Err = uuid::Error;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self(Uuid::from_str(s)?))
+    }
+}
+
+impl fmt::Display for PortUuid {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl From<PortUuid> for Key {
+    #[inline]
+    fn from(port: PortUuid) -> Self {
+        Key::from(u128::from_ne_bytes(*port.0.as_bytes()))
     }
 }
 
@@ -45,7 +49,7 @@ pub struct SetVolumeRequest {
     /// The direction of the port who's volume was modified.
     pub direction: Direction,
     /// The port to set the volume for.
-    pub port_id: PortId,
+    pub port_id: PortUuid,
     /// The gain to set.
     pub volume: f32,
 }
@@ -63,7 +67,7 @@ pub struct PortAddedEvent {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The identifier of the port.
-    pub port_id: PortId,
+    pub port_id: PortUuid,
     /// The name of the port to add.
     pub name: String,
 }
@@ -74,7 +78,7 @@ pub struct PortRemovedEvent {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The identifier of the port.
-    pub port_id: PortId,
+    pub port_id: PortUuid,
 }
 
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

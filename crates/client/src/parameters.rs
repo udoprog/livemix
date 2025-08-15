@@ -35,6 +35,7 @@ pub struct Parameters {
 
 impl Parameters {
     /// Construct a new collection of parameters.
+    #[inline]
     pub fn new() -> Self {
         Self {
             data: BTreeMap::new(),
@@ -53,22 +54,32 @@ impl Parameters {
     }
 
     /// Test if the parameters collection has been modified.
+    #[inline]
     pub(crate) fn is_modified(&self) -> bool {
         self.modified
     }
 
+    /// Indicate that the collection is modified.
+    #[inline]
+    pub fn set_modified(&mut self) {
+        self.modified = true;
+    }
+
     /// Take the modified state of the parameters.
+    #[inline]
     pub(crate) fn take_modified(&mut self) -> bool {
         mem::take(&mut self.modified)
     }
 
     /// Set a parameter flag.
+    #[inline]
     pub fn set_readable(&mut self, id: id::Param) {
         self.data.entry(id).or_default().flags |= flags::ParamFlags::READ;
         self.modified = true;
     }
 
     /// Set that a parameter is writable.
+    #[inline]
     pub fn set_writable(&mut self, id: id::Param) {
         self.data.entry(id).or_default().flags |= flags::ParamFlags::WRITE;
         self.modified = true;

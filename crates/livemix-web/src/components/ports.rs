@@ -92,12 +92,12 @@ impl Component for Ports {
                     <button class="btn primary" {onclick}>{"Add Port"}</button>
                 </div>
 
-                {for ports.iter().enumerate().map(|(index, port)| {
+                {for ports.values().map(|port| {
                     html! {
-                        <div key={index} class="columns gap-s">
+                        <div key={port.id} class="columns gap-s">
                             <section>{&port.name}</section>
                             <section class="push">
-                                <BtnLink to={Route::PortRouting { direction: ctx.props().direction, port: index }} class={"sm"}>{"routing"}</BtnLink>
+                                <BtnLink to={Route::PortRouting { direction: ctx.props().direction, port_id: port.id }} class={"sm"}>{"routing"}</BtnLink>
                             </section>
                         </div>
                     }

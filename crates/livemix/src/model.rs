@@ -5,19 +5,19 @@ use std::io;
 use std::mem;
 
 use anyhow::Result;
-use api::{Direction, PortId};
+use api::{Direction, PortUuid};
 use musli::{Decode, Encode};
 use tempfile::NamedTempFile;
 
 use crate::SharedClient;
-use crate::shared::ClientMask;
+use crate::shared::ClientEvent;
 
 const PATH: &str = "livemix.json";
 
 #[derive(Default, Debug)]
 pub struct Config {
     /// Volumes
-    pub port_gains: BTreeMap<(Direction, PortId), f32>,
+    pub port_gains: BTreeMap<(Direction, PortUuid), f32>,
     /// Ports.
     pub ports: Vec<Port>,
     /// If the config in-memory has been modified.
@@ -29,61 +29,57 @@ impl Config {
     pub fn update_from_shared(&mut self, client: &SharedClient) -> Result<()> {
         let state = client.shared();
 
-        for port_id in client.volumes() {
-            let Some(volume) = client.volume(port_id) else {
-                if self
-                    .port_gains
-                    .remove(&(Direction::Output, port_id))
-                    .is_some()
-                {
-                    self.changed = true;
-                }
+        while let Some(ev) = client.next() {
+            match ev {
+                ClientEvent::PortUpdated(direction, port_uuid) => {
+                    let ports = state.ports();
 
-                continue;
-            };
-
-            match self.port_gains.entry((Direction::Output, port_id)) {
-                Entry::Occupied(mut e) => {
-                    if *e.get() == volume {
+                    let Some(p) = ports.get(direction, port_uuid) else {
                         continue;
-                    }
+                    };
 
-                    if volume == 0.0 {
-                        e.remove();
+                    if let Some(port) = self
+                        .ports
+                        .iter_mut()
+                        .find(|p| p.direction == direction && p.id == port_uuid)
+                    {
+                        port.name = p.name.clone();
                     } else {
-                        e.insert(volume);
-                    }
-
-                    self.changed = true;
-                }
-                Entry::Vacant(e) => {
-                    if volume != 0.0 {
-                        e.insert(volume);
-                        self.changed = true;
+                        self.ports.push(Port {
+                            direction,
+                            id: port_uuid,
+                            name: p.name.clone(),
+                        });
                     }
                 }
-            }
-        }
-
-        let mask = client.mask();
-
-        if mask & ClientMask::PORTS {
-            let ports = state.ports();
-
-            for (direction, port_id) in client.modified_ports() {
-                if let Some(port) = ports.get(direction, port_id) {
-                    self.ports.push(Port {
-                        direction,
-                        id: port.id,
-                        name: port.name.clone(),
-                    });
-                } else {
+                ClientEvent::PortRemoved(direction, port_uuid) => {
                     self.ports
-                        .retain(|p| p.id != port_id && p.direction != direction);
+                        .retain(|p| p.direction != direction || p.id != port_uuid);
+                }
+                ClientEvent::VolumeChanged(port_uuid, gain) => {
+                    match self.port_gains.entry((Direction::Output, port_uuid)) {
+                        Entry::Occupied(mut e) => {
+                            if *e.get() == gain {
+                                continue;
+                            }
+
+                            if gain == 0.0 {
+                                e.remove();
+                            } else {
+                                e.insert(gain);
+                            }
+
+                            self.changed = true;
+                        }
+                        Entry::Vacant(e) => {
+                            if gain != 0.0 {
+                                e.insert(gain);
+                                self.changed = true;
+                            }
+                        }
+                    }
                 }
             }
-
-            self.changed = true;
         }
 
         Ok(())
@@ -151,7 +147,7 @@ struct PortVolume {
     /// The port id the volume is associated with.
     direction: Direction,
     /// The port the volume setting is associated with.
-    port_id: PortId,
+    port_id: PortUuid,
     /// The configured volume.
     volume: f32,
 }
@@ -161,7 +157,7 @@ pub struct Port {
     /// The direction of the port.
     pub direction: Direction,
     /// The port identifiers.
-    pub id: PortId,
+    pub id: PortUuid,
     /// The name of the output port.
     pub name: String,
 }

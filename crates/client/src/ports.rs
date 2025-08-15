@@ -387,8 +387,6 @@ pub struct Port {
     pub mix_info: PortMixInfo,
     pub props: Properties,
     pub params: Parameters,
-    /// Port is not used.
-    pub used: bool,
 }
 
 impl Port {
@@ -403,15 +401,7 @@ impl Port {
             props: Properties::new(),
             params: Parameters::new(),
             mix_info: PortMixInfo::default(),
-            used: false,
         }
-    }
-
-    /// Clear data associated with the port.
-    #[inline]
-    pub fn clear(&mut self) {
-        self.props.clear();
-        self.params.clear();
     }
 
     /// Take the modified state of the port.
@@ -488,7 +478,9 @@ macro_rules! get_direction_mut {
 #[derive(Default)]
 pub struct Ports {
     input_ports: Vec<Port>,
+    input_ports_old_len: usize,
     output_ports: Vec<Port>,
+    output_ports_old_len: usize,
 }
 
 impl Ports {
@@ -497,20 +489,22 @@ impl Ports {
     pub(crate) fn new() -> Self {
         Self {
             input_ports: Vec::new(),
+            input_ports_old_len: 0,
             output_ports: Vec::new(),
+            output_ports_old_len: 0,
         }
     }
 
-    /// Resize the collection of ports in the given direction.
+    /// Ports to remove.
     #[inline]
-    pub fn resize(&mut self, direction: Direction, size: usize) -> Result<()> {
-        let ports = get_direction_mut!(self, direction)?;
-
-        for id in ports.len()..size {
-            ports.push(Port::new(direction, PortId(id as u32)));
-        }
-
-        Ok(())
+    pub fn removed(&mut self) -> impl Iterator<Item = (Direction, PortId)> + '_ {
+        let output_len = mem::replace(&mut self.output_ports_old_len, self.output_ports.len());
+        let input_len = mem::replace(&mut self.input_ports_old_len, self.input_ports.len());
+        let a = (self.output_ports.len()..output_len)
+            .map(|n| (Direction::OUTPUT, PortId::new(n as u32)));
+        let b =
+            (self.input_ports.len()..input_len).map(|n| (Direction::INPUT, PortId::new(n as u32)));
+        a.chain(b)
     }
 
     /// Access input ports.
@@ -558,6 +552,24 @@ impl Ports {
         let mut port = Port::new(direction, id);
         ports.push(port);
         Ok(&mut ports[id.index()])
+    }
+
+    /// Remove and return the specified port.
+    pub fn remove(&mut self, direction: Direction, id: PortId) -> Result<Port> {
+        let ports = get_direction_mut!(self, direction)?;
+
+        if id.index() >= ports.len() {
+            bail!("Port {id} not found in {direction:?} ports");
+        }
+
+        let port = ports.remove(id.index());
+
+        for port in ports.get_mut(id.index()..).into_iter().flatten() {
+            port.params.set_modified();
+            port.props.set_modified();
+        }
+
+        Ok(port)
     }
 
     /// Get a port.

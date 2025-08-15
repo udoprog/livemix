@@ -19,6 +19,7 @@ pub struct Properties {
 
 impl Properties {
     /// Create a new empty collection of properties.
+    #[inline]
     pub const fn new() -> Self {
         Self {
             data: BTreeMap::new(),
@@ -37,26 +38,37 @@ impl Properties {
     }
 
     /// Test if the properties collection has been modified.
+    #[inline]
     pub fn is_modified(&self) -> bool {
         self.modified
     }
 
+    /// Indicate that the collection is modified.
+    #[inline]
+    pub fn set_modified(&mut self) {
+        self.modified = true;
+    }
+
     /// Take the modification state of the properties.
+    #[inline]
     pub fn take_modified(&mut self) -> bool {
         mem::take(&mut self.modified)
     }
 
     /// Get the number of properties in the collection.
+    #[inline]
     pub fn len(&self) -> usize {
         self.data.len()
     }
 
     /// Test if the collection of properties is empty.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.data.is_empty()
     }
 
     /// Iterate over the properties in the collection.
+    #[inline]
     pub fn iter(&self) -> Iter<'_> {
         self.data
             .iter()

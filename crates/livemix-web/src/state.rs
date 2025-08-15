@@ -1,30 +1,31 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Deref;
 use std::rc::Rc;
 use std::str::FromStr;
 
-use api::PortId;
+use api::PortUuid;
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Port {
     /// The server-side port id.
-    pub(crate) port_id: PortId,
+    pub(crate) id: PortUuid,
     /// The name of the port.
     pub(crate) name: String,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Slider {
-    pub(crate) port_id: PortId,
+    pub(crate) port_id: PortUuid,
     pub(crate) volume: f32,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct State {
-    pub(crate) sliders: RefCell<Vec<Slider>>,
-    pub(crate) input_ports: RefCell<Vec<Port>>,
-    pub(crate) output_ports: RefCell<Vec<Port>>,
+    pub(crate) sliders: RefCell<BTreeMap<PortUuid, Slider>>,
+    pub(crate) input_ports: RefCell<BTreeMap<PortUuid, Port>>,
+    pub(crate) output_ports: RefCell<BTreeMap<PortUuid, Port>>,
 }
 
 #[derive(Clone)]
@@ -98,14 +99,14 @@ impl State {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            sliders: RefCell::new(Vec::new()),
-            input_ports: RefCell::new(Vec::new()),
-            output_ports: RefCell::new(Vec::new()),
+            sliders: RefCell::new(BTreeMap::new()),
+            input_ports: RefCell::new(BTreeMap::new()),
+            output_ports: RefCell::new(BTreeMap::new()),
         }
     }
 
     /// Access ports in the specified direction.
-    pub(crate) fn ports(&self, direction: Direction) -> &RefCell<Vec<Port>> {
+    pub(crate) fn ports(&self, direction: Direction) -> &RefCell<BTreeMap<PortUuid, Port>> {
         match direction {
             Direction::Input => &self.input_ports,
             Direction::Output => &self.output_ports,
