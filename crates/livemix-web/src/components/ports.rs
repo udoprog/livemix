@@ -1,16 +1,13 @@
-use std::rc::Rc;
-
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::components::BtnLink;
-use crate::state::Port;
-use crate::{Direction, Route, State};
+use crate::{Direction, Global, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
-    SetState(Rc<State>),
+    SetGlobal(Global),
     AddPort,
     OnAddPort(ws::Packet<api::AddPort>),
 }
@@ -30,8 +27,8 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Ports {
-    state: Rc<State>,
-    _state_handle: ContextHandle<Rc<State>>,
+    global: Global,
+    _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
 }
 
@@ -40,13 +37,13 @@ impl Component for Ports {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (state, _state_handle) = ctx
+        let (global, _state_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetState))
-            .expect_throw("missing state");
+            .context(ctx.link().callback(Msg::SetGlobal))
+            .expect_throw("missing global");
 
         Self {
-            state,
+            global,
             _state_handle,
             add_port: ws::Request::empty(),
         }
@@ -58,17 +55,11 @@ impl Component for Ports {
                 log::error!("WebSocket error: {error}");
                 false
             }
-            Msg::SetState(state) => {
-                self.state = state;
+            Msg::SetGlobal(global) => {
+                self.global = global;
                 true
             }
             Msg::AddPort => {
-                let mut ports = self.state.ports(ctx.props().direction).borrow_mut();
-
-                let new_port = Port {
-                    name: format!("{}/{}", ctx.props().direction, ports.len()),
-                };
-
                 let direction = match ctx.props().direction {
                     Direction::Input => api::Direction::Input,
                     Direction::Output => api::Direction::Output,
@@ -78,7 +69,6 @@ impl Component for Ports {
                     ctx.props()
                         .ws
                         .request(ctx, api::AddPortRequest { direction }, Msg::OnAddPort);
-                ports.push(new_port);
                 true
             }
             Msg::OnAddPort(packet) => {
@@ -92,7 +82,7 @@ impl Component for Ports {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let ports = self.state.ports(ctx.props().direction).borrow();
+        let ports = self.global.ports(ctx.props().direction).borrow();
 
         let onclick = ctx.link().callback(|_| Msg::AddPort);
 

@@ -1,13 +1,20 @@
 use core::fmt;
-use std::{cell::RefCell, str::FromStr};
+use std::cell::RefCell;
+use std::ops::Deref;
+use std::rc::Rc;
+use std::str::FromStr;
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Port {
+    /// The server-side port id.
+    pub(crate) port_id: u32,
+    /// The name of the port.
     pub(crate) name: String,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Slider {
+    pub(crate) port_id: u32,
     pub(crate) volume: f32,
 }
 
@@ -16,6 +23,44 @@ pub(crate) struct State {
     pub(crate) sliders: RefCell<Vec<Slider>>,
     pub(crate) input_ports: RefCell<Vec<Port>>,
     pub(crate) output_ports: RefCell<Vec<Port>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Global {
+    state: Rc<State>,
+    version: u64,
+}
+
+impl Global {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Rc::new(State::new()),
+            version: 0,
+        }
+    }
+
+    /// Bump version.
+    #[inline]
+    pub(crate) fn bump(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+}
+
+impl Deref for Global {
+    type Target = State;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl PartialEq<Global> for Global {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

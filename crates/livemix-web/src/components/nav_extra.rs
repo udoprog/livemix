@@ -1,9 +1,7 @@
-use std::rc::Rc;
-
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use crate::{Route, State};
+use crate::{Global, Route};
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct NavExtraProps;
@@ -11,14 +9,14 @@ pub(crate) struct NavExtraProps;
 #[function_component(NavExtra)]
 pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
     let route = use_route().unwrap_or(Route::Main);
-    let state = use_context::<Rc<State>>().expect("missing state");
+    let global = use_context::<Global>().expect("missing global");
 
     match route {
         Route::Main | Route::Ports { .. } => {
             html!()
         }
         Route::PortRouting { direction, port } => {
-            let text = if let Some(p) = state.ports(direction).borrow().get(port) {
+            let text = if let Some(p) = global.ports(direction).borrow().get(port) {
                 format!("Routing for port: {}", p.name)
             } else {
                 format!("Routing for port: {direction}/{port}")

@@ -202,38 +202,44 @@ impl AudioBackend {
             }
         }
 
-        let (Some(node_id), Some(state)) = (current_node, client.state()) else {
+        let Some(node_id) = current_node else {
             return Ok(());
         };
 
-        if mask & ClientMask::INPUT_PORTS {
-            let node = stream.node_mut(node_id)?;
-            let inputs = state.input_ports();
-            node.ports.resize_inputs(inputs.len(), resize_with)?;
+        let state = client.shared();
 
-            for port in node.ports.inputs_mut() {
-                let Some(p) = inputs.get(port.id.index()) else {
-                    continue;
-                };
+        if mask & ClientMask::INPUT_PORTS || mask & ClientMask::OUTPUT_PORTS {
+            let ports = state.ports();
 
-                if port.props.get(prop::PORT_NAME) != Some(&p.name) {
-                    port.props.insert(prop::PORT_NAME, &p.name);
+            if mask & ClientMask::INPUT_PORTS {
+                let node = stream.node_mut(node_id)?;
+                node.ports
+                    .resize_inputs(ports.inputs().len(), resize_with)?;
+
+                for port in node.ports.inputs_mut() {
+                    let Some(p) = ports.inputs().get(port.id.index()) else {
+                        continue;
+                    };
+
+                    if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                        port.props.insert(prop::PORT_NAME, &p.name);
+                    }
                 }
             }
-        }
 
-        if mask & ClientMask::OUTPUT_PORTS {
-            let node = stream.node_mut(node_id)?;
-            let outputs = state.output_ports();
-            node.ports.resize_outputs(outputs.len(), resize_with)?;
+            if mask & ClientMask::OUTPUT_PORTS {
+                let node = stream.node_mut(node_id)?;
+                node.ports
+                    .resize_outputs(ports.outputs().len(), resize_with)?;
 
-            for port in node.ports.outputs_mut() {
-                let Some(p) = outputs.get(port.id.index()) else {
-                    continue;
-                };
+                for port in node.ports.outputs_mut() {
+                    let Some(p) = ports.outputs().get(port.id.index()) else {
+                        continue;
+                    };
 
-                if port.props.get(prop::PORT_NAME) != Some(&p.name) {
-                    port.props.insert(prop::PORT_NAME, &p.name);
+                    if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                        port.props.insert(prop::PORT_NAME, &p.name);
+                    }
                 }
             }
         }

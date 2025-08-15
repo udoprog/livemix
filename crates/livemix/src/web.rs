@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 
 use anyhow::Result;
 use axum::Router;
@@ -13,6 +13,7 @@ use musli_web::ws;
 use tokio::net::TcpListener;
 use tracing::Instrument;
 
+use crate::shared::ClientMask;
 use crate::{Shared, SharedClient};
 
 /// Set up the server that interacts with livemix.
@@ -32,6 +33,55 @@ async fn handler(
     State(shared): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
+    async fn server_updates(
+        mut server: Pin<&mut ws::Server<axum08::AxumServer, impl ws::Handler>>,
+        client: &SharedClient,
+    ) -> Result<()> {
+        let mask = client.mask();
+        let shared = client.shared();
+
+        let mut events = Vec::new();
+
+        if mask & ClientMask::INPUT_PORTS || mask & ClientMask::OUTPUT_PORTS {
+            let ports = shared.ports();
+
+            for (direction, port_id) in client.modified_ports() {
+                if let Some(port) = ports.get(direction, port_id) {
+                    events.push(api::StateBody::PortAdded(api::PortAddedEvent {
+                        direction,
+                        port_id,
+                        name: port.name.clone(),
+                    }));
+                } else {
+                    events.push(api::StateBody::PortRemoved(api::PortRemovedEvent {
+                        direction,
+                        port_id,
+                    }));
+                };
+            }
+        }
+
+        if mask & ClientMask::VOLUMES {
+            for port in client.volumes() {
+                let Some(volume) = client.volume(port) else {
+                    continue;
+                };
+
+                events.push(api::StateBody::SetVolume(api::SetVolumeRequest {
+                    direction: api::Direction::Output,
+                    port_id: port,
+                    volume,
+                }));
+            }
+        }
+
+        for ev in events {
+            server.as_mut().broadcast(ev).await?;
+        }
+
+        Ok(())
+    }
+
     async fn run(socket: WebSocket, client: SharedClient) -> Result<()> {
         let mut server = pin!(axum08::server(
             socket,
@@ -40,55 +90,15 @@ async fn handler(
             }
         ));
 
+        client.initialize();
         server.as_mut().broadcast(api::StateBody::Connected).await?;
-
-        if let Some(state) = client.state() {
-            let input_ports = state.input_ports().to_vec();
-            let output_ports = state.output_ports().to_vec();
-
-            for port in input_ports {
-                server
-                    .as_mut()
-                    .broadcast(api::StateBody::PortAdded(api::PortAddedEvent {
-                        direction: api::Direction::Input,
-                        name: &port.name,
-                    }))
-                    .await?;
-            }
-
-            for port in output_ports {
-                server
-                    .as_mut()
-                    .broadcast(api::StateBody::PortAdded(api::PortAddedEvent {
-                        direction: api::Direction::Output,
-                        name: &port.name,
-                    }))
-                    .await?;
-            }
-
-            for (port_id, volume) in state.volumes() {
-                server
-                    .as_mut()
-                    .broadcast(api::StateBody::SetVolume(api::SetVolumeRequest {
-                        port_id,
-                        volume,
-                    }))
-                    .await?;
-            }
-        }
-
+        server_updates(server.as_mut(), &client).await?;
         server.as_mut().broadcast(api::StateBody::Started).await?;
 
         loop {
             tokio::select! {
                 () = client.notified() => {
-                    for port in client.volumes() {
-                        let Some(volume) = client.volume(port) else {
-                            continue;
-                        };
-
-                        server.as_mut().broadcast(api::StateBody::SetVolume(api::SetVolumeRequest { port_id: port, volume })).await?;
-                    }
+                    server_updates(server.as_mut(), &client).await?;
                 }
                 result = server.as_mut().run() => {
                     result?;

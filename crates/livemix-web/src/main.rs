@@ -1,17 +1,15 @@
 mod components;
-use std::{fmt::Write, rc::Rc};
-
-use crate::state::{Port, Slider};
-
-use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
-
 mod gain;
 mod state;
-pub(crate) use self::state::{Direction, State};
+
+use std::fmt::Write;
 
 use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
 use yew_router::prelude::*;
+
+use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
+pub(crate) use self::state::{Direction, Global, Port, Slider};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -58,7 +56,7 @@ struct App {
     open: bool,
     ready: bool,
     error: String,
-    state: Rc<State>,
+    global: Global,
     set_volume: ws::Request<api::SetVolume>,
 }
 
@@ -82,7 +80,7 @@ impl Component for App {
             open: false,
             ready: false,
             error: String::new(),
-            state: Rc::new(State::new()),
+            global: Global::new(),
             set_volume: ws::Request::empty(),
         }
     }
@@ -109,16 +107,18 @@ impl Component for App {
             }
             Msg::SetVolume(port, volume) => {
                 let req = api::SetVolumeRequest {
+                    direction: api::Direction::Output,
                     port_id: port as u32,
                     volume,
                 };
 
                 self.set_volume = self.ws.request(ctx, req, Msg::OnSetVolume);
 
-                if let Some(slider) = self.state.sliders.borrow_mut().get_mut(port) {
+                if let Some(slider) = self.global.sliders.borrow_mut().get_mut(port) {
                     slider.volume = volume;
                 }
 
+                self.global.bump();
                 true
             }
             Msg::OnSetVolume(packet) => {
@@ -135,39 +135,74 @@ impl Component for App {
 
                 match state {
                     api::StateBody::Connected => {
-                        self.state.sliders.borrow_mut().clear();
-                        self.state.input_ports.borrow_mut().clear();
-                        self.state.output_ports.borrow_mut().clear();
+                        self.global.sliders.borrow_mut().clear();
+                        self.global.input_ports.borrow_mut().clear();
+                        self.global.output_ports.borrow_mut().clear();
                         self.ready = false;
                     }
                     api::StateBody::Started => {
                         self.ready = true;
                     }
-                    api::StateBody::SetVolume(api::SetVolumeRequest { port_id, volume }) => {
-                        if let Some(slider) =
-                            self.state.sliders.borrow_mut().get_mut(port_id as usize)
+                    api::StateBody::SetVolume(api::SetVolumeRequest {
+                        direction,
+                        port_id,
+                        volume,
+                    }) => {
+                        if direction == api::Direction::Output
+                            && let Some(slider) =
+                                self.global.sliders.borrow_mut().get_mut(port_id as usize)
                         {
                             slider.volume = volume;
                         }
                     }
-                    api::StateBody::PortAdded(api::PortAddedEvent { direction, name }) => {
+                    api::StateBody::PortAdded(api::PortAddedEvent {
+                        direction,
+                        port_id,
+                        name,
+                    }) => match direction {
+                        api::Direction::Input => {
+                            self.global.input_ports.borrow_mut().push(Port {
+                                port_id,
+                                name: name.to_owned(),
+                            });
+                        }
+                        api::Direction::Output => {
+                            self.global.output_ports.borrow_mut().push(Port {
+                                port_id,
+                                name: name.to_owned(),
+                            });
+
+                            self.global.sliders.borrow_mut().push(Slider {
+                                port_id,
+                                volume: 0.0,
+                            });
+                        }
+                    },
+                    api::StateBody::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
                         match direction {
                             api::Direction::Input => {
-                                self.state.input_ports.borrow_mut().push(Port {
-                                    name: name.to_owned(),
-                                });
+                                self.global
+                                    .input_ports
+                                    .borrow_mut()
+                                    .retain(|p| p.port_id != port_id);
                             }
                             api::Direction::Output => {
-                                self.state.output_ports.borrow_mut().push(Port {
-                                    name: name.to_owned(),
-                                });
+                                self.global
+                                    .output_ports
+                                    .borrow_mut()
+                                    .retain(|p| p.port_id != port_id);
 
-                                self.state.sliders.borrow_mut().push(Slider { volume: 0.0 });
+                                self.global
+                                    .sliders
+                                    .borrow_mut()
+                                    .retain(|s| s.port_id != port_id);
                             }
                         }
                     }
                 }
 
+                // Indicates that interior state has been changed.
+                self.global.bump();
                 true
             }
             Msg::ClearError => {
@@ -232,7 +267,7 @@ impl Component for App {
         });
 
         html! {
-            <ContextProvider<Rc<State>> context={self.state.clone()}>
+            <ContextProvider<Global> context={self.global.clone()}>
                 <BrowserRouter>
                     <div class="container rows">
                         <div class="columns nav">
@@ -249,7 +284,7 @@ impl Component for App {
                         </div>
                     </div>
                 </BrowserRouter>
-            </ContextProvider<Rc<State>>>
+            </ContextProvider<Global>>
         }
     }
 }

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
+use api::Direction;
 use bittle::Bits;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use slab::Slab;
@@ -50,11 +51,15 @@ impl ClientNotify {
 struct ClientInner {
     index: usize,
     // Weak reference to inner collection.
-    shared: Weak<SharedInner>,
+    shared: Arc<SharedInner>,
     // How to notify the specific client.
     notify: ClientNotify,
     // Bitset of ports that have been changed.
     volumes: AtomicU64,
+    // Bitset of input ports that have been changed.
+    input_ports: AtomicU64,
+    // Bitset of output ports that have been changed.
+    output_ports: AtomicU64,
     // The current mask of changes.
     mask: AtomicU64,
 }
@@ -62,31 +67,22 @@ struct ClientInner {
 impl Drop for ClientInner {
     #[inline]
     fn drop(&mut self) {
-        // When dropping the last client impl, drop the client from the shared
-        // collection.
-        let Some(shared) = self.shared.upgrade() else {
-            return;
-        };
-
         tracing::info!(client.index = self.index, "Removing client");
-        shared.clients.lock().remove(self.index);
+        self.shared.clients.lock().remove(self.index);
     }
 }
 
 /// Accessor for full shared state.
-pub struct SharedState {
-    inner: Arc<SharedInner>,
+pub struct SharedState<'a> {
+    inner: &'a SharedInner,
 }
 
-impl SharedState {
+impl SharedState<'_> {
     /// Lock and return information on input ports.
-    pub fn input_ports(&self) -> MappedMutexGuard<'_, [Port]> {
-        MutexGuard::map(self.inner.input_ports.lock(), |ports| ports.as_mut_slice())
-    }
-
-    /// Lock and return information on output ports.
-    pub fn output_ports(&self) -> MappedMutexGuard<'_, [Port]> {
-        MutexGuard::map(self.inner.output_ports.lock(), |ports| ports.as_mut_slice())
+    pub fn ports(&self) -> SharedPorts<'_> {
+        let inputs = MutexGuard::map(self.inner.input_ports.lock(), |ports| ports.as_mut_slice());
+        let outputs = MutexGuard::map(self.inner.output_ports.lock(), |ports| ports.as_mut_slice());
+        SharedPorts { inputs, outputs }
     }
 
     /// Iterate over input volumes.
@@ -102,6 +98,32 @@ impl SharedState {
     }
 }
 
+/// Shared access to input and output ports.
+pub struct SharedPorts<'a> {
+    inputs: MappedMutexGuard<'a, [Port]>,
+    outputs: MappedMutexGuard<'a, [Port]>,
+}
+
+impl SharedPorts<'_> {
+    /// Get a reference to a port.
+    pub fn get(&self, direction: Direction, port_id: u32) -> Option<&Port> {
+        match direction {
+            Direction::Input => self.inputs.get(port_id as usize),
+            Direction::Output => self.outputs.get(port_id as usize),
+        }
+    }
+
+    /// Get a reference to input ports.
+    pub fn inputs(&self) -> &[Port] {
+        self.inputs.as_ref()
+    }
+
+    /// Get a reference to output ports.
+    pub fn outputs(&self) -> &[Port] {
+        self.outputs.as_ref()
+    }
+}
+
 /// A shared client.
 #[derive(Clone)]
 pub struct SharedClient {
@@ -110,13 +132,15 @@ pub struct SharedClient {
 
 impl SharedClient {
     #[inline]
-    fn new(index: usize, shared: Weak<SharedInner>, notify: ClientNotify) -> Self {
+    fn new(index: usize, shared: Arc<SharedInner>, notify: ClientNotify) -> Self {
         Self {
             inner: Arc::new(ClientInner {
                 index,
                 shared,
                 notify,
                 volumes: AtomicU64::new(0),
+                input_ports: AtomicU64::new(0),
+                output_ports: AtomicU64::new(0),
                 mask: AtomicU64::new(0),
             }),
         }
@@ -127,14 +151,17 @@ impl SharedClient {
     pub fn initialize(&self) {
         let mask = ClientMask::ALL;
         self.inner.volumes.store(u64::MAX, Ordering::SeqCst);
+        self.inner.input_ports.store(u64::MAX, Ordering::SeqCst);
+        self.inner.output_ports.store(u64::MAX, Ordering::SeqCst);
         self.inner.mask.store(mask.into_raw(), Ordering::SeqCst);
     }
 
     /// Get the full shared state.
     #[inline]
-    pub fn state(&self) -> Option<SharedState> {
-        let inner = self.inner.shared.upgrade()?;
-        Some(SharedState { inner })
+    pub fn shared(&self) -> SharedState<'_> {
+        SharedState {
+            inner: &self.inner.shared,
+        }
     }
 
     /// Get the index of the client.
@@ -144,15 +171,11 @@ impl SharedClient {
 
     /// Set the volume for a port.
     pub fn set_volume(&self, port_id: u32, volume: f32) {
-        let Some(inner) = self.inner.shared.upgrade() else {
-            return;
-        };
-
-        if let Some(v) = inner.volumes.get(port_id as usize) {
+        if let Some(v) = self.inner.shared.volumes.get(port_id as usize) {
             v.store(volume.to_bits(), Ordering::Release);
         }
 
-        for (index, client) in inner.clients.lock().iter() {
+        for (index, client) in self.inner.shared.clients.lock().iter() {
             // Don't notify the client which made the change.
             if index == self.inner.index {
                 continue;
@@ -172,18 +195,33 @@ impl SharedClient {
 
     /// Set the volume for a port.
     pub fn add_port(&self, direction: api::Direction) {
-        let Some(inner) = self.inner.shared.upgrade() else {
-            return;
-        };
-
         let (mut ports, mask) = match direction {
-            api::Direction::Input => (inner.input_ports.lock(), ClientMask::INPUT_PORTS),
-            api::Direction::Output => (inner.output_ports.lock(), ClientMask::OUTPUT_PORTS),
+            api::Direction::Input => (
+                self.inner.shared.input_ports.lock(),
+                ClientMask::INPUT_PORTS,
+            ),
+            api::Direction::Output => (
+                self.inner.shared.output_ports.lock(),
+                ClientMask::OUTPUT_PORTS,
+            ),
         };
 
-        let name = format!("{}/{}", direction.short(), ports.len());
+        let index = ports.len();
+        let name = format!("{}/{index}", direction.short());
         ports.push(Port { name });
-        inner.notify(usize::MAX, mask);
+
+        // NB: We include ourselves in the update, since we expect the add port
+        // event to be triggered with the chosen name.
+        self.inner
+            .shared
+            .notify(usize::MAX, mask, |client| match direction {
+                api::Direction::Input => {
+                    client.input_ports.fetch_or(1 << index, Ordering::AcqRel);
+                }
+                api::Direction::Output => {
+                    client.output_ports.fetch_or(1 << index, Ordering::AcqRel);
+                }
+            });
     }
 
     /// Return the set of volumes that have been changed.
@@ -191,10 +229,26 @@ impl SharedClient {
         self.inner.volumes.swap(0, Ordering::AcqRel).iter_ones()
     }
 
+    /// Return modified ports.
+    pub fn modified_ports(&self) -> impl Iterator<Item = (Direction, u32)> + '_ {
+        let a = self
+            .inner
+            .input_ports
+            .swap(0, Ordering::AcqRel)
+            .iter_ones()
+            .map(|port_id| (Direction::Input, port_id));
+        let b = self
+            .inner
+            .output_ports
+            .swap(0, Ordering::AcqRel)
+            .iter_ones()
+            .map(|port_id| (Direction::Output, port_id));
+        a.chain(b)
+    }
+
     /// Get the volume for the specified port and direction.
     pub fn volume(&self, port_id: u32) -> Option<f32> {
-        let inner = self.inner.shared.upgrade()?;
-        let volume = inner.volumes.get(port_id as usize)?;
+        let volume = self.inner.shared.volumes.get(port_id as usize)?;
         Some(f32::from_bits(volume.load(Ordering::Acquire)))
     }
 
@@ -230,7 +284,7 @@ struct SharedInner {
 }
 
 impl SharedInner {
-    fn notify(&self, this: usize, mask: ClientMask) {
+    fn notify(&self, this: usize, mask: ClientMask, mut f: impl FnMut(&ClientInner)) {
         for (index, client) in self.clients.lock().iter() {
             // Don't notify the client which made the change.
             if index == this {
@@ -241,6 +295,7 @@ impl SharedInner {
                 continue;
             };
 
+            f(&inner);
             inner.mask.fetch_or(mask.into_raw(), Ordering::AcqRel);
             inner.notify.notify();
         }
@@ -333,9 +388,9 @@ impl Shared {
     /// Set up a new client.
     #[inline]
     fn client_inner(&self, notify: ClientNotify) -> SharedClient {
-        let inner = Arc::downgrade(&self.inner);
+        let shared = self.inner.clone();
         let mut clients = self.inner.clients.lock();
-        let client = SharedClient::new(clients.vacant_key(), inner, notify);
+        let client = SharedClient::new(clients.vacant_key(), shared, notify);
         clients.insert(Arc::downgrade(&client.inner));
         client
     }

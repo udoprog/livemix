@@ -1,14 +1,12 @@
-use std::rc::Rc;
-
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::State;
+use crate::Global;
 use crate::components::Slider;
 
 pub(crate) enum Msg {
-    SetState(Rc<State>),
+    SetGlobal(Global),
     SetVolume(usize, f32),
 }
 
@@ -20,8 +18,8 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Mix {
-    state: Rc<State>,
-    _state_handle: ContextHandle<Rc<State>>,
+    global: Global,
+    _state_handle: ContextHandle<Global>,
 }
 
 impl Component for Mix {
@@ -31,11 +29,11 @@ impl Component for Mix {
     fn create(ctx: &Context<Self>) -> Self {
         let (state, _state_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetState))
-            .expect_throw("missing state");
+            .context(ctx.link().callback(Msg::SetGlobal))
+            .expect_throw("missing global");
 
         Self {
-            state,
+            global: state,
             _state_handle,
         }
     }
@@ -46,9 +44,8 @@ impl Component for Mix {
                 ctx.props().onvolume.emit((port, volume));
                 false
             }
-            Msg::SetState(state) => {
-                log::info!("new state");
-                self.state = state;
+            Msg::SetGlobal(global) => {
+                self.global = global;
                 true
             }
         }
@@ -57,7 +54,7 @@ impl Component for Mix {
     fn view(&self, ctx: &Context<Self>) -> Html {
         html! {
             <div class="columns push gap-xs">
-                {for self.state.sliders.borrow().iter().enumerate().map(|(index, s)| {
+                {for self.global.sliders.borrow().iter().enumerate().map(|(index, s)| {
                     let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(index, v));
                     html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} />)
                 })}

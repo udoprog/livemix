@@ -28,9 +28,7 @@ pub struct Config {
 impl Config {
     /// Save the config to a file.
     pub fn update_from_shared(&mut self, client: &SharedClient) -> Result<()> {
-        let Some(state) = client.state() else {
-            return Ok(());
-        };
+        let state = client.shared();
 
         for index in client.volumes() {
             let Some(volume) = client.volume(index) else {
@@ -71,11 +69,11 @@ impl Config {
         let mask = client.mask();
 
         if mask & ClientMask::INPUT_PORTS {
-            let ports = state.input_ports();
+            let ports = state.ports();
 
             self.input_ports.clear();
 
-            for port in &*ports {
+            for port in ports.inputs() {
                 self.input_ports.push(Port {
                     name: port.name.clone(),
                 });
@@ -85,11 +83,11 @@ impl Config {
         }
 
         if mask & ClientMask::OUTPUT_PORTS {
-            let ports = state.output_ports();
+            let ports = state.ports();
 
             self.output_ports.clear();
 
-            for port in &*ports {
+            for port in ports.outputs() {
                 self.output_ports.push(Port {
                     name: port.name.clone(),
                 });

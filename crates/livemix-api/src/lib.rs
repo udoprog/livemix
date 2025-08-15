@@ -4,6 +4,8 @@ use musli_web::api;
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
 pub struct SetVolumeRequest {
+    /// The direction of the port who's volume was modified.
+    pub direction: Direction,
     /// The port to set the volume for.
     pub port_id: u32,
     /// The gain to set.
@@ -19,14 +21,25 @@ pub struct AddPortRequest {
 
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
-pub struct PortAddedEvent<'de> {
-    /// The name of the port to add.
-    pub name: &'de str,
+pub struct PortAddedEvent {
     /// The direction of the port to add.
     pub direction: Direction,
+    /// The identifier of the port.
+    pub port_id: u32,
+    /// The name of the port to add.
+    pub name: String,
 }
 
+/// Add a new port.
 #[derive(Debug, Encode, Decode)]
+pub struct PortRemovedEvent {
+    /// The direction of the port to add.
+    pub direction: Direction,
+    /// The identifier of the port.
+    pub port_id: u32,
+}
+
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
     /// The port is in the input direction.
     Input,
@@ -54,7 +67,7 @@ pub struct SetVolumeResponse;
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
-pub enum StateBody<'de> {
+pub enum StateBody {
     /// The client is connected.
     Connected,
     /// A client is fully configured.
@@ -62,7 +75,9 @@ pub enum StateBody<'de> {
     /// A streamed volume update request.
     SetVolume(SetVolumeRequest),
     /// A port has been added.
-    PortAdded(PortAddedEvent<'de>),
+    PortAdded(PortAddedEvent),
+    /// A port has been removed.
+    PortRemoved(PortRemovedEvent),
 }
 
 api::define! {
@@ -77,6 +92,6 @@ api::define! {
     }
 
     broadcast State {
-        body<'de> = StateBody<'de>;
+        body<'de> = StateBody;
     }
 }
