@@ -475,6 +475,12 @@ macro_rules! __flags {
                     (self.0 & other.0) == other.0
                 }
 
+                /// Test if the set is empty.
+                #[inline]
+                pub fn is_empty(&self) -> bool {
+                    self.0 == 0
+                }
+
                 #[doc = concat!(" Convert the flags to a raw ", stringify!($repr), " value.")]
                 #[inline]
                 $vis fn into_raw(self) -> $repr {

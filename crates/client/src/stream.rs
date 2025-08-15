@@ -228,32 +228,23 @@ impl Stream {
                         )?;
                     }
 
-                    for port in node.ports.inputs_mut() {
+                    for port in node.ports.iter_mut() {
                         if !port.is_modified() {
                             continue;
                         }
 
                         self.c.client_node_port_update(
                             node.id,
-                            Direction::INPUT,
+                            port.direction,
                             port.id,
                             &mut port.props,
                             &mut port.params,
                         )?;
                     }
 
-                    for port in node.ports.outputs_mut() {
-                        if !port.is_modified() {
-                            continue;
-                        }
-
-                        self.c.client_node_port_update(
-                            node.id,
-                            Direction::OUTPUT,
-                            port.id,
-                            &mut port.props,
-                            &mut port.params,
-                        )?;
+                    for (direction, port_id) in node.ports.removed() {
+                        self.c
+                            .client_node_port_destroy(node.id, direction, port_id)?;
                     }
 
                     let ev = match what {

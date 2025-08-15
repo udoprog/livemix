@@ -3,9 +3,8 @@ use std::collections::hash_map::Entry;
 use std::mem::{self, MaybeUninit};
 
 use anyhow::{Context, Result, bail};
-use bittle::Bits;
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
-use client::{ClientNode, MixId, Port, PortId, Stats};
+use client::{ClientNode, ClientNodeId, MixId, Port, PortId, Stats};
 use pod::{ChoiceType, Type};
 use protocol::Connection;
 use protocol::consts::Direction;
@@ -19,6 +18,7 @@ use system::{Poll, PollEvent, RecvBuf};
 use tokio::io::unix::AsyncFd;
 
 use crate::SharedClient;
+use crate::shared::ClientMask;
 
 const BUFFER_SAMPLES: u32 = 128;
 const M_PI_M2: f32 = std::f32::consts::PI * 2.0;
@@ -182,6 +182,70 @@ impl AudioBackend {
         Ok(())
     }
 
+    fn update_from_client(
+        &mut self,
+        client: &SharedClient,
+        current_node: Option<ClientNodeId>,
+        stream: &mut client::Stream,
+    ) -> Result<()> {
+        for port in client.volumes() {
+            if let Some(volume) = client.volume(port) {
+                self.volumes[port as usize] = volume;
+            }
+        }
+
+        fn resize_with(port: &mut Port) -> Result<()> {
+            port.props
+                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
+            add_port_params(port)?;
+            Ok(())
+        }
+
+        let mask = client.mask();
+
+        let (Some(node_id), Some(state)) = (current_node, client.state()) else {
+            return Ok(());
+        };
+
+        if mask & ClientMask::INPUT_PORTS {
+            let node = stream.node_mut(node_id)?;
+            let inputs = state.input_ports();
+            node.ports.resize_inputs(inputs.len(), resize_with)?;
+
+            for port in node.ports.inputs_mut() {
+                let Some(p) = inputs.get(port.id.index()) else {
+                    continue;
+                };
+
+                if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                    port.props.insert(prop::PORT_NAME, &p.name);
+                }
+            }
+        }
+
+        if mask & ClientMask::OUTPUT_PORTS {
+            let node = stream.node_mut(node_id)?;
+            let outputs = state.output_ports();
+            node.ports.resize_outputs(outputs.len(), resize_with)?;
+
+            for port in node.ports.outputs_mut() {
+                let Some(p) = outputs.get(port.id.index()) else {
+                    continue;
+                };
+
+                if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                    port.props.insert(prop::PORT_NAME, &p.name);
+                }
+            }
+        }
+
+        if !mask.is_empty() {
+            stream.node_updated(node_id);
+        }
+
+        Ok(())
+    }
+
     /// Run the audio backend asynchronously.
     pub async fn run(&mut self, client: &SharedClient) -> Result<()> {
         let mut poll = Poll::new()?;
@@ -222,6 +286,8 @@ impl AudioBackend {
                             node.params.set_writable(id::Param::PROPS);
                             stream.client_node_set_active(node_id, true)?;
                             current_node = Some(node_id);
+                            client.initialize();
+                            self.update_from_client(&client, current_node, &mut stream)?;
                         }
                         _ => {
                             bail!("Unsupported object kind {kind:?}");
@@ -281,53 +347,7 @@ impl AudioBackend {
 
             tokio::select! {
                 () = client.notified() => {
-                    for port in client.changes().iter_ones() {
-                        if let Some(volume) = client.volume(port) {
-                            self.volumes[port as usize] = volume;
-                        }
-                    }
-
-                    let input_set = client.added_inputs();
-
-                    if let Some(state) = client.state() && let Some(node_id) = current_node {
-                        let node = stream.node_mut(node_id)?;
-                        let inputs = state.input_ports();
-
-                        for id in input_set.iter_ones() {
-                            let Some(p) = inputs.get(id as usize) else {
-                                continue;
-                            };
-
-                            let port = node.ports.get_or_insert(Direction::INPUT, PortId::new(id))?;
-                            port.props.clear();
-                            port.props.insert(prop::PORT_NAME, &p.name);
-                            port.props.insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                            add_port_params(port)?;
-                        }
-                    }
-
-                    let output_set = client.added_outputs();
-
-                    if let Some(state) = client.state() && let Some(node_id) = current_node {
-                        let node = stream.node_mut(node_id)?;
-                        let outputs = state.output_ports();
-
-                        for id in output_set.iter_ones() {
-                            let Some(p) = outputs.get(id as usize) else {
-                                continue;
-                            };
-
-                            tracing::warn!(id);
-
-                            let port = node.ports.get_or_insert(Direction::OUTPUT, PortId::new(id))?;
-                            port.props.clear();
-                            port.props.insert(prop::PORT_NAME, &p.name);
-                            port.props.insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                            add_port_params(port)?;
-                        }
-
-                        stream.node_updated(node_id);
-                    }
+                    self.update_from_client(&client, current_node, &mut stream)?;
                 }
                 guard = poll.readable() => {
                     let mut guard = guard?;

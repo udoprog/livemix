@@ -397,6 +397,34 @@ impl Client {
         Ok(())
     }
 
+    /// Update client node port.
+    #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
+    pub fn client_node_port_destroy(
+        &mut self,
+        id: LocalId,
+        direction: consts::Direction,
+        port_id: PortId,
+    ) -> Result<()> {
+        let mut pod = pod::array();
+        let change_mask = flags::ClientNodePortUpdate::NONE;
+
+        pod.as_mut().write_struct(|st| {
+            st.write((direction, port_id))?;
+            st.write(change_mask)?;
+            st.write(0u32)?;
+            st.field().write_none()?;
+            Ok(())
+        })?;
+
+        self.connection.request(
+            &mut self.outgoing,
+            id.into_u32(),
+            op::ClientNode::PORT_UPDATE,
+            pod.as_ref(),
+        )?;
+        Ok(())
+    }
+
     /// Update the client.
     pub fn client_node_set_active(&mut self, id: LocalId, active: bool) -> Result<()> {
         let mut pod = pod::array();

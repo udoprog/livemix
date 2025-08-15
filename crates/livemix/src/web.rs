@@ -7,7 +7,6 @@ use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::any;
-use bittle::Bits;
 use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
@@ -42,7 +41,32 @@ async fn handler(
             }
         ));
 
+        server.as_mut().broadcast(api::StateBody::Connected).await?;
+
         if let Some(state) = client.state() {
+            let input_ports = state.input_ports().to_vec();
+            let output_ports = state.output_ports().to_vec();
+
+            for port in input_ports {
+                server
+                    .as_mut()
+                    .broadcast(api::StateBody::AddPort(api::AddPortRequest {
+                        direction: api::Direction::Input,
+                        name: &port.name,
+                    }))
+                    .await?;
+            }
+
+            for port in output_ports {
+                server
+                    .as_mut()
+                    .broadcast(api::StateBody::AddPort(api::AddPortRequest {
+                        direction: api::Direction::Output,
+                        name: &port.name,
+                    }))
+                    .await?;
+            }
+
             for (port_id, volume) in state.volumes() {
                 server
                     .as_mut()
@@ -59,7 +83,7 @@ async fn handler(
         loop {
             tokio::select! {
                 () = client.notified() => {
-                    for port in client.changes().iter_ones() {
+                    for port in client.volumes() {
                         let Some(volume) = client.volume(port) else {
                             continue;
                         };

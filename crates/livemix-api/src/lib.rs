@@ -37,11 +37,15 @@ pub struct SetVolumeResponse;
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
-pub enum StateBody {
-    /// A client is fully connected.
+pub enum StateBody<'de> {
+    /// The client is connected.
+    Connected,
+    /// A client is fully configured.
     Started,
     /// A streamed volume update request.
     SetVolume(SetVolumeRequest),
+    /// A port has been added.
+    AddPort(AddPortRequest<'de>),
 }
 
 api::define! {
@@ -56,6 +60,6 @@ api::define! {
     }
 
     broadcast State {
-        body<'de> = StateBody;
+        body<'de> = StateBody<'de>;
     }
 }

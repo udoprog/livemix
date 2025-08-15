@@ -2,24 +2,38 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
+use bittle::{Bits, BitsMut};
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use protocol::consts::Direction;
 use slab::Slab;
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
-use crate::model;
+pod::macros::flags! {
+    #[examples = [INPUT_PORTS]]
+    #[not_set = []]
+    #[module = livemix::shared]
+    pub struct ClientMask(u64) {
+        NONE;
+        /// Input ports have changed.
+        INPUT_PORTS = 1 << 0;
+        /// Output ports have changed.
+        OUTPUT_PORTS = 1 << 1;
+    }
+}
+
+use crate::model::{self, Config};
 
 struct ClientInner {
     index: usize,
     // Notification for the given client.
     notify: Notify,
     // Bitset of ports that have been changed.
-    changes: AtomicU64,
-    added_inputs: AtomicU64,
-    added_outputs: AtomicU64,
+    volumes: AtomicU64,
+    // The current mask of changes.
+    mask: AtomicU64,
     // Weak reference to inner collection.
-    inner: Weak<Inner>,
+    shared: Weak<SharedInner>,
 }
 
 impl Drop for ClientInner {
@@ -27,18 +41,18 @@ impl Drop for ClientInner {
     fn drop(&mut self) {
         // When dropping the last client impl, drop the client from the shared
         // collection.
-        let Some(inner) = self.inner.upgrade() else {
+        let Some(shared) = self.shared.upgrade() else {
             return;
         };
 
         tracing::info!(client.index = self.index, "Removing client");
-        inner.clients.lock().remove(self.index);
+        shared.clients.lock().remove(self.index);
     }
 }
 
 /// Accessor for full shared state.
 pub struct SharedState {
-    inner: Arc<Inner>,
+    inner: Arc<SharedInner>,
 }
 
 impl SharedState {
@@ -73,23 +87,40 @@ pub struct SharedClient {
 
 impl SharedClient {
     #[inline]
-    fn new(index: usize, inner: Weak<Inner>) -> Self {
+    fn new(index: usize, inner: Weak<SharedInner>) -> Self {
         Self {
             inner: Arc::new(ClientInner {
                 index,
                 notify: Notify::new(),
-                changes: AtomicU64::new(0),
-                added_inputs: AtomicU64::new(0),
-                added_outputs: AtomicU64::new(0),
-                inner,
+                volumes: AtomicU64::new(0),
+                mask: AtomicU64::new(0),
+                shared: inner,
             }),
         }
+    }
+
+    /// Mark the client as initialized, which will cause all updates to be signaled.
+    #[inline]
+    pub fn initialize(&self) {
+        let Some(shared) = self.inner.shared.upgrade() else {
+            return;
+        };
+
+        let mut volumes = 0u64;
+
+        for (i, _) in shared.volumes.iter().enumerate() {
+            volumes.set_bit(i as u32);
+        }
+
+        let mask = ClientMask::INPUT_PORTS | ClientMask::OUTPUT_PORTS;
+        self.inner.volumes.store(volumes, Ordering::Release);
+        self.inner.mask.store(mask.into_raw(), Ordering::Release);
     }
 
     /// Get the full shared state.
     #[inline]
     pub fn state(&self) -> Option<SharedState> {
-        let inner = self.inner.inner.upgrade()?;
+        let inner = self.inner.shared.upgrade()?;
         Some(SharedState { inner })
     }
 
@@ -100,7 +131,7 @@ impl SharedClient {
 
     /// Set the volume for a port.
     pub fn set_volume(&self, port_id: u32, volume: f32) {
-        let Some(inner) = self.inner.inner.upgrade() else {
+        let Some(inner) = self.inner.shared.upgrade() else {
             return;
         };
 
@@ -118,43 +149,38 @@ impl SharedClient {
                 continue;
             };
 
-            inner.changes.fetch_or(1 << port_id, Ordering::AcqRel);
+            inner.volumes.fetch_or(1 << port_id, Ordering::AcqRel);
             inner.notify.notify_one();
         }
     }
 
     /// Set the volume for a port.
     pub fn add_port(&self, direction: Direction, name: &str) {
-        let Some(inner) = self.inner.inner.upgrade() else {
+        let Some(inner) = self.inner.shared.upgrade() else {
             return;
         };
 
-        let mut ports = match direction {
-            Direction::INPUT => inner.input_ports.lock(),
-            Direction::OUTPUT => inner.output_ports.lock(),
+        let (mut ports, mask) = match direction {
+            Direction::INPUT => (inner.input_ports.lock(), ClientMask::INPUT_PORTS),
+            Direction::OUTPUT => (inner.output_ports.lock(), ClientMask::OUTPUT_PORTS),
             _ => return,
         };
-
-        let len = ports.len();
 
         ports.push(Port {
             name: name.to_string(),
         });
 
-        inner.notify(self.inner.index, |inner| match direction {
-            Direction::INPUT => {
-                inner.added_inputs.fetch_add(1 << len, Ordering::AcqRel);
-            }
-            Direction::OUTPUT => {
-                inner.added_outputs.fetch_add(1 << len, Ordering::AcqRel);
-            }
-            _ => {}
-        });
+        inner.notify(self.inner.index, mask);
+    }
+
+    /// Return the set of volumes that have been changed.
+    pub fn volumes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.inner.volumes.swap(0, Ordering::AcqRel).iter_ones()
     }
 
     /// Get the volume for the specified port and direction.
     pub fn volume(&self, port_id: u32) -> Option<f32> {
-        let inner = self.inner.inner.upgrade()?;
+        let inner = self.inner.shared.upgrade()?;
         let volume = inner.volumes.get(port_id as usize)?;
         Some(f32::from_bits(volume.load(Ordering::Acquire)))
     }
@@ -163,26 +189,18 @@ impl SharedClient {
     pub fn notified(&self) -> Notified<'_> {
         self.inner.notify.notified()
     }
-
-    pub fn changes(&self) -> u64 {
-        self.inner.changes.swap(0, Ordering::AcqRel)
-    }
-
-    pub fn added_inputs(&self) -> u64 {
-        self.inner.added_inputs.swap(0, Ordering::AcqRel)
-    }
-
-    pub fn added_outputs(&self) -> u64 {
-        self.inner.added_outputs.swap(0, Ordering::AcqRel)
+    pub fn mask(&self) -> ClientMask {
+        ClientMask::from_raw(self.inner.mask.swap(0, Ordering::AcqRel))
     }
 }
 
+#[derive(Clone)]
 pub struct Port {
     /// The name of the input port.
     pub name: String,
 }
 
-struct Inner {
+struct SharedInner {
     input_ports: Mutex<Vec<Port>>,
     output_ports: Mutex<Vec<Port>>,
     // Output volumes.
@@ -191,8 +209,8 @@ struct Inner {
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
 
-impl Inner {
-    fn notify(&self, this: usize, set: impl Fn(&ClientInner)) {
+impl SharedInner {
+    fn notify(&self, this: usize, mask: ClientMask) {
         for (index, client) in self.clients.lock().iter() {
             // Don't notify the client which made the change.
             if index == this {
@@ -203,7 +221,7 @@ impl Inner {
                 continue;
             };
 
-            set(&inner);
+            inner.mask.fetch_or(mask.into_raw(), Ordering::AcqRel);
             inner.notify.notify_one();
         }
     }
@@ -212,32 +230,48 @@ impl Inner {
 /// Shared state for the server.
 #[derive(Clone)]
 pub struct Shared {
-    inner: Arc<Inner>,
+    inner: Arc<SharedInner>,
 }
 
 impl Shared {
     /// Construct new shared.
     #[inline]
-    pub fn from_config() -> Result<Self> {
-        let config = crate::model::from_config()?;
-
+    pub fn from_config(config: &Config) -> Result<Self> {
         let mut input_ports = Vec::new();
 
-        for (_, port) in config.input_ports.into_iter().enumerate() {
-            input_ports.push(Port { name: port.name });
+        for (_, port) in config.input_ports.iter().enumerate() {
+            input_ports.push(Port {
+                name: port.name.clone(),
+            });
         }
 
         let mut output_ports = Vec::new();
 
-        for (_, port) in config.output_ports.into_iter().enumerate() {
-            output_ports.push(Port { name: port.name });
+        for (_, port) in config.output_ports.iter().enumerate() {
+            output_ports.push(Port {
+                name: port.name.clone(),
+            });
+        }
+
+        let mut volumes = (0..128).map(|_| AtomicU32::new(0)).collect::<Vec<_>>();
+
+        for (&(direction, index), &gain) in config.port_gains.iter() {
+            if direction != model::Direction::Output {
+                continue;
+            }
+
+            let Some(v) = volumes.get_mut(index as usize) else {
+                continue;
+            };
+
+            *v = AtomicU32::new(f32::to_bits(gain));
         }
 
         Ok(Self {
-            inner: Arc::new(Inner {
+            inner: Arc::new(SharedInner {
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
-                volumes: (0..128).map(|_| AtomicU32::new(0)).collect(),
+                volumes,
                 clients: Mutex::new(Slab::new()),
             }),
         })

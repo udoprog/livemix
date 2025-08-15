@@ -481,6 +481,8 @@ macro_rules! get_direction_mut {
 pub struct Ports {
     input_ports: Vec<Port>,
     output_ports: Vec<Port>,
+    last_input_len: usize,
+    last_output_len: usize,
 }
 
 impl Ports {
@@ -490,47 +492,101 @@ impl Ports {
         Self {
             input_ports: Vec::new(),
             output_ports: Vec::new(),
+            last_input_len: 0,
+            last_output_len: 0,
         }
     }
 
+    /// Resize the input ports.
+    ///
+    /// Any ports which exist and fall outside of the specified range will be
+    /// removed.
+    #[inline]
+    pub fn resize_inputs<E>(
+        &mut self,
+        len: usize,
+        mut resize_with: impl FnMut(&mut Port) -> Result<(), E> + Copy,
+    ) -> Result<(), E> {
+        if len < self.input_ports.len() {
+            self.input_ports.truncate(len);
+        } else {
+            for n in self.input_ports.len()..len {
+                let mut port = Port::new(Direction::INPUT, PortId::new(n as u32));
+                resize_with(&mut port)?;
+                self.input_ports.push(port);
+            }
+        }
+
+        self.last_input_len = self.last_input_len.max(len);
+        Ok(())
+    }
+
+    /// Resize the output ports.
+    ///
+    /// Any ports which exist and fall outside of the specified range will be
+    /// removed.
+    #[inline]
+    pub fn resize_outputs<E>(
+        &mut self,
+        len: usize,
+        mut resize_with: impl FnMut(&mut Port) -> Result<(), E> + Copy,
+    ) -> Result<(), E> {
+        if len < self.output_ports.len() {
+            self.output_ports.truncate(len);
+        } else {
+            for n in self.output_ports.len()..len {
+                let mut port = Port::new(Direction::OUTPUT, PortId::new(n as u32));
+                resize_with(&mut port)?;
+                self.output_ports.push(port);
+            }
+        }
+
+        self.last_output_len = self.last_output_len.max(len);
+        Ok(())
+    }
+
+    /// Iterate over input ports that should be removed.
+    #[inline]
+    pub fn removed(&mut self) -> impl Iterator<Item = (Direction, PortId)> {
+        let last = mem::replace(&mut self.last_input_len, self.input_ports.len());
+        let a = (self.input_ports.len()..last).map(|id| (Direction::INPUT, PortId::new(id as u32)));
+
+        let last = mem::replace(&mut self.last_output_len, self.output_ports.len());
+        let b =
+            (self.output_ports.len()..last).map(|id| (Direction::OUTPUT, PortId::new(id as u32)));
+        a.chain(b)
+    }
+
     /// Access input ports.
+    #[inline]
     pub fn inputs(&self) -> &[Port] {
         &self.input_ports
     }
 
     /// Access input ports mutably.
+    #[inline]
     pub fn inputs_mut(&mut self) -> &mut [Port] {
         &mut self.input_ports
     }
 
     /// Access output ports.
+    #[inline]
     pub fn outputs(&self) -> &[Port] {
         &self.output_ports
     }
 
     /// Access output ports mutably.
+    #[inline]
     pub fn outputs_mut(&mut self) -> &mut [Port] {
         &mut self.output_ports
     }
 
-    /// Get existing or insert a new port.
-    pub fn get_or_insert(&mut self, direction: Direction, id: PortId) -> Result<&mut Port> {
-        let ports = get_direction_mut!(self, direction)?;
-
-        let id = if id.index() < ports.len() {
-            id
-        } else {
-            let Ok(id) = u32::try_from(ports.len()) else {
-                bail!("Too many ports in {direction:?} direction");
-            };
-
-            let id = PortId(id);
-            let mut port = Port::new(direction, id);
-            ports.push(port);
-            id
-        };
-
-        Ok(&mut ports[id.index()])
+    /// Iterate over all ports.
+    #[inline]
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Port> {
+        self.input_ports
+            .iter_mut()
+            .chain(self.output_ports.iter_mut())
     }
 
     /// Insert a new port in the specified direction and return the inserted

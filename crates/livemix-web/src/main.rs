@@ -1,6 +1,8 @@
 mod components;
 use std::{fmt::Write, rc::Rc};
 
+use crate::state::{Port, Slider};
+
 use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
 
 mod gain;
@@ -132,6 +134,12 @@ impl Component for App {
                 };
 
                 match state {
+                    api::StateBody::Connected => {
+                        self.state.sliders.borrow_mut().clear();
+                        self.state.input_ports.borrow_mut().clear();
+                        self.state.output_ports.borrow_mut().clear();
+                        self.ready = false;
+                    }
                     api::StateBody::Started => {
                         self.ready = true;
                     }
@@ -140,6 +148,22 @@ impl Component for App {
                             self.state.sliders.borrow_mut().get_mut(port_id as usize)
                         {
                             slider.volume = volume;
+                        }
+                    }
+                    api::StateBody::AddPort(api::AddPortRequest { direction, name }) => {
+                        match direction {
+                            api::Direction::Input => {
+                                self.state.input_ports.borrow_mut().push(Port {
+                                    name: name.to_owned(),
+                                });
+                            }
+                            api::Direction::Output => {
+                                self.state.output_ports.borrow_mut().push(Port {
+                                    name: name.to_owned(),
+                                });
+
+                                self.state.sliders.borrow_mut().push(Slider { volume: 0.0 });
+                            }
                         }
                     }
                 }
