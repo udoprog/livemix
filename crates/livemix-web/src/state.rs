@@ -23,7 +23,8 @@ pub(crate) struct Slider {
 
 #[derive(Debug)]
 pub(crate) struct State {
-    pub(crate) sliders: RefCell<BTreeMap<PortUuid, Slider>>,
+    pub(crate) input_sliders: RefCell<BTreeMap<PortUuid, Slider>>,
+    pub(crate) output_sliders: RefCell<BTreeMap<PortUuid, Slider>>,
     pub(crate) input_ports: RefCell<BTreeMap<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<BTreeMap<PortUuid, Port>>,
     pub(crate) links: RefCell<BTreeSet<(PortUuid, PortUuid)>>,
@@ -84,6 +85,22 @@ impl Direction {
             Direction::Output => Direction::Input,
         }
     }
+
+    #[inline]
+    pub(crate) fn from_api(direction: api::Direction) -> Self {
+        match direction {
+            api::Direction::Input => Direction::Input,
+            api::Direction::Output => Direction::Output,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_api(self) -> api::Direction {
+        match self {
+            Direction::Input => api::Direction::Input,
+            Direction::Output => api::Direction::Output,
+        }
+    }
 }
 
 impl fmt::Display for Direction {
@@ -113,7 +130,8 @@ impl State {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            sliders: RefCell::new(BTreeMap::new()),
+            input_sliders: RefCell::new(BTreeMap::new()),
+            output_sliders: RefCell::new(BTreeMap::new()),
             input_ports: RefCell::new(BTreeMap::new()),
             output_ports: RefCell::new(BTreeMap::new()),
             links: RefCell::new(BTreeSet::new()),
@@ -121,10 +139,20 @@ impl State {
     }
 
     /// Access ports in the specified direction.
+    #[inline]
     pub(crate) fn ports(&self, direction: Direction) -> &RefCell<BTreeMap<PortUuid, Port>> {
         match direction {
             Direction::Input => &self.input_ports,
             Direction::Output => &self.output_ports,
+        }
+    }
+
+    /// Access sliders in the specified direction.
+    #[inline]
+    pub(crate) fn sliders(&self, direction: Direction) -> &RefCell<BTreeMap<PortUuid, Slider>> {
+        match direction {
+            Direction::Input => &self.input_sliders,
+            Direction::Output => &self.output_sliders,
         }
     }
 }

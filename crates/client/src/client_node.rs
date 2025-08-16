@@ -194,7 +194,8 @@ impl ClientNode {
     }
 
     pub fn duration(&self) -> Option<u64> {
-        let io_position = &mut self.io_position.as_ref()?;
+        let io_position = self.io_position.as_ref()?;
+        let driver_id = unsafe { volatile!(io_position, clock.id).read() };
         Some(unsafe { volatile!(io_position, clock.duration).read() })
     }
 

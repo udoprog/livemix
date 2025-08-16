@@ -4,7 +4,7 @@ use core::time::Duration;
 use protocol::ids::IdSet;
 
 /// Efficiently collected processing statistics.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Stats {
     pub no_output_buffer: usize,
     pub no_input_buffer: usize,

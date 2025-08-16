@@ -3,8 +3,8 @@ use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::Global;
 use crate::components::Slider;
+use crate::{Direction, Global};
 
 pub(crate) enum Msg {
     SetGlobal(Global),
@@ -14,6 +14,7 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
+    pub(crate) direction: Direction,
     pub(crate) ws: ws::Handle,
     pub(crate) onvolume: Callback<(PortUuid, f32)>,
 }
@@ -53,12 +54,22 @@ impl Component for Mix {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let sliders = self.global.sliders(ctx.props().direction).borrow();
+        let ports = self.global.ports(ctx.props().direction).borrow();
+
         html! {
             <div class="columns push gap-xs">
-                {for self.global.sliders.borrow().values().map(|s| {
+                {for sliders.values().map(|s| {
                     let port_id = s.port_id;
+
+                    let title = if let Some(p) = ports.get(&s.port_id) {
+                        p.name.clone()
+                    } else {
+                        String::from("")
+                    };
+
                     let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(port_id, v));
-                    html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} />)
+                    html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} {title} />)
                 })}
             </div>
         }

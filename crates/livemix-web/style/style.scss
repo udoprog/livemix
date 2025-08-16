@@ -17,12 +17,16 @@ $thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
     --background-color: #2a2a2a;
 
     --button-color: #d9d9d9;
-    --button-mute-color: #ad3636;
-    --button-mute-border-color: #d56161;
-    --button-mute-hover-color: #ff4d4d;
-    --button-solo-color: #767735;
-    --button-solo-border-color: #bbbb76;
-    --button-solo-hover-color: #f6f86a;
+    --button-mute-color: #5a1d1d;
+    --button-mute-border-color: #862b2b;
+    --button-mute-hover-color: #5a5a5a;
+    --button-mute-hover-background: #ffb5b5;
+
+    --button-solo-color: #414206;
+    --button-solo-border-color: #7a7c0d;
+    --button-solo-hover-background: #fcffab;
+    --button-solo-hover-color: #5a5a5a;
+
     --button-border-color: #b1b1b1;
     --button-background-color: #525252;
     --button-hover-color: #8b7777;
@@ -171,12 +175,14 @@ h6 {
     cursor: pointer;
     background-color: var(--button-background-color);
     padding: 0.1rem 0.2rem;
+    text-align: center;
+    overflow: hidden;
 
     &.sm {
         font-size: 80%;
     }
 
-    &:hover {
+    &:not(.disabled):hover {
         background-color: var(--button-hover-color);
     }
 
@@ -185,30 +191,35 @@ h6 {
     }
 
     &.solo {
-        border-width: 2px;
         background-color: var(--button-solo-color);
         border-color: var(--button-solo-border-color);
 
-        &:hover {
-            background-color: var(--button-solo-hover-color);
+        &:not(.disabled):hover {
+            color: var(--button-solo-hover-color);
+            background-color: var(--button-solo-hover-background);
         }
     }
 
     &.mute {
-        border-width: 2px;
         background-color: var(--button-mute-color);
         border-color: var(--button-mute-border-color);
 
-        &:hover {
-            background-color: var(--button-mute-hover-color);
+        &:not(.disabled):hover {
+            color: var(--button-mute-hover-color);
+            background-color: var(--button-mute-hover-background);
         }
     }
 
     &.square {
-        height: 4em;
-        width: 4em;
+        height: 48px;
+        width: 48px;
         font-size: 60%;
         font-weight: bold;
+
+        &.title {
+            font-size: 50%;
+            height: 24px;
+        }
     }
 }
 

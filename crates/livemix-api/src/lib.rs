@@ -56,8 +56,10 @@ impl From<PortUuid> for Key {
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
     /// The port is in the input direction.
+    #[musli(Text, name = "in")]
     Input,
     /// The port is in the output direction.
+    #[musli(Text, name = "out")]
     Output,
 }
 
@@ -137,8 +139,8 @@ impl Direction {
     /// Get a short string for the given direction.
     pub fn short(&self) -> &'static str {
         match self {
-            Direction::Input => "input",
-            Direction::Output => "output",
+            Direction::Input => "in",
+            Direction::Output => "out",
         }
     }
 }

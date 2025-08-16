@@ -60,10 +60,7 @@ impl Component for Ports {
                 true
             }
             Msg::AddPort => {
-                let direction = match ctx.props().direction {
-                    Direction::Input => api::Direction::Input,
-                    Direction::Output => api::Direction::Output,
-                };
+                let direction = ctx.props().direction.to_api();
 
                 self.add_port =
                     ctx.props()

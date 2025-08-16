@@ -232,12 +232,9 @@ impl PortBuffers {
     }
 
     /// Get the next free buffer in the set.
-    pub fn next_output<'mix>(
-        &mut self,
-        mixes: &'mix mut PortMixes,
-    ) -> Option<PortOutputBuffer<'mix, '_>> {
+    pub fn next_output(&mut self, io: &mut PortMixes) -> Option<PortOutputBuffer> {
         // Recycle buffers before we try and acquire a new one.
-        for buf in &mut mixes.buffers {
+        for buf in &mut io.buffers {
             let status = unsafe { volatile!(buf.region, status).read() };
             let target_id = unsafe { volatile!(buf.region, buffer_id).read() };
 
@@ -252,7 +249,7 @@ impl PortBuffers {
         let buf = 'buf: {
             for buf in &mut buf.buffers {
                 if buf.mixes == 0 {
-                    for mix in &mixes.buffers {
+                    for mix in &io.buffers {
                         buf.mixes.set_bit(mix.mix_id.into_u32())
                     }
 
@@ -263,14 +260,14 @@ impl PortBuffers {
             return None;
         };
 
+        let io = NonNull::from(io);
         let b = NonNull::from(buf);
         let port_buffers = NonNull::from(self);
 
         Some(PortOutputBuffer {
-            io: mixes,
+            io,
             port_buffers,
             buf: b,
-            _marker: PhantomData,
         })
     }
 }
@@ -304,28 +301,29 @@ impl PortInputBuffer<'_, '_> {
 
 /// An output buffer related to a port.
 #[must_use = "In order for the output buffer to be used, `have_data` must be called"]
-pub struct PortOutputBuffer<'io, 'buf> {
-    io: &'io mut PortMixes,
+pub struct PortOutputBuffer {
+    io: NonNull<PortMixes>,
     port_buffers: NonNull<PortBuffers>,
     pub buf: NonNull<Buffer>,
-    _marker: PhantomData<&'buf mut PortBuffers>,
 }
 
-impl PortOutputBuffer<'_, '_> {
+impl PortOutputBuffer {
     /// Access the underlying buffer.
-    pub fn buffer_mut(&mut self) -> &mut Buffer {
+    pub unsafe fn buffer_mut(&mut self) -> &mut Buffer {
         // SAFETY: Returning this mutable reference prevents calling `have_data`
         // which requires mixed access again.
         unsafe { self.buf.as_mut() }
     }
 
     /// Mark the output buffer as having data.
-    pub fn have_data(mut self) -> Result<()> {
+    pub unsafe fn have_data(mut self) -> Result<()> {
         let id = unsafe { self.buf.as_ref().id };
         let port_buffers = unsafe { self.port_buffers.as_mut() };
 
+        let io = unsafe { self.io.as_mut() };
+
         // Recycle buffers.
-        for buf in &mut self.io.buffers {
+        for buf in &mut io.buffers {
             let status = unsafe { volatile!(buf.region, status).read() };
 
             if !(status & Status::NEED_DATA) && !(status & Status::OK) {
@@ -477,9 +475,9 @@ macro_rules! get_direction_mut {
 
 #[derive(Default)]
 pub struct Ports {
-    input_ports: Vec<Port>,
+    pub input_ports: Vec<Port>,
     input_ports_old_len: usize,
-    output_ports: Vec<Port>,
+    pub output_ports: Vec<Port>,
     output_ports_old_len: usize,
 }
 

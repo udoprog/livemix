@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 
 use anyhow::{Context, Result, bail};
+use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
-use client::{ClientNode, ClientNodeId, MixId, Port, PortId, Stats, Stream};
+use client::{ClientNode, ClientNodeId, Port, PortId, PortOutputBuffer, Stats, Stream};
 use pod::{ChoiceType, Type};
 use protocol::Connection;
 use protocol::consts::Direction;
@@ -21,24 +21,24 @@ use crate::SharedClient;
 use crate::shared::ClientEvent;
 
 const BUFFER_SAMPLES: u32 = 128;
-const M_PI_M2: f32 = std::f32::consts::PI * 2.0;
 const DEFAULT_RATE: u32 = 48000;
-const DEFAULT_VOLUME: f32 = 0.0;
-const TONE: f32 = 440.0;
 
-struct InputBuffer {
-    format: object::AudioFormat,
-    buf: Vec<f32>,
+struct Output {
+    port_id: PortId,
+    ob: PortOutputBuffer,
+    written: bool,
+    samples: usize,
 }
 
 pub struct AudioBackend {
     tick: usize,
     formats: HashMap<(Direction, PortId), object::AudioFormat>,
-    accumulators: HashMap<PortId, f32>,
-    inputs: HashMap<(PortId, MixId), InputBuffer>,
     stats: Stats,
-    volumes: Vec<f32>,
-    shared_to_local: HashMap<(api::Direction, api::PortUuid), PortId>,
+    input_gains: Vec<f32>,
+    output_gains: Vec<f32>,
+    to_port: HashMap<(api::Direction, api::PortUuid), PortId>,
+    routes: Box<[u64; 64]>,
+    outputs: Vec<Option<Output>>,
 }
 
 // SAFETY: Sending the audio backend across threads is not an issue.
@@ -49,16 +49,17 @@ impl AudioBackend {
         AudioBackend {
             tick: 0,
             formats: HashMap::new(),
-            accumulators: HashMap::new(),
-            inputs: HashMap::new(),
             stats: Stats::default(),
-            volumes: vec![DEFAULT_VOLUME; 64],
-            shared_to_local: HashMap::new(),
+            input_gains: Vec::new(),
+            output_gains: Vec::new(),
+            to_port: HashMap::new(),
+            routes: Box::new([0; 64]),
+            outputs: Vec::with_capacity(64),
         }
     }
 
     #[tracing::instrument(skip(self, node))]
-    fn process(&mut self, node: &mut ClientNode) -> Result<()> {
+    fn process<'a>(&'a mut self, node: &mut ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
         node.start_process()?;
 
@@ -66,7 +67,37 @@ impl AudioBackend {
             bail!("Clock duration is not configured on node")
         };
 
-        for port in node.ports.inputs_mut() {
+        for port in &mut node.ports.output_ports {
+            let output = 'no: {
+                let Some(format) = self.formats.get(&(port.direction, port.id)) else {
+                    break 'no None;
+                };
+
+                if format.channels != 1
+                    || format.format != id::AudioFormat::F32P
+                    || format.rate == 0
+                {
+                    tracing::warn!(?format, "Unsupported format on output port");
+                    break 'no None;
+                }
+
+                let Some(ob) = port.port_buffers.next_output(&mut port.mixes) else {
+                    self.stats.no_output_buffer += 1;
+                    break 'no None;
+                };
+
+                Some(Output {
+                    port_id: port.id,
+                    ob,
+                    written: false,
+                    samples: usize::MAX,
+                })
+            };
+
+            self.outputs.push(output);
+        }
+
+        for port in &mut node.ports.input_ports {
             let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                 continue;
             };
@@ -75,6 +106,12 @@ impl AudioBackend {
                 tracing::warn!(?format, "Unsupported format on output port");
                 continue;
             }
+
+            let gain = if let Some(volume) = self.input_gains.get(port.id.index()) {
+                *volume
+            } else {
+                1.0
+            };
 
             for mix in port.mixes.iter_mut() {
                 let Some(ib) = port.port_buffers.next_input(mix) else {
@@ -82,93 +119,114 @@ impl AudioBackend {
                     continue;
                 };
 
-                let b = match self.inputs.entry((port.id, ib.mix_id())) {
-                    Entry::Occupied(mut e) => {
-                        if e.get().format != *format {
-                            e.get_mut().buf.clear();
-                            e.get_mut().format = format.clone();
-                        }
-
-                        e.into_mut()
-                    }
-                    Entry::Vacant(e) => e.insert(InputBuffer {
-                        format: format.clone(),
-                        buf: Vec::with_capacity(duration as usize),
-                    }),
-                };
-
                 let buffer = ib.buffer();
-                let _ = &buffer.metas[0];
                 let data = &buffer.datas[0];
 
-                unsafe {
-                    let Some(region) = data.valid_region() else {
-                        bail!("No valid memory region");
+                // SAFETY: Since this is an input buffer, we assume that it is
+                // valid.
+                let valid_region = unsafe { data.valid_region() };
+
+                let Some(input_region) = valid_region else {
+                    bail!("No valid memory region");
+                };
+
+                let input_region = input_region.cast_array::<f32>()?;
+
+                for id in self.routes[port.id.index()].iter_ones() {
+                    let Some(output) = self.outputs.get_mut(id as usize).and_then(Option::as_mut)
+                    else {
+                        continue;
                     };
 
-                    let region = region.cast_array::<f32>()?;
+                    let output_buffer = unsafe { output.ob.buffer_mut() };
+                    let output_data = &mut output_buffer.datas[0];
+                    let mut output_region = output_data
+                        .uninit_region()
+                        .cast_array::<MaybeUninit<f32>>()?;
 
-                    b.buf.reserve(region.len());
+                    let samples = output_region
+                        .len()
+                        .min(input_region.len())
+                        .min(duration as usize);
 
-                    b.buf
-                        .as_mut_ptr()
-                        .add(b.buf.len())
-                        .copy_from_nonoverlapping(region.as_ptr(), region.len());
+                    if output.written {
+                        // SAFETY: Since it is marked as written, the region must be valid.
+                        let mut output_region =
+                            unsafe { output_region.cast_array_unchecked::<f32>() };
 
-                    b.buf.set_len(b.buf.len() + region.len());
+                        for (o, i) in output_region
+                            .as_slice_mut()
+                            .iter_mut()
+                            .zip(input_region.as_slice())
+                            .take(samples)
+                        {
+                            *o += *i * gain;
+                        }
+
+                        output.samples = output.samples.min(samples);
+                    } else {
+                        for (o, i) in output_region
+                            .as_slice_mut()
+                            .iter_mut()
+                            .zip(input_region.as_slice())
+                            .take(samples)
+                        {
+                            o.write(*i * gain);
+                        }
+
+                        output.written = true;
+                        output.samples = output.samples.min(samples);
+                    }
                 }
 
                 ib.need_data()?;
             }
         }
 
-        for port in node.ports.outputs_mut() {
-            let Some(format) = self.formats.get(&(port.direction, port.id)) else {
-                continue;
-            };
-
-            if format.channels != 1 || format.format != id::AudioFormat::F32P || format.rate == 0 {
-                tracing::warn!(?format, "Unsupported format on output port");
-                continue;
-            }
-
-            let Some(mut ob) = port.port_buffers.next_output(&mut port.mixes) else {
-                self.stats.no_output_buffer += 1;
-                continue;
-            };
-
-            let accumulator = self.accumulators.entry(port.id).or_default();
-
-            let b = ob.buffer_mut();
-
-            let _ = &b.metas[0];
+        for mut output in self.outputs.drain(..).flatten() {
+            let b = unsafe { output.ob.buffer_mut() };
             let data = &mut b.datas[0];
 
-            let mut region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
-            let samples = region.len().min(duration as usize);
+            if !output.written {
+                let mut output_region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
 
-            let Some(volume) = self.volumes.get(port.id.index()).copied() else {
-                continue;
-            };
+                let samples = output_region.len().min(duration as usize);
 
-            for d in region.as_slice_mut().iter_mut().take(samples) {
-                d.write(accumulator.sin() * volume);
-                *accumulator += M_PI_M2 * TONE / format.rate as f32;
+                for s in output_region.as_slice_mut().iter_mut().take(samples) {
+                    s.write(0.0);
+                }
 
-                if *accumulator >= M_PI_M2 {
-                    *accumulator -= M_PI_M2;
+                output.samples = samples;
+            } else {
+                let mut output_region = data.uninit_region().cast_array::<f32>()?;
+
+                if let Some(volume) = self.output_gains.get(output.port_id.index()) {
+                    for s in output_region.as_slice_mut().iter_mut().take(output.samples) {
+                        *s *= volume;
+                    }
                 }
             }
 
+            if output.samples < duration as usize {
+                tracing::warn!(
+                    output.samples,
+                    duration,
+                    "collected output samples does not match duration"
+                );
+            }
+
             data.write_chunk(ffi::Chunk {
-                size: u32::try_from(samples.saturating_mul(mem::size_of::<f32>()))
+                size: u32::try_from(output.samples.saturating_mul(mem::size_of::<f32>()))
                     .unwrap_or(u32::MAX),
                 offset: 0,
                 stride: 4,
                 flags: ChunkFlags::NONE,
             });
 
-            ob.have_data()?;
+            // SAFETY: Use of buffers does not outlive the call to process.
+            unsafe {
+                output.ob.have_data()?;
+            }
         }
 
         node.end_process()?;
@@ -208,9 +266,7 @@ impl AudioBackend {
                         continue;
                     };
 
-                    if let Some(local_id) =
-                        self.shared_to_local.get(&(direction, port_uuid)).copied()
-                    {
+                    if let Some(local_id) = self.to_port.get(&(direction, port_uuid)).copied() {
                         let port = node.ports.get_mut(api_direction(direction), local_id)?;
 
                         if port.props.get(prop::PORT_NAME) != Some(&p.name) {
@@ -224,11 +280,11 @@ impl AudioBackend {
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                         add_port_params(port)?;
 
-                        self.shared_to_local.insert((direction, port_uuid), port.id);
+                        self.to_port.insert((direction, port_uuid), port.id);
                     }
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
-                    let Some(local_id) = self.shared_to_local.remove(&(direction, port_id)) else {
+                    let Some(local_id) = self.to_port.remove(&(direction, port_id)) else {
                         continue;
                     };
 
@@ -236,20 +292,47 @@ impl AudioBackend {
                     let _port = node.ports.remove(api_direction(direction), local_id)?;
                     // TODO: Free stuff related to port.
                 }
-                ClientEvent::VolumeChanged(port_id, volume) => {
-                    let Some(local_id) =
-                        self.shared_to_local.get(&(api::Direction::Output, port_id))
-                    else {
+                ClientEvent::VolumeChanged(direction, port_id, volume) => {
+                    let Some(local_id) = self.to_port.get(&(direction, port_id)) else {
                         continue;
                     };
 
-                    self.volumes[local_id.index()] = volume;
+                    let gains = match direction {
+                        api::Direction::Input => &mut self.input_gains,
+                        api::Direction::Output => &mut self.output_gains,
+                    };
+
+                    if gains.len() <= local_id.index() {
+                        gains.resize(local_id.index() + 1, 0.0);
+                    }
+
+                    gains[local_id.index()] = volume;
                 }
                 ClientEvent::LinkAdded(from, to) => {
-                    tracing::warn!(?from, ?to, "add");
+                    let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
+                        continue;
+                    };
+
+                    let Some(to) = self.to_port.get(&(api::Direction::Output, to)) else {
+                        continue;
+                    };
+
+                    if let Some(line) = self.routes.get_mut(from.index()) {
+                        line.set_bit(to.index() as u32);
+                    }
                 }
                 ClientEvent::LinkRemoved(from, to) => {
-                    tracing::warn!(?from, ?to, "remove");
+                    let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
+                        continue;
+                    };
+
+                    let Some(to) = self.to_port.get(&(api::Direction::Output, to)) else {
+                        continue;
+                    };
+
+                    if let Some(line) = self.routes.get_mut(from.index()) {
+                        line.clear_bit(to.index() as u32);
+                    }
                 }
             }
         }
@@ -465,7 +548,11 @@ fn add_port_params(port: &mut Port) -> Result<()> {
                 ChoiceType::RANGE,
                 Type::INT,
                 |choice| {
-                    choice.write((BUFFER_SAMPLES * mem::size_of::<f32>() as u32, 32, i32::MAX))
+                    choice.write((
+                        BUFFER_SAMPLES * mem::size_of::<f32>() as u32,
+                        8192,
+                        i32::MAX,
+                    ))
                 },
             )?;
 

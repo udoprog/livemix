@@ -62,9 +62,9 @@ async fn handler(
                         port_id,
                     }));
                 }
-                ClientEvent::VolumeChanged(port_id, gain) => {
+                ClientEvent::VolumeChanged(direction, port_id, gain) => {
                     events.push(api::StateBody::SetVolume(api::SetVolumeRequest {
-                        direction: api::Direction::Output,
+                        direction,
                         port_id,
                         volume: gain,
                     }));
@@ -156,11 +156,12 @@ impl ws::Handler for MyHandler {
     ) -> Result<(), Self::Error> {
         match kind {
             api::SetVolume::KIND => {
-                let Some(volume) = incoming.read::<api::SetVolumeRequest>() else {
+                let Some(gain) = incoming.read::<api::SetVolumeRequest>() else {
                     return Ok(());
                 };
 
-                self.client.set_volume(volume.port_id, volume.volume);
+                self.client
+                    .set_volume(gain.direction, gain.port_id, gain.volume);
                 outgoing.write(api::SetVolumeResponse);
             }
             api::AddPort::KIND => {

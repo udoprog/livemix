@@ -16,7 +16,9 @@ pub(crate) use self::state::{Direction, Global, Port, Slider};
 pub(crate) enum Route {
     #[at("/")]
     Main,
-    #[at("/:direction")]
+    #[at("/mix/:direction")]
+    Mix { direction: Direction },
+    #[at("/ports/:direction")]
     Ports { direction: Direction },
     #[at("/routing")]
     Routing,
@@ -35,7 +37,7 @@ enum Msg {
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
-    SetVolume(PortUuid, f32),
+    SetVolume(Direction, PortUuid, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
     ClearError,
 }
@@ -111,17 +113,21 @@ impl Component for App {
 
                 true
             }
-            Msg::SetVolume(port_id, volume) => {
+            Msg::SetVolume(direction, port_id, volume) => {
                 let req = api::SetVolumeRequest {
-                    direction: api::Direction::Output,
+                    direction: direction.to_api(),
                     port_id,
                     volume,
                 };
 
                 self.set_volume = self.ws.request(ctx, req, Msg::OnSetVolume);
 
-                if let Some(slider) = self.global.sliders.borrow_mut().get_mut(&port_id) {
-                    slider.volume = volume;
+                {
+                    let mut sliders = self.global.sliders(direction).borrow_mut();
+
+                    if let Some(slider) = sliders.get_mut(&port_id) {
+                        slider.volume = volume;
+                    }
                 }
 
                 self.global.bump();
@@ -141,7 +147,8 @@ impl Component for App {
 
                 match state {
                     api::StateBody::Connected => {
-                        self.global.sliders.borrow_mut().clear();
+                        self.global.input_sliders.borrow_mut().clear();
+                        self.global.output_sliders.borrow_mut().clear();
                         self.global.input_ports.borrow_mut().clear();
                         self.global.output_ports.borrow_mut().clear();
                         self.ready = false;
@@ -154,8 +161,11 @@ impl Component for App {
                         port_id,
                         volume,
                     }) => {
-                        if direction == api::Direction::Output
-                            && let Some(slider) = self.global.sliders.borrow_mut().get_mut(&port_id)
+                        if let Some(slider) = self
+                            .global
+                            .sliders(Direction::from_api(direction))
+                            .borrow_mut()
+                            .get_mut(&port_id)
                         {
                             slider.volume = volume;
                         }
@@ -164,43 +174,34 @@ impl Component for App {
                         direction,
                         port_id,
                         name,
-                    }) => match direction {
-                        api::Direction::Input => {
-                            self.global.input_ports.borrow_mut().insert(
-                                port_id,
-                                Port {
-                                    id: port_id,
-                                    name: name.to_owned(),
-                                },
-                            );
-                        }
-                        api::Direction::Output => {
-                            self.global.output_ports.borrow_mut().insert(
-                                port_id,
-                                Port {
-                                    id: port_id,
-                                    name: name.to_owned(),
-                                },
-                            );
+                    }) => {
+                        let direction = Direction::from_api(direction);
 
-                            self.global.sliders.borrow_mut().insert(
+                        self.global.ports(direction).borrow_mut().insert(
+                            port_id,
+                            Port {
+                                id: port_id,
+                                name: name.to_owned(),
+                            },
+                        );
+
+                        self.global.sliders(direction).borrow_mut().insert(
+                            port_id,
+                            Slider {
                                 port_id,
-                                Slider {
-                                    port_id,
-                                    volume: 0.0,
-                                },
-                            );
-                        }
-                    },
+                                volume: 0.0,
+                            },
+                        );
+                    }
                     api::StateBody::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
                         match direction {
                             api::Direction::Input => {
                                 self.global.input_ports.borrow_mut().remove(&port_id);
+                                self.global.input_sliders.borrow_mut().remove(&port_id);
                             }
                             api::Direction::Output => {
                                 self.global.output_ports.borrow_mut().remove(&port_id);
-
-                                self.global.sliders.borrow_mut().remove(&port_id);
+                                self.global.output_sliders.borrow_mut().remove(&port_id);
                             }
                         }
                     }
@@ -252,15 +253,25 @@ impl Component for App {
         let ready = self.ready;
         let ws = self.ws.clone();
 
-        let onvolume = ctx
-            .link()
-            .callback(|(port, volume)| Msg::SetVolume(port, volume));
+        let link = ctx.link().clone();
 
         let switch = Callback::from(move |route: Route| -> Html {
             match route {
-                Route::Main => html! {
-                    <Mix {ready} ws={ws.clone()} onvolume={onvolume.clone()} />
-                },
+                Route::Main => {
+                    html! {
+                        <div class="page">
+                            <h1>{"LiveMix Web"}</h1>
+                        </div>
+                    }
+                }
+                Route::Mix { direction } => {
+                    let onvolume = link
+                        .callback(move |(port, volume)| Msg::SetVolume(direction, port, volume));
+
+                    html! {
+                        <Mix {ready} ws={ws.clone()} direction={direction} onvolume={onvolume.clone()} />
+                    }
+                }
                 Route::Ports { direction } => html! {
                     <Ports {ready} ws={ws.clone()} {direction} />
                 },
@@ -288,7 +299,9 @@ impl Component for App {
                 <BrowserRouter>
                     <div class="container rows">
                         <div class="columns nav">
-                            <NavLink to={Route::Main}>{"Mix"}</NavLink>
+                            <NavLink to={Route::Main}>{"Main"}</NavLink>
+                            <NavLink to={Route::Mix { direction: Direction::Input }}>{"Input Mix"}</NavLink>
+                            <NavLink to={Route::Mix { direction: Direction::Output }}>{"Output Mix"}</NavLink>
                             <NavLink to={Route::Ports { direction: Direction::Input }}>{"Input Ports"}</NavLink>
                             <NavLink to={Route::Ports { direction: Direction::Output }}>{"Output Ports"}</NavLink>
                             <NavLink to={Route::Routing}>{"Routing"}</NavLink>

@@ -18,6 +18,8 @@ pub(crate) struct Props {
     pub(crate) volume: f32,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    #[prop_or_default]
+    pub(crate) title: String,
 }
 
 pub(crate) struct Slider {
@@ -133,6 +135,7 @@ impl Component for Slider {
 
         html! {
             <div class="rows center gap-xs">
+                <button class="btn disabled square title">{ctx.props().title.clone()}</button>
                 <button class="btn square mute">{"MUTE"}</button>
                 <button class="btn square solo">{"SOLO"}</button>
 

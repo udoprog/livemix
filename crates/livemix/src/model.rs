@@ -79,8 +79,8 @@ impl Config {
                         .retain(|p| p.direction != direction || p.id != port_uuid);
                     self.changed = true;
                 }
-                ClientEvent::VolumeChanged(port_uuid, gain) => {
-                    match self.gains.entry((Direction::Output, port_uuid)) {
+                ClientEvent::VolumeChanged(direction, port_uuid, gain) => {
+                    match self.gains.entry((direction, port_uuid)) {
                         Entry::Occupied(mut e) => {
                             if *e.get() == gain {
                                 continue;

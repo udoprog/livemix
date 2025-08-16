@@ -53,7 +53,7 @@ pub enum ClientEvent {
     /// A port has been removed.
     PortRemoved(api::Direction, PortUuid),
     /// The volume of a port has been changed.
-    VolumeChanged(PortUuid, f32),
+    VolumeChanged(api::Direction, PortUuid, f32),
     /// A link was added.
     LinkAdded(PortUuid, PortUuid),
     /// A link was removed.
@@ -93,7 +93,7 @@ impl SharedState<'_> {
 
     /// Write volumes to the given iterator in port uuid order.
     pub fn write_volumes(&self, out: &mut Vec<f32>) {
-        let volumes = self.inner.volumes.lock();
+        let volumes = self.inner.gains.lock();
 
         out.resize(volumes.len(), 0.0);
 
@@ -163,8 +163,8 @@ impl SharedClient {
             queue.push_back(ClientEvent::PortUpdated(Direction::Output, port.id));
         }
 
-        for (port_id, volume) in shared.inner.volumes.lock().iter() {
-            queue.push_back(ClientEvent::VolumeChanged(*port_id, *volume));
+        for ((direction, port_id), volume) in shared.inner.gains.lock().iter() {
+            queue.push_back(ClientEvent::VolumeChanged(*direction, *port_id, *volume));
         }
 
         for &(from, to) in shared.inner.links.lock().iter() {
@@ -192,11 +192,15 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn set_volume(&self, port_id: PortUuid, volume: f32) {
-        self.inner.shared.volumes.lock().insert(port_id, volume);
+    pub fn set_volume(&self, direction: Direction, port_id: PortUuid, volume: f32) {
+        self.inner
+            .shared
+            .gains
+            .lock()
+            .insert((direction, port_id), volume);
         self.inner.shared.notify(
             self.inner.index,
-            ClientEvent::VolumeChanged(port_id, volume),
+            ClientEvent::VolumeChanged(direction, port_id, volume),
         );
     }
 
@@ -272,7 +276,7 @@ struct SharedInner {
     output_ports: Mutex<BTreeMap<PortUuid, Port>>,
     links: Mutex<BTreeSet<(PortUuid, PortUuid)>>,
     // Output volumes.
-    volumes: Mutex<BTreeMap<PortUuid, f32>>,
+    gains: Mutex<BTreeMap<(Direction, PortUuid), f32>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
@@ -326,12 +330,10 @@ impl Shared {
             .map(|p| (p.id, to_shared(p)))
             .collect::<BTreeMap<_, _>>();
 
-        let mut volumes = BTreeMap::new();
+        let mut gains = BTreeMap::new();
 
         for (&(direction, port_id), &gain) in config.gains.iter() {
-            if direction == Direction::Output {
-                volumes.insert(port_id, gain);
-            }
+            gains.insert((direction, port_id), gain);
         }
 
         let links = config.links.clone();
@@ -342,7 +344,7 @@ impl Shared {
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
                 links: Mutex::new(links),
-                volumes: Mutex::new(volumes),
+                gains: Mutex::new(gains),
                 clients: Mutex::new(Slab::new()),
             }),
         })
