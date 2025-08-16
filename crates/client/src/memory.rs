@@ -203,6 +203,18 @@ impl<T> Region<[T]> {
     }
 
     /// Limit the size of the region.
+    #[inline]
+    pub unsafe fn size_unchecked(&self, size: usize) -> Region<[T]> {
+        Region {
+            file: self.file,
+            size,
+            ptr: self.ptr,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Limit the size of the region.
+    #[inline]
     pub fn size(&self, size: usize) -> Result<Region<[T]>> {
         if size > self.size {
             bail!(

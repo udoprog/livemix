@@ -229,46 +229,68 @@ h6 {
     }
 }
 
-input[type=range].slider {
-    -webkit-appearance: none;
-    appearance: none;
-    writing-mode: vertical-lr;
-    direction: rtl;
+.slider {
+    .levels {
+        position: relative;
+        top: 6%;
+        height: 88%;
+        width: 4px;
+        background-color: #00000000;
+        background: url('/assets/levels.svg') no-repeat center center;
+        background-size: auto 100%;
 
-    vertical-align: bottom;
-    width: $slider-width;
-    height: $slider-height;
-
-    background: transparent;
-    background: url('/assets/notches.svg') no-repeat center center;
-    background-size: auto 100%;
-
-    &::-webkit-slider-runnable-track {
-        -webkit-appearance: none;
-        appearance: none;
+        &-cover {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 100%;
+            background: rgba(0, 0, 0, 1);
+        }
     }
 
-    &::-webkit-slider-thumb {
+    input[type=range].gain {
         -webkit-appearance: none;
         appearance: none;
-        background: url('/assets/thumb.svg') no-repeat center center;
-        background-size: auto 100%;
-        width: $thumb-width;
-        height: $thumb-height;
-        border: 0;
-        border-radius: 0.5rem;
-        cursor: pointer;
-    }
+        writing-mode: vertical-lr;
+        direction: rtl;
 
-    &::-moz-range-thumb {
-        appearance: none;
-        background: url('/assets/thumb.svg') no-repeat center center;
+        vertical-align: bottom;
+        width: $slider-width;
+        height: $slider-height;
+
+        background: transparent;
+        background: url('/assets/notches.svg') no-repeat center center;
         background-size: auto 100%;
-        width: $thumb-width;
-        height: $thumb-height;
-        border: 0;
-        border-radius: 0.5rem;
-        cursor: pointer;
+
+        &::-webkit-slider-runnable-track {
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        &::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            background: url('/assets/thumb.svg') no-repeat center center;
+            background-size: auto 100%;
+            width: $thumb-width;
+            height: $thumb-height;
+            border: 0;
+            border-radius: 0.5rem;
+            cursor: pointer;
+        }
+
+        &::-moz-range-thumb {
+            appearance: none;
+            background: url('/assets/thumb.svg') no-repeat center center;
+            background-size: auto 100%;
+            width: $thumb-width;
+            height: $thumb-height;
+            border: 0;
+            border-radius: 0.5rem;
+            cursor: pointer;
+        }
     }
 }
 

@@ -172,6 +172,15 @@ pub enum StateBody {
     LinkRemoved(LinkRemovedEvent),
 }
 
+/// Output samples send.
+#[derive(Debug, Encode, Decode)]
+pub struct SamplesBody {
+    /// Input samples collected.
+    pub input_samples: Vec<f32>,
+    /// Output samples collected.
+    pub output_samples: Vec<f32>,
+}
+
 api::define! {
     endpoint SetVolume {
         request = SetVolumeRequest;
@@ -195,5 +204,9 @@ api::define! {
 
     broadcast State {
         body<'de> = StateBody;
+    }
+
+    broadcast Samples {
+        body<'de> = SamplesBody;
     }
 }

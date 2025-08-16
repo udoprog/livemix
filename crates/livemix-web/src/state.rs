@@ -28,6 +28,8 @@ pub(crate) struct State {
     pub(crate) input_ports: RefCell<BTreeMap<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<BTreeMap<PortUuid, Port>>,
     pub(crate) links: RefCell<BTreeSet<(PortUuid, PortUuid)>>,
+    pub(crate) input_samples: RefCell<Vec<f32>>,
+    pub(crate) output_samples: RefCell<Vec<f32>>,
 }
 
 #[derive(Clone)]
@@ -135,6 +137,8 @@ impl State {
             input_ports: RefCell::new(BTreeMap::new()),
             output_ports: RefCell::new(BTreeMap::new()),
             links: RefCell::new(BTreeSet::new()),
+            input_samples: RefCell::new(Vec::new()),
+            output_samples: RefCell::new(Vec::new()),
         }
     }
 

@@ -37,6 +37,7 @@ enum Msg {
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
+    OutputSamples(ws::Packet<api::Samples>),
     SetVolume(Direction, PortUuid, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
     ClearError,
@@ -60,6 +61,7 @@ struct App {
     service: ws::Service<Self>,
     ws: ws::Handle,
     _state: ws::Listener<api::State>,
+    _output_samples: ws::Listener<api::Samples>,
     _updates: ws::StateListener,
     open: bool,
     ready: bool,
@@ -78,12 +80,14 @@ impl Component for App {
         service.connect();
 
         let _state = handle.listen(ctx, Msg::StateUpdate);
+        let _output_samples = handle.listen(ctx, Msg::OutputSamples);
         let _updates = handle.state_changes(ctx, Msg::ConnectionUpdate);
 
         Self {
             service,
             ws: handle,
             _state,
+            _output_samples,
             _updates,
             open: false,
             ready: false,
@@ -214,6 +218,20 @@ impl Component for App {
                 }
 
                 // Indicates that interior state has been changed.
+                self.global.bump();
+                true
+            }
+            Msg::OutputSamples(packet) => {
+                let Some(api::SamplesBody {
+                    input_samples,
+                    output_samples,
+                }) = packet.decode_broadcast(ctx)
+                else {
+                    return false;
+                };
+
+                *self.global.input_samples.borrow_mut() = input_samples;
+                *self.global.output_samples.borrow_mut() = output_samples;
                 self.global.bump();
                 true
             }

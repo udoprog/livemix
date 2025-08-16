@@ -20,6 +20,8 @@ pub(crate) struct Props {
     pub(crate) disabled: bool,
     #[prop_or_default]
     pub(crate) title: String,
+    #[prop_or_default]
+    pub(crate) gain: f32,
 }
 
 pub(crate) struct Slider {
@@ -56,7 +58,7 @@ impl Component for Slider {
             }
         }
 
-        old.volume != ctx.props().volume || old.disabled != ctx.props().disabled
+        true
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
@@ -133,16 +135,27 @@ impl Component for Slider {
             }
         });
 
+        let mut gain =
+            100f32 - gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS) as f32 / 10.0;
+
+        if gain < 0.0 {
+            gain = 0.0;
+        }
+
         html! {
-            <div class="rows center gap-xs">
+            <div class="slider rows center gap-xs">
                 <button class="btn disabled square title">{ctx.props().title.clone()}</button>
                 <button class="btn square mute">{"MUTE"}</button>
                 <button class="btn square solo">{"SOLO"}</button>
 
                 <section class="columns">
+                    <div class="levels">
+                        <div class="levels-cover" style={format!("height: {gain}%")}></div>
+                    </div>
+
                     <input
                         ref={&self.node}
-                        class="slider"
+                        class="gain"
                         type="range"
                         min="0"
                         max={MAX_STRING}

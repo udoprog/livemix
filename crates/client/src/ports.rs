@@ -359,8 +359,15 @@ pub struct PortMixes {
 
 impl PortMixes {
     /// Iterate over port mixes.
+    #[inline]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut PortMix> {
         self.buffers.iter_mut()
+    }
+
+    /// Check if the port mixes are empty.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.buffers.is_empty()
     }
 }
 

@@ -123,7 +123,7 @@ impl ExampleApplication {
 
             let accumulator = self.accumulators.entry(port.id).or_default();
 
-            let b = ob.buffer_mut();
+            let b = unsafe { ob.buffer_mut() };
 
             let _ = &b.metas[0];
             let data = &mut b.datas[0];
@@ -148,7 +148,9 @@ impl ExampleApplication {
                 flags: ChunkFlags::NONE,
             });
 
-            ob.have_data()?;
+            unsafe {
+                ob.have_data()?;
+            }
         }
 
         node.end_process()?;

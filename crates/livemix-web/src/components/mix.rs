@@ -59,8 +59,13 @@ impl Component for Mix {
 
         html! {
             <div class="columns push gap-xs">
-                {for sliders.values().map(|s| {
+                {for sliders.values().enumerate().map(|(index, s)| {
                     let port_id = s.port_id;
+
+                    let gain = match ctx.props().direction  {
+                        Direction::Input => self.global.input_samples.borrow().get(index).copied().unwrap_or_default(),
+                        Direction::Output => self.global.output_samples.borrow().get(index).copied().unwrap_or_default(),
+                    };
 
                     let title = if let Some(p) = ports.get(&s.port_id) {
                         p.name.clone()
@@ -69,7 +74,7 @@ impl Component for Mix {
                     };
 
                     let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(port_id, v));
-                    html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} {title} />)
+                    html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} {title} {gain} />)
                 })}
             </div>
         }

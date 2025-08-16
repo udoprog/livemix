@@ -1,7 +1,7 @@
 use std::{pin::pin, sync::Arc};
 
 use anyhow::{Context, Result};
-use livemix::{AudioBackend, Shared, model};
+use livemix::{AudioBackend, Resampler, Shared, model};
 use system::EventFd;
 use tokio::{signal::ctrl_c, time};
 
@@ -37,6 +37,8 @@ async fn main() -> Result<()> {
     let mut shutdown = pin!(ctrl_c());
     let mut audio_is_running = true;
 
+    let mut resampler = Resampler::new(shared.clone());
+
     loop {
         tokio::select! {
             _ = shutdown.as_mut() => {
@@ -58,6 +60,9 @@ async fn main() -> Result<()> {
                         }
                     });
                 }
+            }
+            _ = resampler.tick() => {
+                resampler.work();
             }
             result = serve.as_mut() => {
                 tracing::info!("Web frontend shut down");

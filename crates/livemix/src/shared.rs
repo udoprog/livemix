@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
@@ -68,6 +69,24 @@ struct ClientInner {
     notify: ClientNotify,
     // Queue of client events.
     queue: Mutex<VecDeque<ClientEvent>>,
+    // Input samples sent from the audio backend.
+    input_samples: Vec<AtomicU32>,
+    // Samples sent from the audio backend.
+    output_samples: Vec<AtomicU32>,
+}
+
+impl ClientInner {
+    /// Update samples.
+    #[inline]
+    pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
+        for (v, o) in inputs.iter().zip(&self.input_samples) {
+            o.fetch_max(v.to_bits(), Ordering::Relaxed);
+        }
+
+        for (v, o) in outputs.iter().zip(&self.output_samples) {
+            o.fetch_max(v.to_bits(), Ordering::Relaxed);
+        }
+    }
 }
 
 impl Drop for ClientInner {
@@ -89,6 +108,46 @@ impl SharedState<'_> {
         let inputs = self.inner.input_ports.lock();
         let outputs = self.inner.output_ports.lock();
         SharedPorts { inputs, outputs }
+    }
+
+    /// Update samples.
+    #[inline]
+    pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
+        for (v, o) in inputs.iter().zip(&self.inner.input_samples) {
+            o.fetch_max(v.to_bits(), Ordering::Relaxed);
+        }
+
+        for (v, o) in outputs.iter().zip(&self.inner.output_samples) {
+            o.fetch_max(v.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Collect output samples.
+    #[inline]
+    pub fn take_samples(&self, inputs: &mut Vec<f32>, outputs: &mut Vec<f32>) {
+        inputs.clear();
+        inputs.extend(
+            self.inner
+                .input_samples
+                .iter()
+                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
+        );
+
+        outputs.clear();
+        outputs.extend(
+            self.inner
+                .output_samples
+                .iter()
+                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
+        );
+    }
+
+    pub fn update_client_samples(&self, inputs: &[f32], outputs: &[f32]) {
+        self.inner.clients.lock().iter().for_each(|(_, client)| {
+            if let Some(client) = client.upgrade() {
+                client.update_samples(inputs, outputs);
+            }
+        });
     }
 
     /// Write volumes to the given iterator in port uuid order.
@@ -144,8 +203,36 @@ impl SharedClient {
                 shared,
                 notify,
                 queue: Mutex::new(VecDeque::new()),
+                input_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
+                output_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
             }),
         }
+    }
+
+    /// Collect output samples.
+    #[inline]
+    pub fn take_samples(&self, inputs: &mut Vec<f32>, outputs: &mut Vec<f32>) {
+        inputs.clear();
+        inputs.extend(
+            self.inner
+                .input_samples
+                .iter()
+                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
+        );
+
+        outputs.clear();
+        outputs.extend(
+            self.inner
+                .output_samples
+                .iter()
+                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
+        );
+    }
+
+    /// Update and replace samples.
+    #[inline]
+    pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
+        self.inner.update_samples(inputs, outputs);
     }
 
     /// Initialize client with events.
@@ -279,6 +366,10 @@ struct SharedInner {
     gains: Mutex<BTreeMap<(Direction, PortUuid), f32>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
+    // Input samples sent from the audio backend.
+    input_samples: Vec<AtomicU32>,
+    // Samples sent from the audio backend.
+    output_samples: Vec<AtomicU32>,
 }
 
 impl SharedInner {
@@ -346,8 +437,16 @@ impl Shared {
                 links: Mutex::new(links),
                 gains: Mutex::new(gains),
                 clients: Mutex::new(Slab::new()),
+                input_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
+                output_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
             }),
         })
+    }
+
+    /// Get a reference to the shared state.
+    #[inline]
+    pub fn shared(&self) -> SharedState<'_> {
+        SharedState { inner: &self.inner }
     }
 
     /// Set up a new client.
