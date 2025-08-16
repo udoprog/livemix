@@ -82,11 +82,11 @@ impl ClientInner {
     #[inline]
     pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
         for (v, o) in inputs.iter().zip(&self.input_samples) {
-            o.fetch_max(v.to_bits(), Ordering::Relaxed);
+            o.store(v.to_bits(), Ordering::Relaxed);
         }
 
         for (v, o) in outputs.iter().zip(&self.output_samples) {
-            o.fetch_max(v.to_bits(), Ordering::Relaxed);
+            o.store(v.to_bits(), Ordering::Relaxed);
         }
 
         self.samples_notify.notify_one();
@@ -196,7 +196,7 @@ impl SharedClient {
             self.inner
                 .input_samples
                 .iter()
-                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
+                .map(|s| f32::from_bits(s.load(Ordering::Relaxed))),
         );
 
         outputs.clear();
@@ -204,7 +204,7 @@ impl SharedClient {
             self.inner
                 .output_samples
                 .iter()
-                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
+                .map(|s| f32::from_bits(s.load(Ordering::Relaxed))),
         );
     }
 

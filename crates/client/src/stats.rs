@@ -16,6 +16,7 @@ pub struct Stats {
     pub signal_ok: usize,
     pub signal_ok_set: IdSet,
     pub wrong_format: usize,
+    pub duration_underwrites: usize,
     pub timing_sum: u64,
     pub timing_count: usize,
 }
@@ -33,6 +34,7 @@ impl Stats {
         self.signal_ok += mem::take(&mut other.signal_ok);
         self.signal_ok_set |= mem::take(&mut other.signal_ok_set);
         self.wrong_format += mem::take(&mut other.wrong_format);
+        self.duration_underwrites += mem::take(&mut other.duration_underwrites);
         self.timing_sum += mem::take(&mut other.timing_sum);
         self.timing_count += mem::take(&mut other.timing_count);
     }
@@ -71,6 +73,11 @@ impl Stats {
         if self.wrong_format > 0 {
             tracing::warn!(self.wrong_format);
             self.wrong_format = 0;
+        }
+
+        if self.duration_underwrites > 0 {
+            tracing::warn!(self.duration_underwrites);
+            self.duration_underwrites = 0;
         }
 
         if self.timing_count > 0 {

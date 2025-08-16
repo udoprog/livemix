@@ -1,31 +1,42 @@
 use std::collections::VecDeque;
 use std::iter;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Receiver;
 
 use crate::Shared;
 use crate::shared::Sampling;
 
 // Linear bias.
-const BIAS: [f32; 10] = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1];
+const BIAS: [f32; 10] = [
+    1.0, 0.75, 0.5625, 0.4219, 0.3164, 0.2373, 0.1779, 0.1335, 0.1, 0.075,
+];
+const TIMEOUT: Duration = Duration::from_millis(250);
+const SIGNAL_TIMEOUT: Duration = Duration::from_millis(10);
+const MAX_QUEUE: usize = BIAS.len();
 
 #[derive(Clone)]
 struct Entry {
+    timeout: Instant,
     inputs: Vec<f32>,
     outputs: Vec<f32>,
 }
 
 impl Entry {
     #[inline]
-    fn new() -> Self {
+    fn new(deadline: Instant) -> Self {
         Self {
+            timeout: deadline,
             inputs: Vec::new(),
             outputs: Vec::new(),
         }
     }
 }
 
+/// Components which takes the raw samples coming out of the audio backend and
+/// produces gain updates to all clients.
 pub struct GainSampler {
+    deadline: Instant,
     shared: Shared,
     queue: VecDeque<Entry>,
     input_samples: Vec<f32>,
@@ -48,9 +59,12 @@ impl GainSampler {
             });
         }
 
+        let now = Instant::now();
+
         Self {
+            deadline: now + SIGNAL_TIMEOUT,
             shared,
-            queue: VecDeque::from(vec![Entry::new(); 4]),
+            queue: VecDeque::new(),
             input_samples: Vec::new(),
             output_samples: Vec::new(),
             sampling_receive,
@@ -64,8 +78,20 @@ impl GainSampler {
             return;
         };
 
-        let Some(mut entry) = self.queue.pop_back() else {
-            return;
+        let now = Instant::now();
+
+        let mut entry = match self.queue.pop_back() {
+            Some(mut entry) => {
+                // Use the entry *if* it has timed out.
+                if now > entry.timeout || self.queue.len() >= MAX_QUEUE {
+                    entry.timeout = now + TIMEOUT;
+                    entry
+                } else {
+                    self.queue.push_back(entry);
+                    Entry::new(now + TIMEOUT)
+                }
+            }
+            None => Entry::new(now + TIMEOUT),
         };
 
         entry.inputs.clear();
@@ -83,22 +109,30 @@ impl GainSampler {
 
         self.queue.push_front(entry);
 
-        for (entry, bias) in self.queue.iter().zip(BIAS) {
-            let fill = entry.inputs.iter().copied().chain(iter::repeat(0.0));
+        if now > self.deadline {
+            for (entry, bias) in self.queue.iter().zip(BIAS) {
+                if now > entry.timeout {
+                    continue;
+                }
 
-            for (o, s) in self.input_samples.iter_mut().zip(fill) {
-                *o = o.max(s * bias);
+                let fill = entry.inputs.iter().copied().chain(iter::repeat(0.0));
+
+                for (o, s) in self.input_samples.iter_mut().zip(fill) {
+                    *o = o.max(s * bias);
+                }
+
+                let fill = entry.outputs.iter().copied().chain(iter::repeat(0.0));
+
+                for (o, s) in self.output_samples.iter_mut().zip(fill) {
+                    *o = o.max(s * bias);
+                }
             }
 
-            let fill = entry.outputs.iter().copied().chain(iter::repeat(0.0));
+            self.shared
+                .shared()
+                .update_client_samples(&self.input_samples, &self.output_samples);
 
-            for (o, s) in self.output_samples.iter_mut().zip(fill) {
-                *o = o.max(s * bias);
-            }
+            self.deadline = now + SIGNAL_TIMEOUT;
         }
-
-        self.shared
-            .shared()
-            .update_client_samples(&self.input_samples, &self.output_samples);
     }
 }

@@ -80,10 +80,9 @@ impl AudioBackend {
                 };
 
                 if format.channels != 1
-                    || format.format != id::AudioFormat::F32P
+                    || !matches!(format.format, id::AudioFormat::F32P | id::AudioFormat::F32)
                     || format.rate == 0
                 {
-                    tracing::warn!(?format, "Unsupported format on output port");
                     break 'no None;
                 }
 
@@ -112,7 +111,7 @@ impl AudioBackend {
                 };
 
                 if format.channels != 1
-                    || format.format != id::AudioFormat::F32P
+                    || !matches!(format.format, id::AudioFormat::F32P | id::AudioFormat::F32)
                     || format.rate == 0
                 {
                     self.stats.wrong_format += 1;
@@ -256,11 +255,7 @@ impl AudioBackend {
                 }
 
                 if output.samples < duration as usize {
-                    tracing::warn!(
-                        output.samples,
-                        duration,
-                        "collected output samples does not match duration"
-                    );
+                    self.stats.duration_underwrites += 1;
                 }
 
                 data.write_chunk(ffi::Chunk {
