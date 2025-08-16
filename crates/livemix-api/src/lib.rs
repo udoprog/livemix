@@ -9,6 +9,46 @@ use yew::{
     virtual_dom::{Key, VNode},
 };
 
+api::define! {
+    endpoint SetVolume {
+        request = SetVolumeRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint SetMute {
+        request = SetMuteRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint SetSolo {
+        request = SetSoloRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint AddPort {
+        request<'de> = AddPortRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint AddLink {
+        request<'de> = AddLinkRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint RemoveLink {
+        request<'de> = RemoveLinkRequest;
+        response<'de> = Empty;
+    }
+
+    broadcast State {
+        body<'de> = StateBody;
+    }
+
+    broadcast Samples {
+        body<'de> = SamplesBody;
+    }
+}
+
 /// The identifier of a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[repr(transparent)]
@@ -74,22 +114,58 @@ pub struct SetVolumeRequest {
     pub volume: f32,
 }
 
+/// Empty response after a volume change has been processed.
+#[derive(Debug, Encode, Decode)]
+pub struct Empty;
+
+/// Set the muted state of a port.
+#[derive(Debug, Encode, Decode)]
+pub struct SetMuteRequest {
+    /// The direction of the port who's volume was modified.
+    pub direction: Direction,
+    /// The port to set the volume for.
+    pub port_id: PortUuid,
+    /// The mute state to set.
+    pub mute: bool,
+}
+
+/// Set the solo state of a port.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSoloRequest {
+    /// The direction of the port who's volume was modified.
+    pub direction: Direction,
+    /// The port to set the volume for.
+    pub port_id: PortUuid,
+    /// The solo state to set.
+    pub solo: bool,
+}
+
+/// Empty response after a volume change has been processed.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSoloResponse;
+
+/// Set the volume of a port.
+#[derive(Debug, Encode, Decode)]
+pub struct UpdatePortEvent {
+    /// The direction of the port who's volume was modified.
+    pub direction: Direction,
+    /// The port to set the volume for.
+    pub port_id: PortUuid,
+    /// The name of the port.
+    pub name: String,
+    /// The gain to set.
+    pub volume: f32,
+    /// Whether the port is muted.
+    pub mute: bool,
+    /// Whether the port is soloed.
+    pub solo: bool,
+}
+
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
 pub struct AddPortRequest {
     /// The direction of the port to add.
     pub direction: Direction,
-}
-
-/// Add a new port.
-#[derive(Debug, Encode, Decode)]
-pub struct PortAddedEvent {
-    /// The direction of the port to add.
-    pub direction: Direction,
-    /// The identifier of the port.
-    pub port_id: PortUuid,
-    /// The name of the port to add.
-    pub name: String,
 }
 
 /// Add a new port.
@@ -108,18 +184,12 @@ pub struct AddLinkRequest {
     pub to: PortUuid,
 }
 
-#[derive(Debug, Encode, Decode)]
-pub struct AddLinkResponse;
-
 /// Remove a link.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveLinkRequest {
     pub from: PortUuid,
     pub to: PortUuid,
 }
-
-#[derive(Debug, Encode, Decode)]
-pub struct RemoveLinkResponse;
 
 /// A link has been added.
 #[derive(Debug, Encode, Decode)]
@@ -145,13 +215,6 @@ impl Direction {
     }
 }
 
-#[derive(Debug, Encode, Decode)]
-pub struct AddPortResponse;
-
-/// Empty response after a volume change has been processed.
-#[derive(Debug, Encode, Decode)]
-pub struct SetVolumeResponse;
-
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
@@ -161,9 +224,7 @@ pub enum StateBody {
     /// A client is fully configured.
     Started,
     /// A streamed volume update request.
-    SetVolume(SetVolumeRequest),
-    /// A port has been added.
-    PortAdded(PortAddedEvent),
+    PortUpdated(UpdatePortEvent),
     /// A port has been removed.
     PortRemoved(PortRemovedEvent),
     /// A link has been added.
@@ -179,34 +240,4 @@ pub struct SamplesBody {
     pub input_samples: Vec<f32>,
     /// Output samples collected.
     pub output_samples: Vec<f32>,
-}
-
-api::define! {
-    endpoint SetVolume {
-        request = SetVolumeRequest;
-        response<'de> = SetVolumeResponse;
-    }
-
-    endpoint AddPort {
-        request<'de> = AddPortRequest;
-        response<'de> = AddPortResponse;
-    }
-
-    endpoint AddLink {
-        request<'de> = AddLinkRequest;
-        response<'de> = AddLinkResponse;
-    }
-
-    endpoint RemoveLink {
-        request<'de> = RemoveLinkRequest;
-        response<'de> = RemoveLinkResponse;
-    }
-
-    broadcast State {
-        body<'de> = StateBody;
-    }
-
-    broadcast Samples {
-        body<'de> = SamplesBody;
-    }
 }

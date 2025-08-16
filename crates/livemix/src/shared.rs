@@ -53,8 +53,6 @@ pub enum ClientEvent {
     PortUpdated(api::Direction, PortUuid),
     /// A port has been removed.
     PortRemoved(api::Direction, PortUuid),
-    /// The volume of a port has been changed.
-    VolumeChanged(api::Direction, PortUuid, f32),
     /// A link was added.
     LinkAdded(PortUuid, PortUuid),
     /// A link was removed.
@@ -108,7 +106,15 @@ pub struct SharedState<'a> {
 
 impl SharedState<'_> {
     /// Lock and return information on input ports.
-    pub fn ports(&self) -> SharedPorts<'_> {
+    pub fn ports(&self, direction: Direction) -> &Mutex<BTreeMap<PortUuid, Port>> {
+        match direction {
+            Direction::Input => &self.inner.input_ports,
+            Direction::Output => &self.inner.output_ports,
+        }
+    }
+
+    /// Lock and return information on input ports.
+    pub fn shared_ports(&self) -> SharedPorts<'_> {
         let inputs = self.inner.input_ports.lock();
         let outputs = self.inner.output_ports.lock();
         SharedPorts { inputs, outputs }
@@ -120,17 +126,6 @@ impl SharedState<'_> {
                 client.update_samples(inputs, outputs);
             }
         });
-    }
-
-    /// Write volumes to the given iterator in port uuid order.
-    pub fn write_volumes(&self, out: &mut Vec<f32>) {
-        let volumes = self.inner.gains.lock();
-
-        out.resize(volumes.len(), 0.0);
-
-        for (o, v) in out.iter_mut().zip(volumes.values()) {
-            *o = *v;
-        }
     }
 }
 
@@ -217,7 +212,7 @@ impl SharedClient {
     /// Initialize client with events.
     pub fn initialize(&self) {
         let shared = self.shared();
-        let ports = shared.ports();
+        let ports = shared.shared_ports();
 
         let mut queue = self.inner.queue.lock();
 
@@ -227,10 +222,6 @@ impl SharedClient {
 
         for port in ports.outputs.values() {
             queue.push_back(ClientEvent::PortUpdated(Direction::Output, port.id));
-        }
-
-        for ((direction, port_id), volume) in shared.inner.gains.lock().iter() {
-            queue.push_back(ClientEvent::VolumeChanged(*direction, *port_id, *volume));
         }
 
         for &(from, to) in shared.inner.links.lock().iter() {
@@ -258,16 +249,19 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn set_volume(&self, direction: Direction, port_id: PortUuid, volume: f32) {
+    pub fn edit(&self, direction: Direction, port_id: PortUuid, f: impl FnOnce(&mut Port)) {
+        let shared = self.shared();
+        let mut ports = shared.ports(direction).lock();
+
+        let Some(entry) = ports.get_mut(&port_id) else {
+            return;
+        };
+
+        f(entry);
+
         self.inner
             .shared
-            .gains
-            .lock()
-            .insert((direction, port_id), volume);
-        self.inner.shared.notify(
-            self.inner.index,
-            ClientEvent::VolumeChanged(direction, port_id, volume),
-        );
+            .notify(ClientEvent::PortUpdated(direction, port_id));
     }
 
     /// Set the volume for a port.
@@ -280,13 +274,13 @@ impl SharedClient {
         let port_id = PortUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
         let n = ports.len();
         let name = format!("{}/{n}", direction.short());
-        ports.insert(port_id, Port { id: port_id, name });
+        ports.insert(port_id, Port::new(port_id, name));
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
         self.inner
             .shared
-            .notify(usize::MAX, ClientEvent::PortUpdated(direction, port_id));
+            .notify(ClientEvent::PortUpdated(direction, port_id));
     }
 
     /// Add a link.
@@ -297,9 +291,7 @@ impl SharedClient {
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
-        self.inner
-            .shared
-            .notify(usize::MAX, ClientEvent::LinkAdded(from, to));
+        self.inner.shared.notify(ClientEvent::LinkAdded(from, to));
     }
 
     /// Remove a link.
@@ -310,9 +302,7 @@ impl SharedClient {
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
-        self.inner
-            .shared
-            .notify(usize::MAX, ClientEvent::LinkRemoved(from, to));
+        self.inner.shared.notify(ClientEvent::LinkRemoved(from, to));
     }
 
     /// Return a future that can be awaited for notification.
@@ -333,6 +323,25 @@ pub struct Port {
     pub id: PortUuid,
     /// The name of the input port.
     pub name: String,
+    /// The volume set on the port.
+    pub volume: f32,
+    /// If the port is muted.
+    pub mute: bool,
+    /// If the port is soloed.
+    pub solo: bool,
+}
+
+impl Port {
+    #[inline]
+    pub fn new(id: PortUuid, name: String) -> Self {
+        Self {
+            id,
+            name,
+            volume: 0.0,
+            mute: false,
+            solo: false,
+        }
+    }
 }
 
 /// A collection of samples.
@@ -347,20 +356,13 @@ struct SharedInner {
     input_ports: Mutex<BTreeMap<PortUuid, Port>>,
     output_ports: Mutex<BTreeMap<PortUuid, Port>>,
     links: Mutex<BTreeSet<(PortUuid, PortUuid)>>,
-    // Output volumes.
-    gains: Mutex<BTreeMap<(Direction, PortUuid), f32>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
 
 impl SharedInner {
-    fn notify(&self, this: usize, event: ClientEvent) {
-        for (index, client) in self.clients.lock().iter() {
-            // Don't notify the client which made the change.
-            if index == this {
-                continue;
-            }
-
+    fn notify(&self, event: ClientEvent) {
+        for (_, client) in self.clients.lock().iter() {
             let Some(inner) = client.upgrade() else {
                 continue;
             };
@@ -385,6 +387,9 @@ impl Shared {
             Port {
                 id: port.id,
                 name: port.name.clone(),
+                volume: port.volume,
+                mute: port.mute,
+                solo: port.solo,
             }
         }
 
@@ -402,12 +407,6 @@ impl Shared {
             .map(|p| (p.id, to_shared(p)))
             .collect::<BTreeMap<_, _>>();
 
-        let mut gains = BTreeMap::new();
-
-        for (&(direction, port_id), &gain) in config.gains.iter() {
-            gains.insert((direction, port_id), gain);
-        }
-
         let links = config.links.clone();
 
         Ok(Self {
@@ -416,7 +415,6 @@ impl Shared {
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
                 links: Mutex::new(links),
-                gains: Mutex::new(gains),
                 clients: Mutex::new(Slab::new()),
             }),
         })

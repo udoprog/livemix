@@ -3,3 +3,7 @@ resolver = "3"
 members = [
     "crates/*"
 ]
+
+[patch.crates-io]
+musli = { path = "/home/udoprog/projects/repos/musli/crates/musli" }
+musli-web = { path = "/home/udoprog/projects/repos/musli/crates/musli-web" }

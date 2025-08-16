@@ -75,14 +75,14 @@ impl Component for Routing {
                 true
             }
             Msg::OnAddLink(packet) => {
-                let Some(api::AddLinkResponse) = packet.decode(ctx) else {
+                let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
                 false
             }
             Msg::OnRemoveLink(packet) => {
-                let Some(api::RemoveLinkResponse) = packet.decode(ctx) else {
+                let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 

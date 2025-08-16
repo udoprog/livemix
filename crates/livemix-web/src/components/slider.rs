@@ -22,6 +22,14 @@ pub(crate) struct Props {
     pub(crate) title: String,
     #[prop_or_default]
     pub(crate) gain: f32,
+    #[prop_or_default]
+    pub(crate) mute: bool,
+    #[prop_or_default]
+    pub(crate) solo: bool,
+    #[prop_or_default]
+    pub(crate) onmute: Callback<bool>,
+    #[prop_or_default]
+    pub(crate) onsolo: Callback<bool>,
 }
 
 pub(crate) struct Slider {
@@ -142,11 +150,20 @@ impl Component for Slider {
             gain = 0.0;
         }
 
+        let mute = ctx.props().mute;
+        let solo = ctx.props().solo;
+
+        let mute_classes = classes!("btn", "square", "mute", mute.then_some("active"));
+        let solo_classes = classes!("btn", "square", "solo", solo.then_some("active"));
+
+        let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
+        let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
+
         html! {
             <div class="slider rows center gap-xs">
                 <button class="btn disabled square title">{ctx.props().title.clone()}</button>
-                <button class="btn square mute">{"MUTE"}</button>
-                <button class="btn square solo">{"SOLO"}</button>
+                <button class={mute_classes} onclick={onmute}>{"MUTE"}</button>
+                <button class={solo_classes} onclick={onsolo}>{"SOLO"}</button>
 
                 <section class="columns">
                     <div class="levels">

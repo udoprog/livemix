@@ -194,7 +194,7 @@ h6 {
         background-color: var(--button-solo-color);
         border-color: var(--button-solo-border-color);
 
-        &:not(.disabled):hover {
+        &:not(.disabled):hover, &:not(.disabled).active {
             color: var(--button-solo-hover-color);
             background-color: var(--button-solo-hover-background);
         }
@@ -204,7 +204,7 @@ h6 {
         background-color: var(--button-mute-color);
         border-color: var(--button-mute-border-color);
 
-        &:not(.disabled):hover {
+        &:not(.disabled):hover, &:not(.disabled).active {
             color: var(--button-mute-hover-color);
             background-color: var(--button-mute-hover-background);
         }

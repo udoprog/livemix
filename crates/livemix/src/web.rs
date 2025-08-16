@@ -44,29 +44,25 @@ async fn handler(
         while let Some(ev) = client.next() {
             match ev {
                 ClientEvent::PortUpdated(direction, port_id) => {
-                    let ports = shared.ports();
+                    let ports = shared.shared_ports();
 
                     let Some(p) = ports.get(direction, port_id) else {
                         continue;
                     };
 
-                    events.push(api::StateBody::PortAdded(api::PortAddedEvent {
+                    events.push(api::StateBody::PortUpdated(api::UpdatePortEvent {
                         direction,
                         port_id,
                         name: p.name.clone(),
+                        volume: p.volume,
+                        mute: p.mute,
+                        solo: p.solo,
                     }));
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
                     events.push(api::StateBody::PortRemoved(api::PortRemovedEvent {
                         direction,
                         port_id,
-                    }));
-                }
-                ClientEvent::VolumeChanged(direction, port_id, gain) => {
-                    events.push(api::StateBody::SetVolume(api::SetVolumeRequest {
-                        direction,
-                        port_id,
-                        volume: gain,
                     }));
                 }
                 ClientEvent::LinkAdded(from, to) => {
@@ -167,22 +163,49 @@ impl ws::Handler for MyHandler {
         outgoing: &mut ws::Outgoing<'_>,
     ) -> Result<(), Self::Error> {
         match kind {
-            api::SetVolume::KIND => {
-                let Some(gain) = incoming.read::<api::SetVolumeRequest>() else {
-                    return Ok(());
-                };
-
-                self.client
-                    .set_volume(gain.direction, gain.port_id, gain.volume);
-                outgoing.write(api::SetVolumeResponse);
-            }
             api::AddPort::KIND => {
                 let Some(request) = incoming.read::<api::AddPortRequest>() else {
                     return Ok(());
                 };
 
                 self.client.add_port(request.direction);
-                outgoing.write(api::AddPortResponse);
+                outgoing.write(api::Empty);
+            }
+            api::SetVolume::KIND => {
+                let Some(request) = incoming.read::<api::SetVolumeRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .edit(request.direction, request.port_id, move |p| {
+                        p.volume = request.volume;
+                    });
+
+                outgoing.write(api::Empty);
+            }
+            api::SetMute::KIND => {
+                let Some(request) = incoming.read::<api::SetMuteRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .edit(request.direction, request.port_id, move |p| {
+                        p.mute = request.mute;
+                    });
+
+                outgoing.write(api::Empty);
+            }
+            api::SetSolo::KIND => {
+                let Some(request) = incoming.read::<api::SetSoloRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .edit(request.direction, request.port_id, move |p| {
+                        p.solo = request.solo;
+                    });
+
+                outgoing.write(api::Empty);
             }
             api::AddLink::KIND => {
                 let Some(request) = incoming.read::<api::AddLinkRequest>() else {
@@ -190,7 +213,7 @@ impl ws::Handler for MyHandler {
                 };
 
                 self.client.add_link(request.from, request.to);
-                outgoing.write(api::AddLinkResponse);
+                outgoing.write(api::Empty);
             }
             api::RemoveLink::KIND => {
                 let Some(request) = incoming.read::<api::RemoveLinkRequest>() else {
@@ -198,7 +221,7 @@ impl ws::Handler for MyHandler {
                 };
 
                 self.client.remove_link(request.from, request.to);
-                outgoing.write(api::RemoveLinkResponse);
+                outgoing.write(api::Empty);
             }
             _ => {}
         }

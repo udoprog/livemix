@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::btree_map::Entry;
 use std::fs;
 use std::io;
 use std::mem;
@@ -23,8 +21,6 @@ const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
 pub struct Config {
     /// Machine id.
     pub id: String,
-    /// Volumes
-    pub gains: BTreeMap<(Direction, PortUuid), f32>,
     /// Ports.
     pub ports: Vec<Port>,
     /// Links
@@ -52,7 +48,7 @@ impl Config {
         while let Some(ev) = client.next() {
             match ev {
                 ClientEvent::PortUpdated(direction, port_uuid) => {
-                    let ports = state.ports();
+                    let ports = state.shared_ports();
 
                     let Some(p) = ports.get(direction, port_uuid) else {
                         continue;
@@ -64,11 +60,17 @@ impl Config {
                         .find(|p| p.direction == direction && p.id == port_uuid)
                     {
                         port.name = p.name.clone();
+                        port.volume = p.volume;
+                        port.mute = p.mute;
+                        port.solo = p.solo;
                     } else {
                         self.ports.push(Port {
                             direction,
                             id: port_uuid,
                             name: p.name.clone(),
+                            volume: p.volume,
+                            mute: p.mute,
+                            solo: p.solo,
                         });
                     }
 
@@ -78,29 +80,6 @@ impl Config {
                     self.ports
                         .retain(|p| p.direction != direction || p.id != port_uuid);
                     self.changed = true;
-                }
-                ClientEvent::VolumeChanged(direction, port_uuid, gain) => {
-                    match self.gains.entry((direction, port_uuid)) {
-                        Entry::Occupied(mut e) => {
-                            if *e.get() == gain {
-                                continue;
-                            }
-
-                            if gain == 0.0 {
-                                e.remove();
-                            } else {
-                                e.insert(gain);
-                            }
-
-                            self.changed = true;
-                        }
-                        Entry::Vacant(e) => {
-                            if gain != 0.0 {
-                                e.insert(gain);
-                                self.changed = true;
-                            }
-                        }
-                    }
                 }
                 ClientEvent::LinkAdded(from, to) => {
                     if self.links.insert((from, to)) {
@@ -126,15 +105,6 @@ impl Config {
 
         let mut config = FileConfig::default();
         config.id = Some(self.id.clone());
-
-        for ((direction, id), volume) in &self.gains {
-            config.gains.push(PortVolume {
-                direction: *direction,
-                id: *id,
-                volume: *volume,
-            });
-        }
-
         config.ports = self.ports.clone();
         config.ports.sort_by_key(|p| (p.direction, p.id));
 
@@ -163,12 +133,6 @@ pub fn from_config() -> Result<Config> {
             }
 
             let file_config: FileConfig = musli::json::from_str(&out)?;
-            let mut gains = BTreeMap::new();
-
-            for volume in file_config.gains {
-                gains.insert((volume.direction, volume.id), volume.volume);
-            }
-
             let ports = file_config.ports;
 
             let (id, changed) = match file_config.id {
@@ -184,7 +148,6 @@ pub fn from_config() -> Result<Config> {
 
             Config {
                 id,
-                gains,
                 ports,
                 links,
                 changed,
@@ -192,7 +155,6 @@ pub fn from_config() -> Result<Config> {
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Config {
             id: random_id(),
-            gains: BTreeMap::new(),
             ports: Vec::new(),
             links: BTreeSet::new(),
             changed: true,
@@ -215,16 +177,6 @@ pub(crate) fn random_id() -> String {
     id
 }
 
-#[derive(Debug, Encode, Decode)]
-struct PortVolume {
-    /// The port id the volume is associated with.
-    direction: Direction,
-    /// The port the volume setting is associated with.
-    id: PortUuid,
-    /// The configured volume.
-    volume: f32,
-}
-
 #[derive(Debug, Clone, Encode, Decode)]
 pub struct Port {
     /// The direction of the port.
@@ -233,6 +185,25 @@ pub struct Port {
     pub id: PortUuid,
     /// The name of the output port.
     pub name: String,
+    /// The volume of the port.
+    #[musli(default, skip_encoding_if = is_zero)]
+    pub volume: f32,
+    /// If the port is muted.
+    #[musli(default, skip_encoding_if = is_false)]
+    pub mute: bool,
+    /// If the port is soloed.
+    #[musli(default, skip_encoding_if = is_false)]
+    pub solo: bool,
+}
+
+#[inline]
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+#[inline]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
@@ -248,9 +219,6 @@ pub struct FileConfig {
     /// The unique identifier for the instance.
     #[musli(default, skip_encoding_if = Option::is_none)]
     id: Option<String>,
-    /// Port gains.
-    #[musli(default)]
-    gains: Vec<PortVolume>,
     /// Ports.
     #[musli(default)]
     ports: Vec<Port>,

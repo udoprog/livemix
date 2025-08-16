@@ -8,7 +8,6 @@ use crate::{Direction, Global};
 
 pub(crate) enum Msg {
     SetGlobal(Global),
-    SetVolume(PortUuid, f32),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -17,6 +16,8 @@ pub(crate) struct Props {
     pub(crate) direction: Direction,
     pub(crate) ws: ws::Handle,
     pub(crate) onvolume: Callback<(PortUuid, f32)>,
+    pub(crate) onmute: Callback<(PortUuid, bool)>,
+    pub(crate) onsolo: Callback<(PortUuid, bool)>,
 }
 
 pub(crate) struct Mix {
@@ -40,12 +41,8 @@ impl Component for Mix {
         }
     }
 
-    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetVolume(port, volume) => {
-                ctx.props().onvolume.emit((port, volume));
-                false
-            }
             Msg::SetGlobal(global) => {
                 self.global = global;
                 true
@@ -73,8 +70,20 @@ impl Component for Mix {
                         String::from("")
                     };
 
-                    let onvolume = ctx.link().callback(move |v: f32| Msg::SetVolume(port_id, v));
-                    html!(<Slider {onvolume} volume={s.volume} disabled={!ctx.props().ready} {title} {gain} />)
+                    let onvolume = ctx.props().onvolume.reform(move |v: f32| (port_id, v));
+                    let onmute = ctx.props().onmute.reform(move |v: bool| (port_id, v));
+                    let onsolo = ctx.props().onsolo.reform(move |v: bool| (port_id, v));
+
+                    html!(<Slider
+                        {onvolume}
+                        volume={s.volume}
+                        disabled={!ctx.props().ready}
+                        {title}
+                        {gain}
+                        {onmute}
+                        mute={s.mute}
+                        {onsolo}
+                        solo={s.solo} />)
                 })}
             </div>
         }

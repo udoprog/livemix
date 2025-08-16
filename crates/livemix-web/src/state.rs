@@ -19,6 +19,8 @@ pub(crate) struct Port {
 pub(crate) struct Slider {
     pub(crate) port_id: PortUuid,
     pub(crate) volume: f32,
+    pub(crate) mute: bool,
+    pub(crate) solo: bool,
 }
 
 #[derive(Debug)]

@@ -37,7 +37,9 @@ pub struct AudioBackend {
     formats: HashMap<(Direction, PortId), object::AudioFormat>,
     stats: Stats,
     input_gains: Vec<f32>,
+    input_muted: Vec<bool>,
     output_gains: Vec<f32>,
+    output_muted: Vec<bool>,
     to_port: HashMap<(api::Direction, api::PortUuid), PortId>,
     routes: Box<[u64; 64]>,
     outputs: Vec<Output>,
@@ -55,7 +57,9 @@ impl AudioBackend {
             formats: HashMap::new(),
             stats: Stats::default(),
             input_gains: Vec::new(),
+            input_muted: Vec::new(),
             output_gains: Vec::new(),
+            output_muted: Vec::new(),
             to_port: HashMap::new(),
             routes: Box::new([0; 64]),
             outputs: Vec::with_capacity(64),
@@ -143,62 +147,72 @@ impl AudioBackend {
 
                     let input_region = input_region.cast_array::<f32>()?;
 
+                    // Calculate sample for input level visualization.
                     for v in input_region.as_slice().iter().map(|s| s.abs()) {
+                        let v = v * gain;
+
                         if v > s {
-                            s = v * gain;
+                            s = v;
                         }
                     }
 
-                    for id in self.routes[port.id.index()].iter_ones() {
-                        let Some(output) = self.outputs.get_mut(id as usize) else {
-                            continue;
-                        };
+                    'skip: {
+                        if let Some(true) = self.input_muted.get(port.id.index()) {
+                            break 'skip;
+                        }
 
-                        let Some(ob) = &mut output.ob else {
-                            continue;
-                        };
+                        for id in self.routes[port.id.index()].iter_ones() {
+                            let Some(output) = self.outputs.get_mut(id as usize) else {
+                                continue;
+                            };
 
-                        let output_buffer = unsafe { ob.buffer_mut() };
-                        let output_data = &mut output_buffer.datas[0];
+                            let Some(ob) = &mut output.ob else {
+                                continue;
+                            };
 
-                        let output_region = output_data
-                            .uninit_region()
-                            .cast_array::<MaybeUninit<f32>>()?;
+                            let output_buffer = unsafe { ob.buffer_mut() };
+                            let output_data = &mut output_buffer.datas[0];
 
-                        let samples = output_region
-                            .len()
-                            .min(input_region.len())
-                            .min(duration as usize);
+                            let output_region = output_data
+                                .uninit_region()
+                                .cast_array::<MaybeUninit<f32>>()?;
 
-                        let mut output_region = unsafe { output_region.size_unchecked(samples) };
+                            let samples = output_region
+                                .len()
+                                .min(input_region.len())
+                                .min(duration as usize);
 
-                        if output.written {
-                            // SAFETY: Since it is marked as written, the region must be valid.
                             let mut output_region =
-                                unsafe { output_region.cast_array_unchecked::<f32>() };
+                                unsafe { output_region.size_unchecked(samples) };
 
-                            for (o, i) in output_region
-                                .as_slice_mut()
-                                .iter_mut()
-                                .zip(input_region.as_slice())
-                            {
-                                *o += *i * gain;
+                            if output.written {
+                                // SAFETY: Since it is marked as written, the region must be valid.
+                                let mut output_region =
+                                    unsafe { output_region.cast_array_unchecked::<f32>() };
+
+                                for (o, i) in output_region
+                                    .as_slice_mut()
+                                    .iter_mut()
+                                    .zip(input_region.as_slice())
+                                {
+                                    *o += *i * gain;
+                                }
+
+                                output.samples = output.samples.min(samples);
+                            } else {
+                                for (o, i) in output_region
+                                    .as_slice_mut()
+                                    .iter_mut()
+                                    .zip(input_region.as_slice())
+                                {
+                                    o.write(*i * gain);
+                                }
+
+                                output.written = true;
+                                output.samples = output.samples.min(samples);
                             }
-
-                            output.samples = output.samples.min(samples);
-                        } else {
-                            for (o, i) in output_region
-                                .as_slice_mut()
-                                .iter_mut()
-                                .zip(input_region.as_slice())
-                            {
-                                o.write(*i * gain);
-                            }
-
-                            output.written = true;
-                            output.samples = output.samples.min(samples);
                         }
-                    }
+                    };
 
                     ib.need_data()?;
                 }
@@ -254,6 +268,12 @@ impl AudioBackend {
                     }
                 }
 
+                if let Some(true) = self.output_muted.get(output.port_id.index()) {
+                    for s in output_region.as_slice_mut().iter_mut() {
+                        *s = 0.0;
+                    }
+                }
+
                 if output.samples < duration as usize {
                     self.stats.duration_underwrites += 1;
                 }
@@ -306,7 +326,7 @@ impl AudioBackend {
             match ev {
                 ClientEvent::PortUpdated(direction, port_uuid) => {
                     let shared = client.shared();
-                    let ports = shared.ports();
+                    let ports = shared.shared_ports();
                     let node = stream.node_mut(node_id)?;
 
                     let Some(p) = ports.get(direction, port_uuid) else {
@@ -314,12 +334,16 @@ impl AudioBackend {
                         continue;
                     };
 
-                    if let Some(local_id) = self.to_port.get(&(direction, port_uuid)).copied() {
+                    let local_id = if let Some(local_id) =
+                        self.to_port.get(&(direction, port_uuid)).copied()
+                    {
                         let port = node.ports.get_mut(api_direction(direction), local_id)?;
 
                         if port.props.get(prop::PORT_NAME) != Some(&p.name) {
                             port.props.insert(prop::PORT_NAME, &p.name);
                         }
+
+                        local_id
                     } else {
                         let port = node.ports.insert(api_direction(direction))?;
 
@@ -329,7 +353,21 @@ impl AudioBackend {
                         add_port_params(port)?;
 
                         self.to_port.insert((direction, port_uuid), port.id);
+                        port.id
+                    };
+
+                    let (gains, muted) = match direction {
+                        api::Direction::Input => (&mut self.input_gains, &mut self.input_muted),
+                        api::Direction::Output => (&mut self.output_gains, &mut self.output_muted),
+                    };
+
+                    if gains.len() <= local_id.index() {
+                        gains.resize(local_id.index() + 1, 0.0);
+                        muted.resize(local_id.index() + 1, false);
                     }
+
+                    gains[local_id.index()] = p.volume;
+                    muted[local_id.index()] = p.mute;
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
                     let Some(local_id) = self.to_port.remove(&(direction, port_id)) else {
@@ -339,22 +377,6 @@ impl AudioBackend {
                     let node = stream.node_mut(node_id)?;
                     let _port = node.ports.remove(api_direction(direction), local_id)?;
                     // TODO: Free stuff related to port.
-                }
-                ClientEvent::VolumeChanged(direction, port_id, volume) => {
-                    let Some(local_id) = self.to_port.get(&(direction, port_id)) else {
-                        continue;
-                    };
-
-                    let gains = match direction {
-                        api::Direction::Input => &mut self.input_gains,
-                        api::Direction::Output => &mut self.output_gains,
-                    };
-
-                    if gains.len() <= local_id.index() {
-                        gains.resize(local_id.index() + 1, 0.0);
-                    }
-
-                    gains[local_id.index()] = volume;
                 }
                 ClientEvent::LinkAdded(from, to) => {
                     let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {

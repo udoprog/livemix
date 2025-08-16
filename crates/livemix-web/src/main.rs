@@ -40,6 +40,10 @@ enum Msg {
     OutputSamples(ws::Packet<api::Samples>),
     SetVolume(Direction, PortUuid, f32),
     OnSetVolume(ws::Packet<api::SetVolume>),
+    SetMute(Direction, PortUuid, bool),
+    OnSetMute(ws::Packet<api::SetMute>),
+    SetSolo(Direction, PortUuid, bool),
+    OnSetSolo(ws::Packet<api::SetSolo>),
     ClearError,
 }
 
@@ -68,6 +72,8 @@ struct App {
     error: String,
     global: Global,
     set_volume: ws::Request<api::SetVolume>,
+    set_mute: ws::Request<api::SetMute>,
+    set_solo: ws::Request<api::SetSolo>,
 }
 
 impl Component for App {
@@ -94,6 +100,8 @@ impl Component for App {
             error: String::new(),
             global: Global::new(),
             set_volume: ws::Request::empty(),
+            set_mute: ws::Request::empty(),
+            set_solo: ws::Request::empty(),
         }
     }
 
@@ -125,20 +133,44 @@ impl Component for App {
                 };
 
                 self.set_volume = self.ws.request(ctx, req, Msg::OnSetVolume);
-
-                {
-                    let mut sliders = self.global.sliders(direction).borrow_mut();
-
-                    if let Some(slider) = sliders.get_mut(&port_id) {
-                        slider.volume = volume;
-                    }
-                }
-
-                self.global.bump();
                 true
             }
             Msg::OnSetVolume(packet) => {
-                let Some(api::SetVolumeResponse) = packet.decode(ctx) else {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
+            Msg::SetMute(direction, port_id, mute) => {
+                let req = api::SetMuteRequest {
+                    direction: direction.to_api(),
+                    port_id,
+                    mute,
+                };
+
+                self.set_mute = self.ws.request(ctx, req, Msg::OnSetMute);
+                true
+            }
+            Msg::OnSetMute(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
+            Msg::SetSolo(direction, port_id, solo) => {
+                let req = api::SetSoloRequest {
+                    direction: direction.to_api(),
+                    port_id,
+                    solo,
+                };
+
+                self.set_solo = self.ws.request(ctx, req, Msg::OnSetSolo);
+                true
+            }
+            Msg::OnSetSolo(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
@@ -160,43 +192,6 @@ impl Component for App {
                     api::StateBody::Started => {
                         self.ready = true;
                     }
-                    api::StateBody::SetVolume(api::SetVolumeRequest {
-                        direction,
-                        port_id,
-                        volume,
-                    }) => {
-                        if let Some(slider) = self
-                            .global
-                            .sliders(Direction::from_api(direction))
-                            .borrow_mut()
-                            .get_mut(&port_id)
-                        {
-                            slider.volume = volume;
-                        }
-                    }
-                    api::StateBody::PortAdded(api::PortAddedEvent {
-                        direction,
-                        port_id,
-                        name,
-                    }) => {
-                        let direction = Direction::from_api(direction);
-
-                        self.global.ports(direction).borrow_mut().insert(
-                            port_id,
-                            Port {
-                                id: port_id,
-                                name: name.to_owned(),
-                            },
-                        );
-
-                        self.global.sliders(direction).borrow_mut().insert(
-                            port_id,
-                            Slider {
-                                port_id,
-                                volume: 0.0,
-                            },
-                        );
-                    }
                     api::StateBody::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
                         match direction {
                             api::Direction::Input => {
@@ -214,6 +209,34 @@ impl Component for App {
                     }
                     api::StateBody::LinkRemoved(api::LinkRemovedEvent { from, to }) => {
                         self.global.links.borrow_mut().remove(&(from, to));
+                    }
+                    api::StateBody::PortUpdated(api::UpdatePortEvent {
+                        direction,
+                        port_id,
+                        name,
+                        volume,
+                        mute,
+                        solo,
+                    }) => {
+                        let direction = Direction::from_api(direction);
+
+                        self.global.ports(direction).borrow_mut().insert(
+                            port_id,
+                            Port {
+                                id: port_id,
+                                name: name.to_owned(),
+                            },
+                        );
+
+                        self.global.sliders(direction).borrow_mut().insert(
+                            port_id,
+                            Slider {
+                                port_id,
+                                volume,
+                                mute,
+                                solo,
+                            },
+                        );
                     }
                 }
 
@@ -285,9 +308,13 @@ impl Component for App {
                 Route::Mix { direction } => {
                     let onvolume = link
                         .callback(move |(port, volume)| Msg::SetVolume(direction, port, volume));
+                    let onmute =
+                        link.callback(move |(port, mute)| Msg::SetMute(direction, port, mute));
+                    let onsolo =
+                        link.callback(move |(port, solo)| Msg::SetSolo(direction, port, solo));
 
                     html! {
-                        <Mix {ready} ws={ws.clone()} direction={direction} onvolume={onvolume.clone()} />
+                        <Mix {ready} ws={ws.clone()} direction={direction} {onvolume} {onmute} {onsolo} />
                     }
                 }
                 Route::Ports { direction } => html! {

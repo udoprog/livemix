@@ -69,7 +69,7 @@ impl Component for Ports {
                 true
             }
             Msg::OnAddPort(packet) => {
-                let Some(api::AddPortResponse) = packet.decode(ctx) else {
+                let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
