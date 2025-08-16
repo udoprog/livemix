@@ -12,7 +12,7 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
 
     match route {
-        Route::Main | Route::Ports { .. } => {
+        Route::Main | Route::Ports { .. } | Route::Routing => {
             html!()
         }
         Route::PortRouting { direction, port_id } => {

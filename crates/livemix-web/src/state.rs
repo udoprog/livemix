@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use api::PortUuid;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct Port {
     /// The server-side port id.
     pub(crate) id: PortUuid,
@@ -15,17 +15,18 @@ pub(crate) struct Port {
     pub(crate) name: String,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct Slider {
     pub(crate) port_id: PortUuid,
     pub(crate) volume: f32,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct State {
     pub(crate) sliders: RefCell<BTreeMap<PortUuid, Slider>>,
     pub(crate) input_ports: RefCell<BTreeMap<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<BTreeMap<PortUuid, Port>>,
+    pub(crate) links: RefCell<BTreeSet<(PortUuid, PortUuid)>>,
 }
 
 #[derive(Clone)]
@@ -68,8 +69,21 @@ impl PartialEq<Global> for Global {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Direction {
+    /// An input port.
     Input,
+    /// An output port.
     Output,
+}
+
+impl Direction {
+    /// Invert the port direction.
+    #[inline]
+    pub(crate) fn inverse(self) -> Self {
+        match self {
+            Direction::Input => Direction::Output,
+            Direction::Output => Direction::Input,
+        }
+    }
 }
 
 impl fmt::Display for Direction {
@@ -102,6 +116,7 @@ impl State {
             sliders: RefCell::new(BTreeMap::new()),
             input_ports: RefCell::new(BTreeMap::new()),
             output_ports: RefCell::new(BTreeMap::new()),
+            links: RefCell::new(BTreeSet::new()),
         }
     }
 

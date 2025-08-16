@@ -245,6 +245,12 @@ impl AudioBackend {
 
                     self.volumes[local_id.index()] = volume;
                 }
+                ClientEvent::LinkAdded(from, to) => {
+                    tracing::warn!(?from, ?to, "add");
+                }
+                ClientEvent::LinkRemoved(from, to) => {
+                    tracing::warn!(?from, ?to, "remove");
+                }
             }
         }
 

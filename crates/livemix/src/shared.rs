@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future;
 use std::sync::{Arc, Weak};
 
@@ -54,6 +54,10 @@ pub enum ClientEvent {
     PortRemoved(api::Direction, PortUuid),
     /// The volume of a port has been changed.
     VolumeChanged(PortUuid, f32),
+    /// A link was added.
+    LinkAdded(PortUuid, PortUuid),
+    /// A link was removed.
+    LinkRemoved(PortUuid, PortUuid),
 }
 
 struct ClientInner {
@@ -162,6 +166,10 @@ impl SharedClient {
         for (port_id, volume) in shared.inner.volumes.lock().iter() {
             queue.push_back(ClientEvent::VolumeChanged(*port_id, *volume));
         }
+
+        for &(from, to) in shared.inner.links.lock().iter() {
+            queue.push_back(ClientEvent::LinkAdded(from, to));
+        }
     }
 
     /// Get the next event for the client.
@@ -211,6 +219,32 @@ impl SharedClient {
             .notify(usize::MAX, ClientEvent::PortUpdated(direction, port_id));
     }
 
+    /// Add a link.
+    pub fn add_link(&self, from: PortUuid, to: PortUuid) {
+        if !self.inner.shared.links.lock().insert((from, to)) {
+            return;
+        }
+
+        // NB: We include ourselves in the update, since we expect the add port
+        // event to be triggered with the chosen name.
+        self.inner
+            .shared
+            .notify(usize::MAX, ClientEvent::LinkAdded(from, to));
+    }
+
+    /// Remove a link.
+    pub fn remove_link(&self, from: PortUuid, to: PortUuid) {
+        if !self.inner.shared.links.lock().remove(&(from, to)) {
+            return;
+        }
+
+        // NB: We include ourselves in the update, since we expect the add port
+        // event to be triggered with the chosen name.
+        self.inner
+            .shared
+            .notify(usize::MAX, ClientEvent::LinkRemoved(from, to));
+    }
+
     /// Return a future that can be awaited for notification.
     ///
     /// Note that if this client is not an asynchronous client, this will block
@@ -236,6 +270,7 @@ struct SharedInner {
     machine_id: [u8; 6],
     input_ports: Mutex<BTreeMap<PortUuid, Port>>,
     output_ports: Mutex<BTreeMap<PortUuid, Port>>,
+    links: Mutex<BTreeSet<(PortUuid, PortUuid)>>,
     // Output volumes.
     volumes: Mutex<BTreeMap<PortUuid, f32>>,
     // Connected clients to update.
@@ -299,11 +334,14 @@ impl Shared {
             }
         }
 
+        let links = config.links.clone();
+
         Ok(Self {
             inner: Arc::new(SharedInner {
                 machine_id: config.machine_id(),
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
+                links: Mutex::new(links),
                 volumes: Mutex::new(volumes),
                 clients: Mutex::new(Slab::new()),
             }),

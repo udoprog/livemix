@@ -9,7 +9,7 @@ use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
+use self::components::{Mix, NavExtra, NavLink, PortRouting, Ports, Routing};
 pub(crate) use self::state::{Direction, Global, Port, Slider};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -18,7 +18,9 @@ pub(crate) enum Route {
     Main,
     #[at("/:direction")]
     Ports { direction: Direction },
-    #[at("/:direction/routing/:port_id")]
+    #[at("/routing")]
+    Routing,
+    #[at("/routing/:direction/:port_id")]
     PortRouting {
         direction: Direction,
         port_id: PortUuid,
@@ -202,6 +204,12 @@ impl Component for App {
                             }
                         }
                     }
+                    api::StateBody::LinkAdded(api::LinkAddedEvent { from, to }) => {
+                        self.global.links.borrow_mut().insert((from, to));
+                    }
+                    api::StateBody::LinkRemoved(api::LinkRemovedEvent { from, to }) => {
+                        self.global.links.borrow_mut().remove(&(from, to));
+                    }
                 }
 
                 // Indicates that interior state has been changed.
@@ -256,12 +264,15 @@ impl Component for App {
                 Route::Ports { direction } => html! {
                     <Ports {ready} ws={ws.clone()} {direction} />
                 },
+                Route::Routing => html! {
+                    <Routing {ready} ws={ws.clone()} />
+                },
                 Route::PortRouting {
                     direction,
                     port_id: port,
                 } => {
                     html! {
-                        <Routing {ready} {direction} {port} />
+                        <PortRouting {ready} {direction} {port} />
                     }
                 }
                 Route::NotFound => {
@@ -280,6 +291,7 @@ impl Component for App {
                             <NavLink to={Route::Main}>{"Mix"}</NavLink>
                             <NavLink to={Route::Ports { direction: Direction::Input }}>{"Input Ports"}</NavLink>
                             <NavLink to={Route::Ports { direction: Direction::Output }}>{"Output Ports"}</NavLink>
+                            <NavLink to={Route::Routing}>{"Routing"}</NavLink>
                             <NavExtra />
                         </div>
 

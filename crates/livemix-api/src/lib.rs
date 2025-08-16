@@ -4,7 +4,10 @@ use std::str::FromStr;
 use musli::{Decode, Encode};
 use musli_web::api;
 use uuid::Uuid;
-use yew::virtual_dom::Key;
+use yew::{
+    html::IntoPropValue,
+    virtual_dom::{Key, VNode},
+};
 
 /// The identifier of a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
@@ -17,6 +20,13 @@ impl PortUuid {
     #[inline]
     pub fn new(uuid: Uuid) -> Self {
         Self(uuid)
+    }
+}
+
+impl IntoPropValue<VNode> for PortUuid {
+    #[inline]
+    fn into_prop_value(self) -> VNode {
+        self.0.to_string().into()
     }
 }
 
@@ -41,6 +51,14 @@ impl From<PortUuid> for Key {
     fn from(port: PortUuid) -> Self {
         Key::from(u128::from_ne_bytes(*port.0.as_bytes()))
     }
+}
+
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Direction {
+    /// The port is in the input direction.
+    Input,
+    /// The port is in the output direction.
+    Output,
 }
 
 /// Set the volume of a port.
@@ -81,12 +99,38 @@ pub struct PortRemovedEvent {
     pub port_id: PortUuid,
 }
 
-#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Direction {
-    /// The port is in the input direction.
-    Input,
-    /// The port is in the output direction.
-    Output,
+/// Add a new link.
+#[derive(Debug, Encode, Decode)]
+pub struct AddLinkRequest {
+    pub from: PortUuid,
+    pub to: PortUuid,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct AddLinkResponse;
+
+/// Remove a link.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveLinkRequest {
+    pub from: PortUuid,
+    pub to: PortUuid,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveLinkResponse;
+
+/// A link has been added.
+#[derive(Debug, Encode, Decode)]
+pub struct LinkAddedEvent {
+    pub from: PortUuid,
+    pub to: PortUuid,
+}
+
+/// A link has been removed.
+#[derive(Debug, Encode, Decode)]
+pub struct LinkRemovedEvent {
+    pub from: PortUuid,
+    pub to: PortUuid,
 }
 
 impl Direction {
@@ -120,6 +164,10 @@ pub enum StateBody {
     PortAdded(PortAddedEvent),
     /// A port has been removed.
     PortRemoved(PortRemovedEvent),
+    /// A link has been added.
+    LinkAdded(LinkAddedEvent),
+    /// A link has been removed.
+    LinkRemoved(LinkRemovedEvent),
 }
 
 api::define! {
@@ -131,6 +179,16 @@ api::define! {
     endpoint AddPort {
         request<'de> = AddPortRequest;
         response<'de> = AddPortResponse;
+    }
+
+    endpoint AddLink {
+        request<'de> = AddLinkRequest;
+        response<'de> = AddLinkResponse;
+    }
+
+    endpoint RemoveLink {
+        request<'de> = RemoveLinkRequest;
+        response<'de> = RemoveLinkResponse;
     }
 
     broadcast State {

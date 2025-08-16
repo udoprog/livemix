@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::btree_map::Entry;
 use std::fs;
 use std::io;
@@ -26,6 +27,8 @@ pub struct Config {
     pub gains: BTreeMap<(Direction, PortUuid), f32>,
     /// Ports.
     pub ports: Vec<Port>,
+    /// Links
+    pub links: BTreeSet<(PortUuid, PortUuid)>,
     /// If the config in-memory has been modified.
     pub changed: bool,
 }
@@ -68,10 +71,13 @@ impl Config {
                             name: p.name.clone(),
                         });
                     }
+
+                    self.changed = true;
                 }
                 ClientEvent::PortRemoved(direction, port_uuid) => {
                     self.ports
                         .retain(|p| p.direction != direction || p.id != port_uuid);
+                    self.changed = true;
                 }
                 ClientEvent::VolumeChanged(port_uuid, gain) => {
                     match self.gains.entry((Direction::Output, port_uuid)) {
@@ -94,6 +100,16 @@ impl Config {
                                 self.changed = true;
                             }
                         }
+                    }
+                }
+                ClientEvent::LinkAdded(from, to) => {
+                    if self.links.insert((from, to)) {
+                        self.changed = true;
+                    }
+                }
+                ClientEvent::LinkRemoved(from, to) => {
+                    if self.links.remove(&(from, to)) {
+                        self.changed = true;
                     }
                 }
             }
@@ -121,6 +137,11 @@ impl Config {
 
         config.ports = self.ports.clone();
         config.ports.sort_by_key(|p| (p.direction, p.id));
+
+        for &(from, to) in &self.links {
+            config.links.push(Link { from, to });
+        }
+
         Some(config)
     }
 }
@@ -155,10 +176,17 @@ pub fn from_config() -> Result<Config> {
                 None => (random_id(), true),
             };
 
+            let mut links = BTreeSet::new();
+
+            for link in file_config.links {
+                links.insert((link.from, link.to));
+            }
+
             Config {
                 id,
                 gains,
                 ports,
+                links,
                 changed,
             }
         }
@@ -166,6 +194,7 @@ pub fn from_config() -> Result<Config> {
             id: random_id(),
             gains: BTreeMap::new(),
             ports: Vec::new(),
+            links: BTreeSet::new(),
             changed: true,
         },
         Err(e) => return Err(anyhow::Error::new(e)),
@@ -206,6 +235,14 @@ pub struct Port {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Encode, Decode)]
+pub struct Link {
+    /// The input port.
+    pub from: PortUuid,
+    /// The output port.
+    pub to: PortUuid,
+}
+
 #[derive(Default, Debug, Encode, Decode)]
 pub struct FileConfig {
     /// The unique identifier for the instance.
@@ -217,6 +254,9 @@ pub struct FileConfig {
     /// Ports.
     #[musli(default)]
     ports: Vec<Port>,
+    /// Links.
+    #[musli(default)]
+    links: Vec<Link>,
 }
 
 impl FileConfig {

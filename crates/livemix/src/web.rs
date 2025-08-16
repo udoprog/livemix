@@ -69,6 +69,15 @@ async fn handler(
                         volume: gain,
                     }));
                 }
+                ClientEvent::LinkAdded(from, to) => {
+                    events.push(api::StateBody::LinkAdded(api::LinkAddedEvent { from, to }));
+                }
+                ClientEvent::LinkRemoved(from, to) => {
+                    events.push(api::StateBody::LinkRemoved(api::LinkRemovedEvent {
+                        from,
+                        to,
+                    }));
+                }
             }
         }
 
@@ -161,6 +170,22 @@ impl ws::Handler for MyHandler {
 
                 self.client.add_port(request.direction);
                 outgoing.write(api::AddPortResponse);
+            }
+            api::AddLink::KIND => {
+                let Some(request) = incoming.read::<api::AddLinkRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.add_link(request.from, request.to);
+                outgoing.write(api::AddLinkResponse);
+            }
+            api::RemoveLink::KIND => {
+                let Some(request) = incoming.read::<api::RemoveLinkRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.remove_link(request.from, request.to);
+                outgoing.write(api::RemoveLinkResponse);
             }
             _ => {}
         }
