@@ -73,6 +73,8 @@ struct ClientInner {
     input_samples: Vec<AtomicU32>,
     // Samples sent from the audio backend.
     output_samples: Vec<AtomicU32>,
+    // Notification send when samples have been updated.
+    samples_notify: Notify,
 }
 
 impl ClientInner {
@@ -86,6 +88,8 @@ impl ClientInner {
         for (v, o) in outputs.iter().zip(&self.output_samples) {
             o.fetch_max(v.to_bits(), Ordering::Relaxed);
         }
+
+        self.samples_notify.notify_one();
     }
 }
 
@@ -108,38 +112,6 @@ impl SharedState<'_> {
         let inputs = self.inner.input_ports.lock();
         let outputs = self.inner.output_ports.lock();
         SharedPorts { inputs, outputs }
-    }
-
-    /// Update samples.
-    #[inline]
-    pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
-        for (v, o) in inputs.iter().zip(&self.inner.input_samples) {
-            o.fetch_max(v.to_bits(), Ordering::Relaxed);
-        }
-
-        for (v, o) in outputs.iter().zip(&self.inner.output_samples) {
-            o.fetch_max(v.to_bits(), Ordering::Relaxed);
-        }
-    }
-
-    /// Collect output samples.
-    #[inline]
-    pub fn take_samples(&self, inputs: &mut Vec<f32>, outputs: &mut Vec<f32>) {
-        inputs.clear();
-        inputs.extend(
-            self.inner
-                .input_samples
-                .iter()
-                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
-        );
-
-        outputs.clear();
-        outputs.extend(
-            self.inner
-                .output_samples
-                .iter()
-                .map(|s| f32::from_bits(s.swap(0, Ordering::Relaxed))),
-        );
     }
 
     pub fn update_client_samples(&self, inputs: &[f32], outputs: &[f32]) {
@@ -205,8 +177,15 @@ impl SharedClient {
                 queue: Mutex::new(VecDeque::new()),
                 input_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
                 output_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
+                samples_notify: Notify::new(),
             }),
         }
+    }
+
+    /// Get a notification for when samples have been updated.
+    #[inline]
+    pub async fn samples_notified(&self) {
+        self.inner.samples_notify.notified().await;
     }
 
     /// Collect output samples.
@@ -356,6 +335,12 @@ pub struct Port {
     pub name: String,
 }
 
+/// A collection of samples.
+pub struct Sampling {
+    pub(crate) inputs: Vec<f32>,
+    pub(crate) outputs: Vec<f32>,
+}
+
 struct SharedInner {
     /// Unique machine identifier.
     machine_id: [u8; 6],
@@ -366,10 +351,6 @@ struct SharedInner {
     gains: Mutex<BTreeMap<(Direction, PortUuid), f32>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
-    // Input samples sent from the audio backend.
-    input_samples: Vec<AtomicU32>,
-    // Samples sent from the audio backend.
-    output_samples: Vec<AtomicU32>,
 }
 
 impl SharedInner {
@@ -437,8 +418,6 @@ impl Shared {
                 links: Mutex::new(links),
                 gains: Mutex::new(gains),
                 clients: Mutex::new(Slab::new()),
-                input_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
-                output_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
             }),
         })
     }

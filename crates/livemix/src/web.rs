@@ -11,7 +11,6 @@ use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
 use tokio::net::TcpListener;
-use tokio::time;
 use tracing::Instrument;
 
 use crate::shared::ClientEvent;
@@ -102,7 +101,6 @@ async fn handler(
         server_updates(server.as_mut(), &client).await?;
         server.as_mut().broadcast(api::StateBody::Started).await?;
 
-        let mut sample_interval = time::interval(time::Duration::from_millis(50));
         let mut input_samples = Vec::new();
         let mut output_samples = Vec::new();
 
@@ -111,7 +109,7 @@ async fn handler(
                 () = client.notified() => {
                     server_updates(server.as_mut(), &client).await?;
                 }
-                _ = sample_interval.tick() => {
+                _ = client.samples_notified() => {
                     output_samples.clear();
                     client.take_samples(&mut input_samples, &mut output_samples);
 

@@ -8,5 +8,5 @@ pub use shared::{Shared, SharedClient};
 
 pub mod model;
 
-mod resampler;
-pub use resampler::Resampler;
+mod gain_sampler;
+pub use gain_sampler::GainSampler;

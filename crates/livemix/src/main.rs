@@ -1,13 +1,16 @@
 use std::{pin::pin, sync::Arc};
 
 use anyhow::{Context, Result};
-use livemix::{AudioBackend, Resampler, Shared, model};
+use livemix::{AudioBackend, GainSampler, Shared, model};
 use system::EventFd;
 use tokio::{signal::ctrl_c, time};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
+
+    let (sampling_sender_send, sampling_sender_recv) = tokio::sync::mpsc::channel(4);
+    let (sampling_return_send, sampling_return_recv) = std::sync::mpsc::channel();
 
     let mut config = model::from_config().context("loading configuration from file")?;
     let shared = Shared::from_config(&config).context("setting up shared state from config")?;
@@ -25,7 +28,13 @@ async fn main() -> Result<()> {
 
         move || {
             let mut audio_backend = AudioBackend::new();
-            audio_backend.run(&audio_shutdown, &audio_notify, &audio_client)?;
+            audio_backend.run(
+                &audio_shutdown,
+                &audio_notify,
+                &audio_client,
+                sampling_return_recv,
+                sampling_sender_send,
+            )?;
             Ok::<_, anyhow::Error>(())
         }
     });
@@ -37,7 +46,8 @@ async fn main() -> Result<()> {
     let mut shutdown = pin!(ctrl_c());
     let mut audio_is_running = true;
 
-    let mut resampler = Resampler::new(shared.clone());
+    let mut resampler =
+        GainSampler::new(shared.clone(), sampling_sender_recv, sampling_return_send);
 
     loop {
         tokio::select! {
@@ -61,8 +71,7 @@ async fn main() -> Result<()> {
                     });
                 }
             }
-            _ = resampler.tick() => {
-                resampler.work();
+            _ = resampler.work() => {
             }
             result = serve.as_mut() => {
                 tracing::info!("Web frontend shut down");

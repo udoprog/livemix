@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
+use std::sync::mpsc::Receiver;
+use tokio::sync::mpsc::Sender;
 
 use anyhow::{Context, Result, bail};
 use bittle::{Bits, BitsMut};
@@ -18,7 +20,7 @@ use protocol::{Properties, id};
 use system::{EventFd, Interest, Poll, PollEvent, RecvBuf};
 
 use crate::SharedClient;
-use crate::shared::ClientEvent;
+use crate::shared::{ClientEvent, Sampling};
 
 const BUFFER_SAMPLES: u32 = 128;
 const DEFAULT_RATE: u32 = 48000;
@@ -401,6 +403,8 @@ impl AudioBackend {
         shutdown: &EventFd,
         notify: &EventFd,
         client: &SharedClient,
+        sampling_return: Receiver<Sampling>,
+        sampling_send: Sender<Sampling>,
     ) -> Result<()> {
         let mut poll = Poll::new()?;
 
@@ -455,9 +459,15 @@ impl AudioBackend {
                         let node = stream.node_mut(node)?;
                         self.process(node).context("Processing node")?;
 
-                        client
-                            .shared()
-                            .update_samples(&self.input_samples[..], &self.output_samples[..]);
+                        if let Ok(mut sampling) = sampling_return.try_recv() {
+                            sampling.inputs.clear();
+                            sampling.inputs.extend(self.input_samples.iter().copied());
+
+                            sampling.outputs.clear();
+                            sampling.outputs.extend(self.output_samples.iter().copied());
+
+                            _ = sampling_send.try_send(sampling);
+                        }
                     }
                     StreamEvent::SetPortParam(SetPortParamEvent {
                         node_id,
