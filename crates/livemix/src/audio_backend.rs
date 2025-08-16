@@ -30,6 +30,7 @@ struct Output {
     ob: Option<PortOutputBuffer>,
     written: bool,
     samples: usize,
+    gain: f32,
 }
 
 pub struct AudioBackend {
@@ -103,6 +104,11 @@ impl AudioBackend {
                 ob,
                 written: false,
                 samples: usize::MAX,
+                gain: self
+                    .output_gains
+                    .get(port.id.index())
+                    .copied()
+                    .unwrap_or(1.0),
             });
         }
 
@@ -195,7 +201,7 @@ impl AudioBackend {
                                     .iter_mut()
                                     .zip(input_region.as_slice())
                                 {
-                                    *o += *i * gain;
+                                    *o += (*i * gain) * output.gain;
                                 }
 
                                 output.samples = output.samples.min(samples);
@@ -205,7 +211,7 @@ impl AudioBackend {
                                     .iter_mut()
                                     .zip(input_region.as_slice())
                                 {
-                                    o.write(*i * gain);
+                                    o.write((*i * gain) * output.gain);
                                 }
 
                                 output.written = true;
@@ -223,10 +229,10 @@ impl AudioBackend {
             }
         }
 
-        for mut output in self.outputs.drain(..) {
+        for output in &mut self.outputs {
             let mut s = 0.0;
 
-            if let Some(mut ob) = output.ob {
+            if let Some(ob) = &mut output.ob {
                 let b = unsafe { ob.buffer_mut() };
                 let data = &mut b.datas[0];
 
@@ -247,19 +253,15 @@ impl AudioBackend {
                             .cast_array_unchecked::<f32>()
                             .size_unchecked(samples)
                     };
+
                     output.samples = samples;
+                    output.written = true;
                 } else {
                     output_region = unsafe {
                         data.uninit_region()
                             .cast_array::<f32>()?
                             .size_unchecked(output.samples)
                     };
-
-                    if let Some(volume) = self.output_gains.get(output.port_id.index()) {
-                        for s in output_region.as_slice_mut().iter_mut() {
-                            *s *= volume;
-                        }
-                    }
                 }
 
                 for v in output_region.as_slice().iter().map(|s| s.abs()) {
@@ -297,6 +299,7 @@ impl AudioBackend {
             }
         }
 
+        self.outputs.clear();
         node.end_process()?;
         Ok(())
     }

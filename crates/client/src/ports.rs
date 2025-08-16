@@ -316,7 +316,7 @@ impl PortOutputBuffer {
     }
 
     /// Mark the output buffer as having data.
-    pub unsafe fn have_data(mut self) -> Result<()> {
+    pub unsafe fn have_data(&mut self) -> Result<()> {
         let id = unsafe { self.buf.as_ref().id };
         let port_buffers = unsafe { self.port_buffers.as_mut() };
 
