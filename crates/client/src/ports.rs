@@ -508,7 +508,7 @@ pub struct Port {
     /// Identifier of the port, unique per direction.
     pub id: PortId,
     /// List of available buffers for the port.
-    pub port_buffers: PortBuffers,
+    pub buffers: PortBuffers,
     /// The IO clock region for the port.
     pub io_clock: Option<Region<ffi::IoClock>>,
     /// The IO position region for the port.
@@ -528,7 +528,7 @@ impl Port {
         Self {
             direction,
             id,
-            port_buffers: PortBuffers::new(direction),
+            buffers: PortBuffers::new(direction),
             io_clock: None,
             io_position: None,
             mixes: PortMixes::default(),
@@ -550,21 +550,21 @@ impl Port {
     pub(crate) fn replace_buffers(&mut self, mut buffers: Buffers, mut f: impl FnMut(Buffers)) {
         // Fox INVALID mix id, the provided buffer applies to all mixes.
         if buffers.mix_id == MixId::INVALID {
-            for buf in self.port_buffers.buffers.drain(..) {
+            for buf in self.buffers.buffers.drain(..) {
                 f(buf);
             }
 
-            self.port_buffers.buffers.push(buffers);
+            self.buffers.buffers.push(buffers);
         } else {
             for buf in self
-                .port_buffers
+                .buffers
                 .buffers
                 .extract_if(.., |b| b.mix_id == buffers.mix_id)
             {
                 f(buf);
             }
 
-            self.port_buffers.buffers.push(buffers);
+            self.buffers.buffers.push(buffers);
         }
     }
 }

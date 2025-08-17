@@ -65,7 +65,7 @@ impl ExampleApplication {
                     continue;
                 }
 
-                let ib = port.port_buffers.next_input(mix)?;
+                let ib = port.buffers.next_input(mix)?;
 
                 let b = match self.inputs.entry((port.id, mix.mix_id)) {
                     Entry::Occupied(mut e) => {
@@ -116,7 +116,7 @@ impl ExampleApplication {
                 continue;
             }
 
-            let mut ob = port.port_buffers.next_output(&port.mixes)?;
+            let mut ob = port.buffers.next_output(&port.mixes)?;
 
             let accumulator = self.accumulators.entry(port.id).or_default();
 
