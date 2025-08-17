@@ -116,14 +116,14 @@ impl ExampleApplication {
                 continue;
             }
 
-            let mut ob = port.next_output()?;
+            let ob = port.next_output()?;
 
             let accumulator = self.accumulators.entry(port.id).or_default();
 
-            let b = unsafe { ob.buffer_mut() };
+            let b = ob.buffer();
 
             let _ = &b.metas[0];
-            let data = &mut b.datas[0];
+            let data = &b.datas[0];
 
             let mut region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
             let samples = region.len().min(duration as usize);
@@ -145,9 +145,7 @@ impl ExampleApplication {
                 flags: ChunkFlags::NONE,
             });
 
-            unsafe {
-                ob.have_data()?;
-            }
+            ob.have_data();
         }
 
         node.end_process(&mut self.stats)?;

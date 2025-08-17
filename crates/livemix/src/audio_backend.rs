@@ -25,9 +25,9 @@ use crate::shared::{ClientEvent, Sampling};
 const BUFFER_SAMPLES: u32 = 128;
 const DEFAULT_RATE: u32 = 48000;
 
-struct Output {
+struct Output<'a> {
     port_id: PortId,
-    ob: Option<PortOutputBuffer>,
+    ob: Option<PortOutputBuffer<'a>>,
     written: bool,
     samples: usize,
     gain: f32,
@@ -43,7 +43,6 @@ pub struct AudioBackend {
     output_muted: Vec<bool>,
     to_port: HashMap<(api::Direction, api::PortUuid), PortId>,
     routes: Box<[u64; 64]>,
-    outputs: Vec<Output>,
     input_samples: Vec<f32>,
     output_samples: Vec<f32>,
 }
@@ -63,7 +62,6 @@ impl AudioBackend {
             output_muted: Vec::new(),
             to_port: HashMap::new(),
             routes: Box::new([0; 64]),
-            outputs: Vec::with_capacity(64),
             input_samples: vec![0.0; 64],
             output_samples: vec![0.0; 64],
         }
@@ -71,6 +69,8 @@ impl AudioBackend {
 
     #[tracing::instrument(skip(self, node))]
     fn process(&mut self, node: &ClientNode) -> Result<()> {
+        let mut outputs = Vec::with_capacity(node.ports.output_ports().len());
+
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
 
@@ -94,7 +94,7 @@ impl AudioBackend {
                 Some(port.next_output()?)
             };
 
-            self.outputs.push(Output {
+            outputs.push(Output {
                 port_id: port.id,
                 ob,
                 written: false,
@@ -136,7 +136,7 @@ impl AudioBackend {
 
                     let ib = mix.next_input()?;
 
-                    let buffer = unsafe { ib.buffer() };
+                    let buffer = ib.buffer();
                     let data = &buffer.datas[0];
 
                     // SAFETY: Since this is an input buffer, we assume that it is
@@ -164,16 +164,16 @@ impl AudioBackend {
                         }
 
                         for id in self.routes[port.id.index()].iter_ones() {
-                            let Some(output) = self.outputs.get_mut(id as usize) else {
+                            let Some(output) = outputs.get_mut(id as usize) else {
                                 continue;
                             };
 
-                            let Some(ob) = &mut output.ob else {
+                            let Some(ob) = &output.ob else {
                                 continue;
                             };
 
-                            let output_buffer = unsafe { ob.buffer_mut() };
-                            let output_data = &mut output_buffer.datas[0];
+                            let output_buffer = ob.buffer();
+                            let output_data = &output_buffer.datas[0];
 
                             let output_region = output_data
                                 .uninit_region()
@@ -227,12 +227,12 @@ impl AudioBackend {
             }
         }
 
-        for output in &mut self.outputs {
+        for mut output in outputs.drain(..) {
             let mut s = 0.0;
 
-            if let Some(ob) = &mut output.ob {
-                let b = unsafe { ob.buffer_mut() };
-                let data = &mut b.datas[0];
+            if let Some(ob) = output.ob {
+                let b = ob.buffer();
+                let data = &b.datas[0];
 
                 let mut output_region;
 
@@ -286,10 +286,7 @@ impl AudioBackend {
                     flags: ChunkFlags::NONE,
                 });
 
-                // SAFETY: Use of buffers does not outlive the call to process.
-                unsafe {
-                    ob.have_data()?;
-                }
+                ob.have_data();
             }
 
             if let Some(o) = self.output_samples.get_mut(output.port_id.index()) {
@@ -297,7 +294,6 @@ impl AudioBackend {
             }
         }
 
-        self.outputs.clear();
         node.end_process(&mut self.stats)?;
         Ok(())
     }
@@ -474,7 +470,7 @@ impl AudioBackend {
                         }
                     },
                     StreamEvent::Process(node) => {
-                        let node = stream.node_mut(node)?;
+                        let node = stream.node(node)?;
                         self.process(node).context("Processing node")?;
 
                         if let Ok(mut sampling) = sampling_return.try_recv() {

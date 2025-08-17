@@ -51,7 +51,7 @@ impl Data {
     }
 
     /// Write a complete chunk to the data region.
-    pub fn write_chunk(&mut self, chunk: ffi::Chunk) {
+    pub fn write_chunk(&self, chunk: ffi::Chunk) {
         /// SAFETY: We assume the chunk region is valid through construction.
         unsafe {
             self.chunk.write(chunk);
