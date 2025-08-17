@@ -16,10 +16,10 @@ pub(crate) use self::state::{Direction, Global, Port, Slider};
 pub(crate) enum Route {
     #[at("/")]
     Main,
-    #[at("/mix/:direction")]
-    Mix { direction: Direction },
-    #[at("/ports/:direction")]
-    Ports { direction: Direction },
+    #[at("/mix")]
+    Mix,
+    #[at("/ports")]
+    Ports,
     #[at("/routing")]
     Routing,
     #[at("/routing/:direction/:port_id")]
@@ -305,20 +305,23 @@ impl Component for App {
                         </div>
                     }
                 }
-                Route::Mix { direction } => {
-                    let onvolume = link
-                        .callback(move |(port, volume)| Msg::SetVolume(direction, port, volume));
-                    let onmute =
-                        link.callback(move |(port, mute)| Msg::SetMute(direction, port, mute));
-                    let onsolo =
-                        link.callback(move |(port, solo)| Msg::SetSolo(direction, port, solo));
+                Route::Mix => {
+                    let onvolume = link.callback(move |(direction, port, volume)| {
+                        Msg::SetVolume(direction, port, volume)
+                    });
+                    let onmute = link.callback(move |(direction, port, mute)| {
+                        Msg::SetMute(direction, port, mute)
+                    });
+                    let onsolo = link.callback(move |(direction, port, solo)| {
+                        Msg::SetSolo(direction, port, solo)
+                    });
 
                     html! {
-                        <Mix {ready} ws={ws.clone()} direction={direction} {onvolume} {onmute} {onsolo} />
+                        <Mix {ready} ws={ws.clone()} {onvolume} {onmute} {onsolo} />
                     }
                 }
-                Route::Ports { direction } => html! {
-                    <Ports {ready} ws={ws.clone()} {direction} />
+                Route::Ports => html! {
+                    <Ports {ready} ws={ws.clone()} />
                 },
                 Route::Routing => html! {
                     <Routing {ready} ws={ws.clone()} />
@@ -345,10 +348,8 @@ impl Component for App {
                     <div class="container rows">
                         <div class="columns nav">
                             <NavLink to={Route::Main}>{"Main"}</NavLink>
-                            <NavLink to={Route::Mix { direction: Direction::Input }}>{"Input Mix"}</NavLink>
-                            <NavLink to={Route::Mix { direction: Direction::Output }}>{"Output Mix"}</NavLink>
-                            <NavLink to={Route::Ports { direction: Direction::Input }}>{"Input Ports"}</NavLink>
-                            <NavLink to={Route::Ports { direction: Direction::Output }}>{"Output Ports"}</NavLink>
+                            <NavLink to={Route::Mix}>{"Mix"}</NavLink>
+                            <NavLink to={Route::Ports}>{"Ports"}</NavLink>
                             <NavLink to={Route::Routing}>{"Routing"}</NavLink>
                             <NavExtra />
                         </div>

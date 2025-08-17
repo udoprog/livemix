@@ -1,3 +1,5 @@
+@use 'sass:color';
+
 @import "_reset";
 @import "_mixins";
 
@@ -12,24 +14,15 @@ $slider-width: calc(($slider-height * $slider-base-width) / $slider-base-height)
 $thumb-height: calc($slider-height * (140 / 1000));
 $thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
 
+$button-color: #d9d9d9;
+$primary-color: #9cc4c7;
+$mute-color: #c97d7d;
+$solo-color: #c9c88f;
+$hover-color: #2b2b2b;
+
 :root {
     --text-color: #d9d9d9;
     --background-color: #2a2a2a;
-
-    --button-color: #d9d9d9;
-    --button-mute-color: #5a1d1d;
-    --button-mute-border-color: #862b2b;
-    --button-mute-hover-color: #5a5a5a;
-    --button-mute-hover-background: #ffb5b5;
-
-    --button-solo-color: #414206;
-    --button-solo-border-color: #7a7c0d;
-    --button-solo-hover-background: #fcffab;
-    --button-solo-hover-color: #5a5a5a;
-
-    --button-border-color: #b1b1b1;
-    --button-background-color: #525252;
-    --button-hover-color: #8b7777;
 
     --slider-background-color: #1d1b1b;
     --section-margin: 1em;
@@ -38,7 +31,6 @@ $thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
     --danger-color: #ad3636;
     --warning-color: #d9a300;
     --success-color: #2d741f;
-    --primary-color: #2d741f;
 
     --nav-background-color: #1d1b1b;
     --nav-border-color: #525252;
@@ -134,6 +126,10 @@ h6 {
     }
 
     &.gap {
+        & {
+            gap: 20px;
+        }
+
         &-m {
             gap: 1rem;
         }
@@ -168,46 +164,65 @@ h6 {
     }
 }
 
+@mixin btn($color, $anim) {
+    color: $color;
+    background-color: color.scale($color, $lightness: -70%);
+    border-color: color.scale($color, $lightness: -20%);
+
+    &:not(.disabled) {
+        &:hover {
+            border-color: color.scale($color, $lightness: 40%) !important;
+        }
+
+        &.active {
+            color: $hover-color;
+            background-color: color.scale($color, $lightness: 20%);
+        }
+    }
+
+    @keyframes #{$anim} {
+        to {
+            color: $color;
+            background-color: color.scale($color, $lightness: -70%);
+        }
+    }
+
+    &.active.blink-active {
+        animation: $anim 2s steps(2, jump-none) infinite;
+        -webkit-animation: $anim 2s steps(2, jump-none) infinite;
+    }
+}
+
 .btn {
-    color: var(--button-color);
-    border: 1px solid var(--button-border-color);
-    border-radius: 0.2rem;
-    cursor: pointer;
-    background-color: var(--button-background-color);
-    padding: 0.1rem 0.2rem;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 5px;
+    padding: 0.2rem 0.4rem;
     text-align: center;
     overflow: hidden;
+    cursor: pointer;
 
-    &.sm {
+    @include btn($button-color, base-blink);
+
+    &-sm {
         font-size: 80%;
     }
 
-    &:not(.disabled):hover {
-        background-color: var(--button-hover-color);
+    &-md {
+        font-size: 100%;
+        padding: 0.4rem 0.8rem;
     }
 
     &.primary {
-        background-color: var(--primary-color);
+        @include btn($primary-color, primary-blink);
     }
 
     &.solo {
-        background-color: var(--button-solo-color);
-        border-color: var(--button-solo-border-color);
-
-        &:not(.disabled):hover, &:not(.disabled).active {
-            color: var(--button-solo-hover-color);
-            background-color: var(--button-solo-hover-background);
-        }
+        @include btn($solo-color, solo-blink);
     }
 
     &.mute {
-        background-color: var(--button-mute-color);
-        border-color: var(--button-mute-border-color);
-
-        &:not(.disabled):hover, &:not(.disabled).active {
-            color: var(--button-mute-hover-color);
-            background-color: var(--button-mute-hover-background);
-        }
+        @include btn($mute-color, mute-blink);
     }
 
     &.square {
@@ -225,7 +240,7 @@ h6 {
 
 .text {
     &.primary {
-        color: var(--primary-color);
+        color: $primary-color;
     }
 }
 

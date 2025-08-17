@@ -1,6 +1,7 @@
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
+use yew::virtual_dom::VList;
 
 use crate::components::BtnLink;
 use crate::{Direction, Global, Route};
@@ -8,7 +9,7 @@ use crate::{Direction, Global, Route};
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
     SetGlobal(Global),
-    AddPort,
+    AddPort(Direction),
     OnAddPort(ws::Packet<api::AddPort>),
 }
 
@@ -22,7 +23,6 @@ impl From<ws::Error> for Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ws: ws::Handle,
-    pub(crate) direction: Direction,
     pub(crate) ready: bool,
 }
 
@@ -59,13 +59,14 @@ impl Component for Ports {
                 self.global = global;
                 true
             }
-            Msg::AddPort => {
-                let direction = ctx.props().direction.to_api();
-
-                self.add_port =
-                    ctx.props()
-                        .ws
-                        .request(ctx, api::AddPortRequest { direction }, Msg::OnAddPort);
+            Msg::AddPort(direction) => {
+                self.add_port = ctx.props().ws.request(
+                    ctx,
+                    api::AddPortRequest {
+                        direction: direction.to_api(),
+                    },
+                    Msg::OnAddPort,
+                );
                 true
             }
             Msg::OnAddPort(packet) => {
@@ -79,32 +80,43 @@ impl Component for Ports {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let ports = self.global.ports(ctx.props().direction).borrow();
+        let mut inner = VList::new();
 
-        let onclick = ctx.link().callback(|_| Msg::AddPort);
+        for direction in [Direction::Input, Direction::Output] {
+            let ports = self.global.ports(direction).borrow();
+            let onclick = ctx.link().callback(move |_| Msg::AddPort(direction));
+
+            inner.push(html! {
+                <div class="rows fill gap">
+                    <h4>{direction.long()}</h4>
+
+                    <div>
+                        <button class="btn primary" {onclick}>{"Add Port"}</button>
+                    </div>
+
+                    {for ports.values().map(|port| {
+                        html! {
+                            <div key={port.id} class="columns gap-s">
+                                <section>{&port.name}</section>
+                                <section class="push">
+                                    <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"sm"}>{"routing"}</BtnLink>
+                                </section>
+                            </div>
+                        }
+                    })}
+
+                    {ports.is_empty().then(|| html! {
+                        <div>
+                            <span class="text warning">{"No ports"}</span>
+                        </div>
+                    })}
+                </div>
+            });
+        }
 
         html! {
-            <div class="rows gap-s page">
-                <div>
-                    <button class="btn primary" {onclick}>{"Add Port"}</button>
-                </div>
-
-                {for ports.values().map(|port| {
-                    html! {
-                        <div key={port.id} class="columns gap-s">
-                            <section>{&port.name}</section>
-                            <section class="push">
-                                <BtnLink to={Route::PortRouting { direction: ctx.props().direction, port_id: port.id }} class={"sm"}>{"routing"}</BtnLink>
-                            </section>
-                        </div>
-                    }
-                })}
-
-                {ports.is_empty().then(|| html! {
-                    <div>
-                        <span class="text warning">{"No ports"}</span>
-                    </div>
-                })}
+            <div class="columns gap page">
+                {inner}
             </div>
         }
     }

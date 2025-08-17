@@ -34,6 +34,15 @@ pub(crate) struct State {
     pub(crate) output_samples: RefCell<Vec<f32>>,
 }
 
+impl State {
+    pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Vec<f32>> {
+        match direction {
+            Direction::Input => &self.input_samples,
+            Direction::Output => &self.output_samples,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Global {
     state: Rc<State>,
@@ -72,7 +81,7 @@ impl PartialEq<Global> for Global {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Direction {
     /// An input port.
     Input,
@@ -81,6 +90,15 @@ pub(crate) enum Direction {
 }
 
 impl Direction {
+    /// Long description.
+    #[inline]
+    pub(crate) fn long(self) -> &'static str {
+        match self {
+            Direction::Input => "Input",
+            Direction::Output => "Output",
+        }
+    }
+
     /// Invert the port direction.
     #[inline]
     pub(crate) fn inverse(self) -> Self {
