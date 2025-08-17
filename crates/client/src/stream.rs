@@ -1229,8 +1229,7 @@ impl Stream {
             buffers.push(Buffer::new(id, metas, datas));
         }
 
-        tracing::warn!(
-            target: "io",
+        tracing::trace!(
             ?direction,
             ?port_id,
             ?mix_id,
@@ -1279,15 +1278,7 @@ impl Stream {
 
         let mem_id = u32::try_from(mem_id).ok();
 
-        tracing::warn!(
-            target: "io",
-            ?direction,
-            ?port_id,
-            ?mix_id,
-            ?id,
-            ?mem_id,
-            "SetIO"
-        );
+        tracing::trace!(?direction, ?port_id, ?mix_id, ?id, ?mem_id, "SetIO");
 
         let span = tracing::info_span!(
             "client_node_port_set_io",
@@ -1408,7 +1399,7 @@ impl Stream {
         let peer_id = st.read::<i32>()?;
         let peer_id = u32::try_from(peer_id).ok().map(PortId::new);
 
-        tracing::warn!(target: "io", ?direction, ?port_id, ?mix_id, ?peer_id, "SetMixInfo");
+        tracing::trace!(?direction, ?port_id, ?mix_id, ?peer_id, "SetMixInfo");
 
         let mut st = st.read::<Struct<_>>()?;
         let n_items = st.read::<u32>()?;

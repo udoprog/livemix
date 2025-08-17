@@ -1,8 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
+use std::slice;
 use std::sync::mpsc::Receiver;
-use tokio::sync::mpsc::Sender;
 
 use anyhow::{Context, Result, anyhow, bail};
 use bittle::{Bits, BitsMut};
@@ -18,6 +18,7 @@ use protocol::param;
 use protocol::prop;
 use protocol::{Properties, id};
 use system::{EventFd, Interest, Poll, PollEvent, RecvBuf};
+use tokio::sync::mpsc::Sender;
 
 use crate::SharedClient;
 use crate::shared::{ClientEvent, Sampling};
@@ -28,8 +29,8 @@ const DEFAULT_RATE: u32 = 48000;
 struct Output<'a> {
     port_id: PortId,
     ob: Option<PortOutputBuffer<'a>>,
-    written: bool,
-    samples: usize,
+    // The number of samples that have been initialized.
+    init: usize,
     gain: f32,
 }
 
@@ -89,12 +90,7 @@ impl AudioBackend {
         true
     }
 
-    fn handle_input(
-        &mut self,
-        port: &Port,
-        duration: u64,
-        outputs: &mut [Output<'_>],
-    ) -> Result<()> {
+    fn handle_input(&mut self, port: &Port, outputs: &mut [Output<'_>]) -> Result<()> {
         self.input_mix.clear();
 
         for mix in port.mixes() {
@@ -166,30 +162,30 @@ impl AudioBackend {
                     .uninit_region()
                     .cast_array::<MaybeUninit<f32>>()?;
 
-                let samples = output_region
-                    .len()
-                    .min(self.input_mix.len())
-                    .min(duration as usize);
+                let len = output_region.len();
+                let ptr = output_region.as_mut_ptr();
+                let init_at = output.init.min(len);
+                let uninit_len = len.saturating_sub(init_at);
 
-                let mut output_region = unsafe { output_region.size_unchecked(samples) };
+                let init = unsafe { slice::from_raw_parts_mut(ptr.cast::<f32>(), init_at) };
+                let uninit =
+                    unsafe { slice::from_raw_parts_mut(ptr.wrapping_add(init_at), uninit_len) };
 
-                if output.written {
-                    // SAFETY: Since it is marked as written, the region must be valid.
-                    let mut output_region = unsafe { output_region.cast_array_unchecked::<f32>() };
+                let (input_mix_init, input_mix_uninit) =
+                    match self.input_mix.split_at_checked(init_at) {
+                        Some((head, tail)) => (head, tail),
+                        None => (&self.input_mix[..], &[][..]),
+                    };
 
-                    for (o, i) in output_region.as_slice_mut().iter_mut().zip(&self.input_mix) {
-                        *o += *i * gain;
-                    }
-
-                    output.samples = output.samples.min(samples);
-                } else {
-                    for (o, i) in output_region.as_slice_mut().iter_mut().zip(&self.input_mix) {
-                        o.write(*i * gain);
-                    }
-
-                    output.written = true;
-                    output.samples = output.samples.min(samples);
+                for (o, i) in init.iter_mut().zip(input_mix_init) {
+                    *o += *i * gain;
                 }
+
+                for (o, i) in uninit.iter_mut().zip(input_mix_uninit) {
+                    o.write(*i * gain);
+                }
+
+                output.init += uninit.len().min(input_mix_uninit.len());
             }
         };
 
@@ -221,31 +217,21 @@ impl AudioBackend {
         let b = ob.buffer();
         let data = &b.datas[0];
 
+        let uninit_region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
+        let ptr = uninit_region.as_mut_ptr();
+        let len = uninit_region.len();
+        let base = ptr.wrapping_add(output.init);
+        let extra = len.min(duration as usize).saturating_sub(output.init);
+
         let mut output_region;
 
-        if !output.written {
-            let mut uninit_output_region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
-
-            let samples = uninit_output_region.len().min(duration as usize);
-
-            for s in uninit_output_region.as_slice_mut().iter_mut().take(samples) {
-                s.write(0.0);
-            }
-
-            output_region = unsafe {
-                uninit_output_region
-                    .cast_array_unchecked::<f32>()
-                    .size_unchecked(samples)
-            };
-
-            output.samples = samples;
-            output.written = true;
-        } else {
-            output_region = unsafe {
-                data.uninit_region()
-                    .cast_array::<f32>()?
-                    .size_unchecked(output.samples)
-            };
+        // Zero the region. This is equivalent to writing 0.0f32.
+        unsafe {
+            base.write_bytes(0, extra);
+            output.init += extra;
+            output_region = uninit_region
+                .cast_array_unchecked::<f32>()
+                .size_unchecked(output.init);
         }
 
         for v in output_region.as_slice().iter().map(|s| s.abs()) {
@@ -260,12 +246,12 @@ impl AudioBackend {
             }
         }
 
-        if output.samples < duration as usize {
+        if output.init < duration as usize {
             self.stats.duration_underwrites += 1;
         }
 
         data.write_chunk(ffi::Chunk {
-            size: u32::try_from(output.samples.saturating_mul(mem::size_of::<f32>()))
+            size: u32::try_from(output.init.saturating_mul(mem::size_of::<f32>()))
                 .unwrap_or(u32::MAX),
             offset: 0,
             stride: 4,
@@ -296,8 +282,7 @@ impl AudioBackend {
             outputs.push(Output {
                 port_id: port.id,
                 ob: None,
-                written: false,
-                samples: usize::MAX,
+                init: 0,
                 gain: self
                     .output_gains
                     .get(port.id.index())
@@ -306,6 +291,10 @@ impl AudioBackend {
             });
 
             if !self.format_matches(port) {
+                if let Some(o) = self.output_samples.get_mut(port.id.index()) {
+                    *o = 0.0;
+                }
+
                 continue;
             }
 
@@ -354,7 +343,6 @@ impl AudioBackend {
             }
 
             let mut limit = self.input_queue.len();
-
             while limit > 0
                 && let Some(port_id) = self.input_queue.pop_front()
             {
@@ -366,13 +354,13 @@ impl AudioBackend {
                     continue;
                 }
 
-                self.handle_input(port, duration, &mut outputs)?;
+                self.handle_input(port, &mut outputs)?;
             }
 
             // Do one round of output processing, but only to output buffers which
             // have been written to so that they can be re-routed internally if
             // necessary.
-            for output in outputs.iter_mut().filter(|o| o.written) {
+            for output in outputs.iter_mut().filter(|o| o.init > 0) {
                 if let Some(ob) = output.ob.take() {
                     self.handle_output(output, ob, duration)?;
                 }
