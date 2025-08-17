@@ -284,9 +284,17 @@ impl AudioBackend {
 
         for port in node.ports.output_ports() {
             if !self.format_matches(port) {
-                if let Some(o) = self.output_samples.get_mut(port.id.index()) {
-                    *o = 0.0;
-                }
+                outputs.push(Output {
+                    port_id: port.id,
+                    ob: None,
+                    written: false,
+                    samples: usize::MAX,
+                    gain: self
+                        .output_gains
+                        .get(port.id.index())
+                        .copied()
+                        .unwrap_or(1.0),
+                });
 
                 continue;
             }
@@ -348,9 +356,18 @@ impl AudioBackend {
         for port_id in self.output_queue.drain(..) {
             let port = node.ports.output_port(port_id)?;
 
-            if let Some(output) = outputs.get_mut(port.id.index()) {
-                output.ob = Some(port.next_output()?);
-            }
+            let Some(output) = outputs.get_mut(port.id.index()) else {
+                continue;
+            };
+
+            let Ok(ob) = port.next_output() else {
+                // Failing here means that we have a recursive dependency that
+                // we just don't want to deal with.
+                // TODO: How many iterations should we support?
+                continue;
+            };
+
+            output.ob = Some(ob);
         }
 
         // Finally process the remaining input ports.

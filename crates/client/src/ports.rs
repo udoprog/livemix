@@ -495,12 +495,16 @@ impl Port {
 
     /// Get the next free buffer in the set.
     pub fn next_output(&self) -> Result<PortOutputBuffer<'_>, NextBufferError> {
-        let [buffers] = &self.buffers.buffers[..] else {
-            return Err(NextBufferError::new(
-                NextBufferErrorKind::OutputBufferMismatch {
-                    len: self.buffers.buffers.len(),
-                },
-            ));
+        let buffers = match &self.buffers.buffers[..] {
+            [] => {
+                return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
+            }
+            [buffers] => buffers,
+            buffers => {
+                return Err(NextBufferError::new(
+                    NextBufferErrorKind::OutputBufferMismatch { len: buffers.len() },
+                ));
+            }
         };
 
         // The buffer is not configured as an output buffer.
