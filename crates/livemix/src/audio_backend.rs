@@ -47,6 +47,8 @@ pub struct AudioBackend {
     output_samples: Vec<f32>,
     input_queue: VecDeque<PortId>,
     output_queue: VecDeque<PortId>,
+    // Buffer used to sum all input channels when mixing.
+    input_mix: Vec<f32>,
 }
 
 // SAFETY: Sending the audio backend across threads is not an issue.
@@ -68,6 +70,7 @@ impl AudioBackend {
             output_samples: vec![0.0; 64],
             input_queue: VecDeque::new(),
             output_queue: VecDeque::new(),
+            input_mix: Vec::new(),
         }
     }
 
@@ -92,13 +95,7 @@ impl AudioBackend {
         duration: u64,
         outputs: &mut [Output<'_>],
     ) -> Result<()> {
-        let gain = if let Some(volume) = self.input_gains.get(port.id.index()) {
-            *volume
-        } else {
-            1.0
-        };
-
-        let mut s = 0.0;
+        self.input_mix.clear();
 
         for mix in port.mixes() {
             let ib = mix.next_input()?;
@@ -115,85 +112,98 @@ impl AudioBackend {
             };
 
             let input_region = input_region.cast_array::<f32>()?;
+            let input = input_region.as_slice();
 
-            // Calculate sample for input level visualization.
-            for v in input_region.as_slice().iter().map(|s| s.abs()) {
-                let v = v * gain;
+            if self.input_mix.is_empty() {
+                self.input_mix.extend_from_slice(input);
+            } else {
+                if self.input_mix.len() < input.len() {
+                    self.input_mix.resize(input.len(), 0.0);
+                }
 
-                if v > s {
-                    s = v;
+                for (o, s) in self.input_mix.iter_mut().zip(input) {
+                    *o += *s;
                 }
             }
-
-            'skip: {
-                if let Some(true) = self.input_muted.get(port.id.index()) {
-                    break 'skip;
-                }
-
-                let line = self
-                    .routes
-                    .get(port.id.index())
-                    .copied()
-                    .unwrap_or_default();
-
-                for id in line.iter_ones() {
-                    let Some(output) = outputs.get_mut(id as usize) else {
-                        continue;
-                    };
-
-                    let Some(ob) = &output.ob else {
-                        continue;
-                    };
-
-                    let output_buffer = ob.buffer();
-                    let output_data = &output_buffer.datas[0];
-
-                    let output_region = output_data
-                        .uninit_region()
-                        .cast_array::<MaybeUninit<f32>>()?;
-
-                    let samples = output_region
-                        .len()
-                        .min(input_region.len())
-                        .min(duration as usize);
-
-                    let mut output_region = unsafe { output_region.size_unchecked(samples) };
-
-                    if output.written {
-                        // SAFETY: Since it is marked as written, the region must be valid.
-                        let mut output_region =
-                            unsafe { output_region.cast_array_unchecked::<f32>() };
-
-                        for (o, i) in output_region
-                            .as_slice_mut()
-                            .iter_mut()
-                            .zip(input_region.as_slice())
-                        {
-                            *o += (*i * gain) * output.gain;
-                        }
-
-                        output.samples = output.samples.min(samples);
-                    } else {
-                        for (o, i) in output_region
-                            .as_slice_mut()
-                            .iter_mut()
-                            .zip(input_region.as_slice())
-                        {
-                            o.write((*i * gain) * output.gain);
-                        }
-
-                        output.written = true;
-                        output.samples = output.samples.min(samples);
-                    }
-                }
-            };
 
             unsafe {
                 ib.need_data();
             }
         }
 
+        let input_gain = if let Some(volume) = self.input_gains.get(port.id.index()) {
+            *volume
+        } else {
+            1.0
+        };
+
+        'skip: {
+            if let Some(true) = self.input_muted.get(port.id.index()) {
+                break 'skip;
+            }
+
+            let line = self
+                .routes
+                .get(port.id.index())
+                .copied()
+                .unwrap_or_default();
+
+            for id in line.iter_ones() {
+                let Some(output) = outputs.get_mut(id as usize) else {
+                    continue;
+                };
+
+                let Some(ob) = &output.ob else {
+                    continue;
+                };
+
+                let gain = input_gain * output.gain;
+
+                let output_buffer = ob.buffer();
+                let output_data = &output_buffer.datas[0];
+
+                let output_region = output_data
+                    .uninit_region()
+                    .cast_array::<MaybeUninit<f32>>()?;
+
+                let samples = output_region
+                    .len()
+                    .min(self.input_mix.len())
+                    .min(duration as usize);
+
+                let mut output_region = unsafe { output_region.size_unchecked(samples) };
+
+                if output.written {
+                    // SAFETY: Since it is marked as written, the region must be valid.
+                    let mut output_region = unsafe { output_region.cast_array_unchecked::<f32>() };
+
+                    for (o, i) in output_region.as_slice_mut().iter_mut().zip(&self.input_mix) {
+                        *o += *i * gain;
+                    }
+
+                    output.samples = output.samples.min(samples);
+                } else {
+                    for (o, i) in output_region.as_slice_mut().iter_mut().zip(&self.input_mix) {
+                        o.write(*i * gain);
+                    }
+
+                    output.written = true;
+                    output.samples = output.samples.min(samples);
+                }
+            }
+        };
+
         if let Some(o) = self.input_samples.get_mut(port.id.index()) {
+            let mut s = 0.0;
+
+            for v in &self.input_mix {
+                let v = (*v * input_gain).abs();
+
+                if v > s {
+                    s = v;
+                }
+            }
+
             *o = s;
         }
 
@@ -283,37 +293,9 @@ impl AudioBackend {
         };
 
         for port in node.ports.output_ports() {
-            if !self.format_matches(port) {
-                outputs.push(Output {
-                    port_id: port.id,
-                    ob: None,
-                    written: false,
-                    samples: usize::MAX,
-                    gain: self
-                        .output_gains
-                        .get(port.id.index())
-                        .copied()
-                        .unwrap_or(1.0),
-                });
-
-                continue;
-            }
-
-            // Some output ports will be clobbered by having no free buffers,
-            // since they *depend* on input ports being processed first. So if
-            // the cause is no free buffers, defer their processing.
-            let ob = match port.next_output() {
-                Ok(ob) => Some(ob),
-                Err(e) if e.no_free_buffer() => {
-                    self.output_queue.push_back(port.id);
-                    continue;
-                }
-                Err(e) => return Err(anyhow!(e)),
-            };
-
             outputs.push(Output {
                 port_id: port.id,
-                ob,
+                ob: None,
                 written: false,
                 samples: usize::MAX,
                 gain: self
@@ -322,6 +304,12 @@ impl AudioBackend {
                     .copied()
                     .unwrap_or(1.0),
             });
+
+            if !self.format_matches(port) {
+                continue;
+            }
+
+            self.output_queue.push_back(port.id);
         }
 
         for port in node.ports.input_ports() {
@@ -333,56 +321,81 @@ impl AudioBackend {
                 continue;
             }
 
-            if !port.mixes().all(|m| m.have_data()) {
-                self.input_queue.push_back(port.id);
-                continue;
-            }
-
-            self.handle_input(port, duration, &mut outputs)?;
+            self.input_queue.push_back(port.id);
         }
 
-        // Do one round of output processing, but only to output buffers which
-        // have been written to so that they can be re-routed internally if
-        // necessary.
-        for output in outputs.iter_mut().filter(|o| o.ob.is_some() && o.written) {
-            if let Some(ob) = output.ob.take() {
-                self.handle_output(output, ob, duration)?;
+        let mut last = None;
+
+        loop {
+            let mut limit = self.output_queue.len();
+            while limit > 0
+                && let Some(port_id) = self.output_queue.pop_front()
+            {
+                limit -= 1;
+                let port = node.ports.output_port(port_id)?;
+
+                let Some(output) = outputs.get_mut(port.id.index()) else {
+                    continue;
+                };
+
+                // Some output ports will be clobbered by having no free buffers,
+                // since they *depend* on input ports being processed first. So if
+                // the cause is no free buffers, defer their processing.
+                let ob = match port.next_output() {
+                    Ok(ob) => ob,
+                    Err(e) if e.no_free_buffer() => {
+                        self.output_queue.push_back(port.id);
+                        continue;
+                    }
+                    Err(e) => return Err(anyhow!(e)),
+                };
+
+                output.ob = Some(ob);
             }
-        }
 
-        // Drain and allocate output buffer for remaining ports, this *should*
-        // now succeed since any internal dependencies must have been resolved
-        // in the prior step, so deal with fallibility here.
-        for port_id in self.output_queue.drain(..) {
-            let port = node.ports.output_port(port_id)?;
+            let mut limit = self.input_queue.len();
 
-            let Some(output) = outputs.get_mut(port.id.index()) else {
-                continue;
-            };
+            while limit > 0
+                && let Some(port_id) = self.input_queue.pop_front()
+            {
+                limit -= 1;
+                let port = node.ports.input_port(port_id)?;
 
-            let Ok(ob) = port.next_output() else {
-                // Failing here means that we have a recursive dependency that
-                // we just don't want to deal with.
-                // TODO: How many iterations should we support?
-                continue;
-            };
+                if !port.mixes().all(|m| m.have_data()) {
+                    self.input_queue.push_back(port.id);
+                    continue;
+                }
 
-            output.ob = Some(ob);
+                self.handle_input(port, duration, &mut outputs)?;
+            }
+
+            // Do one round of output processing, but only to output buffers which
+            // have been written to so that they can be re-routed internally if
+            // necessary.
+            for output in outputs.iter_mut().filter(|o| o.written) {
+                if let Some(ob) = output.ob.take() {
+                    self.handle_output(output, ob, duration)?;
+                }
+            }
+
+            if let Some((input_len, output_len)) = last {
+                if input_len == self.input_queue.len() && output_len == self.output_queue.len() {
+                    break;
+                }
+            }
+
+            if self.output_queue.is_empty() && self.input_queue.is_empty() {
+                break;
+            }
+
+            last = Some((self.input_queue.len(), self.output_queue.len()));
         }
 
         // Finally process the remaining input ports.
         while let Some(port_id) = self.input_queue.pop_front() {
-            let port = node.ports.input_port(port_id)?;
-
-            if !port.mixes().all(|m| m.have_data()) {
-                if let Some(o) = self.input_samples.get_mut(port.id.index()) {
-                    *o = 0.0;
-                }
-
-                continue;
+            if let Some(o) = self.input_samples.get_mut(port_id.index()) {
+                *o = 0.0;
             }
-
-            self.handle_input(port, duration, &mut outputs)?;
         }
 
         for mut output in outputs.drain(..) {
