@@ -6,8 +6,6 @@ use protocol::ids::IdSet;
 /// Efficiently collected processing statistics.
 #[derive(Debug, Default)]
 pub struct Stats {
-    pub no_output_buffer: usize,
-    pub no_input_buffer: usize,
     pub non_ready: usize,
     pub non_ready_set: IdSet,
     pub not_self_triggered: usize,
@@ -24,8 +22,6 @@ pub struct Stats {
 impl Stats {
     /// Merge this statistics with another.
     pub fn merge(&mut self, other: &mut Self) {
-        self.no_output_buffer += mem::take(&mut other.no_output_buffer);
-        self.no_input_buffer += mem::take(&mut other.no_input_buffer);
         self.non_ready += mem::take(&mut other.non_ready);
         self.non_ready_set |= mem::take(&mut other.non_ready_set);
         self.not_self_triggered += mem::take(&mut other.not_self_triggered);
@@ -55,19 +51,9 @@ impl Stats {
             self.signal_ok_set.clear();
         }
 
-        if self.no_input_buffer > 0 {
-            tracing::warn!(self.no_input_buffer);
-            self.no_input_buffer = 0;
-        }
-
         if self.not_self_triggered > 0 {
             tracing::warn!(self.not_self_triggered);
             self.not_self_triggered = 0;
-        }
-
-        if self.no_output_buffer > 0 {
-            tracing::warn!(self.no_output_buffer);
-            self.no_output_buffer = 0;
         }
 
         if self.wrong_format > 0 {

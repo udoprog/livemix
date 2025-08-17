@@ -80,23 +80,18 @@ impl AudioBackend {
 
         for port in node.ports.output_ports() {
             let ob = 'no: {
-                let Some(format) = self.formats.get(&(port.direction, port.id)) else {
+                let Some(f) = self.formats.get(&(port.direction, port.id)) else {
                     break 'no None;
                 };
 
-                if format.channels != 1
-                    || !matches!(format.format, id::AudioFormat::F32P | id::AudioFormat::F32)
-                    || format.rate == 0
+                if f.channels != 1
+                    || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
+                    || f.rate == 0
                 {
                     break 'no None;
                 }
 
-                let Some(ob) = port.port_buffers.next_output(&port.mixes) else {
-                    self.stats.no_output_buffer += 1;
-                    break 'no None;
-                };
-
-                Some(ob)
+                Some(port.port_buffers.next_output(&port.mixes)?)
             };
 
             self.outputs.push(Output {
@@ -116,13 +111,13 @@ impl AudioBackend {
             let mut s = 0.0;
 
             'sample: {
-                let Some(format) = self.formats.get(&(port.direction, port.id)) else {
+                let Some(f) = self.formats.get(&(port.direction, port.id)) else {
                     break 'sample;
                 };
 
-                if format.channels != 1
-                    || !matches!(format.format, id::AudioFormat::F32P | id::AudioFormat::F32)
-                    || format.rate == 0
+                if f.channels != 1
+                    || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
+                    || f.rate == 0
                 {
                     self.stats.wrong_format += 1;
                     break 'sample;

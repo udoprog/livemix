@@ -48,49 +48,67 @@ impl core::error::Error for MissingPort {}
 
 /// An error caused by calling [`PortBuffers::next_input`] when the port is in
 /// an unexpected state.
-pub struct PortNextInputError {
-    kind: PortNextInputErrorKind,
+pub struct NextBufferError {
+    kind: NextBufferErrorKind,
 }
 
-impl fmt::Display for PortNextInputError {
+impl fmt::Display for NextBufferError {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
-            PortNextInputErrorKind::NoData => write!(f, "No data available in the port mix"),
-            PortNextInputErrorKind::NoBufferForMix { mix_id } => {
+            NextBufferErrorKind::NoData => write!(f, "No data available in the port mix"),
+            NextBufferErrorKind::NoBufferForMix { mix_id } => {
                 write!(f, "No buffer found for mix {mix_id}")
             }
-            PortNextInputErrorKind::InvalidBufferId { mix_id, id, len } => {
+            NextBufferErrorKind::InvalidBufferId { mix_id, id, len } => {
                 write!(
                     f,
                     "Invalid buffer ID {id} for mix {mix_id}, expected index in range [0, {len})"
                 )
             }
+            NextBufferErrorKind::OutputBufferMismatch { len } => {
+                write!(
+                    f,
+                    "Output buffer length mismatch, expected 1 but got length {len}"
+                )
+            }
+            NextBufferErrorKind::BufferMixMismatch { actual, expected } => {
+                write!(
+                    f,
+                    "Buffer mix mismatch, expected {expected}, but got {actual}"
+                )
+            }
+            NextBufferErrorKind::NoFreeBuffer => {
+                write!(f, "No free buffer available")
+            }
         }
     }
 }
 
-impl fmt::Debug for PortNextInputError {
+impl fmt::Debug for NextBufferError {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.kind.fmt(f)
     }
 }
 
-impl core::error::Error for PortNextInputError {}
+impl core::error::Error for NextBufferError {}
 
-impl PortNextInputError {
+impl NextBufferError {
     #[inline]
-    fn new(kind: PortNextInputErrorKind) -> Self {
+    fn new(kind: NextBufferErrorKind) -> Self {
         Self { kind }
     }
 }
 
 #[derive(Debug)]
-enum PortNextInputErrorKind {
+enum NextBufferErrorKind {
     NoData,
     NoBufferForMix { mix_id: MixId },
     InvalidBufferId { mix_id: MixId, id: i32, len: usize },
+    OutputBufferMismatch { len: usize },
+    BufferMixMismatch { expected: MixId, actual: MixId },
+    NoFreeBuffer,
 }
 
 /// The identifier of a port.
@@ -259,18 +277,16 @@ impl PortBuffers {
     ///
     /// The caller should check that the mix has data with
     /// [`PortMix::have_data`] before calling this function to avoid errors.
-    pub fn next_input(&self, mix: &PortMix) -> Result<PortInputBuffer, PortNextInputError> {
-        use PortNextInputErrorKind::*;
+    pub fn next_input(&self, mix: &PortMix) -> Result<PortInputBuffer, NextBufferError> {
+        use NextBufferErrorKind::*;
 
         if !mix.have_data() {
-            return Err(PortNextInputError::new(NoData));
+            return Err(NextBufferError::new(NoData));
         }
 
         // Look up the buffer that is associated with the mix.
         let Some(b) = self.buffers.iter().find(|b| b.mix_id == mix.mix_id) else {
-            return Err(PortNextInputError::new(NoBufferForMix {
-                mix_id: mix.mix_id,
-            }));
+            return Err(NextBufferError::new(NoBufferForMix { mix_id: mix.mix_id }));
         };
 
         let id = unsafe { volatile!(mix.region, buffer_id).read() };
@@ -286,7 +302,7 @@ impl PortBuffers {
             });
         }
 
-        Err(PortNextInputError::new(InvalidBufferId {
+        Err(NextBufferError::new(InvalidBufferId {
             mix_id: mix.mix_id,
             id,
             len: b.buffers.len(),
@@ -294,22 +310,23 @@ impl PortBuffers {
     }
 
     /// Get the next free buffer in the set.
-    pub fn next_output(&self, io: &PortMixes) -> Option<PortOutputBuffer> {
+    pub fn next_output(&self, io: &PortMixes) -> Result<PortOutputBuffer, NextBufferError> {
         let [buf] = &self.buffers[..] else {
-            tracing::warn!("not just one buffer");
-            return None;
+            return Err(NextBufferError::new(
+                NextBufferErrorKind::OutputBufferMismatch {
+                    len: self.buffers.len(),
+                },
+            ));
         };
-
-        debug_assert_eq!(
-            buf.mix_id,
-            MixId::INVALID,
-            "The buffer is not configured as an output buffer"
-        );
 
         // The buffer is not configured as an output buffer.
         if buf.mix_id != MixId::INVALID {
-            // If the first buffer is not free, we cannot use it.
-            return None;
+            return Err(NextBufferError::new(
+                NextBufferErrorKind::BufferMixMismatch {
+                    expected: MixId::INVALID,
+                    actual: buf.mix_id,
+                },
+            ));
         }
 
         // Recycle buffers before we try and acquire a new one.
@@ -324,20 +341,22 @@ impl PortBuffers {
 
         let buf = 'buf: {
             for buf in &buf.buffers {
-                if buf.is_free() {
-                    buf.insert_mixes(io.buffers.iter().map(|m| m.mix_id));
-                    break 'buf buf;
+                if !buf.is_free() {
+                    continue;
                 }
+
+                buf.insert_mixes(io.buffers.iter().map(|m| m.mix_id));
+                break 'buf buf;
             }
 
-            return None;
+            return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
         };
 
         let io = NonNull::from(io);
         let b = NonNull::from(buf);
         let port_buffers = NonNull::from(self);
 
-        Some(PortOutputBuffer {
+        Ok(PortOutputBuffer {
             io,
             port_buffers,
             buf: b,

@@ -62,7 +62,6 @@ impl ExampleApplication {
 
             for mix in port.mixes.iter() {
                 if !mix.have_data() {
-                    self.stats.no_input_buffer += 1;
                     continue;
                 }
 
@@ -117,10 +116,7 @@ impl ExampleApplication {
                 continue;
             }
 
-            let Some(mut ob) = port.port_buffers.next_output(&port.mixes) else {
-                self.stats.no_output_buffer += 1;
-                continue;
-            };
+            let mut ob = port.port_buffers.next_output(&port.mixes)?;
 
             let accumulator = self.accumulators.entry(port.id).or_default();
 
