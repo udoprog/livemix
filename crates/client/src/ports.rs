@@ -28,6 +28,53 @@ use crate::buffer::Buffer;
 use crate::ptr::volatile;
 use crate::{Buffers, Region};
 
+/// An error caused by calling [`PortBuffers::next_input`] when the port is in
+/// an unexpected state.
+pub struct PortNextInputError {
+    kind: PortNextInputErrorKind,
+}
+
+impl fmt::Display for PortNextInputError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            PortNextInputErrorKind::NoData => write!(f, "No data available in the port mix"),
+            PortNextInputErrorKind::NoBufferForMix { mix_id } => {
+                write!(f, "No buffer found for mix {mix_id}")
+            }
+            PortNextInputErrorKind::InvalidBufferId { mix_id, id, len } => {
+                write!(
+                    f,
+                    "Invalid buffer ID {id} for mix {mix_id}, expected index in range [0, {len})"
+                )
+            }
+        }
+    }
+}
+
+impl fmt::Debug for PortNextInputError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.kind.fmt(f)
+    }
+}
+
+impl core::error::Error for PortNextInputError {}
+
+impl PortNextInputError {
+    #[inline]
+    fn new(kind: PortNextInputErrorKind) -> Self {
+        Self { kind }
+    }
+}
+
+#[derive(Debug)]
+enum PortNextInputErrorKind {
+    NoData,
+    NoBufferForMix { mix_id: MixId },
+    InvalidBufferId { mix_id: MixId, id: i32, len: usize },
+}
+
 /// The identifier of a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
@@ -191,24 +238,41 @@ impl PortBuffers {
 
 impl PortBuffers {
     /// Get the next input buffer.
-    pub fn next_input(&self, mix: &PortMix) -> Option<PortInputBuffer> {
-        let status = unsafe { volatile!(mix.region, status).read() };
+    ///
+    /// The caller should check that the mix has data with
+    /// [`PortMix::have_data`] before calling this function to avoid errors.
+    pub fn next_input(&self, mix: &PortMix) -> Result<PortInputBuffer, PortNextInputError> {
+        use PortNextInputErrorKind::*;
 
-        if !(status & Status::HAVE_DATA) {
-            return None;
+        if !mix.have_data() {
+            return Err(PortNextInputError::new(NoData));
         }
 
-        let b = self.buffers.iter().find(|b| b.mix_id == mix.mix_id)?;
+        // Look up the buffer that is associated with the mix.
+        let Some(b) = self.buffers.iter().find(|b| b.mix_id == mix.mix_id) else {
+            return Err(PortNextInputError::new(NoBufferForMix {
+                mix_id: mix.mix_id,
+            }));
+        };
 
         let id = unsafe { volatile!(mix.region, buffer_id).read() };
-        let index = usize::try_from(id).ok()?;
-        let buffer = b.buffers.get(index)?;
-        let buffer = unsafe { NonNull::new_unchecked((buffer as *const Buffer).cast_mut()) };
 
-        Some(PortInputBuffer {
-            buffer,
-            region: mix.region.clone(),
-        })
+        if let Ok(index) = usize::try_from(id)
+            && let Some(buffer) = b.buffers.get(index)
+        {
+            let buffer = unsafe { NonNull::new_unchecked((buffer as *const Buffer).cast_mut()) };
+
+            return Ok(PortInputBuffer {
+                buffer,
+                region: mix.region.clone(),
+            });
+        }
+
+        Err(PortNextInputError::new(InvalidBufferId {
+            mix_id: mix.mix_id,
+            id,
+            len: b.buffers.len(),
+        }))
     }
 
     /// Get the next free buffer in the set.
@@ -369,6 +433,14 @@ pub struct PortMix {
     pub mix_id: MixId,
     /// The memory region.
     pub(crate) region: Region<ffi::IoBuffers>,
+}
+
+impl PortMix {
+    /// Test if the given mix has data.
+    pub fn have_data(&self) -> bool {
+        let status = unsafe { volatile!(self.region, status).read() };
+        status & Status::HAVE_DATA
+    }
 }
 
 /// The IO buffers for a port.

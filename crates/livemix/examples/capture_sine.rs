@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
-use client::{ClientNode, MixId, Port, PortId, Stats, Stream};
+use client::{ClientNode, MixId, Port, PortId, Stats};
 use pod::{ChoiceType, Type};
 use protocol::Connection;
 use protocol::consts::Direction;
@@ -44,7 +44,7 @@ impl ExampleApplication {
     #[tracing::instrument(skip(self, node))]
     fn process(&mut self, node: &mut ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
-        node.start_process()?;
+        node.start_process(&mut self.stats)?;
 
         let Some(duration) = node.duration() else {
             bail!("Clock duration is not configured on node")
@@ -61,10 +61,12 @@ impl ExampleApplication {
             }
 
             for mix in port.mixes.iter() {
-                let Some(ib) = port.port_buffers.next_input(mix) else {
+                if !mix.have_data() {
                     self.stats.no_input_buffer += 1;
                     continue;
-                };
+                }
+
+                let ib = port.port_buffers.next_input(mix)?;
 
                 let b = match self.inputs.entry((port.id, mix.mix_id)) {
                     Entry::Occupied(mut e) => {
@@ -152,17 +154,13 @@ impl ExampleApplication {
             }
         }
 
-        node.end_process()?;
+        node.end_process(&mut self.stats)?;
         Ok(())
     }
 
     /// Process client.
     #[tracing::instrument(skip_all)]
-    pub fn tick(&mut self, stream: &mut Stream) -> Result<()> {
-        for this in stream.nodes_mut() {
-            self.stats.merge(this.stats_mut());
-        }
-
+    pub fn tick(&mut self) -> Result<()> {
         for (&(port_id, mix_id), b) in &mut self.inputs {
             if b.format.format != id::AudioFormat::F32P {
                 b.buf.clear();
@@ -354,7 +352,7 @@ fn main() -> Result<()> {
             if e.token == timer_token {
                 if e.interest.is_read() {
                     timer.read().context("reading the timer")?;
-                    app.tick(&mut stream)?;
+                    app.tick()?;
                 }
 
                 continue;

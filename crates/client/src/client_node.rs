@@ -1,6 +1,8 @@
+use core::cell::Cell;
 use core::fmt;
 use core::mem::{self, MaybeUninit};
 
+use core::num::NonZeroU64;
 use std::collections::{BTreeMap, HashSet};
 use std::collections::{BTreeSet, HashMap};
 use std::vec::Vec;
@@ -146,8 +148,7 @@ pub struct ClientNode {
     pub(super) max_input_ports: u32,
     pub(super) max_output_ports: u32,
     modified: bool,
-    then: u64,
-    stats: Stats,
+    then: Cell<Option<NonZeroU64>>,
 }
 
 unsafe impl Send for ClientNode {}
@@ -176,8 +177,7 @@ impl ClientNode {
             max_input_ports: 0,
             max_output_ports: 0,
             modified: true,
-            then: 0,
-            stats: Stats::default(),
+            then: Cell::new(None),
         })
     }
 
@@ -200,20 +200,21 @@ impl ClientNode {
     }
 
     /// Start processing for this node.
-    pub fn start_process(&mut self) -> Result<()> {
-        self.then = utils::get_monotonic_nsec()?;
+    pub fn start_process(&self, stats: &mut Stats) -> Result<()> {
+        self.then.set(NonZeroU64::new(utils::get_monotonic_nsec()?));
 
-        let Some(na) = &mut self.activation else {
+        let Some(na) = &self.activation else {
             bail!("Missing activation area for node {}", self.id);
         };
 
         unsafe {
             if !atomic!(na, status).compare_exchange(Activation::TRIGGERED, Activation::AWAKE) {
-                self.stats.not_self_triggered += 1;
+                stats.not_self_triggered += 1;
                 return Ok(());
             }
 
-            let awake_time = volatile!(na, awake_time).replace(self.then);
+            let awake_time = volatile!(na, awake_time)
+                .replace(self.then.get().map(NonZeroU64::get).unwrap_or_default());
             volatile!(na, prev_awake_time).write(awake_time);
         }
 
@@ -221,8 +222,8 @@ impl ClientNode {
     }
 
     /// End processing for this node.
-    pub fn end_process(&mut self) -> Result<()> {
-        let Some(na) = &mut self.activation else {
+    pub fn end_process(&self, stats: &mut Stats) -> Result<()> {
+        let Some(na) = &self.activation else {
             bail!("Missing activation area for node {}", self.id);
         };
 
@@ -234,34 +235,32 @@ impl ClientNode {
             };
 
             if was_awake {
-                for a in &mut self.peer_activations {
+                for a in &self.peer_activations {
                     unsafe {
                         let signaled = a.trigger(now)?;
 
                         if signaled {
-                            self.stats.signal_ok += 1;
-                            self.stats.signal_ok_set.set(a.peer_id);
+                            stats.signal_ok += 1;
+                            stats.signal_ok_set.set(a.peer_id);
                         } else {
-                            self.stats.signal_error += 1;
-                            self.stats.signal_error_set.set(a.peer_id);
+                            stats.signal_error += 1;
+                            stats.signal_error_set.set(a.peer_id);
                         }
                     }
                 }
             }
 
-            self.stats.timing_sum += now.saturating_sub(self.then);
-            self.stats.timing_count += 1;
+            if let Some(then) = self.then.get() {
+                stats.timing_sum += now.saturating_sub(then.get());
+                stats.timing_count += 1;
+            }
 
-            let prev_finish_time = volatile!(na, finish_time).replace(self.then);
+            let prev_finish_time = volatile!(na, finish_time)
+                .replace(self.then.get().map(NonZeroU64::get).unwrap_or_default());
             volatile!(na, prev_finish_time).write(prev_finish_time);
         }
 
         Ok(())
-    }
-
-    /// Access statistics mutably for this node.
-    pub fn stats_mut(&mut self) -> &mut Stats {
-        &mut self.stats
     }
 
     /// Replace the activation area for this node.

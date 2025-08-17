@@ -70,15 +70,15 @@ impl AudioBackend {
     }
 
     #[tracing::instrument(skip(self, node))]
-    fn process<'a>(&'a mut self, node: &mut ClientNode) -> Result<()> {
+    fn process<'node>(&mut self, node: &'node ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
-        node.start_process()?;
+        node.start_process(&mut self.stats)?;
 
         let Some(duration) = node.duration() else {
             bail!("Clock duration is not configured on node")
         };
 
-        for port in &mut node.ports.output_ports {
+        for port in &node.ports.output_ports {
             let ob = 'no: {
                 let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                     break 'no None;
@@ -91,7 +91,7 @@ impl AudioBackend {
                     break 'no None;
                 }
 
-                let Some(ob) = port.port_buffers.next_output(&mut port.mixes) else {
+                let Some(ob) = port.port_buffers.next_output(&port.mixes) else {
                     self.stats.no_output_buffer += 1;
                     break 'no None;
                 };
@@ -112,7 +112,7 @@ impl AudioBackend {
             });
         }
 
-        for port in &mut node.ports.input_ports {
+        for port in &node.ports.input_ports {
             let mut s = 0.0;
 
             'sample: {
@@ -135,10 +135,11 @@ impl AudioBackend {
                 };
 
                 for mix in port.mixes.iter() {
-                    let Some(ib) = port.port_buffers.next_input(mix) else {
-                        self.stats.no_input_buffer += 1;
+                    if !mix.have_data() {
                         continue;
-                    };
+                    }
+
+                    let ib = port.port_buffers.next_input(mix)?;
 
                     let buffer = unsafe { ib.buffer() };
                     let data = &buffer.datas[0];
@@ -302,7 +303,7 @@ impl AudioBackend {
         }
 
         self.outputs.clear();
-        node.end_process()?;
+        node.end_process(&mut self.stats)?;
         Ok(())
     }
 
