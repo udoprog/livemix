@@ -1,5 +1,19 @@
 use core::fmt;
 
+/// Failed to parse identifier.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ParseIdError;
+
+impl fmt::Display for ParseIdError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Invalid identifier")
+    }
+}
+
+impl core::error::Error for ParseIdError {}
+
 macro_rules! id {
     (
         $($vis:vis struct $name:ident;)*
@@ -58,6 +72,18 @@ macro_rules! id {
                 fn read_from(pod: &mut impl pod::PodStream<'de>) -> Result<Self, pod::Error> {
                     let pod = pod.next()?;
                     Ok($name(pod::PodItem::read_sized(pod)?))
+                }
+            }
+
+            impl core::str::FromStr for $name {
+                type Err = ParseIdError;
+
+                fn from_str(s: &str) -> Result<Self, Self::Err> {
+                    let Ok(id) = s.parse::<u32>() else {
+                        return Err(ParseIdError);
+                    };
+
+                    Ok(Self::new(id))
                 }
             }
         )*

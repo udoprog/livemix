@@ -232,7 +232,6 @@ impl Stream {
                     }
 
                     for (direction, port_id) in node.ports.removed() {
-                        tracing::info!(?direction, ?port_id, "removing");
                         self.c.client_node_port_destroy(
                             node.id,
                             direction.to_protocol(),
@@ -879,20 +878,41 @@ impl Stream {
             registry.props.insert(key.to_owned(), value.to_owned());
         }
 
-        if registry.ty == consts::INTERFACE_FACTORY
-            && let Some(name) = registry.props.get("factory.name")
-        {
-            self.factories.insert(name.to_owned(), index);
+        match registry.ty.as_str() {
+            consts::INTERFACE_FACTORY => {
+                if let Some(name) = registry.props.get("factory.name") {
+                    self.factories.insert(name.to_owned(), index);
+                }
+            }
+            consts::INTERFACE_PORT => {
+                if let Some(node_id) = registry.props.get(prop::NODE_ID)
+                    && let Some(port_id) = registry.props.get(prop::PORT_ID)
+                    && let Some(direction) = registry.props.get(prop::PORT_DIRECTION)
+                    && let Ok(node_id) = str::parse::<GlobalId>(node_id)
+                    && let Ok(port_id) = str::parse::<PortId>(port_id)
+                    && let Ok(direction) = str::parse::<crate::Direction>(direction)
+                {
+                    if let Some(Kind::ClientNode(node_id)) = self
+                        .globals
+                        .by_global(node_id)
+                        .and_then(|local_id| self.local_id_to_kind.get(&local_id))
+                    {
+                        tracing::trace!(?node_id, ?port_id, ?registry.props, "Port registry global event");
+                        // let node = self.client_nodes.get_mut(*node_id)?;
+                        // let port = node.ports.get_mut(direction, port_id)?;
+                        // port.props.extend(&registry.props);
+                    }
+                }
+            }
+            _ => {}
         }
-
-        tracing::trace!(?id, ?registry, "Registry global event");
 
         self.id_to_registry.insert(id, index);
 
         if let Some(kind) = self
             .globals
             .by_global(id)
-            .and_then(|local_id| self.local_id_to_kind.get_mut(&local_id))
+            .and_then(|local_id| self.local_id_to_kind.get(&local_id))
         {
             match *kind {
                 Kind::Registry => {}

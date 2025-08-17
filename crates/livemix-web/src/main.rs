@@ -9,7 +9,7 @@ use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use self::components::{Mix, NavExtra, NavLink, PortRouting, Ports, Routing};
+use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{Direction, Global, Port, Slider};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -317,12 +317,14 @@ impl Component for App {
                 Route::Routing => html! {
                     <Routing {ready} ws={ws.clone()} />
                 },
-                Route::PortRouting {
-                    direction,
-                    port_id: port,
-                } => {
+                Route::PortRouting { direction, port_id } => {
+                    let (filter_from, filter_to) = match direction {
+                        Direction::Input => (port_id, PortUuid::EMPTY),
+                        Direction::Output => (PortUuid::EMPTY, port_id),
+                    };
+
                     html! {
-                        <PortRouting {ready} {direction} {port} />
+                        <Routing {ready} ws={ws.clone()} {filter_from} {filter_to} />
                     }
                 }
                 Route::NotFound => {
@@ -346,7 +348,7 @@ impl Component for App {
 
                         {status}
 
-                        <div class="rows gap fill padding-s">
+                        <div class="rows gap fill padding-sm">
                             <Switch<Route> render={switch} />
                         </div>
                     </div>

@@ -3,38 +3,55 @@ pod::macros::id! {
     #[module = protocol::id]
     pub struct Param {
         UNKNOWN,
+        /// Property information as SPA_TYPE_OBJECT_PropInfo.
         #[constant = libspa_sys::SPA_PARAM_PropInfo]
         PROP_INFO = 1,
+        /// Properties as SPA_TYPE_OBJECT_Props.
         #[constant = libspa_sys::SPA_PARAM_Props]
         PROPS = 2,
+        /// Available formats as SPA_TYPE_OBJECT_Format.
         #[constant = libspa_sys::SPA_PARAM_EnumFormat]
         ENUM_FORMAT = 3,
+        /// Configured format as SPA_TYPE_OBJECT_Format.
         #[constant = libspa_sys::SPA_PARAM_Format]
         FORMAT = 4,
+        /// Buffer configurations as SPA_TYPE_OBJECT_ParamBuffers.
         #[constant = libspa_sys::SPA_PARAM_Buffers]
         BUFFERS = 5,
+        /// Allowed metadata for buffers as SPA_TYPE_OBJECT_ParamMeta.
         #[constant = libspa_sys::SPA_PARAM_Meta]
         META = 6,
+        /// Configurable IO areas as SPA_TYPE_OBJECT_ParamIO.
         #[constant = libspa_sys::SPA_PARAM_IO]
         IO = 7,
+        /// Profile enumeration as SPA_TYPE_OBJECT_ParamProfile.
         #[constant = libspa_sys::SPA_PARAM_EnumProfile]
         ENUM_PROFILE = 8,
+        /// Profile configuration as SPA_TYPE_OBJECT_ParamProfile.
         #[constant = libspa_sys::SPA_PARAM_Profile]
         PROFILE = 9,
+        /// Port configuration enumeration as SPA_TYPE_OBJECT_ParamPortConfig.
         #[constant = libspa_sys::SPA_PARAM_EnumPortConfig]
         ENUM_PORT_CONFIG = 10,
+        /// Port configuration as SPA_TYPE_OBJECT_ParamPortConfig.
         #[constant = libspa_sys::SPA_PARAM_PortConfig]
         PORT_CONFIG = 11,
+        /// Routing enumeration as SPA_TYPE_OBJECT_ParamRoute.
         #[constant = libspa_sys::SPA_PARAM_EnumRoute]
         ENUM_ROUTE = 12,
+        /// Routing configuration as SPA_TYPE_OBJECT_ParamRoute.
         #[constant = libspa_sys::SPA_PARAM_Route]
         ROUTE = 13,
+        /// Control parameter, a SPA_TYPE_Sequence.
         #[constant = libspa_sys::SPA_PARAM_Control]
         CONTROL = 14,
+        /// Latency reporting, a SPA_TYPE_OBJECT_ParamLatency.
         #[constant = libspa_sys::SPA_PARAM_Latency]
         LATENCY = 15,
+        /// Processing latency, a SPA_TYPE_OBJECT_ParamProcessLatency.
         #[constant = libspa_sys::SPA_PARAM_ProcessLatency]
         PROCESS_LATENCY = 16,
+        /// Tag reporting, a SPA_TYPE_OBJECT_ParamTag. Since 0.3.79.
         #[constant = libspa_sys::SPA_PARAM_Tag]
         TAG = 17,
     }
@@ -218,7 +235,7 @@ pod::macros::id! {
         /// A volume (Float), 0.0 silence, 1.0 no attenutation.
         #[constant = libspa_sys::SPA_PROP_volume]
         VOLUME = 0x10003,
-        /// Mute (Bool)
+        /// Mute (Bool).
         #[constant = libspa_sys::SPA_PROP_mute]
         MUTE = 0x10004,
         #[constant = libspa_sys::SPA_PROP_patternType]
@@ -230,19 +247,19 @@ pod::macros::id! {
         /// A volume array, one (linear) volume per channel (Array of Float).
         /// 0.0 is silence, 1.0 is without attenuation. This is the effective
         /// volume that is applied. It can result in a hardware volume and
-        /// software volume (see softVolumes)
+        /// software volume (see softVolumes).
         #[constant = libspa_sys::SPA_PROP_channelVolumes]
         CHANNEL_VOLUMES = 0x10008,
-        /// A volume base (Float)
+        /// A volume base (Float).
         #[constant = libspa_sys::SPA_PROP_volumeBase]
         VOLUME_BASE = 0x10009,
-        /// A volume step (Float)
+        /// A volume step (Float).
         #[constant = libspa_sys::SPA_PROP_volumeStep]
         VOLUME_STEP = 0x1000a,
         /// A channelmap array (Array (Id enum spa_audio_channel)).
         #[constant = libspa_sys::SPA_PROP_channelMap]
         CHANNEL_MAP = 0x1000b,
-        /// Mute (Bool)
+        /// Mute (Bool).
         #[constant = libspa_sys::SPA_PROP_monitorMute]
         MONITOR_MUTE = 0x1000c,
         /// A volume array, one (linear) volume per channel (Array of Float).
@@ -254,14 +271,13 @@ pod::macros::id! {
         /// Mute (Bool) applied in software.
         #[constant = libspa_sys::SPA_PROP_softMute]
         SOFT_MUTE = 0x1000f,
-        /// A volume array, one (linear) volume per channel
-        /// (Array of Float). 0.0 is silence, 1.0 is without
-        /// attenuation. This is the volume applied in
-        /// software, there might be a part applied in
-        /// hardware.
+        /// A volume array, one (linear) volume per channel (Array of Float).
+        /// 0.0 is silence, 1.0 is without attenuation. This is the volume
+        /// applied in software, there might be a part applied in hardware.
         #[constant = libspa_sys::SPA_PROP_softVolumes]
         SOFT_VOLUMES = 0x10010,
-        /// Enabled IEC958 (S/PDIF) codecs (Array (Id enum spa_audio_iec958_codec).
+        /// Enabled IEC958 (S/PDIF) codecs (Array (Id enum
+        /// spa_audio_iec958_codec).
         #[constant = libspa_sys::SPA_PROP_iec958Codecs]
         IEC958_CODECS = 0x10011,
         /// Samples to ramp the volume over.
@@ -296,8 +312,8 @@ pod::macros::id! {
         GAIN = 0x20007,
         #[constant = libspa_sys::SPA_PROP_sharpness]
         SHARPNESS = 0x20008,
-        /// Other properties.
-        /// simple control params (Struct((String: key, Pod: value)*)).
+        /// Other properties. simple control params (Struct((String: key, Pod:
+        /// value)*)).
         #[constant = libspa_sys::SPA_PROP_params]
         PARAMS = 0x80001,
     }

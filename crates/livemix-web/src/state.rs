@@ -99,15 +99,6 @@ impl Direction {
         }
     }
 
-    /// Invert the port direction.
-    #[inline]
-    pub(crate) fn inverse(self) -> Self {
-        match self {
-            Direction::Input => Direction::Output,
-            Direction::Output => Direction::Input,
-        }
-    }
-
     #[inline]
     pub(crate) fn from_api(direction: api::Direction) -> Self {
         match direction {

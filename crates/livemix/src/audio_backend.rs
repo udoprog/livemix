@@ -432,8 +432,11 @@ impl AudioBackend {
                         if let Some(local_id) = self.to_port.get(&(direction, uuid)).copied() {
                             let port = node.ports.get_mut(api_direction(direction), local_id)?;
 
-                            if port.props.get(prop::PORT_NAME) != Some(&p.name) {
-                                port.props.insert(prop::PORT_NAME, &p.name);
+                            if port.props.insert(prop::PORT_NAME, &p.name) {
+                                node_changed = true;
+                            }
+
+                            if port.props.insert(prop::PORT_ALIAS, &p.name) {
                                 node_changed = true;
                             }
 
@@ -444,6 +447,7 @@ impl AudioBackend {
                             let port = node.ports.insert(api_direction(direction))?;
 
                             port.props.insert(prop::PORT_NAME, &p.name);
+                            port.props.insert(prop::PORT_ALIAS, &p.name);
                             port.props
                                 .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                             add_port_params(port)?;

@@ -25,14 +25,19 @@ macro_rules! properties {
 
 properties! {
     APPLICATION_NAME = "application.name";
-    NODE_NAME = "node.name";
-    NODE_DESCRIPTION = "node.description";
-    MEDIA_CLASS = "media.class";
-    MEDIA_TYPE = "media.type";
-    MEDIA_CATEGORY = "media.category";
-    MEDIA_ROLE = "media.role";
-    PORT_NAME = "port.name";
     FORMAT_DSP = "format.dsp";
+    MEDIA_CATEGORY = "media.category";
+    MEDIA_CLASS = "media.class";
+    MEDIA_ROLE = "media.role";
+    MEDIA_TYPE = "media.type";
+    NODE_DESCRIPTION = "node.description";
+    NODE_ID = "node.id";
+    NODE_NAME = "node.name";
+    OBJECT_PATH = "object.path";
+    PORT_ALIAS = "port.alias";
+    PORT_NAME = "port.name";
+    PORT_ID = "port.id";
+    PORT_DIRECTION = "port.direction";
 }
 
 /// The key of a property.

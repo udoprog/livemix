@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::{Direction, Global};
+use crate::{Direction, Global, Route, components::TextLink};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
@@ -26,6 +26,10 @@ impl From<ws::Error> for Msg {
 pub(crate) struct Props {
     pub(crate) ws: ws::Handle,
     pub(crate) ready: bool,
+    #[prop_or_default]
+    pub(crate) filter_from: PortUuid,
+    #[prop_or_default]
+    pub(crate) filter_to: PortUuid,
 }
 
 pub(crate) struct Routing {
@@ -99,58 +103,86 @@ impl Component for Routing {
         let inputs = self.global.ports(Direction::Input).borrow();
         let outputs = self.global.ports(Direction::Output).borrow();
         let links = self.global.links.borrow();
+        let filter_from = ctx.props().filter_from;
+        let filter_to = ctx.props().filter_to;
 
         html! {
             <div class="rows gap-xs page">
-                <h4>{format!("Routing")}</h4>
+                <h4><TextLink to={Route::Routing} title="Show all routes">{format!("Routing")}</TextLink></h4>
 
-                <table class="table table-routing">
-                    <tr>
-                        <th></th>
+                <section class="table table-routing">
+                    <section class="table-row">
+                        <section class="table-cell"></section>
 
-                        {for outputs.values().map(|p| {
-                            html! {
-                                <th class="column-header">
-                                    <span class="name">{&p.name}</span>
-                                </th>
+                        {for outputs.values().filter_map(|to| {
+                            if !filter_to.is_empty() {
+                                if to.id != filter_to {
+                                    return None;
+                                }
                             }
+
+                            Some(html! {
+                                <section class="table-cell column-header">
+                                    <TextLink
+                                        to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                        title={format!("Only show all routes related to `{}`", to.name)}>
+                                            {&to.name}
+                                    </TextLink>
+                                </section>
+                            })
                         })}
-                    </tr>
+                    </section>
 
-                    {for inputs.values().map(|p| {
-                        let from = p.id;
+                    {for inputs.values().filter_map(|from| {
+                        if !filter_from.is_empty() {
+                            if from.id != filter_from {
+                                return None;
+                            }
+                        }
 
-                        html! {
-                            <tr>
-                                <th class="row-header">
-                                    <span class="name">{&p.name}</span>
-                                </th>
+                        let from_id = from.id;
 
-                                {for outputs.values().map(|p| {
-                                    let to = p.id;
+                        Some(html! {
+                            <section class="table-row">
+                                <section class="table-cell row-header">
+                                    <TextLink
+                                        to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
+                                        title={format!("Only show all routes related to `{}`", from.name)}>
+                                        {&from.name}
+                                    </TextLink>
+                                </section>
+
+                                {for outputs.values().filter_map(|to| {
+                                    if !filter_to.is_empty() {
+                                        if to.id != filter_to {
+                                            return None;
+                                        }
+                                    }
+
+                                    let to_id = to.id;
 
                                     let onchange = ctx.link().callback(move |e: Event| {
                                         let input: HtmlInputElement = e.target_unchecked_into();
 
                                         if input.checked() {
-                                            Msg::AddLink(from, to)
+                                            Msg::AddLink(from_id, to_id)
                                         } else {
-                                            Msg::RemoveLink(from, to)
+                                            Msg::RemoveLink(from_id, to_id)
                                         }
                                     });
 
-                                    let checked = links.contains(&(from, to));
+                                    let checked = links.contains(&(from_id, to_id));
 
-                                    html! {
-                                        <td class="table-column">
+                                    Some(html! {
+                                        <section class="table-cell">
                                             <input type="checkbox" {checked} {onchange} />
-                                        </td>
-                                    }
+                                        </section>
+                                    })
                                 })}
-                            </tr>
-                        }
+                            </section>
+                        })
                     })}
-                </table>
+                </section>
             </div>
         }
     }

@@ -179,6 +179,15 @@ impl ws::Handler for MyHandler {
                 self.client.remove_port(request.direction, request.port_id);
                 outgoing.write(api::Empty);
             }
+            api::RenamePort::KIND => {
+                let Some(request) = incoming.read::<api::RenamePortRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .rename_port(request.direction, request.port_id, request.name);
+                outgoing.write(api::Empty);
+            }
             api::SetVolume::KIND => {
                 let Some(request) = incoming.read::<api::SetVolumeRequest>() else {
                     return Ok(());

@@ -80,7 +80,7 @@ impl Component for Mix {
                 <div class="rows fill">
                     <h4>{direction.long()}</h4>
 
-                    <div class="columns gap-s">
+                    <div class="columns gap-sm">
                         {for sliders.values().enumerate().map(|(index, s)| {
                             let port_id = s.port_id;
                             let gain = gains.get(index).copied().unwrap_or_default();
@@ -130,7 +130,7 @@ impl Component for Mix {
 
         html! {
             <>
-                <div class="columns gap-s">
+                <div class="columns gap-sm">
                     {for controls}
                 </div>
 

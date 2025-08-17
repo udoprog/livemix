@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::BtnLink;
+use crate::components::{BtnLink, TextInput};
 use crate::{Direction, Global, Route};
 
 pub(crate) enum Msg {
@@ -12,8 +12,10 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     AddPort(Direction),
     OnAddPort(ws::Packet<api::AddPort>),
+    RenamePort(Direction, PortUuid, String),
     RemovePort(Direction, PortUuid),
     OnRemovePort(ws::Packet<api::RemovePort>),
+    OnRenamePort(ws::Packet<api::RenamePort>),
 }
 
 impl From<ws::Error> for Msg {
@@ -34,6 +36,7 @@ pub(crate) struct Ports {
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
     remove_port: ws::Request<api::RemovePort>,
+    rename_port: ws::Request<api::RenamePort>,
 }
 
 impl Component for Ports {
@@ -51,6 +54,7 @@ impl Component for Ports {
             _state_handle,
             add_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
+            rename_port: ws::Request::empty(),
         }
     }
 
@@ -81,6 +85,19 @@ impl Component for Ports {
 
                 true
             }
+            Msg::RenamePort(direction, port_id, name) => {
+                self.rename_port = ctx.props().ws.request(
+                    ctx,
+                    api::RenamePortRequest {
+                        direction: direction.to_api(),
+                        port_id,
+                        name: &name,
+                    },
+                    Msg::OnRenamePort,
+                );
+
+                true
+            }
             Msg::RemovePort(direction, port_id) => {
                 self.remove_port = ctx.props().ws.request(
                     ctx,
@@ -93,6 +110,13 @@ impl Component for Ports {
                 true
             }
             Msg::OnRemovePort(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
+            Msg::OnRenamePort(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
@@ -114,7 +138,7 @@ impl Component for Ports {
                     <h4>{direction.long()}</h4>
 
                     <div>
-                        <button class="btn primary" {onclick}>{"Add Port"}</button>
+                        <button class="btn btn-sm primary" {onclick}>{"Add Port"}</button>
                     </div>
 
                     {for ports.values().map(move |port| {
@@ -124,12 +148,27 @@ impl Component for Ports {
                             Msg::RemovePort(direction, port_id)
                         });
 
+                        let port_id = port.id;
+
+                        let onsave = ctx.link().callback(move |text| {
+                            Msg::RenamePort(direction, port_id, text)
+                        });
+
+                        let name = html!(
+                            <TextInput {onsave} value={port.name.clone()} />
+                        );
+
                         html! {
-                            <div key={port.id} class="columns gap-s">
-                                <section>{&port.name}</section>
-                                <section class="columns push gap-s">
-                                    <div class="btn danger" onclick={onremove}>{"remove"}</div>
-                                    <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"sm"}>{"routing"}</BtnLink>
+                            <div key={port.id} class="columns gap-sm table">
+                                <section class="table-cell text-sm">
+                                    {name}
+                                </section>
+                                <section class="table-fill"></section>
+                                <section class="table-cell">
+                                    <section class="push btn-group">
+                                        <div class="btn btn-sm danger" onclick={onremove}>{"remove"}</div>
+                                        <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routing"}</BtnLink>
+                                    </section>
                                 </section>
                             </div>
                         }

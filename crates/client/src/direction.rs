@@ -1,4 +1,4 @@
-use core::fmt;
+use core::{fmt, str::FromStr};
 
 use protocol::consts;
 
@@ -27,6 +27,33 @@ impl fmt::Display for Direction {
         match self {
             Direction::Input => write!(f, "input"),
             Direction::Output => write!(f, "output"),
+        }
+    }
+}
+
+/// Failed to parse identifier.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ParseDirectionError;
+
+impl fmt::Display for ParseDirectionError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Invalid direction")
+    }
+}
+
+impl core::error::Error for ParseDirectionError {}
+
+impl FromStr for Direction {
+    type Err = ParseDirectionError;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "in" => Ok(Direction::Input),
+            "out" => Ok(Direction::Output),
+            _ => Err(ParseDirectionError),
         }
     }
 }

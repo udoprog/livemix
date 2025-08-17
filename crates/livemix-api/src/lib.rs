@@ -30,6 +30,12 @@ api::define! {
         response<'de> = Empty;
     }
 
+    endpoint RenamePort {
+        request<'de> = RenamePortRequest<'de>;
+        response<'de> = Empty;
+    }
+
+
     endpoint RemovePort {
         request<'de> = RemovePortRequest;
         response<'de> = Empty;
@@ -181,13 +187,24 @@ pub struct AddPortRequest {
     pub direction: Direction,
 }
 
-/// Add a new port.
+/// Remove a port.
 #[derive(Debug, Encode, Decode)]
 pub struct RemovePortRequest {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The port to remove.
     pub port_id: PortUuid,
+}
+
+/// Rename a port.
+#[derive(Debug, Encode, Decode)]
+pub struct RenamePortRequest<'de> {
+    /// The direction of the port to add.
+    pub direction: Direction,
+    /// The port to rename.
+    pub port_id: PortUuid,
+    /// Name to set.
+    pub name: &'de str,
 }
 
 /// Add a new port.

@@ -302,6 +302,24 @@ impl SharedClient {
         }
     }
 
+    /// Remove the given port.
+    pub fn rename_port(&self, direction: api::Direction, port_id: PortUuid, name: &str) {
+        let mut ports = match direction {
+            api::Direction::Input => self.inner.shared.input_ports.lock(),
+            api::Direction::Output => self.inner.shared.output_ports.lock(),
+        };
+
+        if let Some(port) = ports.get_mut(&port_id) {
+            if port.name != name {
+                port.name = name.to_owned();
+
+                self.inner
+                    .shared
+                    .notify(ClientEvent::PortUpdated(direction, port_id));
+            }
+        }
+    }
+
     /// Add a link.
     pub fn add_link(&self, from: PortUuid, to: PortUuid) {
         if !self.inner.shared.links.lock().insert((from, to)) {

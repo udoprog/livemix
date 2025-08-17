@@ -3,6 +3,7 @@ use core::marker::PhantomData;
 use core::mem::{self, ManuallyDrop};
 use core::ptr::NonNull;
 
+use core::str::FromStr;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::slice;
@@ -26,6 +27,7 @@ use tracing::Level;
 
 use crate::Parameters;
 use crate::buffer::Buffer;
+use crate::id::ParseIdError;
 use crate::ptr::volatile;
 use crate::{Buffers, Direction, Region};
 
@@ -148,6 +150,19 @@ impl fmt::Display for PortId {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl FromStr for PortId {
+    type Err = ParseIdError;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let Ok(id) = s.parse::<u32>() else {
+            return Err(ParseIdError);
+        };
+
+        Ok(PortId(id))
     }
 }
 

@@ -301,7 +301,7 @@ impl Client {
     }
 
     /// Update client node port.
-    #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
+    #[tracing::instrument(skip(self, props, params), ret(level = Level::TRACE))]
     pub fn client_node_port_update(
         &mut self,
         id: LocalId,
@@ -312,19 +312,18 @@ impl Client {
     ) -> Result<()> {
         let mut pod = pod::dynamic();
 
+        let props_modified = props.take_modified();
+        let params_modified = params.take_modified();
+
         let mut change_mask = flags::ClientNodePortUpdate::NONE;
 
-        if params.values().len() > 0 {
+        if params_modified {
             change_mask |= flags::ClientNodePortUpdate::PARAMS;
         }
 
         change_mask |= flags::ClientNodePortUpdate::INFO;
 
         let mut port_change_mask = flags::PortChangeMask::NONE;
-        port_change_mask |= flags::PortChangeMask::FLAGS;
-
-        let props_modified = props.take_modified();
-        let params_modified = params.take_modified();
 
         if props_modified {
             port_change_mask |= flags::PortChangeMask::PROPS;
@@ -341,13 +340,17 @@ impl Client {
 
             st.write(change_mask)?;
 
-            // Parameters.
-            st.write(params.values().map(|p| p.len()).sum::<usize>() as u32)?;
+            if params_modified {
+                // Parameters.
+                st.write(params.values().map(|p| p.len()).sum::<usize>() as u32)?;
 
-            for params in params.values() {
-                for param in params {
-                    st.field().write(param.value.as_ref())?;
+                for params in params.values() {
+                    for param in params {
+                        st.field().write(param.value.as_ref())?;
+                    }
                 }
+            } else {
+                st.write(0u32)?;
             }
 
             if change_mask & flags::ClientNodePortUpdate::INFO {
@@ -355,7 +358,7 @@ impl Client {
                     st.write((port_change_mask, port_flags))?;
 
                     // Rate num / denom
-                    st.field().write((0u32, 0u32))?;
+                    st.field().write((0u32, 1u32))?;
 
                     // Properties.
                     if props_modified {
