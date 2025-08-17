@@ -126,3 +126,14 @@ pub struct Buffers {
     pub flags: u32,
     pub buffers: Vec<Buffer>,
 }
+
+impl Buffers {
+    /// Free the given buffer by id.
+    pub(crate) fn free_output(&self, mix_id: MixId, buffer_id: u32) {
+        debug_assert_eq!(self.mix_id, MixId::INVALID);
+
+        if let Some(buf) = self.buffers.get(buffer_id as usize) {
+            buf.clear_mix(mix_id);
+        }
+    }
+}

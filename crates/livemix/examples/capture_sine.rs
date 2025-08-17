@@ -67,7 +67,7 @@ impl ExampleApplication {
 
                 let ib = mix.next_input()?;
 
-                let b = match self.inputs.entry((port.id, mix.mix_id())) {
+                let b = match self.inputs.entry((port.id, mix.id())) {
                     Entry::Occupied(mut e) => {
                         if e.get().format != *format {
                             e.get_mut().buf.clear();

@@ -45,6 +45,8 @@ pub struct AudioBackend {
     routes: Box<[u64; 64]>,
     input_samples: Vec<f32>,
     output_samples: Vec<f32>,
+    input_queue: VecDeque<PortId>,
+    output_queue: VecDeque<PortId>,
 }
 
 // SAFETY: Sending the audio backend across threads is not an issue.
@@ -64,7 +66,24 @@ impl AudioBackend {
             routes: Box::new([0; 64]),
             input_samples: vec![0.0; 64],
             output_samples: vec![0.0; 64],
+            input_queue: VecDeque::new(),
+            output_queue: VecDeque::new(),
         }
+    }
+
+    fn format_matches(&self, port: &Port) -> bool {
+        let Some(f) = self.formats.get(&(port.direction, port.id)) else {
+            return false;
+        };
+
+        if f.channels != 1
+            || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
+            || f.rate == 0
+        {
+            return false;
+        }
+
+        true
     }
 
     fn handle_input(
@@ -111,7 +130,13 @@ impl AudioBackend {
                     break 'skip;
                 }
 
-                for id in self.routes[port.id.index()].iter_ones() {
+                let line = self
+                    .routes
+                    .get(port.id.index())
+                    .copied()
+                    .unwrap_or_default();
+
+                for id in line.iter_ones() {
                     let Some(output) = outputs.get_mut(id as usize) else {
                         continue;
                     };
@@ -175,67 +200,69 @@ impl AudioBackend {
         Ok(())
     }
 
-    fn handle_output(&mut self, mut output: Output<'_>, duration: u64) -> Result<()> {
+    fn handle_output(
+        &mut self,
+        output: &mut Output<'_>,
+        ob: PortOutputBuffer<'_>,
+        duration: u64,
+    ) -> Result<()> {
         let mut s = 0.0;
 
-        if let Some(ob) = output.ob {
-            let b = ob.buffer();
-            let data = &b.datas[0];
+        let b = ob.buffer();
+        let data = &b.datas[0];
 
-            let mut output_region;
+        let mut output_region;
 
-            if !output.written {
-                let mut uninit_output_region =
-                    data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
+        if !output.written {
+            let mut uninit_output_region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
 
-                let samples = uninit_output_region.len().min(duration as usize);
+            let samples = uninit_output_region.len().min(duration as usize);
 
-                for s in uninit_output_region.as_slice_mut().iter_mut().take(samples) {
-                    s.write(0.0);
-                }
-
-                output_region = unsafe {
-                    uninit_output_region
-                        .cast_array_unchecked::<f32>()
-                        .size_unchecked(samples)
-                };
-
-                output.samples = samples;
-                output.written = true;
-            } else {
-                output_region = unsafe {
-                    data.uninit_region()
-                        .cast_array::<f32>()?
-                        .size_unchecked(output.samples)
-                };
+            for s in uninit_output_region.as_slice_mut().iter_mut().take(samples) {
+                s.write(0.0);
             }
 
-            for v in output_region.as_slice().iter().map(|s| s.abs()) {
-                if v > s {
-                    s = v;
-                }
-            }
+            output_region = unsafe {
+                uninit_output_region
+                    .cast_array_unchecked::<f32>()
+                    .size_unchecked(samples)
+            };
 
-            if let Some(true) = self.output_muted.get(output.port_id.index()) {
-                for s in output_region.as_slice_mut().iter_mut() {
-                    *s = 0.0;
-                }
-            }
-
-            if output.samples < duration as usize {
-                self.stats.duration_underwrites += 1;
-            }
-
-            data.write_chunk(ffi::Chunk {
-                size: u32::try_from(output.samples.saturating_mul(mem::size_of::<f32>()))
-                    .unwrap_or(u32::MAX),
-                offset: 0,
-                stride: 4,
-                flags: ChunkFlags::NONE,
-            });
-
-            ob.have_data();
+            output.samples = samples;
+            output.written = true;
+        } else {
+            output_region = unsafe {
+                data.uninit_region()
+                    .cast_array::<f32>()?
+                    .size_unchecked(output.samples)
+            };
         }
+
+        for v in output_region.as_slice().iter().map(|s| s.abs()) {
+            if v > s {
+                s = v;
+            }
+        }
+
+        if let Some(true) = self.output_muted.get(output.port_id.index()) {
+            for s in output_region.as_slice_mut().iter_mut() {
+                *s = 0.0;
+            }
+        }
+
+        if output.samples < duration as usize {
+            self.stats.duration_underwrites += 1;
+        }
+
+        data.write_chunk(ffi::Chunk {
+            size: u32::try_from(output.samples.saturating_mul(mem::size_of::<f32>()))
+                .unwrap_or(u32::MAX),
+            offset: 0,
+            stride: 4,
+            flags: ChunkFlags::NONE,
+        });
+
+        ob.have_data();
 
         if let Some(o) = self.output_samples.get_mut(output.port_id.index()) {
             *o = s;
@@ -247,7 +274,6 @@ impl AudioBackend {
     #[tracing::instrument(skip(self, node))]
     fn process(&mut self, node: &ClientNode) -> Result<()> {
         let mut outputs = Vec::with_capacity(node.ports.output_ports().len());
-        let mut queue = VecDeque::new();
 
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
@@ -257,22 +283,24 @@ impl AudioBackend {
         };
 
         for port in node.ports.output_ports() {
-            let ob = 'no: {
-                let Some(f) = self.formats.get(&(port.direction, port.id)) else {
-                    break 'no None;
-                };
-
-                if f.channels != 1
-                    || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
-                    || f.rate == 0
-                {
-                    break 'no None;
+            if !self.format_matches(port) {
+                if let Some(o) = self.output_samples.get_mut(port.id.index()) {
+                    *o = 0.0;
                 }
 
-                Some(
-                    port.next_output()
-                        .with_context(|| anyhow!("Output port {}", port.id))?,
-                )
+                continue;
+            }
+
+            // Some output ports will be clobbered by having no free buffers,
+            // since they *depend* on input ports being processed first. So if
+            // the cause is no free buffers, defer their processing.
+            let ob = match port.next_output() {
+                Ok(ob) => Some(ob),
+                Err(e) if e.no_free_buffer() => {
+                    self.output_queue.push_back(port.id);
+                    continue;
+                }
+                Err(e) => return Err(anyhow!(e)),
             };
 
             outputs.push(Output {
@@ -289,42 +317,7 @@ impl AudioBackend {
         }
 
         for port in node.ports.input_ports() {
-            let compatible = 'out: {
-                let Some(f) = self.formats.get(&(port.direction, port.id)) else {
-                    break 'out false;
-                };
-
-                if f.channels != 1
-                    || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
-                    || f.rate == 0
-                {
-                    self.stats.wrong_format += 1;
-                    break 'out false;
-                }
-
-                true
-            };
-
-            if !compatible {
-                if let Some(o) = self.input_samples.get_mut(port.id.index()) {
-                    *o = 0.0;
-                }
-            }
-
-            if !port.mixes().all(|m| m.have_data()) {
-                queue.push_back(port);
-                continue;
-            }
-
-            self.handle_input(port, duration, &mut outputs)?;
-        }
-
-        for output in outputs.extract_if(.., |o| o.written) {
-            self.handle_output(output, duration)?;
-        }
-
-        for port in queue.drain(..) {
-            if !port.mixes().all(|m| m.have_data()) {
+            if !self.format_matches(port) {
                 if let Some(o) = self.input_samples.get_mut(port.id.index()) {
                     *o = 0.0;
                 }
@@ -332,11 +325,53 @@ impl AudioBackend {
                 continue;
             }
 
+            if !port.mixes().all(|m| m.have_data()) {
+                self.input_queue.push_back(port.id);
+                continue;
+            }
+
             self.handle_input(port, duration, &mut outputs)?;
         }
 
-        for output in outputs.drain(..) {
-            self.handle_output(output, duration)?;
+        // Do one round of output processing, but only to output buffers which
+        // have been written to so that they can be re-routed internally if
+        // necessary.
+        for output in outputs.iter_mut().filter(|o| o.ob.is_some() && o.written) {
+            if let Some(ob) = output.ob.take() {
+                self.handle_output(output, ob, duration)?;
+            }
+        }
+
+        // Drain and allocate output buffer for remaining ports, this *should*
+        // now succeed since any internal dependencies must have been resolved
+        // in the prior step, so deal with fallibility here.
+        for port_id in self.output_queue.drain(..) {
+            let port = node.ports.output_port(port_id)?;
+
+            if let Some(output) = outputs.get_mut(port.id.index()) {
+                output.ob = Some(port.next_output()?);
+            }
+        }
+
+        // Finally process the remaining input ports.
+        while let Some(port_id) = self.input_queue.pop_front() {
+            let port = node.ports.input_port(port_id)?;
+
+            if !port.mixes().all(|m| m.have_data()) {
+                if let Some(o) = self.input_samples.get_mut(port.id.index()) {
+                    *o = 0.0;
+                }
+
+                continue;
+            }
+
+            self.handle_input(port, duration, &mut outputs)?;
+        }
+
+        for mut output in outputs.drain(..) {
+            if let Some(ob) = output.ob.take() {
+                self.handle_output(&mut output, ob, duration)?;
+            }
         }
 
         node.end_process(&mut self.stats)?;

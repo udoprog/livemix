@@ -218,7 +218,18 @@ impl ClientNode {
             volatile!(na, prev_awake_time).write(awake_time);
         }
 
+        for port in self.ports.output_ports() {
+            port.recycle_output_buffers();
+        }
+
         Ok(())
+    }
+
+    /// Recycle buffers that have been processed.
+    pub fn recycle_buffers(&self) {
+        for port in self.ports.output_ports() {
+            port.recycle_output_buffers();
+        }
     }
 
     /// End processing for this node.
