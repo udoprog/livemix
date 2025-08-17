@@ -70,7 +70,7 @@ impl AudioBackend {
     }
 
     #[tracing::instrument(skip(self, node))]
-    fn process<'node>(&mut self, node: &'node ClientNode) -> Result<()> {
+    fn process(&mut self, node: &ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
 
@@ -78,7 +78,7 @@ impl AudioBackend {
             bail!("Clock duration is not configured on node")
         };
 
-        for port in &node.ports.output_ports {
+        for port in node.ports.output_ports() {
             let ob = 'no: {
                 let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                     break 'no None;
@@ -112,7 +112,7 @@ impl AudioBackend {
             });
         }
 
-        for port in &node.ports.input_ports {
+        for port in node.ports.input_ports() {
             let mut s = 0.0;
 
             'sample: {

@@ -5,6 +5,7 @@ use core::ptr::NonNull;
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::slice;
 
 use alloc::string::String;
 use alloc::vec;
@@ -27,6 +28,23 @@ use crate::Parameters;
 use crate::buffer::Buffer;
 use crate::ptr::volatile;
 use crate::{Buffers, Region};
+
+/// An error indicating that a port associated with the specified id is missing.
+///
+/// See [`Ports::input_port()`] and [`Ports::output_port()`].
+#[derive(Debug)]
+pub struct MissingPort {
+    id: PortId,
+}
+
+impl fmt::Display for MissingPort {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Port {} not found", self.id)
+    }
+}
+
+impl core::error::Error for MissingPort {}
 
 /// An error caused by calling [`PortBuffers::next_input`] when the port is in
 /// an unexpected state.
@@ -574,9 +592,9 @@ macro_rules! get_direction_mut {
 
 #[derive(Default)]
 pub struct Ports {
-    pub input_ports: Vec<Port>,
+    input_ports: Vec<Port>,
     input_ports_old_len: usize,
-    pub output_ports: Vec<Port>,
+    output_ports: Vec<Port>,
     output_ports_old_len: usize,
 }
 
@@ -592,6 +610,42 @@ impl Ports {
         }
     }
 
+    /// Iterate over input ports.
+    #[inline]
+    pub fn input_ports(&self) -> InputPorts<'_> {
+        InputPorts {
+            iter: self.input_ports.iter(),
+        }
+    }
+
+    /// Get an input port by id.
+    #[inline]
+    pub fn input_port(&self, id: PortId) -> Result<&Port, MissingPort> {
+        let Some(port) = self.input_ports.get(id.index()) else {
+            return Err(MissingPort { id });
+        };
+
+        Ok(port)
+    }
+
+    /// Iterate over input ports.
+    #[inline]
+    pub fn output_ports(&self) -> OutputPorts<'_> {
+        OutputPorts {
+            iter: self.output_ports.iter(),
+        }
+    }
+
+    /// Get an output port by id.
+    #[inline]
+    pub fn output_port(&self, id: PortId) -> Result<&Port, MissingPort> {
+        let Some(port) = self.output_ports.get(id.index()) else {
+            return Err(MissingPort { id });
+        };
+
+        Ok(port)
+    }
+
     /// Ports to remove.
     #[inline]
     pub fn removed(&mut self) -> impl Iterator<Item = (Direction, PortId)> + '_ {
@@ -602,30 +656,6 @@ impl Ports {
         let b =
             (self.input_ports.len()..input_len).map(|n| (Direction::INPUT, PortId::new(n as u32)));
         a.chain(b)
-    }
-
-    /// Access input ports.
-    #[inline]
-    pub fn inputs(&self) -> &[Port] {
-        &self.input_ports
-    }
-
-    /// Access input ports mutably.
-    #[inline]
-    pub fn inputs_mut(&mut self) -> &mut [Port] {
-        &mut self.input_ports
-    }
-
-    /// Access output ports.
-    #[inline]
-    pub fn outputs(&self) -> &[Port] {
-        &self.output_ports
-    }
-
-    /// Access output ports mutably.
-    #[inline]
-    pub fn outputs_mut(&mut self) -> &mut [Port] {
-        &mut self.output_ports
     }
 
     /// Iterate over all ports.
@@ -700,3 +730,59 @@ impl Ports {
         }
     }
 }
+
+macro_rules! slice_iter {
+    ($name:ident<$lt:lifetime>) => {
+        impl<$lt> Iterator for $name<$lt> {
+            type Item = &$lt Port;
+
+            #[inline]
+            fn next(&mut self) -> Option<Self::Item> {
+                self.iter.next()
+            }
+
+            #[inline]
+            fn nth(&mut self, n: usize) -> Option<Self::Item> {
+                self.iter.nth(n)
+            }
+
+            #[inline]
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                self.iter.size_hint()
+            }
+        }
+
+        impl<$lt> DoubleEndedIterator for $name<$lt> {
+            #[inline]
+            fn next_back(&mut self) -> Option<Self::Item> {
+                self.iter.next_back()
+            }
+
+            #[inline]
+            fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+                self.iter.nth_back(n)
+            }
+        }
+
+        impl<$lt> ExactSizeIterator for $name<$lt> {
+        }
+    };
+}
+
+/// Iterator over output ports.
+///
+/// See [`Ports::output_ports()`].
+pub struct InputPorts<'a> {
+    iter: slice::Iter<'a, Port>,
+}
+
+slice_iter!(InputPorts<'a>);
+
+/// Iterator over input ports.
+///
+/// See [`Ports::input_ports()`].
+pub struct OutputPorts<'a> {
+    iter: std::slice::Iter<'a, Port>,
+}
+
+slice_iter!(OutputPorts<'a>);

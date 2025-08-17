@@ -50,7 +50,7 @@ impl ExampleApplication {
             bail!("Clock duration is not configured on node")
         };
 
-        for port in node.ports.inputs_mut() {
+        for port in node.ports.input_ports() {
             let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                 continue;
             };
@@ -107,7 +107,7 @@ impl ExampleApplication {
             }
         }
 
-        for port in node.ports.outputs_mut() {
+        for port in node.ports.output_ports() {
             let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                 continue;
             };
@@ -117,7 +117,7 @@ impl ExampleApplication {
                 continue;
             }
 
-            let Some(mut ob) = port.port_buffers.next_output(&mut port.mixes) else {
+            let Some(mut ob) = port.port_buffers.next_output(&port.mixes) else {
                 self.stats.no_output_buffer += 1;
                 continue;
             };
