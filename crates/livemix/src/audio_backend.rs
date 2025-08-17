@@ -34,18 +34,21 @@ struct Output<'a> {
     gain: f32,
 }
 
+#[derive(Clone, Copy)]
+pub struct PortData {
+    gain: f32,
+    muted: bool,
+    sample: f32,
+}
+
 pub struct AudioBackend {
     tick: usize,
     formats: HashMap<(Direction, PortId), object::AudioFormat>,
     stats: Stats,
-    input_gains: Vec<f32>,
-    input_muted: Vec<bool>,
-    output_gains: Vec<f32>,
-    output_muted: Vec<bool>,
+    input_data: Vec<PortData>,
+    output_data: Vec<PortData>,
     to_port: HashMap<(api::Direction, api::PortUuid), PortId>,
     routes: Box<[u64; 64]>,
-    input_samples: Vec<f32>,
-    output_samples: Vec<f32>,
     input_queue: VecDeque<PortId>,
     output_queue: VecDeque<PortId>,
     // Buffer used to sum all input channels when mixing.
@@ -61,14 +64,10 @@ impl AudioBackend {
             tick: 0,
             formats: HashMap::new(),
             stats: Stats::default(),
-            input_gains: Vec::new(),
-            input_muted: Vec::new(),
-            output_gains: Vec::new(),
-            output_muted: Vec::new(),
+            input_data: Vec::new(),
+            output_data: Vec::new(),
             to_port: HashMap::new(),
             routes: Box::new([0; 64]),
-            input_samples: vec![0.0; 64],
-            output_samples: vec![0.0; 64],
             input_queue: VecDeque::new(),
             output_queue: VecDeque::new(),
             input_mix: Vec::new(),
@@ -127,14 +126,14 @@ impl AudioBackend {
             }
         }
 
-        let input_gain = if let Some(volume) = self.input_gains.get(port.id.index()) {
-            *volume
+        let input_gain = if let Some(d) = self.input_data.get(port.id.index()) {
+            d.gain
         } else {
             1.0
         };
 
         'skip: {
-            if let Some(true) = self.input_muted.get(port.id.index()) {
+            if let Some(PortData { muted: true, .. }) = self.input_data.get(port.id.index()) {
                 break 'skip;
             }
 
@@ -189,7 +188,7 @@ impl AudioBackend {
             }
         };
 
-        if let Some(o) = self.input_samples.get_mut(port.id.index()) {
+        if let Some(d) = self.input_data.get_mut(port.id.index()) {
             let mut s = 0.0;
 
             for v in &self.input_mix {
@@ -200,7 +199,7 @@ impl AudioBackend {
                 }
             }
 
-            *o = s;
+            d.sample = s;
         }
 
         Ok(())
@@ -240,7 +239,7 @@ impl AudioBackend {
             }
         }
 
-        if let Some(true) = self.output_muted.get(output.port_id.index()) {
+        if let Some(PortData { muted: true, .. }) = self.output_data.get(output.port_id.index()) {
             for s in output_region.as_slice_mut().iter_mut() {
                 *s = 0.0;
             }
@@ -260,8 +259,8 @@ impl AudioBackend {
 
         ob.have_data();
 
-        if let Some(o) = self.output_samples.get_mut(output.port_id.index()) {
-            *o = s;
+        if let Some(d) = self.output_data.get_mut(output.port_id.index()) {
+            d.sample = s;
         }
 
         Ok(())
@@ -284,15 +283,15 @@ impl AudioBackend {
                 ob: None,
                 init: 0,
                 gain: self
-                    .output_gains
+                    .output_data
                     .get(port.id.index())
-                    .copied()
+                    .map(|d| d.gain)
                     .unwrap_or(1.0),
             });
 
             if !self.format_matches(port) {
-                if let Some(o) = self.output_samples.get_mut(port.id.index()) {
-                    *o = 0.0;
+                if let Some(d) = self.output_data.get_mut(port.id.index()) {
+                    d.sample = 0.0;
                 }
 
                 continue;
@@ -303,8 +302,8 @@ impl AudioBackend {
 
         for port in node.ports.input_ports() {
             if !self.format_matches(port) {
-                if let Some(o) = self.input_samples.get_mut(port.id.index()) {
-                    *o = 0.0;
+                if let Some(d) = self.input_data.get_mut(port.id.index()) {
+                    d.sample = 0.0;
                 }
 
                 continue;
@@ -381,8 +380,8 @@ impl AudioBackend {
 
         // Finally process the remaining input ports.
         while let Some(port_id) = self.input_queue.pop_front() {
-            if let Some(o) = self.input_samples.get_mut(port_id.index()) {
-                *o = 0.0;
+            if let Some(d) = self.input_data.get_mut(port_id.index()) {
+                d.sample = 0.0;
             }
         }
 
@@ -451,18 +450,24 @@ impl AudioBackend {
                         port.id
                     };
 
-                    let (gains, muted) = match direction {
-                        api::Direction::Input => (&mut self.input_gains, &mut self.input_muted),
-                        api::Direction::Output => (&mut self.output_gains, &mut self.output_muted),
+                    let datas = match direction {
+                        api::Direction::Input => &mut self.input_data,
+                        api::Direction::Output => &mut self.output_data,
                     };
 
-                    if gains.len() <= local_id.index() {
-                        gains.resize(local_id.index() + 1, 0.0);
-                        muted.resize(local_id.index() + 1, false);
+                    if datas.len() <= local_id.index() {
+                        datas.resize(
+                            local_id.index() + 1,
+                            PortData {
+                                gain: 0.0,
+                                muted: false,
+                                sample: 0.0,
+                            },
+                        );
                     }
 
-                    gains[local_id.index()] = p.volume;
-                    muted[local_id.index()] = p.mute;
+                    datas[local_id.index()].gain = p.volume;
+                    datas[local_id.index()].muted = p.mute;
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
                     let Some(local_id) = self.to_port.remove(&(direction, port_id)) else {
@@ -472,6 +477,42 @@ impl AudioBackend {
                     let node = stream.node_mut(node_id)?;
                     let _port = node.ports.remove(api_direction(direction), local_id)?;
                     // TODO: Free stuff related to port.
+
+                    for line in self.routes.as_mut() {
+                        let mut new = 0;
+
+                        for id in mem::replace(line, 0).iter_ones() {
+                            if id < local_id.index() as u32 {
+                                new.set_bit(id);
+                            } else {
+                                new.set_bit(id - 1);
+                            }
+                        }
+
+                        *line = new;
+                    }
+
+                    self.routes[local_id.index()..].rotate_left(1);
+                    self.routes[self.routes.len() - 1] = 0;
+
+                    // Modify port mappings.
+                    for (key, port_id) in self.to_port.iter_mut() {
+                        if key.0 != direction {
+                            continue;
+                        }
+
+                        if port_id.index() > local_id.index() {
+                            *port_id = (*port_id).wrapping_sub(1);
+                        }
+                    }
+
+                    let data = match direction {
+                        api::Direction::Input => &mut self.input_data,
+                        api::Direction::Output => &mut self.output_data,
+                    };
+
+                    data.remove(local_id.index());
+                    changed = true;
                 }
                 ClientEvent::LinkAdded(from, to) => {
                     let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
@@ -573,10 +614,14 @@ impl AudioBackend {
 
                         if let Ok(mut sampling) = sampling_return.try_recv() {
                             sampling.inputs.clear();
-                            sampling.inputs.extend(self.input_samples.iter().copied());
+                            sampling
+                                .inputs
+                                .extend(self.input_data.iter().map(|d| d.sample));
 
                             sampling.outputs.clear();
-                            sampling.outputs.extend(self.output_samples.iter().copied());
+                            sampling
+                                .outputs
+                                .extend(self.output_data.iter().map(|d| d.sample));
 
                             _ = sampling_send.try_send(sampling);
                         }

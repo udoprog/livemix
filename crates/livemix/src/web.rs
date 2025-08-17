@@ -171,6 +171,14 @@ impl ws::Handler for MyHandler {
                 self.client.add_port(request.direction);
                 outgoing.write(api::Empty);
             }
+            api::RemovePort::KIND => {
+                let Some(request) = incoming.read::<api::RemovePortRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.remove_port(request.direction, request.port_id);
+                outgoing.write(api::Empty);
+            }
             api::SetVolume::KIND => {
                 let Some(request) = incoming.read::<api::SetVolumeRequest>() else {
                     return Ok(());

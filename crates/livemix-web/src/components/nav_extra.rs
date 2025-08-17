@@ -8,11 +8,11 @@ pub(crate) struct NavExtraProps;
 
 #[function_component(NavExtra)]
 pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
-    let route = use_route().unwrap_or(Route::Main);
+    let route = use_route().unwrap_or(Route::Mix);
     let global = use_context::<Global>().expect("missing global");
 
     match route {
-        Route::Main | Route::Mix { .. } | Route::Ports { .. } | Route::Routing => {
+        Route::Mix { .. } | Route::Ports { .. } | Route::Routing { .. } => {
             html!()
         }
         Route::PortRouting { direction, port_id } => {

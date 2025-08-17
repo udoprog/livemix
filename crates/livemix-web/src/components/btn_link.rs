@@ -31,6 +31,6 @@ pub(crate) fn btn_link(props: &BtnLinkProps) -> Html {
     class.push("btn");
 
     html! {
-        <button {onclick} {class}>{children}</button>
+        <section {onclick} {class}>{children}</section>
     }
 }

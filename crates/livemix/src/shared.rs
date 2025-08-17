@@ -276,11 +276,23 @@ impl SharedClient {
         let name = format!("{}/{n}", direction.short());
         ports.insert(port_id, Port::new(port_id, name));
 
-        // NB: We include ourselves in the update, since we expect the add port
-        // event to be triggered with the chosen name.
         self.inner
             .shared
             .notify(ClientEvent::PortUpdated(direction, port_id));
+    }
+
+    /// Remove the given port.
+    pub fn remove_port(&self, direction: api::Direction, port_id: PortUuid) {
+        let mut ports = match direction {
+            api::Direction::Input => self.inner.shared.input_ports.lock(),
+            api::Direction::Output => self.inner.shared.output_ports.lock(),
+        };
+
+        if ports.remove(&port_id).is_some() {
+            self.inner
+                .shared
+                .notify(ClientEvent::PortRemoved(direction, port_id));
+        }
     }
 
     /// Add a link.

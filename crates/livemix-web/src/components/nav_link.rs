@@ -16,7 +16,7 @@ pub(crate) fn nav_link(props: &NavLinkProps) -> Html {
     let children = props.children.clone();
 
     let navigator = use_navigator();
-    let route = use_route().unwrap_or(Route::Main);
+    let route = use_route().unwrap_or(Route::Mix);
 
     let onclick = Callback::from({
         move |_| {

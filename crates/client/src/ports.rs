@@ -137,6 +137,11 @@ impl PortId {
     pub fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// Subtract from the port identifier.
+    pub fn wrapping_sub(self, rhs: u32) -> Self {
+        Self(self.0.wrapping_sub(rhs))
+    }
 }
 
 impl fmt::Display for PortId {
@@ -591,7 +596,7 @@ impl Port {
 
     /// Take the modified state of the port.
     #[inline]
-    pub(crate) fn is_modified(&mut self) -> bool {
+    pub(crate) fn is_modified(&self) -> bool {
         self.props.is_modified() || self.params.is_modified()
     }
 
@@ -759,9 +764,21 @@ impl Ports {
             bail!("Port {id} not found in {direction:?} ports");
         }
 
+        let len = ports.len();
+
+        let old_len = match direction {
+            Direction::INPUT => &mut self.input_ports_old_len,
+            Direction::OUTPUT => &mut self.output_ports_old_len,
+            _ => bail!("Unknown port direction: {direction:?}"),
+        };
+
+        *old_len = (*old_len).max(len);
         let port = ports.remove(id.index());
 
+        // Need to mark all the subsequent ports as modified to ensure they are
+        // updated.
         for port in ports.get_mut(id.index()..).into_iter().flatten() {
+            port.id = port.id.wrapping_sub(1);
             port.params.set_modified();
             port.props.set_modified();
         }

@@ -232,6 +232,8 @@ impl Stream {
                     }
 
                     for port in node.ports.iter_mut() {
+                        tracing::info!(?port.direction, ?port.id, modified = port.is_modified(), "updating");
+
                         if !port.is_modified() {
                             continue;
                         }
@@ -246,6 +248,8 @@ impl Stream {
                     }
 
                     for (direction, port_id) in node.ports.removed() {
+                        tracing::info!(?direction, ?port_id, "removing");
+
                         self.c
                             .client_node_port_destroy(node.id, direction, port_id)?;
                     }

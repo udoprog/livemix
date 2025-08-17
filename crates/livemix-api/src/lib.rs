@@ -30,6 +30,11 @@ api::define! {
         response<'de> = Empty;
     }
 
+    endpoint RemovePort {
+        request<'de> = RemovePortRequest;
+        response<'de> = Empty;
+    }
+
     endpoint AddLink {
         request<'de> = AddLinkRequest;
         response<'de> = Empty;
@@ -166,6 +171,15 @@ pub struct UpdatePortEvent {
 pub struct AddPortRequest {
     /// The direction of the port to add.
     pub direction: Direction,
+}
+
+/// Add a new port.
+#[derive(Debug, Encode, Decode)]
+pub struct RemovePortRequest {
+    /// The direction of the port to add.
+    pub direction: Direction,
+    /// The port to remove.
+    pub port_id: PortUuid,
 }
 
 /// Add a new port.

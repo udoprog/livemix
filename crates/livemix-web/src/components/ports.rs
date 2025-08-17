@@ -1,3 +1,4 @@
+use api::PortUuid;
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -11,6 +12,8 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     AddPort(Direction),
     OnAddPort(ws::Packet<api::AddPort>),
+    RemovePort(Direction, PortUuid),
+    OnRemovePort(ws::Packet<api::RemovePort>),
 }
 
 impl From<ws::Error> for Msg {
@@ -30,6 +33,7 @@ pub(crate) struct Ports {
     global: Global,
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
+    remove_port: ws::Request<api::RemovePort>,
 }
 
 impl Component for Ports {
@@ -46,6 +50,7 @@ impl Component for Ports {
             global,
             _state_handle,
             add_port: ws::Request::empty(),
+            remove_port: ws::Request::empty(),
         }
     }
 
@@ -76,6 +81,24 @@ impl Component for Ports {
 
                 true
             }
+            Msg::RemovePort(direction, port_id) => {
+                self.remove_port = ctx.props().ws.request(
+                    ctx,
+                    api::RemovePortRequest {
+                        direction: direction.to_api(),
+                        port_id,
+                    },
+                    Msg::OnRemovePort,
+                );
+                true
+            }
+            Msg::OnRemovePort(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
         }
     }
 
@@ -94,11 +117,18 @@ impl Component for Ports {
                         <button class="btn primary" {onclick}>{"Add Port"}</button>
                     </div>
 
-                    {for ports.values().map(|port| {
+                    {for ports.values().map(move |port| {
+                        let port_id = port.id;
+
+                        let onremove = ctx.link().callback(move |_| {
+                            Msg::RemovePort(direction, port_id)
+                        });
+
                         html! {
                             <div key={port.id} class="columns gap-s">
                                 <section>{&port.name}</section>
-                                <section class="push">
+                                <section class="columns push gap-s">
+                                    <div class="btn danger" onclick={onremove}>{"remove"}</div>
                                     <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"sm"}>{"routing"}</BtnLink>
                                 </section>
                             </div>

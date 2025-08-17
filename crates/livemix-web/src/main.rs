@@ -15,8 +15,6 @@ pub(crate) use self::state::{Direction, Global, Port, Slider};
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
     #[at("/")]
-    Main,
-    #[at("/mix")]
     Mix,
     #[at("/ports")]
     Ports,
@@ -298,13 +296,6 @@ impl Component for App {
 
         let switch = Callback::from(move |route: Route| -> Html {
             match route {
-                Route::Main => {
-                    html! {
-                        <div class="page">
-                            <h1>{"LiveMix Web"}</h1>
-                        </div>
-                    }
-                }
                 Route::Mix => {
                     let onvolume = link.callback(move |(direction, port, volume)| {
                         Msg::SetVolume(direction, port, volume)
@@ -347,7 +338,6 @@ impl Component for App {
                 <BrowserRouter>
                     <div class="container rows">
                         <div class="columns nav">
-                            <NavLink to={Route::Main}>{"Main"}</NavLink>
                             <NavLink to={Route::Mix}>{"Mix"}</NavLink>
                             <NavLink to={Route::Ports}>{"Ports"}</NavLink>
                             <NavLink to={Route::Routing}>{"Routing"}</NavLink>
