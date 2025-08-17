@@ -4,6 +4,7 @@ use core::mem::MaybeUninit;
 use alloc::vec::Vec;
 
 use bittle::BitsMut;
+use bittle::BitsOwned;
 use protocol::consts;
 use protocol::consts::Direction;
 use protocol::ffi;
@@ -81,6 +82,11 @@ impl Buffer {
             datas,
             mixes: Cell::new(0),
         }
+    }
+
+    /// Iterate over available mixes.
+    pub(crate) fn mixes(&self) -> impl Iterator<Item = MixId> + '_ {
+        self.mixes.get().into_iter_ones().map(MixId::new)
     }
 
     /// Check if the buffer is free.

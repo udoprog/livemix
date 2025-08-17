@@ -273,59 +273,6 @@ impl PortBuffers {
 }
 
 impl PortBuffers {
-    /// Get the next free buffer in the set.
-    fn next_output<'a>(
-        &'a self,
-        mixes: &'a [PortMixInner],
-    ) -> Result<PortOutputBuffer<'a>, NextBufferError> {
-        let [buf] = &self.buffers[..] else {
-            return Err(NextBufferError::new(
-                NextBufferErrorKind::OutputBufferMismatch {
-                    len: self.buffers.len(),
-                },
-            ));
-        };
-
-        // The buffer is not configured as an output buffer.
-        if buf.mix_id != MixId::INVALID {
-            return Err(NextBufferError::new(
-                NextBufferErrorKind::BufferMixMismatch {
-                    expected: MixId::INVALID,
-                    actual: buf.mix_id,
-                },
-            ));
-        }
-
-        // Recycle buffers before we try and acquire a new one.
-        for mix in mixes {
-            let status = unsafe { volatile!(mix.region, status).read() };
-            let target_id = unsafe { volatile!(mix.region, buffer_id).read() };
-
-            if status & Status::NEED_DATA && target_id >= 0 {
-                self.free_output(mix.mix_id, target_id as u32);
-            }
-        }
-
-        let buf = 'buf: {
-            for buf in &buf.buffers {
-                if !buf.is_free() {
-                    continue;
-                }
-
-                buf.insert_mixes(mixes.iter().map(|m| m.mix_id));
-                break 'buf buf;
-            }
-
-            return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
-        };
-
-        Ok(PortOutputBuffer {
-            mixes,
-            port_buffers: self,
-            buf,
-        })
-    }
-
     /// The given mix id has been removed, so clear any reservations that are present on it.
     pub(crate) fn free_all(&self, mix_id: MixId) {
         for buf in &self.buffers {
@@ -374,7 +321,7 @@ impl PortInputBuffer<'_> {
 #[must_use = "In order for the output buffer to be used, `have_data` must be called"]
 pub struct PortOutputBuffer<'a> {
     mixes: &'a [PortMixInner],
-    port_buffers: &'a PortBuffers,
+    buffers: &'a PortBuffers,
     buf: &'a Buffer,
 }
 
@@ -404,7 +351,7 @@ impl PortOutputBuffer<'_> {
                 let status = volatile!(mix.region, status).read();
 
                 if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                    self.port_buffers.free_output(mix.mix_id, self.buf.id);
+                    self.buffers.free_output(mix.mix_id, self.buf.id);
                     continue;
                 }
 
@@ -525,7 +472,52 @@ impl Port {
 
     /// Get the next free buffer in the set.
     pub fn next_output(&self) -> Result<PortOutputBuffer<'_>, NextBufferError> {
-        self.buffers.next_output(&self.mixes)
+        let [buf] = &self.buffers.buffers[..] else {
+            return Err(NextBufferError::new(
+                NextBufferErrorKind::OutputBufferMismatch {
+                    len: self.buffers.buffers.len(),
+                },
+            ));
+        };
+
+        // The buffer is not configured as an output buffer.
+        if buf.mix_id != MixId::INVALID {
+            return Err(NextBufferError::new(
+                NextBufferErrorKind::BufferMixMismatch {
+                    expected: MixId::INVALID,
+                    actual: buf.mix_id,
+                },
+            ));
+        }
+
+        // Recycle buffers before we try and acquire a new one.
+        for mix in &self.mixes {
+            // SAFETY: The I/O region is presumably valid here.
+            let io = unsafe { mix.region.read() };
+
+            if io.status & Status::NEED_DATA
+                && let Ok(buffer_id) = usize::try_from(io.buffer_id)
+            {
+                if let Some(buf) = buf.buffers.get(buffer_id) {
+                    buf.clear_mix(mix.mix_id);
+                }
+            }
+        }
+
+        let buf = 'buf: {
+            let Some(buf) = buf.buffers.iter().filter(|b| b.is_free()).next() else {
+                return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
+            };
+
+            buf.insert_mixes(self.mixes.iter().map(|m| m.mix_id));
+            buf
+        };
+
+        Ok(PortOutputBuffer {
+            mixes: &self.mixes,
+            buffers: &self.buffers,
+            buf,
+        })
     }
 
     /// Iterate over mixes.

@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::sync::mpsc::Receiver;
 use tokio::sync::mpsc::Sender;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, ClientNodeId, Port, PortId, PortOutputBuffer, Stats, Stream};
@@ -67,9 +67,187 @@ impl AudioBackend {
         }
     }
 
+    fn handle_input(
+        &mut self,
+        port: &Port,
+        duration: u64,
+        outputs: &mut [Output<'_>],
+    ) -> Result<()> {
+        let gain = if let Some(volume) = self.input_gains.get(port.id.index()) {
+            *volume
+        } else {
+            1.0
+        };
+
+        let mut s = 0.0;
+
+        for mix in port.mixes() {
+            let ib = mix.next_input()?;
+
+            let buffer = ib.buffer();
+            let data = &buffer.datas[0];
+
+            // SAFETY: Since this is an input buffer, we assume that it is
+            // valid.
+            let valid_region = unsafe { data.valid_region() };
+
+            let Some(input_region) = valid_region else {
+                bail!("No valid memory region");
+            };
+
+            let input_region = input_region.cast_array::<f32>()?;
+
+            // Calculate sample for input level visualization.
+            for v in input_region.as_slice().iter().map(|s| s.abs()) {
+                let v = v * gain;
+
+                if v > s {
+                    s = v;
+                }
+            }
+
+            'skip: {
+                if let Some(true) = self.input_muted.get(port.id.index()) {
+                    break 'skip;
+                }
+
+                for id in self.routes[port.id.index()].iter_ones() {
+                    let Some(output) = outputs.get_mut(id as usize) else {
+                        continue;
+                    };
+
+                    let Some(ob) = &output.ob else {
+                        continue;
+                    };
+
+                    let output_buffer = ob.buffer();
+                    let output_data = &output_buffer.datas[0];
+
+                    let output_region = output_data
+                        .uninit_region()
+                        .cast_array::<MaybeUninit<f32>>()?;
+
+                    let samples = output_region
+                        .len()
+                        .min(input_region.len())
+                        .min(duration as usize);
+
+                    let mut output_region = unsafe { output_region.size_unchecked(samples) };
+
+                    if output.written {
+                        // SAFETY: Since it is marked as written, the region must be valid.
+                        let mut output_region =
+                            unsafe { output_region.cast_array_unchecked::<f32>() };
+
+                        for (o, i) in output_region
+                            .as_slice_mut()
+                            .iter_mut()
+                            .zip(input_region.as_slice())
+                        {
+                            *o += (*i * gain) * output.gain;
+                        }
+
+                        output.samples = output.samples.min(samples);
+                    } else {
+                        for (o, i) in output_region
+                            .as_slice_mut()
+                            .iter_mut()
+                            .zip(input_region.as_slice())
+                        {
+                            o.write((*i * gain) * output.gain);
+                        }
+
+                        output.written = true;
+                        output.samples = output.samples.min(samples);
+                    }
+                }
+            };
+
+            unsafe {
+                ib.need_data();
+            }
+        }
+
+        if let Some(o) = self.input_samples.get_mut(port.id.index()) {
+            *o = s;
+        }
+
+        Ok(())
+    }
+
+    fn handle_output(&mut self, mut output: Output<'_>, duration: u64) -> Result<()> {
+        let mut s = 0.0;
+
+        if let Some(ob) = output.ob {
+            let b = ob.buffer();
+            let data = &b.datas[0];
+
+            let mut output_region;
+
+            if !output.written {
+                let mut uninit_output_region =
+                    data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
+
+                let samples = uninit_output_region.len().min(duration as usize);
+
+                for s in uninit_output_region.as_slice_mut().iter_mut().take(samples) {
+                    s.write(0.0);
+                }
+
+                output_region = unsafe {
+                    uninit_output_region
+                        .cast_array_unchecked::<f32>()
+                        .size_unchecked(samples)
+                };
+
+                output.samples = samples;
+                output.written = true;
+            } else {
+                output_region = unsafe {
+                    data.uninit_region()
+                        .cast_array::<f32>()?
+                        .size_unchecked(output.samples)
+                };
+            }
+
+            for v in output_region.as_slice().iter().map(|s| s.abs()) {
+                if v > s {
+                    s = v;
+                }
+            }
+
+            if let Some(true) = self.output_muted.get(output.port_id.index()) {
+                for s in output_region.as_slice_mut().iter_mut() {
+                    *s = 0.0;
+                }
+            }
+
+            if output.samples < duration as usize {
+                self.stats.duration_underwrites += 1;
+            }
+
+            data.write_chunk(ffi::Chunk {
+                size: u32::try_from(output.samples.saturating_mul(mem::size_of::<f32>()))
+                    .unwrap_or(u32::MAX),
+                offset: 0,
+                stride: 4,
+                flags: ChunkFlags::NONE,
+            });
+
+            ob.have_data();
+        }
+
+        if let Some(o) = self.output_samples.get_mut(output.port_id.index()) {
+            *o = s;
+        }
+
+        Ok(())
+    }
+
     #[tracing::instrument(skip(self, node))]
     fn process(&mut self, node: &ClientNode) -> Result<()> {
         let mut outputs = Vec::with_capacity(node.ports.output_ports().len());
+        let mut queue = VecDeque::new();
 
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
@@ -91,7 +269,10 @@ impl AudioBackend {
                     break 'no None;
                 }
 
-                Some(port.next_output()?)
+                Some(
+                    port.next_output()
+                        .with_context(|| anyhow!("Output port {}", port.id))?,
+                )
             };
 
             outputs.push(Output {
@@ -108,11 +289,9 @@ impl AudioBackend {
         }
 
         for port in node.ports.input_ports() {
-            let mut s = 0.0;
-
-            'sample: {
+            let compatible = 'out: {
                 let Some(f) = self.formats.get(&(port.direction, port.id)) else {
-                    break 'sample;
+                    break 'out false;
                 };
 
                 if f.channels != 1
@@ -120,178 +299,44 @@ impl AudioBackend {
                     || f.rate == 0
                 {
                     self.stats.wrong_format += 1;
-                    break 'sample;
+                    break 'out false;
                 }
 
-                let gain = if let Some(volume) = self.input_gains.get(port.id.index()) {
-                    *volume
-                } else {
-                    1.0
-                };
+                true
+            };
 
-                for mix in port.mixes() {
-                    if !mix.have_data() {
-                        continue;
-                    }
-
-                    let ib = mix.next_input()?;
-
-                    let buffer = ib.buffer();
-                    let data = &buffer.datas[0];
-
-                    // SAFETY: Since this is an input buffer, we assume that it is
-                    // valid.
-                    let valid_region = unsafe { data.valid_region() };
-
-                    let Some(input_region) = valid_region else {
-                        bail!("No valid memory region");
-                    };
-
-                    let input_region = input_region.cast_array::<f32>()?;
-
-                    // Calculate sample for input level visualization.
-                    for v in input_region.as_slice().iter().map(|s| s.abs()) {
-                        let v = v * gain;
-
-                        if v > s {
-                            s = v;
-                        }
-                    }
-
-                    'skip: {
-                        if let Some(true) = self.input_muted.get(port.id.index()) {
-                            break 'skip;
-                        }
-
-                        for id in self.routes[port.id.index()].iter_ones() {
-                            let Some(output) = outputs.get_mut(id as usize) else {
-                                continue;
-                            };
-
-                            let Some(ob) = &output.ob else {
-                                continue;
-                            };
-
-                            let output_buffer = ob.buffer();
-                            let output_data = &output_buffer.datas[0];
-
-                            let output_region = output_data
-                                .uninit_region()
-                                .cast_array::<MaybeUninit<f32>>()?;
-
-                            let samples = output_region
-                                .len()
-                                .min(input_region.len())
-                                .min(duration as usize);
-
-                            let mut output_region =
-                                unsafe { output_region.size_unchecked(samples) };
-
-                            if output.written {
-                                // SAFETY: Since it is marked as written, the region must be valid.
-                                let mut output_region =
-                                    unsafe { output_region.cast_array_unchecked::<f32>() };
-
-                                for (o, i) in output_region
-                                    .as_slice_mut()
-                                    .iter_mut()
-                                    .zip(input_region.as_slice())
-                                {
-                                    *o += (*i * gain) * output.gain;
-                                }
-
-                                output.samples = output.samples.min(samples);
-                            } else {
-                                for (o, i) in output_region
-                                    .as_slice_mut()
-                                    .iter_mut()
-                                    .zip(input_region.as_slice())
-                                {
-                                    o.write((*i * gain) * output.gain);
-                                }
-
-                                output.written = true;
-                                output.samples = output.samples.min(samples);
-                            }
-                        }
-                    };
-
-                    unsafe {
-                        ib.need_data();
-                    }
-                }
-
+            if !compatible {
                 if let Some(o) = self.input_samples.get_mut(port.id.index()) {
-                    *o = s;
+                    *o = 0.0;
                 }
             }
+
+            if !port.mixes().all(|m| m.have_data()) {
+                queue.push_back(port);
+                continue;
+            }
+
+            self.handle_input(port, duration, &mut outputs)?;
         }
 
-        for mut output in outputs.drain(..) {
-            let mut s = 0.0;
+        for output in outputs.extract_if(.., |o| o.written) {
+            self.handle_output(output, duration)?;
+        }
 
-            if let Some(ob) = output.ob {
-                let b = ob.buffer();
-                let data = &b.datas[0];
-
-                let mut output_region;
-
-                if !output.written {
-                    let mut uninit_output_region =
-                        data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
-
-                    let samples = uninit_output_region.len().min(duration as usize);
-
-                    for s in uninit_output_region.as_slice_mut().iter_mut().take(samples) {
-                        s.write(0.0);
-                    }
-
-                    output_region = unsafe {
-                        uninit_output_region
-                            .cast_array_unchecked::<f32>()
-                            .size_unchecked(samples)
-                    };
-
-                    output.samples = samples;
-                    output.written = true;
-                } else {
-                    output_region = unsafe {
-                        data.uninit_region()
-                            .cast_array::<f32>()?
-                            .size_unchecked(output.samples)
-                    };
+        for port in queue.drain(..) {
+            if !port.mixes().all(|m| m.have_data()) {
+                if let Some(o) = self.input_samples.get_mut(port.id.index()) {
+                    *o = 0.0;
                 }
 
-                for v in output_region.as_slice().iter().map(|s| s.abs()) {
-                    if v > s {
-                        s = v;
-                    }
-                }
-
-                if let Some(true) = self.output_muted.get(output.port_id.index()) {
-                    for s in output_region.as_slice_mut().iter_mut() {
-                        *s = 0.0;
-                    }
-                }
-
-                if output.samples < duration as usize {
-                    self.stats.duration_underwrites += 1;
-                }
-
-                data.write_chunk(ffi::Chunk {
-                    size: u32::try_from(output.samples.saturating_mul(mem::size_of::<f32>()))
-                        .unwrap_or(u32::MAX),
-                    offset: 0,
-                    stride: 4,
-                    flags: ChunkFlags::NONE,
-                });
-
-                ob.have_data();
+                continue;
             }
 
-            if let Some(o) = self.output_samples.get_mut(output.port_id.index()) {
-                *o = s;
-            }
+            self.handle_input(port, duration, &mut outputs)?;
+        }
+
+        for output in outputs.drain(..) {
+            self.handle_output(output, duration)?;
         }
 
         node.end_process(&mut self.stats)?;
