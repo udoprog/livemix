@@ -579,7 +579,7 @@ fn add_port_params(port: &mut Port) -> Result<()> {
                 Type::ID,
                 |choice| {
                     choice.write((
-                        id::AudioFormat::S16,
+                        id::AudioFormat::F32,
                         id::AudioFormat::F32,
                         id::AudioFormat::F32P,
                     ))
