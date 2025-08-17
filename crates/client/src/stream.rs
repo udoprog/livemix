@@ -37,6 +37,7 @@ use tracing::Level;
 use crate::activation::PeerActivation;
 use crate::buffer::{self, Buffer};
 use crate::events::{self, ObjectKind, StreamEvent};
+use crate::ports::PortMixInfo;
 use crate::ports::{PortMix, PortMixInner, PortParam};
 use crate::ptr::{atomic, volatile};
 use crate::utils;
@@ -231,12 +232,21 @@ impl Stream {
                         )?;
                     }
 
+                    let mut removed = Vec::new();
+
                     for (direction, port_id) in node.ports.removed() {
                         self.c.client_node_port_destroy(
                             node.id,
                             direction.to_protocol(),
                             port_id,
                         )?;
+
+                        removed.push((direction, port_id));
+                    }
+
+                    for (direction, port_id) in removed {
+                        let port = node.ports.get_mut(direction, port_id)?;
+                        port.free_with(&mut self.memory);
                     }
 
                     for port in node.ports.iter_mut() {

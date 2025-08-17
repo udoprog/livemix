@@ -511,6 +511,17 @@ impl Memory {
         self.free_file(index);
     }
 
+    /// Drop a mapped memory region from an iterator.
+    #[tracing::instrument(skip(self, iter))]
+    pub(crate) fn free_iter<T>(&mut self, iter: impl IntoIterator<Item = Region<T>>)
+    where
+        T: ?Sized,
+    {
+        for region in iter {
+            self.free_file(region.file);
+        }
+    }
+
     /// Drop a mapped memory region.
     #[tracing::instrument(skip(self))]
     pub(crate) fn free<T>(&mut self, region: Region<T>)

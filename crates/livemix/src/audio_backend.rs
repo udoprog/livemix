@@ -476,16 +476,14 @@ impl AudioBackend {
 
                     let node = stream.node_mut(node_id)?;
 
-                    let port = node.ports.remove(api_direction(direction), local_id);
-
-                    if let Some(port) = port {
+                    if node.ports.remove(api_direction(direction), local_id) {
                         let datas = match direction {
                             api::Direction::Input => &mut self.input_data,
                             api::Direction::Output => &mut self.output_data,
                         };
 
                         node_changed = true;
-                        datas[port.id.index()] = PortData::default();
+                        datas[local_id.index()] = PortData::default();
                     }
                 }
                 ClientEvent::LinkAdded(from, to) => {

@@ -28,6 +28,7 @@ use tracing::Level;
 use crate::Parameters;
 use crate::buffer::Buffer;
 use crate::id::ParseIdError;
+use crate::memory::Memory;
 use crate::ptr::volatile;
 use crate::{Buffers, Direction, Region};
 
@@ -287,7 +288,7 @@ where
 /// A set of allocated buffers for a port.
 pub struct PortBuffers {
     /// The buffers associated with the port.
-    buffers: Vec<Buffers>,
+    pub(crate) buffers: Vec<Buffers>,
 }
 
 impl PortBuffers {
@@ -501,6 +502,33 @@ pub struct Port {
 }
 
 impl Port {
+    /// Free all memory associated with port and clear collections.
+    pub(crate) fn free_with(&mut self, memory: &mut Memory) {
+        for buffer in self.buffers.buffers.drain(..) {
+            for b in buffer.buffers {
+                for meta in b.metas {
+                    memory.free(meta.region);
+                }
+
+                for data in b.datas {
+                    memory.free(data.region);
+                    memory.free(data.chunk);
+                }
+            }
+        }
+
+        memory.free_iter(self.io_clock.take());
+        memory.free_iter(self.io_position.take());
+
+        for mix in self.mixes.drain(..) {
+            memory.free(mix.region);
+        }
+
+        self.mix_info.clear();
+        self.props.clear();
+        self.params.clear();
+    }
+
     fn destroyed(direction: Direction, id: PortId) -> Self {
         Self::inner(direction, id, true)
     }
@@ -668,6 +696,7 @@ pub struct PortMixInfo {
 
 impl PortMixInfo {
     /// Insert a peer ID for the given mix.
+    #[inline]
     pub fn insert(&mut self, mix_id: MixId, peer_id: PortId, props: Properties) {
         self.peers.push(PortMixInfoPeer {
             mix_id,
@@ -677,8 +706,15 @@ impl PortMixInfo {
     }
 
     /// Remove a peer ID for the given mix.
+    #[inline]
     pub fn remove(&mut self, mix_id: MixId) {
         self.peers.retain(|peer| peer.mix_id != mix_id);
+    }
+
+    /// Clear mix info.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.peers.clear();
     }
 }
 
@@ -828,12 +864,19 @@ impl Ports {
     }
 
     /// Remove and return the specified port.
-    pub fn remove(&mut self, direction: Direction, id: PortId) -> Option<Port> {
+    ///
+    /// Returns a boolean indicating that the port was removed.
+    pub fn remove(&mut self, direction: Direction, id: PortId) -> bool {
         let ports = by_dir!(self, direction, &mut ports);
-        let port = mem::replace(ports.get_mut(id.index())?, Port::destroyed(direction, id));
+
+        let Some(port) = ports.get_mut(id.index()) else {
+            return false;
+        };
+
+        port.destroyed = true;
         by_dir!(self, direction, &mut removed).push(id);
         by_dir!(self, direction, &mut recycled).push_back(id);
-        Some(port)
+        true
     }
 
     /// Get a port.
@@ -843,10 +886,6 @@ impl Ports {
         let Some(port) = ports.get(id.index()) else {
             bail!("Port {id} not found in {direction:?} ports");
         };
-
-        if port.destroyed {
-            bail!("Port {id} in {direction:?} direction is destroyed");
-        }
 
         Ok(port)
     }
@@ -858,10 +897,6 @@ impl Ports {
         let Some(port) = ports.get_mut(id.index()) else {
             bail!("Port {id} not found in {direction:?} ports");
         };
-
-        if port.destroyed {
-            bail!("Port {id} in {direction:?} direction is destroyed");
-        }
 
         Ok(port)
     }
