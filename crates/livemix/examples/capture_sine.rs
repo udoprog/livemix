@@ -60,14 +60,14 @@ impl ExampleApplication {
                 continue;
             }
 
-            for mix in port.mixes.iter() {
+            for mix in port.mixes() {
                 if !mix.have_data() {
                     continue;
                 }
 
-                let ib = port.buffers.next_input(mix)?;
+                let ib = mix.next_input()?;
 
-                let b = match self.inputs.entry((port.id, mix.mix_id)) {
+                let b = match self.inputs.entry((port.id, mix.mix_id())) {
                     Entry::Occupied(mut e) => {
                         if e.get().format != *format {
                             e.get_mut().buf.clear();
@@ -116,7 +116,7 @@ impl ExampleApplication {
                 continue;
             }
 
-            let mut ob = port.buffers.next_output(&port.mixes)?;
+            let mut ob = port.next_output()?;
 
             let accumulator = self.accumulators.entry(port.id).or_default();
 

@@ -37,8 +37,7 @@ use tracing::Level;
 use crate::activation::PeerActivation;
 use crate::buffer::{self, Buffer};
 use crate::events::{self, ObjectKind, StreamEvent};
-use crate::ports::PortMix;
-use crate::ports::PortParam;
+use crate::ports::{PortMix, PortMixInner, PortParam};
 use crate::ptr::{atomic, volatile};
 use crate::utils;
 use crate::{
@@ -1346,9 +1345,9 @@ impl Stream {
 
                 if let Some(mem_id) = mem_id {
                     let region = self.memory.map(mem_id, offset, size)?.cast()?;
-                    port.mixes.buffers.push(PortMix { mix_id, region });
+                    port.mixes.push(PortMixInner { mix_id, region });
                 } else {
-                    for buf in port.mixes.buffers.extract_if(.., |b| b.mix_id == mix_id) {
+                    for buf in port.mixes.extract_if(.., |b| b.mix_id == mix_id) {
                         self.memory.free(buf.region);
                     }
                 }

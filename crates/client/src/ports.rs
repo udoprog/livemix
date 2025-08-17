@@ -273,44 +273,8 @@ impl PortBuffers {
 }
 
 impl PortBuffers {
-    /// Get the next input buffer.
-    ///
-    /// The caller should check that the mix has data with
-    /// [`PortMix::have_data`] before calling this function to avoid errors.
-    pub fn next_input(&self, mix: &PortMix) -> Result<PortInputBuffer, NextBufferError> {
-        use NextBufferErrorKind::*;
-
-        if !mix.have_data() {
-            return Err(NextBufferError::new(NoData));
-        }
-
-        // Look up the buffer that is associated with the mix.
-        let Some(b) = self.buffers.iter().find(|b| b.mix_id == mix.mix_id) else {
-            return Err(NextBufferError::new(NoBufferForMix { mix_id: mix.mix_id }));
-        };
-
-        let id = unsafe { volatile!(mix.region, buffer_id).read() };
-
-        if let Ok(index) = usize::try_from(id)
-            && let Some(buffer) = b.buffers.get(index)
-        {
-            let buffer = unsafe { NonNull::new_unchecked((buffer as *const Buffer).cast_mut()) };
-
-            return Ok(PortInputBuffer {
-                buffer,
-                region: mix.region.clone(),
-            });
-        }
-
-        Err(NextBufferError::new(InvalidBufferId {
-            mix_id: mix.mix_id,
-            id,
-            len: b.buffers.len(),
-        }))
-    }
-
     /// Get the next free buffer in the set.
-    pub fn next_output(&self, io: &PortMixes) -> Result<PortOutputBuffer, NextBufferError> {
+    fn next_output(&self, mixes: &[PortMixInner]) -> Result<PortOutputBuffer, NextBufferError> {
         let [buf] = &self.buffers[..] else {
             return Err(NextBufferError::new(
                 NextBufferErrorKind::OutputBufferMismatch {
@@ -330,12 +294,12 @@ impl PortBuffers {
         }
 
         // Recycle buffers before we try and acquire a new one.
-        for buf in &io.buffers {
-            let status = unsafe { volatile!(buf.region, status).read() };
-            let target_id = unsafe { volatile!(buf.region, buffer_id).read() };
+        for mix in mixes {
+            let status = unsafe { volatile!(mix.region, status).read() };
+            let target_id = unsafe { volatile!(mix.region, buffer_id).read() };
 
             if status & Status::NEED_DATA && target_id >= 0 {
-                self.free_output(buf.mix_id, target_id as u32);
+                self.free_output(mix.mix_id, target_id as u32);
             }
         }
 
@@ -345,19 +309,19 @@ impl PortBuffers {
                     continue;
                 }
 
-                buf.insert_mixes(io.buffers.iter().map(|m| m.mix_id));
+                buf.insert_mixes(mixes.iter().map(|m| m.mix_id));
                 break 'buf buf;
             }
 
             return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
         };
 
-        let io = NonNull::from(io);
+        let io = NonNull::from(mixes);
         let b = NonNull::from(buf);
         let port_buffers = NonNull::from(self);
 
         Ok(PortOutputBuffer {
-            io,
+            mixes: io,
             port_buffers,
             buf: b,
         })
@@ -410,7 +374,7 @@ impl PortInputBuffer {
 /// An output buffer related to a port.
 #[must_use = "In order for the output buffer to be used, `have_data` must be called"]
 pub struct PortOutputBuffer {
-    io: NonNull<PortMixes>,
+    mixes: NonNull<[PortMixInner]>,
     port_buffers: NonNull<PortBuffers>,
     pub buf: NonNull<Buffer>,
 }
@@ -440,20 +404,20 @@ impl PortOutputBuffer {
         unsafe {
             let id = self.buf.as_ref().id;
             let port_buffers = self.port_buffers.as_ref();
-            let io = self.io.as_ref();
+            let mixes = self.mixes.as_ref();
 
             // Associate the current buffer with active peer mixes.
-            for buf in &io.buffers {
-                let status = volatile!(buf.region, status).read();
+            for mix in mixes {
+                let status = volatile!(mix.region, status).read();
 
                 if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                    port_buffers.free_output(buf.mix_id, id);
+                    port_buffers.free_output(mix.mix_id, id);
                     continue;
                 }
 
                 unsafe {
-                    volatile!(buf.region, buffer_id).replace(id as i32);
-                    volatile!(buf.region, status).replace(flags::Status::HAVE_DATA);
+                    volatile!(mix.region, buffer_id).replace(id as i32);
+                    volatile!(mix.region, status).replace(flags::Status::HAVE_DATA);
                 };
             }
 
@@ -465,38 +429,70 @@ impl PortOutputBuffer {
 /// The IO area for a port.
 ///
 /// This is keyed by mix, since it might refer to multiple links.
-pub struct PortMix {
+pub(crate) struct PortMixInner {
     /// The mix identifier.
-    pub mix_id: MixId,
+    pub(crate) mix_id: MixId,
     /// The memory region.
     pub(crate) region: Region<ffi::IoBuffers>,
 }
 
-impl PortMix {
+/// The IO area for a port.
+///
+/// This is keyed by mix, since it might refer to multiple links.
+pub struct PortMix<'a> {
+    mix: &'a PortMixInner,
+    buffers: &'a [Buffers],
+}
+
+impl PortMix<'_> {
+    /// Access the associated mix id.
+    #[inline]
+    pub fn mix_id(&self) -> MixId {
+        self.mix.mix_id
+    }
+
     /// Test if the given mix has data.
     pub fn have_data(&self) -> bool {
-        let status = unsafe { volatile!(self.region, status).read() };
+        let status = unsafe { volatile!(self.mix.region, status).read() };
         status & Status::HAVE_DATA
     }
-}
 
-/// The IO buffers for a port.
-#[derive(Default)]
-pub struct PortMixes {
-    pub buffers: Vec<PortMix>,
-}
+    /// Get the next input buffer.
+    ///
+    /// The caller should check that the mix has data with
+    /// [`PortMix::have_data`] before calling this function to avoid errors.
+    pub fn next_input(&self) -> Result<PortInputBuffer, NextBufferError> {
+        use NextBufferErrorKind::*;
 
-impl PortMixes {
-    /// Iterate over port mixes.
-    #[inline]
-    pub fn iter(&self) -> impl Iterator<Item = &PortMix> {
-        self.buffers.iter()
-    }
+        if !self.have_data() {
+            return Err(NextBufferError::new(NoData));
+        }
 
-    /// Check if the port mixes are empty.
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.buffers.is_empty()
+        // Look up the buffer that is associated with the mix.
+        let Some(b) = self.buffers.iter().find(|b| b.mix_id == self.mix.mix_id) else {
+            return Err(NextBufferError::new(NoBufferForMix {
+                mix_id: self.mix.mix_id,
+            }));
+        };
+
+        let id = unsafe { volatile!(self.mix.region, buffer_id).read() };
+
+        if let Ok(index) = usize::try_from(id)
+            && let Some(buffer) = b.buffers.get(index)
+        {
+            let buffer = unsafe { NonNull::new_unchecked((buffer as *const Buffer).cast_mut()) };
+
+            return Ok(PortInputBuffer {
+                buffer,
+                region: self.mix.region.clone(),
+            });
+        }
+
+        Err(NextBufferError::new(InvalidBufferId {
+            mix_id: self.mix.mix_id,
+            id,
+            len: b.buffers.len(),
+        }))
     }
 }
 
@@ -508,17 +504,17 @@ pub struct Port {
     /// Identifier of the port, unique per direction.
     pub id: PortId,
     /// List of available buffers for the port.
-    pub buffers: PortBuffers,
+    pub(crate) buffers: PortBuffers,
     /// The IO clock region for the port.
-    pub io_clock: Option<Region<ffi::IoClock>>,
+    pub(crate) io_clock: Option<Region<ffi::IoClock>>,
     /// The IO position region for the port.
-    pub io_position: Option<Region<ffi::IoPosition>>,
+    pub(crate) io_position: Option<Region<ffi::IoPosition>>,
     /// The IO buffers region for the port.
-    pub mixes: PortMixes,
+    pub(crate) mixes: Vec<PortMixInner>,
     /// The mix information for the port.
     ///
     /// This tells you the peers are connected to the port.
-    pub mix_info: PortMixInfo,
+    pub(crate) mix_info: PortMixInfo,
     pub props: Properties,
     pub params: Parameters,
 }
@@ -531,10 +527,23 @@ impl Port {
             buffers: PortBuffers::new(direction),
             io_clock: None,
             io_position: None,
-            mixes: PortMixes::default(),
+            mixes: Vec::new(),
             props: Properties::new(),
             params: Parameters::new(),
             mix_info: PortMixInfo::default(),
+        }
+    }
+
+    /// Get the next free buffer in the set.
+    pub fn next_output(&self) -> Result<PortOutputBuffer, NextBufferError> {
+        self.buffers.next_output(&self.mixes)
+    }
+
+    /// Iterate over mixes.
+    pub fn mixes(&self) -> Mixes<'_> {
+        Mixes {
+            iter: self.mixes.iter(),
+            buffers: &self.buffers.buffers,
         }
     }
 
@@ -751,9 +760,9 @@ impl Ports {
 }
 
 macro_rules! slice_iter {
-    ($name:ident<$lt:lifetime>) => {
+    ($name:ident<$lt:lifetime>, $item:ty) => {
         impl<$lt> Iterator for $name<$lt> {
-            type Item = &$lt Port;
+            type Item = &$lt $item;
 
             #[inline]
             fn next(&mut self) -> Option<Self::Item> {
@@ -795,7 +804,7 @@ pub struct InputPorts<'a> {
     iter: slice::Iter<'a, Port>,
 }
 
-slice_iter!(InputPorts<'a>);
+slice_iter!(InputPorts<'a>, Port);
 
 /// Iterator over input ports.
 ///
@@ -804,4 +813,57 @@ pub struct OutputPorts<'a> {
     iter: std::slice::Iter<'a, Port>,
 }
 
-slice_iter!(OutputPorts<'a>);
+slice_iter!(OutputPorts<'a>, Port);
+
+/// Iterator over port mixes.
+///
+/// See [`Ports::mixes()`].
+pub struct Mixes<'a> {
+    iter: slice::Iter<'a, PortMixInner>,
+    buffers: &'a [Buffers],
+}
+
+impl<'a> Iterator for Mixes<'a> {
+    type Item = PortMix<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        Some(PortMix {
+            mix: self.iter.next()?,
+            buffers: self.buffers,
+        })
+    }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        Some(PortMix {
+            mix: self.iter.nth(n)?,
+            buffers: self.buffers,
+        })
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<'a> DoubleEndedIterator for Mixes<'a> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        Some(PortMix {
+            mix: self.iter.next_back()?,
+            buffers: self.buffers,
+        })
+    }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        Some(PortMix {
+            mix: self.iter.nth_back(n)?,
+            buffers: self.buffers,
+        })
+    }
+}
+
+impl<'a> ExactSizeIterator for Mixes<'a> {}

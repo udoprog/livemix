@@ -91,7 +91,7 @@ impl AudioBackend {
                     break 'no None;
                 }
 
-                Some(port.buffers.next_output(&port.mixes)?)
+                Some(port.next_output()?)
             };
 
             self.outputs.push(Output {
@@ -129,12 +129,12 @@ impl AudioBackend {
                     1.0
                 };
 
-                for mix in port.mixes.iter() {
+                for mix in port.mixes() {
                     if !mix.have_data() {
                         continue;
                     }
 
-                    let ib = port.buffers.next_input(mix)?;
+                    let ib = mix.next_input()?;
 
                     let buffer = unsafe { ib.buffer() };
                     let data = &buffer.datas[0];
