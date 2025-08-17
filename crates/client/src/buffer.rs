@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::mem::MaybeUninit;
 
 use alloc::vec::Vec;
@@ -61,14 +62,53 @@ impl Data {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Buffer {
-    pub id: u32,
+    pub(crate) id: u32,
     pub metas: Vec<Meta>,
     pub datas: Vec<Data>,
     /// Internal bit set indicating which mix is using this buffer.
     ///
     /// A value of `0` indicates that the buffer is available. This is only used
     /// for output buffers.
-    pub(crate) mixes: u128,
+    mixes: Cell<u128>,
+}
+
+impl Buffer {
+    #[inline]
+    pub fn new(id: u32, metas: Vec<Meta>, datas: Vec<Data>) -> Self {
+        Self {
+            id,
+            metas,
+            datas,
+            mixes: Cell::new(0),
+        }
+    }
+
+    /// Check if the buffer is free.
+    #[inline]
+    pub(crate) fn is_free(&self) -> bool {
+        // If the mixes bit set is 0, then the buffer is free.
+        self.mixes.get() == 0
+    }
+
+    /// Insert mixes that are used by this buffer.
+    #[inline]
+    pub(crate) fn insert_mixes(&self, mixes: impl IntoIterator<Item = MixId>) {
+        let mut value = self.mixes.get();
+
+        for mix_id in mixes {
+            // Set the bit corresponding to the mix id.
+            value |= 1 << mix_id.into_u32();
+        }
+
+        self.mixes.set(value);
+    }
+
+    /// Indicate that the buffer is no longer used by the given mix.
+    #[inline]
+    pub(crate) fn clear_mix(&self, mix_id: MixId) {
+        let value = self.mixes.get() & !(1 << mix_id.into_u32());
+        self.mixes.set(value);
+    }
 }
 
 #[derive(Debug)]

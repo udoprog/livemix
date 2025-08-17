@@ -60,13 +60,13 @@ impl ExampleApplication {
                 continue;
             }
 
-            for mix in port.mixes.iter_mut() {
+            for mix in port.mixes.iter() {
                 let Some(ib) = port.port_buffers.next_input(mix) else {
                     self.stats.no_input_buffer += 1;
                     continue;
                 };
 
-                let b = match self.inputs.entry((port.id, ib.mix_id())) {
+                let b = match self.inputs.entry((port.id, mix.mix_id)) {
                     Entry::Occupied(mut e) => {
                         if e.get().format != *format {
                             e.get_mut().buf.clear();
@@ -81,11 +81,11 @@ impl ExampleApplication {
                     }),
                 };
 
-                let buffer = ib.buffer();
-                let _ = &buffer.metas[0];
-                let data = &buffer.datas[0];
-
                 unsafe {
+                    let buffer = ib.buffer();
+                    let _ = &buffer.metas[0];
+                    let data = &buffer.datas[0];
+
                     let Some(region) = data.valid_region() else {
                         bail!("No valid memory region");
                     };
@@ -100,9 +100,8 @@ impl ExampleApplication {
                         .copy_from_nonoverlapping(region.as_ptr(), region.len());
 
                     b.buf.set_len(b.buf.len() + region.len());
+                    ib.need_data();
                 }
-
-                ib.need_data()?;
             }
         }
 

@@ -1227,13 +1227,7 @@ impl Stream {
             }
 
             self.memory.free(mm);
-
-            buffers.push(Buffer {
-                id,
-                metas,
-                datas,
-                mixes: 0,
-            });
+            buffers.push(Buffer::new(id, metas, datas));
         }
 
         tracing::warn!(

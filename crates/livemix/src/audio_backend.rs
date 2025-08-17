@@ -134,13 +134,13 @@ impl AudioBackend {
                     1.0
                 };
 
-                for mix in port.mixes.iter_mut() {
+                for mix in port.mixes.iter() {
                     let Some(ib) = port.port_buffers.next_input(mix) else {
                         self.stats.no_input_buffer += 1;
                         continue;
                     };
 
-                    let buffer = ib.buffer();
+                    let buffer = unsafe { ib.buffer() };
                     let data = &buffer.datas[0];
 
                     // SAFETY: Since this is an input buffer, we assume that it is
@@ -220,7 +220,9 @@ impl AudioBackend {
                         }
                     };
 
-                    ib.need_data()?;
+                    unsafe {
+                        ib.need_data();
+                    }
                 }
 
                 if let Some(o) = self.input_samples.get_mut(port.id.index()) {

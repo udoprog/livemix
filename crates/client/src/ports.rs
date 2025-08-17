@@ -181,6 +181,7 @@ pub struct PortBuffers {
 
 impl PortBuffers {
     /// Construct a new set of buffers with a pre-determined size of mixes.
+    #[inline]
     pub fn new(direction: Direction) -> Self {
         Self {
             buffers: Vec::new(),
@@ -190,51 +191,47 @@ impl PortBuffers {
 
 impl PortBuffers {
     /// Get the next input buffer.
-    pub fn next_input<'io>(&self, mix: &'io mut PortMix) -> Option<PortInputBuffer<'io, '_>> {
+    pub fn next_input(&self, mix: &PortMix) -> Option<PortInputBuffer> {
         let status = unsafe { volatile!(mix.region, status).read() };
 
         if !(status & Status::HAVE_DATA) {
             return None;
         }
 
+        let b = self.buffers.iter().find(|b| b.mix_id == mix.mix_id)?;
+
         let id = unsafe { volatile!(mix.region, buffer_id).read() };
-        let buffer = self.get(mix.mix_id, id as u32)?;
-        Some(PortInputBuffer { mix, buffer })
-    }
+        let index = usize::try_from(id).ok()?;
+        let buffer = b.buffers.get(index)?;
+        let buffer = unsafe { NonNull::new_unchecked((buffer as *const Buffer).cast_mut()) };
 
-    /// Just get the specified buffer by id.
-    pub(crate) fn get(&self, mix_id: MixId, buffer_id: u32) -> Option<&Buffer> {
-        let index = usize::try_from(buffer_id).ok()?;
-        let b = self.buffers.iter().find(|b| b.mix_id == mix_id)?;
-        b.buffers.get(index)
-    }
-
-    /// The given mix id has been removed, so clear any reservations that are present on it.
-    pub(crate) fn free_all(&mut self, mix_id: MixId) {
-        for buf in &mut self.buffers {
-            for b in &mut buf.buffers {
-                b.mixes.clear_bit(mix_id.into_u32());
-            }
-        }
-    }
-
-    /// Free the given buffer by id.
-    fn free_output(&mut self, mix_id: MixId, buffer_id: u32) {
-        let Some(buf) = self.buffers.first_mut() else {
-            return;
-        };
-
-        debug_assert_eq!(buf.mix_id, MixId::INVALID);
-
-        if let Some(buf) = buf.buffers.get_mut(buffer_id as usize) {
-            buf.mixes.clear_bit(mix_id.into_u32());
-        }
+        Some(PortInputBuffer {
+            buffer,
+            region: mix.region.clone(),
+        })
     }
 
     /// Get the next free buffer in the set.
-    pub fn next_output(&mut self, io: &mut PortMixes) -> Option<PortOutputBuffer> {
+    pub fn next_output(&self, io: &PortMixes) -> Option<PortOutputBuffer> {
+        let [buf] = &self.buffers[..] else {
+            tracing::warn!("not just one buffer");
+            return None;
+        };
+
+        debug_assert_eq!(
+            buf.mix_id,
+            MixId::INVALID,
+            "The buffer is not configured as an output buffer"
+        );
+
+        // The buffer is not configured as an output buffer.
+        if buf.mix_id != MixId::INVALID {
+            // If the first buffer is not free, we cannot use it.
+            return None;
+        }
+
         // Recycle buffers before we try and acquire a new one.
-        for buf in &mut io.buffers {
+        for buf in &io.buffers {
             let status = unsafe { volatile!(buf.region, status).read() };
             let target_id = unsafe { volatile!(buf.region, buffer_id).read() };
 
@@ -243,16 +240,10 @@ impl PortBuffers {
             }
         }
 
-        let buf = self.buffers.first_mut()?;
-        debug_assert_eq!(buf.mix_id, MixId::INVALID);
-
         let buf = 'buf: {
-            for buf in &mut buf.buffers {
-                if buf.mixes == 0 {
-                    for mix in &io.buffers {
-                        buf.mixes.set_bit(mix.mix_id.into_u32())
-                    }
-
+            for buf in &buf.buffers {
+                if buf.is_free() {
+                    buf.insert_mixes(io.buffers.iter().map(|m| m.mix_id));
                     break 'buf buf;
                 }
             }
@@ -270,32 +261,48 @@ impl PortBuffers {
             buf: b,
         })
     }
+
+    /// The given mix id has been removed, so clear any reservations that are present on it.
+    pub(crate) fn free_all(&self, mix_id: MixId) {
+        for buf in &self.buffers {
+            for b in &buf.buffers {
+                b.clear_mix(mix_id);
+            }
+        }
+    }
+
+    /// Free the given buffer by id.
+    fn free_output(&self, mix_id: MixId, buffer_id: u32) {
+        let Some(buf) = self.buffers.first() else {
+            return;
+        };
+
+        debug_assert_eq!(buf.mix_id, MixId::INVALID);
+
+        if let Some(buf) = buf.buffers.get(buffer_id as usize) {
+            buf.clear_mix(mix_id);
+        }
+    }
 }
 
 /// An allocated input buffer.
-#[must_use = "In order for the input buffer to be used again, `need_data` must be called"]
-pub struct PortInputBuffer<'io, 'buf> {
+#[must_use = "In order for the input buffer to be usable again you must call `need_data`"]
+pub struct PortInputBuffer {
     /// The IO buffers for the port.
-    mix: &'io mut PortMix,
+    region: Region<ffi::IoBuffers>,
     /// The buffer that is being read.
-    buffer: &'buf Buffer,
+    buffer: NonNull<Buffer>,
 }
 
-impl PortInputBuffer<'_, '_> {
-    /// Access the underlying buffer mutably.
-    pub fn buffer(&self) -> &Buffer {
-        self.buffer
-    }
-
-    /// The mix the input buffer is associated with.
-    pub fn mix_id(&self) -> MixId {
-        self.mix.mix_id
+impl PortInputBuffer {
+    /// Access the associated incoming buffer.
+    pub unsafe fn buffer(&self) -> &Buffer {
+        unsafe { self.buffer.as_ref() }
     }
 
     /// Mark the input buffer as needing more data.
-    pub fn need_data(self) -> Result<()> {
-        unsafe { volatile!(self.mix.region, status).replace(flags::Status::NEED_DATA) };
-        Ok(())
+    pub unsafe fn need_data(self) {
+        unsafe { volatile!(self.region, status).replace(flags::Status::NEED_DATA) };
     }
 }
 
@@ -309,35 +316,48 @@ pub struct PortOutputBuffer {
 
 impl PortOutputBuffer {
     /// Access the underlying buffer.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that the port buffers and mixes this buffer is
+    /// associated with have not been changed.
+    #[inline]
     pub unsafe fn buffer_mut(&mut self) -> &mut Buffer {
         // SAFETY: Returning this mutable reference prevents calling `have_data`
         // which requires mixed access again.
         unsafe { self.buf.as_mut() }
     }
 
-    /// Mark the output buffer as having data.
+    /// Mark the current buffer as having data.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that the port buffers and mixes this buffer is
+    /// associated with have not been changed.
     pub unsafe fn have_data(&mut self) -> Result<()> {
-        let id = unsafe { self.buf.as_ref().id };
-        let port_buffers = unsafe { self.port_buffers.as_mut() };
+        // SAFETY: Calling this function is unsafe.
+        unsafe {
+            let id = self.buf.as_ref().id;
+            let port_buffers = self.port_buffers.as_ref();
+            let io = self.io.as_ref();
 
-        let io = unsafe { self.io.as_mut() };
+            // Associate the current buffer with active peer mixes.
+            for buf in &io.buffers {
+                let status = volatile!(buf.region, status).read();
 
-        // Recycle buffers.
-        for buf in &mut io.buffers {
-            let status = unsafe { volatile!(buf.region, status).read() };
+                if !(status & Status::NEED_DATA) && !(status & Status::OK) {
+                    port_buffers.free_output(buf.mix_id, id);
+                    continue;
+                }
 
-            if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                port_buffers.free_output(buf.mix_id, id);
-                continue;
+                unsafe {
+                    volatile!(buf.region, buffer_id).replace(id as i32);
+                    volatile!(buf.region, status).replace(flags::Status::HAVE_DATA);
+                };
             }
 
-            unsafe {
-                volatile!(buf.region, buffer_id).replace(id as i32);
-                volatile!(buf.region, status).replace(flags::Status::HAVE_DATA);
-            };
+            Ok(())
         }
-
-        Ok(())
     }
 }
 
@@ -346,7 +366,7 @@ impl PortOutputBuffer {
 /// This is keyed by mix, since it might refer to multiple links.
 pub struct PortMix {
     /// The mix identifier.
-    pub(crate) mix_id: MixId,
+    pub mix_id: MixId,
     /// The memory region.
     pub(crate) region: Region<ffi::IoBuffers>,
 }
@@ -360,8 +380,8 @@ pub struct PortMixes {
 impl PortMixes {
     /// Iterate over port mixes.
     #[inline]
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut PortMix> {
-        self.buffers.iter_mut()
+    pub fn iter(&self) -> impl Iterator<Item = &PortMix> {
+        self.buffers.iter()
     }
 
     /// Check if the port mixes are empty.
