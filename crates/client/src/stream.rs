@@ -231,8 +231,19 @@ impl Stream {
                         )?;
                     }
 
+                    for (direction, port_id) in node.ports.removed() {
+                        tracing::info!(?direction, ?port_id, "removing");
+                        self.c.client_node_port_destroy(
+                            node.id,
+                            direction.to_protocol(),
+                            port_id,
+                        )?;
+                    }
+
                     for port in node.ports.iter_mut() {
-                        tracing::info!(?port.direction, ?port.id, modified = port.is_modified(), "updating");
+                        if port.destroyed {
+                            continue;
+                        }
 
                         if !port.is_modified() {
                             continue;
@@ -240,18 +251,11 @@ impl Stream {
 
                         self.c.client_node_port_update(
                             node.id,
-                            port.direction,
+                            port.direction.to_protocol(),
                             port.id,
                             &mut port.props,
                             &mut port.params,
                         )?;
-                    }
-
-                    for (direction, port_id) in node.ports.removed() {
-                        tracing::info!(?direction, ?port_id, "removing");
-
-                        self.c
-                            .client_node_port_destroy(node.id, direction, port_id)?;
                     }
 
                     let ev = match what {
@@ -273,7 +277,7 @@ impl Stream {
                         NodeUpdateWhat::SetPortParam(direction, port_id, param) => {
                             StreamEvent::SetPortParam(events::SetPortParamEvent {
                                 node_id,
-                                direction,
+                                direction: from_protocol(direction)?,
                                 port_id,
                                 param,
                             })
@@ -281,7 +285,7 @@ impl Stream {
                         NodeUpdateWhat::RemovePortParam(direction, port_id, param) => {
                             StreamEvent::RemovePortParam(events::RemovePortParamEvent {
                                 node_id,
-                                direction,
+                                direction: from_protocol(direction)?,
                                 port_id,
                                 param,
                             })
@@ -1133,7 +1137,7 @@ impl Stream {
         let id = st.field()?.read_sized::<id::Param>()?;
         let flags = st.field()?.read_sized::<u32>()?;
 
-        let port = node.ports.get_mut(direction, port_id)?;
+        let port = node.ports.get_mut(from_protocol(direction)?, port_id)?;
 
         let what = if let Some(value) = st.read::<Option<Object<Slice<'_>>>>()? {
             tracing::trace!(?id, flags, object = ?value, "set");
@@ -1250,7 +1254,7 @@ impl Stream {
         };
 
         node.ports
-            .get_mut(direction, port_id)?
+            .get_mut(from_protocol(direction)?, port_id)?
             .replace_buffers(buffers, |b| {
                 for buffer in b.buffers {
                     for meta in buffer.metas {
@@ -1278,7 +1282,7 @@ impl Stream {
         let (direction, port_id, mix_id, id, mem_id, offset, size) =
             st.read::<(Direction, PortId, MixId, id::IoType, i32, usize, usize)>()?;
 
-        let port = node.ports.get_mut(direction, port_id)?;
+        let port = node.ports.get_mut(from_protocol(direction)?, port_id)?;
 
         let mem_id = u32::try_from(mem_id).ok();
 
@@ -1416,7 +1420,7 @@ impl Stream {
         }
 
         let node = self.client_nodes.get_mut(node_id)?;
-        let port = node.ports.get_mut(direction, port_id)?;
+        let port = node.ports.get_mut(from_protocol(direction)?, port_id)?;
 
         if let Some(peer_id) = peer_id {
             port.mix_info.insert(mix_id, peer_id, props);
@@ -1426,6 +1430,34 @@ impl Stream {
 
         Ok(())
     }
+}
+
+pub(crate) trait FromProtocol {
+    type Output;
+
+    #[inline]
+    fn from_protocol(self) -> Result<Self::Output>;
+}
+
+impl FromProtocol for Direction {
+    type Output = crate::Direction;
+
+    #[inline]
+    fn from_protocol(self) -> Result<crate::Direction> {
+        match self {
+            Direction::INPUT => Ok(crate::Direction::Input),
+            Direction::OUTPUT => Ok(crate::Direction::Output),
+            this => bail!("Unsupported port direction: {this:?}"),
+        }
+    }
+}
+
+#[inline]
+fn from_protocol<T>(direction: T) -> Result<T::Output>
+where
+    T: FromProtocol,
+{
+    T::from_protocol(direction)
 }
 
 /// Read a frame from the current buffer.

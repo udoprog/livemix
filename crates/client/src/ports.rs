@@ -18,7 +18,7 @@ use pod::{
     AsSlice, ChoiceType, DynamicBuf, Object, PodItem, PodSink, PodStream, Readable, Type, Writable,
 };
 use protocol::Properties;
-use protocol::consts::{self, Direction};
+use protocol::consts;
 use protocol::flags::{ParamFlags, Status};
 use protocol::id;
 use protocol::{ffi, flags, object};
@@ -27,7 +27,7 @@ use tracing::Level;
 use crate::Parameters;
 use crate::buffer::Buffer;
 use crate::ptr::volatile;
-use crate::{Buffers, Region};
+use crate::{Buffers, Direction, Region};
 
 /// An error indicating that a port associated with the specified id is missing.
 ///
@@ -481,10 +481,21 @@ pub struct Port {
     pub(crate) mix_info: PortMixInfo,
     pub props: Properties,
     pub params: Parameters,
+    /// Indicates that the port is destroyed.
+    pub(crate) destroyed: bool,
 }
 
 impl Port {
+    fn destroyed(direction: Direction, id: PortId) -> Self {
+        Self::inner(direction, id, true)
+    }
+
     fn new(direction: Direction, id: PortId) -> Self {
+        Self::inner(direction, id, false)
+    }
+
+    #[inline]
+    fn inner(direction: Direction, id: PortId, destroyed: bool) -> Self {
         Self {
             direction,
             id,
@@ -495,6 +506,7 @@ impl Port {
             props: Properties::new(),
             params: Parameters::new(),
             mix_info: PortMixInfo::default(),
+            destroyed,
         }
     }
 
@@ -655,22 +667,33 @@ impl PortMixInfo {
     }
 }
 
-macro_rules! get_direction_mut {
-    ($self:expr, $dir:expr) => {
+macro_rules! by_dir {
+    ($self:expr, $dir:expr, &mut $field:ident) => {
         match $dir {
-            Direction::INPUT => Ok(&mut $self.input_ports),
-            Direction::OUTPUT => Ok(&mut $self.output_ports),
-            dir => Err(anyhow::anyhow!("Unknown port direction: {dir}")),
+            Direction::Input => &mut $self.inputs.$field,
+            Direction::Output => &mut $self.outputs.$field,
+        }
+    };
+
+    ($self:expr, $dir:expr, &$field:ident) => {
+        match $dir {
+            Direction::Input => &$self.inputs.$field,
+            Direction::Output => &$self.outputs.$field,
         }
     };
 }
 
 #[derive(Default)]
+struct PortsData {
+    ports: Vec<Port>,
+    removed: Vec<PortId>,
+    recycled: VecDeque<PortId>,
+}
+
+#[derive(Default)]
 pub struct Ports {
-    input_ports: Vec<Port>,
-    input_ports_old_len: usize,
-    output_ports: Vec<Port>,
-    output_ports_old_len: usize,
+    inputs: PortsData,
+    outputs: PortsData,
 }
 
 impl Ports {
@@ -678,10 +701,8 @@ impl Ports {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            input_ports: Vec::new(),
-            input_ports_old_len: 0,
-            output_ports: Vec::new(),
-            output_ports_old_len: 0,
+            inputs: PortsData::default(),
+            outputs: PortsData::default(),
         }
     }
 
@@ -689,16 +710,20 @@ impl Ports {
     #[inline]
     pub fn input_ports(&self) -> InputPorts<'_> {
         InputPorts {
-            iter: self.input_ports.iter(),
+            iter: self.inputs.ports.iter(),
         }
     }
 
     /// Get an input port by id.
     #[inline]
     pub fn input_port(&self, id: PortId) -> Result<&Port, MissingPort> {
-        let Some(port) = self.input_ports.get(id.index()) else {
+        let Some(port) = self.inputs.ports.get(id.index()) else {
             return Err(MissingPort { id });
         };
+
+        if port.destroyed {
+            return Err(MissingPort { id });
+        }
 
         Ok(port)
     }
@@ -707,16 +732,20 @@ impl Ports {
     #[inline]
     pub fn output_ports(&self) -> OutputPorts<'_> {
         OutputPorts {
-            iter: self.output_ports.iter(),
+            iter: self.outputs.ports.iter(),
         }
     }
 
     /// Get an output port by id.
     #[inline]
     pub fn output_port(&self, id: PortId) -> Result<&Port, MissingPort> {
-        let Some(port) = self.output_ports.get(id.index()) else {
+        let Some(port) = self.outputs.ports.get(id.index()) else {
             return Err(MissingPort { id });
         };
+
+        if port.destroyed {
+            return Err(MissingPort { id });
+        }
 
         Ok(port)
     }
@@ -724,134 +753,139 @@ impl Ports {
     /// Ports to remove.
     #[inline]
     pub fn removed(&mut self) -> impl Iterator<Item = (Direction, PortId)> + '_ {
-        let output_len = mem::replace(&mut self.output_ports_old_len, self.output_ports.len());
-        let input_len = mem::replace(&mut self.input_ports_old_len, self.input_ports.len());
-        let a = (self.output_ports.len()..output_len)
-            .map(|n| (Direction::OUTPUT, PortId::new(n as u32)));
-        let b =
-            (self.input_ports.len()..input_len).map(|n| (Direction::INPUT, PortId::new(n as u32)));
+        let a = self
+            .inputs
+            .removed
+            .drain(..)
+            .map(|id| (Direction::Input, id));
+
+        let b = self
+            .outputs
+            .removed
+            .drain(..)
+            .map(|id| (Direction::Output, id));
+
         a.chain(b)
     }
 
     /// Iterate over all ports.
     #[inline]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Port> {
-        self.input_ports
+        self.inputs
+            .ports
             .iter_mut()
-            .chain(self.output_ports.iter_mut())
+            .chain(self.outputs.ports.iter_mut())
     }
 
     /// Insert a new port in the specified direction and return the inserted
     /// port for configuration.
     pub fn insert(&mut self, direction: Direction) -> Result<&mut Port> {
-        let ports = get_direction_mut!(self, direction)?;
+        let ports = by_dir!(self, direction, &mut ports);
 
-        let Ok(id) = u32::try_from(ports.len()) else {
-            bail!("Too many ports in {direction:?} direction");
-        };
+        match by_dir!(self, direction, &mut recycled).pop_front() {
+            Some(id) => {
+                let Some(port) = ports.get_mut(id.index()) else {
+                    bail!(
+                        "Tried to reused port {id} in direction {direction:?}, but it does not exist"
+                    );
+                };
 
-        let id = PortId(id);
-        let mut port = Port::new(direction, id);
-        ports.push(port);
-        Ok(&mut ports[id.index()])
+                if !port.destroyed {
+                    bail!(
+                        "Tried to reused port {id} in direction {direction:?}, but it is not destroyed"
+                    );
+                }
+
+                port.destroyed = false;
+                Ok(port)
+            }
+            None => {
+                let Ok(id) = u32::try_from(ports.len()) else {
+                    bail!("Too many ports in {direction:?} direction");
+                };
+
+                let id = PortId::new(id);
+                let mut port = Port::new(direction, id);
+                ports.push(port);
+                Ok(&mut ports[id.index()])
+            }
+        }
     }
 
     /// Remove and return the specified port.
-    pub fn remove(&mut self, direction: Direction, id: PortId) -> Result<Port> {
-        let ports = get_direction_mut!(self, direction)?;
-
-        if id.index() >= ports.len() {
-            bail!("Port {id} not found in {direction:?} ports");
-        }
-
-        let len = ports.len();
-
-        let old_len = match direction {
-            Direction::INPUT => &mut self.input_ports_old_len,
-            Direction::OUTPUT => &mut self.output_ports_old_len,
-            _ => bail!("Unknown port direction: {direction:?}"),
-        };
-
-        *old_len = (*old_len).max(len);
-        let port = ports.remove(id.index());
-
-        // Need to mark all the subsequent ports as modified to ensure they are
-        // updated.
-        for port in ports.get_mut(id.index()..).into_iter().flatten() {
-            port.id = port.id.wrapping_sub(1);
-            port.params.set_modified();
-            port.props.set_modified();
-        }
-
-        Ok(port)
+    pub fn remove(&mut self, direction: Direction, id: PortId) -> Option<Port> {
+        let ports = by_dir!(self, direction, &mut ports);
+        let port = mem::replace(ports.get_mut(id.index())?, Port::destroyed(direction, id));
+        by_dir!(self, direction, &mut removed).push(id);
+        by_dir!(self, direction, &mut recycled).push_back(id);
+        Some(port)
     }
 
     /// Get a port.
     pub fn get(&self, direction: Direction, id: PortId) -> Result<&Port> {
-        let ports = self.get_direction(direction)?;
+        let ports = by_dir!(self, direction, &ports);
 
         let Some(port) = ports.get(id.index()) else {
             bail!("Port {id} not found in {direction:?} ports");
         };
+
+        if port.destroyed {
+            bail!("Port {id} in {direction:?} direction is destroyed");
+        }
 
         Ok(port)
     }
 
     /// Get a port mutably.
     pub fn get_mut(&mut self, direction: Direction, id: PortId) -> Result<&mut Port> {
-        let ports = get_direction_mut!(self, direction)?;
+        let ports = by_dir!(self, direction, &mut ports);
 
         let Some(port) = ports.get_mut(id.index()) else {
             bail!("Port {id} not found in {direction:?} ports");
         };
 
-        Ok(port)
-    }
-
-    #[inline]
-    fn get_direction(&self, dir: Direction) -> Result<&Vec<Port>> {
-        match dir {
-            Direction::INPUT => Ok(&self.input_ports),
-            Direction::OUTPUT => Ok(&self.output_ports),
-            dir => panic!("Unknown port direction: {dir:?}"),
+        if port.destroyed {
+            bail!("Port {id} in {direction:?} direction is destroyed");
         }
+
+        Ok(port)
     }
 }
 
-macro_rules! slice_iter {
-    ($name:ident<$lt:lifetime>, $item:ty) => {
+macro_rules! port_iter {
+    ($name:ident<$lt:lifetime>, $item:ty, |$ident:ident| $filter:expr) => {
         impl<$lt> Iterator for $name<$lt> {
             type Item = &$lt $item;
 
             #[inline]
             fn next(&mut self) -> Option<Self::Item> {
-                self.iter.next()
-            }
+                loop {
+                    let $ident = self.iter.next()?;
 
-            #[inline]
-            fn nth(&mut self, n: usize) -> Option<Self::Item> {
-                self.iter.nth(n)
+                    if $filter {
+                        return Some($ident);
+                    }
+                }
             }
 
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>) {
-                self.iter.size_hint()
+                let (lower, upper) = self.iter.size_hint();
+                (0, upper)
             }
         }
 
         impl<$lt> DoubleEndedIterator for $name<$lt> {
             #[inline]
             fn next_back(&mut self) -> Option<Self::Item> {
-                self.iter.next_back()
-            }
+                loop {
+                    let $ident = self.iter.next_back()?;
 
-            #[inline]
-            fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-                self.iter.nth_back(n)
+                    if $filter {
+                        return Some($ident);
+                    }
+                }
             }
-        }
-
-        impl<$lt> ExactSizeIterator for $name<$lt> {
         }
     };
 }
@@ -863,7 +897,7 @@ pub struct InputPorts<'a> {
     iter: slice::Iter<'a, Port>,
 }
 
-slice_iter!(InputPorts<'a>, Port);
+port_iter!(InputPorts<'a>, Port, |port| !port.destroyed);
 
 /// Iterator over input ports.
 ///
@@ -872,7 +906,7 @@ pub struct OutputPorts<'a> {
     iter: std::slice::Iter<'a, Port>,
 }
 
-slice_iter!(OutputPorts<'a>, Port);
+port_iter!(OutputPorts<'a>, Port, |port| !port.destroyed);
 
 /// Iterator over port mixes.
 ///

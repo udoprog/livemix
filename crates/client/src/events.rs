@@ -1,6 +1,6 @@
-use protocol::{consts::Direction, id::Param};
+use protocol::id::Param;
 
-use crate::{ClientNodeId, PortId};
+use crate::{ClientNodeId, Direction, PortId};
 
 /// An event indicating that properties of a client node have been updated on
 /// the server.

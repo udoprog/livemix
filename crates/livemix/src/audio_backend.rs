@@ -5,12 +5,12 @@ use std::slice;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
+use api::PortUuid;
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
-use client::{ClientNode, ClientNodeId, Port, PortId, PortOutputBuffer, Stats, Stream};
+use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
 use pod::{ChoiceType, Type};
 use protocol::Connection;
-use protocol::consts::Direction;
 use protocol::ffi;
 use protocol::flags::ChunkFlags;
 use protocol::object;
@@ -34,8 +34,9 @@ struct Output<'a> {
     gain: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 pub struct PortData {
+    uuid: PortUuid,
     gain: f32,
     muted: bool,
     sample: f32,
@@ -47,7 +48,7 @@ pub struct AudioBackend {
     stats: Stats,
     input_data: Vec<PortData>,
     output_data: Vec<PortData>,
-    to_port: HashMap<(api::Direction, api::PortUuid), PortId>,
+    to_port: HashMap<(api::Direction, PortUuid), PortId>,
     routes: Box<[u64; 64]>,
     input_queue: VecDeque<PortId>,
     output_queue: VecDeque<PortId>,
@@ -268,7 +269,8 @@ impl AudioBackend {
 
     #[tracing::instrument(skip(self, node))]
     fn process(&mut self, node: &ClientNode) -> Result<()> {
-        let mut outputs = Vec::with_capacity(node.ports.output_ports().len());
+        let mut outputs =
+            Vec::with_capacity(node.ports.output_ports().size_hint().1.unwrap_or_default());
 
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
@@ -403,8 +405,8 @@ impl AudioBackend {
     ) -> Result<()> {
         fn api_direction(direction: api::Direction) -> Direction {
             match direction {
-                api::Direction::Input => Direction::INPUT,
-                api::Direction::Output => Direction::OUTPUT,
+                api::Direction::Input => Direction::Input,
+                api::Direction::Output => Direction::Output,
             }
         }
 
@@ -412,43 +414,43 @@ impl AudioBackend {
             return Ok(());
         };
 
-        let mut changed = false;
+        let mut node_changed = false;
 
         while let Some(ev) = client.next() {
-            changed = true;
-
             match ev {
-                ClientEvent::PortUpdated(direction, port_uuid) => {
+                ClientEvent::PortUpdated(direction, uuid) => {
                     let shared = client.shared();
                     let ports = shared.shared_ports();
                     let node = stream.node_mut(node_id)?;
 
-                    let Some(p) = ports.get(direction, port_uuid) else {
+                    let Some(p) = ports.get(direction, uuid) else {
                         // Port has already been removed.
                         continue;
                     };
 
-                    let local_id = if let Some(local_id) =
-                        self.to_port.get(&(direction, port_uuid)).copied()
-                    {
-                        let port = node.ports.get_mut(api_direction(direction), local_id)?;
+                    let local_id =
+                        if let Some(local_id) = self.to_port.get(&(direction, uuid)).copied() {
+                            let port = node.ports.get_mut(api_direction(direction), local_id)?;
 
-                        if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                            if port.props.get(prop::PORT_NAME) != Some(&p.name) {
+                                port.props.insert(prop::PORT_NAME, &p.name);
+                                node_changed = true;
+                            }
+
+                            local_id
+                        } else {
+                            node_changed = true;
+
+                            let port = node.ports.insert(api_direction(direction))?;
+
                             port.props.insert(prop::PORT_NAME, &p.name);
-                        }
+                            port.props
+                                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
+                            add_port_params(port)?;
 
-                        local_id
-                    } else {
-                        let port = node.ports.insert(api_direction(direction))?;
-
-                        port.props.insert(prop::PORT_NAME, &p.name);
-                        port.props
-                            .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                        add_port_params(port)?;
-
-                        self.to_port.insert((direction, port_uuid), port.id);
-                        port.id
-                    };
+                            self.to_port.insert((direction, uuid), port.id);
+                            port.id
+                        };
 
                     let datas = match direction {
                         api::Direction::Input => &mut self.input_data,
@@ -456,16 +458,10 @@ impl AudioBackend {
                     };
 
                     if datas.len() <= local_id.index() {
-                        datas.resize(
-                            local_id.index() + 1,
-                            PortData {
-                                gain: 0.0,
-                                muted: false,
-                                sample: 0.0,
-                            },
-                        );
+                        datas.resize(local_id.index() + 1, PortData::default());
                     }
 
+                    datas[local_id.index()].uuid = uuid;
                     datas[local_id.index()].gain = p.volume;
                     datas[local_id.index()].muted = p.mute;
                 }
@@ -475,44 +471,18 @@ impl AudioBackend {
                     };
 
                     let node = stream.node_mut(node_id)?;
-                    let _port = node.ports.remove(api_direction(direction), local_id)?;
-                    // TODO: Free stuff related to port.
 
-                    for line in self.routes.as_mut() {
-                        let mut new = 0;
+                    let port = node.ports.remove(api_direction(direction), local_id);
 
-                        for id in mem::replace(line, 0).iter_ones() {
-                            if id < local_id.index() as u32 {
-                                new.set_bit(id);
-                            } else {
-                                new.set_bit(id - 1);
-                            }
-                        }
+                    if let Some(port) = port {
+                        let datas = match direction {
+                            api::Direction::Input => &mut self.input_data,
+                            api::Direction::Output => &mut self.output_data,
+                        };
 
-                        *line = new;
+                        node_changed = true;
+                        datas[port.id.index()] = PortData::default();
                     }
-
-                    self.routes[local_id.index()..].rotate_left(1);
-                    self.routes[self.routes.len() - 1] = 0;
-
-                    // Modify port mappings.
-                    for (key, port_id) in self.to_port.iter_mut() {
-                        if key.0 != direction {
-                            continue;
-                        }
-
-                        if port_id.index() > local_id.index() {
-                            *port_id = (*port_id).wrapping_sub(1);
-                        }
-                    }
-
-                    let data = match direction {
-                        api::Direction::Input => &mut self.input_data,
-                        api::Direction::Output => &mut self.output_data,
-                    };
-
-                    data.remove(local_id.index());
-                    changed = true;
                 }
                 ClientEvent::LinkAdded(from, to) => {
                     let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
@@ -543,7 +513,7 @@ impl AudioBackend {
             }
         }
 
-        if changed {
+        if node_changed {
             stream.node_updated(node_id);
         }
 
@@ -616,12 +586,24 @@ impl AudioBackend {
                             sampling.inputs.clear();
                             sampling
                                 .inputs
-                                .extend(self.input_data.iter().map(|d| d.sample));
+                                .extend(self.input_data.iter().filter_map(|d| {
+                                    if d.uuid.is_empty() {
+                                        None
+                                    } else {
+                                        Some((d.uuid, d.sample))
+                                    }
+                                }));
 
                             sampling.outputs.clear();
                             sampling
                                 .outputs
-                                .extend(self.output_data.iter().map(|d| d.sample));
+                                .extend(self.output_data.iter().filter_map(|d| {
+                                    if d.uuid.is_empty() {
+                                        None
+                                    } else {
+                                        Some((d.uuid, d.sample))
+                                    }
+                                }));
 
                             _ = sampling_send.try_send(sampling);
                         }

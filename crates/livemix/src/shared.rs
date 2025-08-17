@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
@@ -59,6 +58,12 @@ pub enum ClientEvent {
     LinkRemoved(PortUuid, PortUuid),
 }
 
+#[derive(Default)]
+pub(crate) struct ClientSampling {
+    inputs: Vec<f32>,
+    outputs: Vec<f32>,
+}
+
 struct ClientInner {
     index: usize,
     // Weak reference to inner collection.
@@ -68,9 +73,7 @@ struct ClientInner {
     // Queue of client events.
     queue: Mutex<VecDeque<ClientEvent>>,
     // Input samples sent from the audio backend.
-    input_samples: Vec<AtomicU32>,
-    // Samples sent from the audio backend.
-    output_samples: Vec<AtomicU32>,
+    sampling: Mutex<ClientSampling>,
     // Notification send when samples have been updated.
     samples_notify: Notify,
 }
@@ -78,14 +81,20 @@ struct ClientInner {
 impl ClientInner {
     /// Update samples.
     #[inline]
-    pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
-        for (v, o) in inputs.iter().zip(&self.input_samples) {
-            o.store(v.to_bits(), Ordering::Relaxed);
-        }
+    pub fn update_samples<'a, K>(
+        &self,
+        inputs: impl IntoIterator<Item = (K, &'a f32)>,
+        outputs: impl IntoIterator<Item = (K, &'a f32)>,
+    ) {
+        let mut sampling = self.sampling.lock();
 
-        for (v, o) in outputs.iter().zip(&self.output_samples) {
-            o.store(v.to_bits(), Ordering::Relaxed);
-        }
+        sampling.inputs.clear();
+        sampling.outputs.clear();
+
+        sampling.inputs.extend(inputs.into_iter().map(|(_, &s)| s));
+        sampling
+            .outputs
+            .extend(outputs.into_iter().map(|(_, &s)| s));
 
         self.samples_notify.notify_one();
     }
@@ -120,7 +129,11 @@ impl SharedState<'_> {
         SharedPorts { inputs, outputs }
     }
 
-    pub fn update_client_samples(&self, inputs: &[f32], outputs: &[f32]) {
+    pub fn update_client_samples<'a, K>(
+        &self,
+        inputs: impl IntoIterator<Item = (K, &'a f32)> + Copy,
+        outputs: impl IntoIterator<Item = (K, &'a f32)> + Copy,
+    ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
                 client.update_samples(inputs, outputs);
@@ -170,8 +183,7 @@ impl SharedClient {
                 shared,
                 notify,
                 queue: Mutex::new(VecDeque::new()),
-                input_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
-                output_samples: (0..64).map(|_| AtomicU32::new(0)).collect(),
+                sampling: Mutex::new(ClientSampling::default()),
                 samples_notify: Notify::new(),
             }),
         }
@@ -187,25 +199,20 @@ impl SharedClient {
     #[inline]
     pub fn take_samples(&self, inputs: &mut Vec<f32>, outputs: &mut Vec<f32>) {
         inputs.clear();
-        inputs.extend(
-            self.inner
-                .input_samples
-                .iter()
-                .map(|s| f32::from_bits(s.load(Ordering::Relaxed))),
-        );
-
         outputs.clear();
-        outputs.extend(
-            self.inner
-                .output_samples
-                .iter()
-                .map(|s| f32::from_bits(s.load(Ordering::Relaxed))),
-        );
+
+        let mut sampling = self.inner.sampling.lock();
+        inputs.extend(sampling.inputs.drain(..));
+        outputs.extend(sampling.outputs.drain(..));
     }
 
     /// Update and replace samples.
     #[inline]
-    pub fn update_samples(&self, inputs: &[f32], outputs: &[f32]) {
+    pub fn update_samples<'a, K>(
+        &self,
+        inputs: impl IntoIterator<Item = (K, &'a f32)>,
+        outputs: impl IntoIterator<Item = (K, &'a f32)>,
+    ) {
         self.inner.update_samples(inputs, outputs);
     }
 
@@ -358,8 +365,8 @@ impl Port {
 
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) inputs: Vec<f32>,
-    pub(crate) outputs: Vec<f32>,
+    pub(crate) inputs: Vec<(PortUuid, f32)>,
+    pub(crate) outputs: Vec<(PortUuid, f32)>,
 }
 
 struct SharedInner {

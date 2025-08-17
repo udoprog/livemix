@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
-use client::{ClientNode, MixId, Port, PortId, Stats};
+use client::{ClientNode, Direction, MixId, Port, PortId, Stats};
 use pod::{ChoiceType, Type};
 use protocol::Connection;
-use protocol::consts::Direction;
 use protocol::ffi;
 use protocol::flags::ChunkFlags;
 use protocol::object;
@@ -270,13 +269,13 @@ fn main() -> Result<()> {
                         node.params.set_writable(id::Param::PROCESS_LATENCY);
                         node.params.set_writable(id::Param::TAG);
 
-                        let port = node.ports.insert(Direction::INPUT)?;
+                        let port = node.ports.insert(Direction::Input)?;
                         port.props.insert(prop::PORT_NAME, "input");
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                         add_port_params(port)?;
 
-                        let port = node.ports.insert(Direction::OUTPUT)?;
+                        let port = node.ports.insert(Direction::Output)?;
                         port.props.insert(prop::PORT_NAME, "output");
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");

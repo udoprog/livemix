@@ -1,5 +1,5 @@
-use std::collections::VecDeque;
-use std::iter;
+use api::PortUuid;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Receiver;
@@ -18,8 +18,8 @@ const MAX_QUEUE: usize = BIAS.len();
 #[derive(Clone)]
 struct Entry {
     timeout: Instant,
-    inputs: Vec<f32>,
-    outputs: Vec<f32>,
+    inputs: BTreeMap<PortUuid, f32>,
+    outputs: BTreeMap<PortUuid, f32>,
 }
 
 impl Entry {
@@ -27,8 +27,8 @@ impl Entry {
     fn new(deadline: Instant) -> Self {
         Self {
             timeout: deadline,
-            inputs: Vec::new(),
-            outputs: Vec::new(),
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::new(),
         }
     }
 }
@@ -39,8 +39,8 @@ pub struct GainSampler {
     deadline: Instant,
     shared: Shared,
     queue: VecDeque<Entry>,
-    input_samples: Vec<f32>,
-    output_samples: Vec<f32>,
+    input_samples: BTreeMap<PortUuid, f32>,
+    output_samples: BTreeMap<PortUuid, f32>,
     sampling_receive: Receiver<Sampling>,
     sampling_return: Sender<Sampling>,
 }
@@ -65,8 +65,8 @@ impl GainSampler {
             deadline: now + SIGNAL_TIMEOUT,
             shared,
             queue: VecDeque::new(),
-            input_samples: Vec::new(),
-            output_samples: Vec::new(),
+            input_samples: BTreeMap::new(),
+            output_samples: BTreeMap::new(),
             sampling_receive,
             sampling_return,
         }
@@ -95,17 +95,15 @@ impl GainSampler {
         };
 
         entry.inputs.clear();
-        entry.inputs.extend_from_slice(&sampling.inputs[..]);
-
         entry.outputs.clear();
-        entry.outputs.extend_from_slice(&sampling.outputs[..]);
+
+        entry.inputs.extend(sampling.inputs.iter().copied());
+        entry.outputs.extend(sampling.outputs.iter().copied());
 
         _ = self.sampling_return.send(sampling);
 
         self.input_samples.clear();
-        self.input_samples.resize(entry.inputs.len(), 0.0);
         self.output_samples.clear();
-        self.output_samples.resize(entry.outputs.len(), 0.0);
 
         self.queue.push_front(entry);
 
@@ -115,16 +113,14 @@ impl GainSampler {
                     continue;
                 }
 
-                let fill = entry.inputs.iter().copied().chain(iter::repeat(0.0));
-
-                for (o, s) in self.input_samples.iter_mut().zip(fill) {
-                    *o = o.max(s * bias);
+                for (&id, &s) in entry.inputs.iter() {
+                    let v = self.input_samples.entry(id).or_default();
+                    *v = v.max(s * bias);
                 }
 
-                let fill = entry.outputs.iter().copied().chain(iter::repeat(0.0));
-
-                for (o, s) in self.output_samples.iter_mut().zip(fill) {
-                    *o = o.max(s * bias);
+                for (&id, &s) in entry.outputs.iter() {
+                    let v = self.output_samples.entry(id).or_default();
+                    *v = v.max(s * bias);
                 }
             }
 

@@ -55,16 +55,24 @@ api::define! {
 }
 
 /// The identifier of a port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[repr(transparent)]
 #[musli(transparent)]
 pub struct PortUuid(#[musli(with = musli::serde)] Uuid);
 
 impl PortUuid {
+    /// An empty port identifier.
+    pub const EMPTY: Self = Self(Uuid::nil());
+
     /// Construct a new port identifier.
     #[inline]
     pub fn new(uuid: Uuid) -> Self {
         Self(uuid)
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_nil()
     }
 }
 

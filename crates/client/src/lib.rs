@@ -24,6 +24,9 @@ use self::buffer::Buffers;
 mod client_node;
 pub use self::client_node::{ClientNode, ClientNodeId, ClientNodes};
 
+mod direction;
+pub use self::direction::Direction;
+
 mod ports;
 pub use self::ports::{MixId, Port, PortId, PortOutputBuffer, PortParam, Ports};
 
