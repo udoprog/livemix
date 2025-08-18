@@ -99,6 +99,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d301b3b94cb4b2f23d7917810addbbaff90738e0ca2be692bd027e70d7e0330c"
 
 [[package]]
+name = "api"
+version = "0.1.0"
+dependencies = [
+ "musli",
+ "musli-web",
+ "uuid",
+ "yew",
+]
+
+[[package]]
 name = "async-fuse"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,13 +1229,13 @@ name = "livemix"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "api",
  "async-fuse",
  "axum",
  "bittle",
  "clap",
  "client",
  "hound",
- "livemix-api",
  "mime_guess",
  "musli",
  "musli-web",
@@ -1242,30 +1252,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
-]
-
-[[package]]
-name = "livemix-api"
-version = "0.1.0"
-dependencies = [
- "musli",
- "musli-web",
- "uuid",
- "yew",
-]
-
-[[package]]
-name = "livemix-web"
-version = "0.0.0"
-dependencies = [
- "livemix-api",
- "log",
- "musli-web",
- "wasm-bindgen",
- "wasm-logger",
- "web-sys",
- "yew",
- "yew-router",
 ]
 
 [[package]]
@@ -2562,6 +2548,20 @@ dependencies = [
  "log",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "web"
+version = "0.0.0"
+dependencies = [
+ "api",
+ "log",
+ "musli-web",
+ "wasm-bindgen",
+ "wasm-logger",
+ "web-sys",
+ "yew",
+ "yew-router",
 ]
 
 [[package]]

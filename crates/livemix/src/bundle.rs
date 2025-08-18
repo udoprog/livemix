@@ -26,7 +26,7 @@ async fn static_handler(uri: Uri) -> impl IntoResponse {
 }
 
 #[derive(RustEmbed)]
-#[folder = "../livemix-web/dist"]
+#[folder = "../web/dist"]
 struct Asset;
 
 pub struct StaticFile(Cow<'static, str>);

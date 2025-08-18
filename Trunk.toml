@@ -1,6 +1,6 @@
 [build]
-target = "crates/livemix-web/index.html"
-dist = "crates/livemix-web/dist"
+target = "crates/web/index.html"
+dist = "crates/web/dist"
 
 [[proxy]]
 rewrite = "/api"

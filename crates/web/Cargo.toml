@@ -1,11 +1,11 @@
 [package]
-name = "livemix-web"
+name = "web"
 edition = "2024"
 publish = false
 
 [dependencies]
 musli-web = { version = "0.0.134", features = ["yew021"] }
-api = { package = "livemix-api", path = "../livemix-api" }
+api = { path = "../api" }
 
 log = "0.4.27"
 wasm-bindgen = "0.2.100"
