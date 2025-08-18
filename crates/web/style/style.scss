@@ -31,10 +31,12 @@ $table-border: #3a3a3a;
 $input-background: #1d1b1b;
 $btn-padding: 0.5em;
 $btn-line-height: 1em;
-$button-radius: 10px;
 $size-default: inherit;
 $padding: 20px;
 $font-scale: 1.2;
+$font-size: 16px;
+$border-radius: 8px;
+$levels-size: 100px;
 
 :root {
     --background-color: #2a2a2a;
@@ -227,13 +229,13 @@ input {
     align-items: center;
 
     & > :first-child {
-        border-top-left-radius: $button-radius !important;
-        border-bottom-left-radius: $button-radius !important;
+        border-top-left-radius: $border-radius !important;
+        border-bottom-left-radius: $border-radius !important;
     }
 
     & > :last-child {
-        border-top-right-radius: $button-radius !important;
-        border-bottom-right-radius: $button-radius !important;
+        border-top-right-radius: $border-radius !important;
+        border-bottom-right-radius: $border-radius !important;
     }
 
     & > .btn, input[type=text] {
@@ -264,7 +266,7 @@ input {
         }
 
         &.input {
-            @include sizes(font-size, 100%, $font-scale);
+            @include sizes(font-size, 14px, $font-scale);
         }
     }
 }
@@ -274,13 +276,13 @@ input {
     flex-direction: row;
 
     & > :first-child {
-        border-top-left-radius: $button-radius !important;
-        border-bottom-left-radius: $button-radius !important;
+        border-top-left-radius: $border-radius !important;
+        border-bottom-left-radius: $border-radius !important;
     }
 
     & > :last-child {
-        border-top-right-radius: $button-radius !important;
-        border-bottom-right-radius: $button-radius !important;
+        border-top-right-radius: $border-radius !important;
+        border-bottom-right-radius: $border-radius !important;
     }
 
     & > .btn {
@@ -295,17 +297,18 @@ input {
 
     border-width: 0;
     border-style: solid;
-    border-radius: $button-radius;
+    border-radius: $border-radius;
     text-align: center;
     overflow: hidden;
     box-sizing: border-box;
+    user-select: none;
 
     &:not(.disabled) {
         cursor: pointer;
     }
 
     @include btn($button-color, base-blink);
-    @include sizes(font-size, 100%, $font-scale);
+    @include sizes(font-size, $font-size, $font-scale);
 
     &.danger {
         @include btn($danger-color, danger-blink);
@@ -323,32 +326,59 @@ input {
         @include btn($mute-color, mute-blink);
     }
 
+    &.channel {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 1.8rem;
+        width: 1.8rem;
+    }
+
     &.square {
+        display: flex;
+        align-items: center;
+        justify-content: center;
         height: 3.4rem;
         width: 3.4rem;
-        font-size: 60%;
+        font-size: calc($font-size * 0.75);
         font-weight: bold;
     }
 }
 
 .text {
+    display: block;
+    padding: $btn-padding;
+
     &.primary {
         color: $primary-color;
     }
 
-    @include sizes(font-size, 100%, $font-scale);
+    @include sizes(font-size, $font-size, $font-scale);
 }
 
 .levels {
     position: relative;
-    top: 6%;
-    height: 88%;
     width: 4px;
     background-color: #00000000;
     background: url('/assets/levels.svg') no-repeat center center;
     background-size: auto 100%;
+    overflow: hidden;
+
+    &.slider-adjust {
+        top: 6%;
+        height: 88%;
+    }
+
+    &.vertical-adjust {
+        // transform: rotate(180deg);
+        margin-right: 4px;
+        height: $levels-size;
+        margin-bottom: -40px;
+    }
 
     &-cover {
+        width: 6px;
+        margin-left: -1px;
         position: absolute;
         top: 0;
         left: 0;
@@ -360,15 +390,18 @@ input {
 }
 
 .line-levels {
-    display: inline-block;
+    display: block;
     position: relative;
-    width: 128px;
+    width: $levels-size;
     height: 4px;
     background-color: #00000000;
     background: url('/assets/line-levels.svg') no-repeat center center;
     background-size: 100% auto;
+    overflow: hidden;
 
     &-cover {
+        height: 6px;
+        margin-top: -1px;
         position: absolute;
         top: 0;
         left: 0;
@@ -407,7 +440,7 @@ input {
             width: $thumb-width;
             height: $thumb-height;
             border: 0;
-            border-radius: $button-radius;
+            border-radius: $border-radius;
             cursor: pointer;
         }
 
@@ -418,7 +451,7 @@ input {
             width: $thumb-width;
             height: $thumb-height;
             border: 0;
-            border-radius: $button-radius;
+            border-radius: $border-radius;
             cursor: pointer;
         }
     }
@@ -481,6 +514,15 @@ td, .table-cell {
     text-align: left;
     vertical-align: top;
 
+    &.middle {
+        vertical-align: middle;
+    }
+
+    &.route {
+        width: 3em;
+        height: 3em;
+    }
+
     & > * {
         vertical-align: middle;
     }
@@ -496,6 +538,10 @@ td, .table-cell {
     width: 100%;
 }
 
+.table-routing {
+    margin-top: calc($padding * 4);
+}
+
 .table {
     display: table;
 
@@ -505,26 +551,22 @@ td, .table-cell {
 
         .column-header {
             position: relative;
-            left: -10px;
             font-weight: bold;
-            writing-mode: vertical-lr;
-            transform: rotate(45deg);
-            transform-origin: bottom right;
-            vertical-align: middle;
-            padding: $button-radius;
-            text-align: left;
-            cursor: pointer;
+            // transform: rotate(45deg);
+            vertical-align: bottom;
             user-select: none;
 
-            & > span {
-                display: block;
-                transform: rotate(180deg);
+            & > section {
+                transform: rotate(-45deg);
+                transform-origin: bottom left;
+                width: 0px;
+                margin-left: 20px;
             }
         }
 
         .row-header {
             font-weight: bold;
-            padding: $button-radius;
+            padding: $border-radius;
             vertical-align: middle;
             text-align: right;
             cursor: pointer;

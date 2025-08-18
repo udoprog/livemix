@@ -60,6 +60,7 @@ impl Config {
                         .find(|p| p.direction == direction && p.id == port_uuid)
                     {
                         port.order = p.order;
+                        port.channel = p.channel;
                         port.name = p.name.clone();
                         port.volume = p.volume;
                         port.mute = p.mute;

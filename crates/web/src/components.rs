@@ -2,7 +2,7 @@ mod slider;
 pub(crate) use self::slider::Slider;
 
 mod input;
-pub(crate) use self::input::{ConfirmableButton, EditPort, TextInput};
+pub(crate) use self::input::{AddPort, ConfirmableButton, EditPort};
 
 mod mix;
 pub(crate) use self::mix::Mix;
@@ -20,4 +20,4 @@ mod nav_extra;
 pub(crate) use self::nav_extra::NavExtra;
 
 mod visuals;
-pub(crate) use self::visuals::LineLevels;
+pub(crate) use self::visuals::{Levels, LineLevels};

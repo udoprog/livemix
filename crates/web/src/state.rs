@@ -4,7 +4,7 @@ use std::hash::Hash;
 use std::ops::Deref;
 use std::rc::Rc;
 
-use api::{Direction, PortUuid};
+use api::{Channel, Direction, PortUuid};
 
 #[derive(Debug)]
 pub(crate) struct Port {
@@ -14,6 +14,8 @@ pub(crate) struct Port {
     pub(crate) order: u32,
     /// The name of the port.
     pub(crate) name: String,
+    /// The channel of the port.
+    pub(crate) channel: Channel,
 }
 
 #[derive(Debug)]
@@ -160,15 +162,6 @@ where
     }
 }
 
-impl State {
-    pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Vec<f32>> {
-        match direction {
-            Direction::Input => &self.input_samples,
-            Direction::Output => &self.output_samples,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct Global {
     state: Rc<State>,
@@ -236,6 +229,14 @@ impl State {
         match direction {
             Direction::Input => &self.input_sliders,
             Direction::Output => &self.output_sliders,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Vec<f32>> {
+        match direction {
+            Direction::Input => &self.input_samples,
+            Direction::Output => &self.output_samples,
         }
     }
 }

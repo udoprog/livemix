@@ -310,20 +310,38 @@ impl SharedClient {
     }
 
     /// Remove the given port.
-    pub fn rename_port(&self, direction: api::Direction, port_id: PortUuid, name: &str) {
+    pub fn edit_port(
+        &self,
+        direction: api::Direction,
+        port_id: PortUuid,
+        name: &str,
+        channel: Channel,
+    ) {
         let mut ports = match direction {
             api::Direction::Input => self.inner.shared.input_ports.lock(),
             api::Direction::Output => self.inner.shared.output_ports.lock(),
         };
 
-        if let Some(port) = ports.get_mut(&port_id) {
-            if port.name != name {
-                port.name = name.to_owned();
+        let Some(port) = ports.get_mut(&port_id) else {
+            return;
+        };
 
-                self.inner
-                    .shared
-                    .notify(ClientEvent::PortUpdated(direction, port_id));
-            }
+        let mut changed = false;
+
+        if port.name != name {
+            port.name = name.to_owned();
+            changed = true;
+        }
+
+        if port.channel != channel {
+            port.channel = channel;
+            changed = true;
+        }
+
+        if changed {
+            self.inner
+                .shared
+                .notify(ClientEvent::PortUpdated(direction, port_id));
         }
     }
 

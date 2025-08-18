@@ -213,6 +213,7 @@ impl Component for App {
                         port_id,
                         order,
                         name,
+                        channel,
                         volume,
                         mute,
                         solo,
@@ -223,6 +224,7 @@ impl Component for App {
                                 id: port_id,
                                 order,
                                 name: name.to_owned(),
+                                channel,
                             },
                         );
 

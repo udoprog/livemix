@@ -1,6 +1,8 @@
+use api::Channel;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::components::Levels;
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -19,7 +21,9 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) disabled: bool,
     #[prop_or_default]
-    pub(crate) title: String,
+    pub(crate) name: String,
+    #[prop_or_default]
+    pub(crate) channel: Channel,
     #[prop_or_default]
     pub(crate) gain: f32,
     #[prop_or_default]
@@ -143,13 +147,6 @@ impl Component for Slider {
             }
         });
 
-        let mut gain =
-            100f32 - gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS) as f32 / 10.0;
-
-        if gain < 0.0 {
-            gain = 0.0;
-        }
-
         let mute = ctx.props().mute;
         let solo = ctx.props().solo;
 
@@ -173,14 +170,13 @@ impl Component for Slider {
 
         html! {
             <div class="slider rows center gap-xs">
-                <button class="btn btn-xs disabled">{ctx.props().title.clone()}</button>
-                <button class={mute_classes} onclick={onmute}>{"MUTE"}</button>
-                <button class={solo_classes} onclick={onsolo}>{"SOLO"}</button>
+                <span class="btn btn-xs disabled">{ctx.props().name.clone()}</span>
+                <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
+                <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
+                <span class="btn btn-xs channel">{ctx.props().channel.short()}</span>
 
                 <section class="columns">
-                    <div class="levels">
-                        <div class="levels-cover" style={format!("height: {gain}%")}></div>
-                    </div>
+                    <Levels class="slider-adjust" gain={ctx.props().gain} />
 
                     <input
                         ref={&self.node}

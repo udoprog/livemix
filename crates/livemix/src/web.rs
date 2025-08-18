@@ -67,6 +67,7 @@ async fn handler(
                         port_id,
                         order: p.order,
                         name: p.name.clone(),
+                        channel: p.channel,
                         volume: p.volume,
                         mute: p.mute,
                         solo: p.solo,
@@ -197,13 +198,17 @@ impl ws::Handler for MyHandler {
                     .add_port(request.direction, request.name, request.channel);
                 outgoing.write(api::Empty);
             }
-            api::RenamePort::KIND => {
-                let Some(request) = incoming.read::<api::RenamePortRequest>() else {
+            api::EditPort::KIND => {
+                let Some(request) = incoming.read::<api::EditPortRequest>() else {
                     return Ok(());
                 };
 
-                self.client
-                    .rename_port(request.direction, request.port_id, request.name);
+                self.client.edit_port(
+                    request.direction,
+                    request.port_id,
+                    request.name,
+                    request.channel,
+                );
                 outgoing.write(api::Empty);
             }
             api::RemovePort::KIND => {

@@ -5,7 +5,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::components::input::AddedPort;
-use crate::components::{ButtonLink, ConfirmableButton, EditPort, LineLevels, TextInput};
+use crate::components::{AddPort, ButtonLink, ConfirmableButton, EditPort, LineLevels};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -13,11 +13,11 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     AddPort(Direction, AddedPort),
     OnAddPort(ws::Packet<api::AddPort>),
-    RenamePort(Direction, PortUuid, String),
+    EditPort(Direction, PortUuid, AddedPort),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
     OnRemovePort(ws::Packet<api::RemovePort>),
-    OnRenamePort(ws::Packet<api::RenamePort>),
+    OnRenamePort(ws::Packet<api::EditPort>),
     OnReorderPort(ws::Packet<api::ReorderPort>),
 }
 
@@ -38,7 +38,7 @@ pub(crate) struct Ports {
     global: Global,
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
-    rename_port: ws::Request<api::RenamePort>,
+    rename_port: ws::Request<api::EditPort>,
     remove_port: ws::Request<api::RemovePort>,
     reorder_port: ws::Request<api::ReorderPort>,
 }
@@ -92,13 +92,14 @@ impl Component for Ports {
 
                 true
             }
-            Msg::RenamePort(direction, port_id, name) => {
+            Msg::EditPort(direction, port_id, port) => {
                 self.rename_port = ctx.props().ws.request(
                     ctx,
-                    api::RenamePortRequest {
+                    api::EditPortRequest {
                         direction,
                         port_id,
-                        name: &name,
+                        name: &port.name,
+                        channel: port.channel,
                     },
                     Msg::OnRenamePort,
                 );
@@ -175,42 +176,38 @@ impl Component for Ports {
 
                         let port_id = port.id;
 
-                        let onsave = ctx.link().callback(move |text| {
-                            Msg::RenamePort(direction, port_id, text)
+                        let onsave = ctx.link().callback(move |port| {
+                            Msg::EditPort(direction, port_id, port)
                         });
-
-                        let name = html!(
-                            <TextInput {onsave} value={port.name.clone()} />
-                        );
 
                         let reorder = |delta: i32| {
                             ctx.link().callback(move |_| Msg::ReorderPort(direction, port_id, delta))
                         };
 
                         html! {
-                            <div key={port.id} class="columns gap-sm table">
-                                <section class="table-cell text-sm rows">
-                                    <section>
-                                        {name}
+                            <>
+                                <div key={port.id} class="columns gap-sm table">
+                                    <section class="table-cell text-sm rows">
+                                        <EditPort {onsave} name={port.name.clone()} {direction} channel={port.channel} />
                                     </section>
+                                    <section class="table-fill"></section>
+                                    <section class="table-cell">
+                                        <section class="push btn-group">
+                                            <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmableButton>
+                                            <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
+                                            <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
+                                            <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
+                                        </section>
+                                    </section>
+                                </div>
 
-                                    <LineLevels {gain} />
-                                </section>
-                                <section class="table-fill"></section>
-                                <section class="table-cell">
-                                    <section class="push btn-group">
-                                        <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmableButton>
-                                        <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
-                                        <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
-                                        <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
-                                    </section>
-                                </section>
-                            </div>
+                                <LineLevels gain={gain} />
+                            </>
                         }
                     })}
 
                     <div>
-                        <EditPort {onaddport} {direction} {number} />
+                        <AddPort {onaddport} {direction} {number} />
                     </div>
 
                     {ports.is_empty().then(|| html! {

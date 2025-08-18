@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::TextLink;
+use crate::components::{LineLevels, TextLink};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -102,7 +102,9 @@ impl Component for Routing {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let inputs = self.global.ports(Direction::Input).borrow();
+        let input_samples = self.global.samples(Direction::Input).borrow();
         let outputs = self.global.ports(Direction::Output).borrow();
+        let output_samples = self.global.samples(Direction::Output).borrow();
         let links = self.global.links.borrow();
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
@@ -115,42 +117,54 @@ impl Component for Routing {
                     <section class="table-row">
                         <section class="table-cell"></section>
 
-                        {for outputs.values().filter_map(|to| {
+                        {for outputs.values().enumerate().filter_map(|(index, to)| {
                             if !filter_to.is_empty() {
                                 if to.id != filter_to {
                                     return None;
                                 }
                             }
 
+                            let gain = output_samples.get(index).copied().unwrap_or(0.0);
+
                             Some(html! {
                                 <section class="table-cell column-header">
-                                    <TextLink
-                                        to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
-                                        title={format!("Only show all routes related to `{}`", to.name)}>
-                                            {&to.name}
-                                    </TextLink>
+                                    <section class="rows gap-xs">
+                                        <TextLink
+                                            to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                            title={format!("Only show all routes related to `{}`", to.name)}>
+                                                {&to.name}
+                                        </TextLink>
+
+                                        <LineLevels class="vertical-adjust" {gain} />
+                                    </section>
                                 </section>
                             })
                         })}
                     </section>
 
-                    {for inputs.values().filter_map(|from| {
+                    {for inputs.values().enumerate().filter_map(|(index, from)| {
                         if !filter_from.is_empty() {
                             if from.id != filter_from {
                                 return None;
                             }
                         }
 
+                        let gain = input_samples.get(index).copied().unwrap_or(0.0);
+
                         let from_id = from.id;
 
                         Some(html! {
                             <section class="table-row">
                                 <section class="table-cell row-header">
-                                    <TextLink
-                                        to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
-                                        title={format!("Only show all routes related to `{}`", from.name)}>
-                                        {&from.name}
-                                    </TextLink>
+                                    <section class="rows gap-xs">
+                                        <TextLink
+                                            to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
+                                            title={format!("Only show all routes related to `{}`", from.name)}>
+                                            {&from.name}
+                                        </TextLink>
+
+                                        <LineLevels {gain} />
+                                    </section>
                                 </section>
 
                                 {for outputs.values().filter_map(|to| {
@@ -175,7 +189,7 @@ impl Component for Routing {
                                     let checked = links.contains(&(from_id, to_id));
 
                                     Some(html! {
-                                        <section class="table-cell">
+                                        <section class="table-cell middle route">
                                             <input class="input-grid" type="checkbox" {checked} {onchange} />
                                         </section>
                                     })

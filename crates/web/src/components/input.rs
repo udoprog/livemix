@@ -3,13 +3,15 @@ use web_sys::HtmlInputElement;
 use yew::{prelude::*, virtual_dom::VList};
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct TextInputProps {
-    pub(crate) value: String,
-    pub(crate) onsave: Callback<String>,
+pub(crate) struct EditPortProps {
+    pub(crate) name: String,
+    pub(crate) direction: Direction,
+    pub(crate) channel: Channel,
+    pub(crate) onsave: Callback<AddedPort>,
 }
 
-#[function_component(TextInput)]
-pub(crate) fn text_input(props: &TextInputProps) -> Html {
+#[function_component(EditPort)]
+pub(crate) fn edit_port(props: &EditPortProps) -> Html {
     let renaming = use_state(|| false);
 
     if *renaming {
@@ -27,7 +29,13 @@ pub(crate) fn text_input(props: &TextInputProps) -> Html {
         });
 
         html!(
-            <ConfirmableText value={props.value.clone()} {onsave} {oncancel} />
+            <EditPortInput
+                name={props.name.clone()}
+                direction={props.direction}
+                channel={props.channel}
+                number={0}
+                edited={true}
+                {onsave} {oncancel} />
         )
     } else {
         let onclick = Callback::from({
@@ -38,35 +46,63 @@ pub(crate) fn text_input(props: &TextInputProps) -> Html {
             }
         });
 
+        let channel = (props.channel != Channel::None).then(|| html! {
+            <section>
+                <span class="btn btn-xs channel" onclick={onclick.clone()} title="Channel">{props.channel.short()}</span>
+            </section>
+        });
+
         html! {
-            html!(<span class="link" title="Click to edit" {onclick}>{props.value.clone()}</span>)
+            html! {
+                <section class="rows gap-sm">
+                    <span class="link text text-sm" title="Click to edit" onclick={onclick.clone()}>{props.name.clone()}</span>
+                    {channel}
+                </section>
+            }
         }
     }
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct ConfirmableTextProps {
-    value: String,
-    onsave: Callback<String>,
+pub(crate) struct EditPortInputProps {
+    name: String,
+    direction: Direction,
+    channel: Channel,
+    number: u32,
+    edited: bool,
+    onsave: Callback<AddedPort>,
     oncancel: Callback<()>,
 }
 
-#[function_component(ConfirmableText)]
-pub(crate) fn confirmable_text(props: &ConfirmableTextProps) -> Html {
-    let value = use_state(|| props.value.clone());
+#[function_component(EditPortInput)]
+pub(crate) fn edit_port_input(props: &EditPortInputProps) -> Html {
+    let value = use_state(|| AddedPort {
+        name: props.name.clone(),
+        channel: props.channel.clone(),
+        edited: props.edited,
+    });
 
     let oninput = Callback::from({
         let value = value.clone();
 
         move |e: InputEvent| {
             let input = e.target_unchecked_into::<HtmlInputElement>();
-            value.set(input.value());
+            let mut v = (*value).clone();
+            v.name = input.value();
+            v.edited = true;
+            value.set(v);
         }
     });
 
-    let onchange = props.onsave.reform({
+    let onkeydown = Callback::from({
         let value = value.clone();
-        move |_| (*value).clone()
+        let onsave = props.onsave.clone();
+
+        move |e: KeyboardEvent| {
+            if e.key() == "enter" {
+                onsave.emit((*value).clone());
+            }
+        }
     });
 
     let onsave = props.onsave.reform({
@@ -74,13 +110,39 @@ pub(crate) fn confirmable_text(props: &ConfirmableTextProps) -> Html {
         move |_| (*value).clone()
     });
 
+    let onchangechannel = Callback::from({
+        let value = value.clone();
+        let direction = props.direction;
+        let number = props.number;
+
+        move |channel: Channel| {
+            let mut v = (*value).clone();
+            v.channel = channel;
+
+            if !v.edited {
+                if channel == Channel::None {
+                    v.name = format!("{}_{}", direction.port_name(), number);
+                } else {
+                    v.name = format!("{}_{}_{}", direction.port_name(), number, channel.short());
+                }
+            }
+
+            value.set(v);
+        }
+    });
+
     let oncancel = props.oncancel.reform(|_| ());
 
     html!(
-        <section class="inline-form">
-            <input type="text" value={(*value).clone()} {oninput} {onchange} />
-            <span class="btn primary" onclick={onsave}>{"Save"}</span>
-            <span class="btn" onclick={oncancel}>{"Cancel"}</span>
+        <section class="rows gap-xs">
+            <section class="inline-form text-sm">
+                <input type="text" value={value.name.clone()} {oninput} {onkeydown} />
+                <span class="btn primary btn-sm" onclick={onsave}>{"Save"}</span>
+                <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
+            </section>
+            <section class="inline-form">
+                <ChannelSelect class="btn btn-xs channel" value={value.channel} onchange={onchangechannel} />
+            </section>
         </section>
     )
 }
@@ -100,9 +162,6 @@ pub(crate) fn confirm_button(props: &ConfirmButtonProps) -> Html {
     let mut class = props.class.clone();
     class.push("btn");
 
-    let onconfirm = props.onconfirm.reform(move |_| ());
-    let oncancel = props.onconfirm.reform(|_| ());
-
     let mut danger = class.clone();
     danger.push("danger");
 
@@ -111,8 +170,8 @@ pub(crate) fn confirm_button(props: &ConfirmButtonProps) -> Html {
 
     html! {
         <>
-        <div class={danger} onclick={onconfirm}>{"✔"}</div>
-        <div class={primary} onclick={oncancel}>{"✖"}</div>
+        <div class={danger} onclick={props.onconfirm.reform(|_| ())}>{"✔"}</div>
+        <div class={primary} onclick={props.oncancel.reform(|_| ())}>{"✖"}</div>
         </>
     }
 }
@@ -163,10 +222,11 @@ pub(crate) fn confirm_button(props: &ConfirmableButtonProps) -> Html {
 pub(crate) struct AddedPort {
     pub(crate) name: String,
     pub(crate) channel: Channel,
+    pub(crate) edited: bool,
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct EditPortProps {
+pub(crate) struct AddPortProps {
     pub(crate) onaddport: Callback<AddedPort>,
     pub(crate) direction: Direction,
     pub(crate) number: u32,
@@ -174,80 +234,45 @@ pub(crate) struct EditPortProps {
     pub(crate) class: Classes,
 }
 
-#[function_component(EditPort)]
-pub(crate) fn edit_port(props: &EditPortProps) -> Html {
+#[function_component(AddPort)]
+pub(crate) fn add_port(props: &AddPortProps) -> Html {
     let state = use_state(|| None::<AddedPort>);
 
-    if let Some(s) = &*state {
-        let oninputname = Callback::from({
-            let state = state.clone();
-
-            move |e: InputEvent| {
-                let input = e.target_unchecked_into::<HtmlInputElement>();
-
-                if let Some(mut s) = (*state).clone() {
-                    s.name = input.value();
-                    state.set(Some(s));
-                }
-            }
-        });
-
-        let onchangename = Callback::from({
-            let state = state.clone();
-
-            move |e: Event| {
-                let input = e.target_unchecked_into::<HtmlInputElement>();
-
-                if let Some(mut s) = (*state).clone() {
-                    s.name = input.value();
-                    state.set(Some(s));
-                }
-            }
-        });
-
+    if let Some(p) = &*state {
         let onsave = props.onaddport.reform({
-            let s = s.clone();
-            move |_: MouseEvent| s.clone()
+            let state = state.clone();
+            move |value| {
+                state.set(None);
+                value
+            }
         });
 
         let oncancel = Callback::from({
             let state = state.clone();
-
             move |_| {
                 state.set(None);
             }
         });
 
-        let onchangechannel = Callback::from({
-            let state = state.clone();
-            move |channel: Channel| {
-                if let Some(mut s) = (*state).clone() {
-                    s.channel = channel;
-                    state.set(Some(s));
-                }
-            }
-        });
-
         html! {
-            <section class="text-sm inline-form">
-                <input type="text" value={s.name.clone()} oninput={oninputname} onchange={onchangename} />
-                <ChannelSelect class="btn btn-sm" value={s.channel} onchange={onchangechannel} />
-                <span class="btn primary" onclick={onsave}>{"Save"}</span>
-                <span class="btn" onclick={oncancel}>{"Cancel"}</span>
-            </section>
+            <EditPortInput
+                name={p.name.clone()}
+                direction={props.direction}
+                channel={p.channel}
+                number={props.number}
+                edited={p.edited}
+                {onsave}
+                {oncancel} />
         }
     } else {
-        let base = match props.direction {
-            Direction::Input => "recording",
-            Direction::Output => "playback",
-        };
-
+        let base = props.direction.port_name();
         let number = props.number;
 
         let onclick = Callback::from(move |_| {
             state.set(Some(AddedPort {
                 name: format!("{base}_{number}"),
                 channel: Channel::None,
+                edited: false,
             }));
         });
 

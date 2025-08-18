@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{Direction, PortUuid};
+use api::{Channel, Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -85,11 +85,16 @@ impl Component for Mix {
                             let port_id = s.port_id;
                             let gain = gains.get(index).copied().unwrap_or_default();
 
-                            let title = if let Some(p) = ports.get(&s.port_id) {
-                                p.name.clone()
+                            let name;
+                            let channel;
+
+                            if let Some(p) = ports.get(&s.port_id) {
+                                name = p.name.clone();
+                                channel = p.channel;
                             } else {
-                                String::from("")
-                            };
+                                name = String::default();
+                                channel = Channel::default();
+                            }
 
                             let onvolume = ctx.props().onvolume.reform(move |v: f32| (direction, port_id, v));
                             let onmute = ctx.props().onmute.reform(move |v: bool| (direction, port_id, v));
@@ -100,7 +105,8 @@ impl Component for Mix {
                                     {onvolume}
                                     volume={s.volume}
                                     disabled={!ctx.props().ready}
-                                    {title}
+                                    {name}
+                                    {channel}
                                     {gain}
                                     {onmute}
                                     mute={s.mute}

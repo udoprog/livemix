@@ -30,8 +30,8 @@ api::define! {
         response<'de> = Empty;
     }
 
-    endpoint RenamePort {
-        request<'de> = RenamePortRequest<'de>;
+    endpoint EditPort {
+        request<'de> = EditPortRequest<'de>;
         response<'de> = Empty;
     }
 
@@ -127,6 +127,15 @@ pub enum Direction {
 }
 
 impl Direction {
+    /// Basis to use for port name.
+    #[inline]
+    pub fn port_name(&self) -> &'static str {
+        match self {
+            Direction::Input => "capture",
+            Direction::Output => "playback",
+        }
+    }
+
     /// Long description.
     #[inline]
     pub fn long(self) -> &'static str {
@@ -185,7 +194,7 @@ impl Channel {
     /// Get the short human readable name of this channel.
     pub fn short(&self) -> &'static str {
         match self {
-            Channel::None => "--",
+            Channel::None => "",
             Channel::FrontLeft => "FL",
             Channel::FrontRight => "FR",
         }
@@ -244,6 +253,8 @@ pub struct UpdatePortEvent {
     pub order: u32,
     /// The name of the port.
     pub name: String,
+    /// The channel the port belongs to.
+    pub channel: Channel,
     /// The gain to set.
     pub volume: f32,
     /// Whether the port is muted.
@@ -294,13 +305,15 @@ pub struct ReorderPortRequest {
 
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
-pub struct RenamePortRequest<'de> {
+pub struct EditPortRequest<'de> {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The port to rename.
     pub port_id: PortUuid,
     /// Name to set.
     pub name: &'de str,
+    /// Channel to set.
+    pub channel: Channel,
 }
 
 /// Add a new port.
