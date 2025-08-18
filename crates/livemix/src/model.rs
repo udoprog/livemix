@@ -4,7 +4,7 @@ use std::io;
 use std::mem;
 
 use anyhow::Result;
-use api::{Direction, PortUuid};
+use api::{Channel, Direction, PortUuid};
 use musli::{Decode, Encode};
 use rand::Rng;
 use tempfile::NamedTempFile;
@@ -68,6 +68,7 @@ impl Config {
                         self.ports.push(Port {
                             direction,
                             id: port_uuid,
+                            channel: p.channel,
                             order: p.order,
                             name: p.name.clone(),
                             volume: p.volume,
@@ -120,7 +121,7 @@ impl Config {
         let mut config = FileConfig::default();
         config.id = Some(self.id.clone());
         config.ports = self.ports.clone();
-        config.ports.sort_by_key(|p| (p.direction, p.id));
+        config.ports.sort_by_key(|p| (p.direction, p.order, p.id));
 
         for &(from, to) in &self.links {
             config.links.push(Link { from, to });
@@ -197,6 +198,9 @@ pub struct Port {
     pub direction: Direction,
     /// The port identifiers.
     pub id: PortUuid,
+    /// The channel the port is assigned to.
+    #[musli(default, skip_encoding_if = is_default)]
+    pub channel: Channel,
     /// Explicit ordering of the port.
     ///
     /// If two order values are equal, the ports are ordered by their id.

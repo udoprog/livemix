@@ -1,16 +1,17 @@
-use api::PortUuid;
+use api::{Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::{BtnLink, ConfirmButton, LineLevels, TextInput};
-use crate::{Direction, Global, Route};
+use crate::components::input::AddedPort;
+use crate::components::{ButtonLink, ConfirmableButton, EditPort, LineLevels, TextInput};
+use crate::{Global, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
     SetGlobal(Global),
-    AddPort(Direction),
+    AddPort(Direction, AddedPort),
     OnAddPort(ws::Packet<api::AddPort>),
     RenamePort(Direction, PortUuid, String),
     RemovePort(Direction, PortUuid),
@@ -72,11 +73,13 @@ impl Component for Ports {
                 self.global = global;
                 true
             }
-            Msg::AddPort(direction) => {
+            Msg::AddPort(direction, port) => {
                 self.add_port = ctx.props().ws.request(
                     ctx,
                     api::AddPortRequest {
-                        direction: direction.to_api(),
+                        direction,
+                        name: &port.name,
+                        channel: port.channel,
                     },
                     Msg::OnAddPort,
                 );
@@ -93,7 +96,7 @@ impl Component for Ports {
                 self.rename_port = ctx.props().ws.request(
                     ctx,
                     api::RenamePortRequest {
-                        direction: direction.to_api(),
+                        direction,
                         port_id,
                         name: &name,
                     },
@@ -105,10 +108,7 @@ impl Component for Ports {
             Msg::RemovePort(direction, port_id) => {
                 self.remove_port = ctx.props().ws.request(
                     ctx,
-                    api::RemovePortRequest {
-                        direction: direction.to_api(),
-                        port_id,
-                    },
+                    api::RemovePortRequest { direction, port_id },
                     Msg::OnRemovePort,
                 );
                 true
@@ -117,7 +117,7 @@ impl Component for Ports {
                 self.reorder_port = ctx.props().ws.request(
                     ctx,
                     api::ReorderPortRequest {
-                        direction: direction.to_api(),
+                        direction,
                         port_id,
                         delta,
                     },
@@ -156,7 +156,10 @@ impl Component for Ports {
         for direction in [Direction::Input, Direction::Output] {
             let ports = self.global.ports(direction).borrow();
             let gains = self.global.samples(direction).borrow();
-            let onclick = ctx.link().callback(move |_| Msg::AddPort(direction));
+            let onaddport = ctx
+                .link()
+                .callback(move |port: AddedPort| Msg::AddPort(direction, port));
+            let number = u32::try_from(ports.len()).unwrap_or(u32::MAX);
 
             inner.push(html! {
                 <div class="rows fill gap-sm">
@@ -196,8 +199,8 @@ impl Component for Ports {
                                 <section class="table-fill"></section>
                                 <section class="table-cell">
                                     <section class="push btn-group">
-                                        <ConfirmButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmButton>
-                                        <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</BtnLink>
+                                        <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmableButton>
+                                        <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
                                         <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
                                         <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
                                     </section>
@@ -207,7 +210,7 @@ impl Component for Ports {
                     })}
 
                     <div>
-                        <button class="btn btn-sm primary" {onclick}>{"+port"}</button>
+                        <EditPort {onaddport} {direction} {number} />
                     </div>
 
                     {ports.is_empty().then(|| html! {

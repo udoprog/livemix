@@ -4,13 +4,13 @@ mod state;
 
 use std::fmt::Write;
 
-use api::PortUuid;
+use api::{Direction, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
 use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
-pub(crate) use self::state::{Direction, Global, Port, Slider};
+pub(crate) use self::state::{Global, Port, Slider};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -125,7 +125,7 @@ impl Component for App {
             }
             Msg::SetVolume(direction, port_id, volume) => {
                 let req = api::SetVolumeRequest {
-                    direction: direction.to_api(),
+                    direction,
                     port_id,
                     volume,
                 };
@@ -142,7 +142,7 @@ impl Component for App {
             }
             Msg::SetMute(direction, port_id, mute) => {
                 let req = api::SetMuteRequest {
-                    direction: direction.to_api(),
+                    direction,
                     port_id,
                     mute,
                 };
@@ -159,7 +159,7 @@ impl Component for App {
             }
             Msg::SetSolo(direction, port_id, solo) => {
                 let req = api::SetSoloRequest {
-                    direction: direction.to_api(),
+                    direction,
                     port_id,
                     solo,
                 };
@@ -217,8 +217,6 @@ impl Component for App {
                         mute,
                         solo,
                     }) => {
-                        let direction = Direction::from_api(direction);
-
                         self.global.ports(direction).borrow_mut().insert(
                             port_id,
                             Port {
@@ -240,7 +238,6 @@ impl Component for App {
                         );
                     }
                     api::StateBody::Order(api::OrderEvent { direction, orders }) => {
-                        let direction = Direction::from_api(direction);
                         let mut ports = self.global.ports(direction).borrow_mut();
                         let mut sliders = self.global.sliders(direction).borrow_mut();
 

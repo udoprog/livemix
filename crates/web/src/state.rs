@@ -1,12 +1,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::fmt;
 use std::hash::Hash;
 use std::ops::Deref;
 use std::rc::Rc;
-use std::str::FromStr;
 
-use api::PortUuid;
+use api::{Direction, PortUuid};
 
 #[derive(Debug)]
 pub(crate) struct Port {
@@ -83,6 +81,31 @@ impl<I, T> ById<I, T> {
             mapping: HashMap::new(),
         }
     }
+
+    /// Get the length of the collection.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    /// Test if the collection is empty.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    /// Clear the current collection.
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.data.clear();
+        self.mapping.clear();
+    }
+
+    /// Iterate over the collection.
+    #[inline]
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.data.iter()
+    }
 }
 
 impl<I, T> ById<I, T>
@@ -137,27 +160,6 @@ where
     }
 }
 
-impl<I, T> ById<I, T> {
-    /// Clear the current collection.
-    #[inline]
-    pub(crate) fn clear(&mut self) {
-        self.data.clear();
-        self.mapping.clear();
-    }
-
-    /// Check if the collection is empty.
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.data.is_empty()
-    }
-
-    /// Iterate over the collection.
-    #[inline]
-    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
-        self.data.iter()
-    }
-}
-
 impl State {
     pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Vec<f32>> {
         match direction {
@@ -202,64 +204,6 @@ impl PartialEq<Global> for Global {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.version == other.version
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Direction {
-    /// An input port.
-    Input,
-    /// An output port.
-    Output,
-}
-
-impl Direction {
-    /// Long description.
-    #[inline]
-    pub(crate) fn long(self) -> &'static str {
-        match self {
-            Direction::Input => "Input",
-            Direction::Output => "Output",
-        }
-    }
-
-    #[inline]
-    pub(crate) fn from_api(direction: api::Direction) -> Self {
-        match direction {
-            api::Direction::Input => Direction::Input,
-            api::Direction::Output => Direction::Output,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn to_api(self) -> api::Direction {
-        match self {
-            Direction::Input => api::Direction::Input,
-            Direction::Output => api::Direction::Output,
-        }
-    }
-}
-
-impl fmt::Display for Direction {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Direction::Input => write!(f, "in"),
-            Direction::Output => write!(f, "out"),
-        }
-    }
-}
-
-impl FromStr for Direction {
-    type Err = ();
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "in" => Ok(Direction::Input),
-            "out" => Ok(Direction::Output),
-            _ => Err(()),
-        }
     }
 }
 

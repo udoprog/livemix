@@ -1,10 +1,11 @@
-use api::PortUuid;
+use api::{Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::{Direction, Global, Route, components::TextLink};
+use crate::components::TextLink;
+use crate::{Global, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
@@ -175,7 +176,7 @@ impl Component for Routing {
 
                                     Some(html! {
                                         <section class="table-cell">
-                                            <input type="checkbox" {checked} {onchange} />
+                                            <input class="input-grid" type="checkbox" {checked} {onchange} />
                                         </section>
                                     })
                                 })}

@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 
-use api::PortUuid;
+use api::{Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
+use crate::Global;
 use crate::components::Slider;
-use crate::{Direction, Global};
 
 pub(crate) enum Msg {
     SetGlobal(Global),

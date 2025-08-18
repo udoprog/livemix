@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use axum::Router;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
@@ -18,27 +16,36 @@ pub(crate) fn router(shared: Shared) -> Router {
 }
 
 async fn index_handler() -> impl IntoResponse {
-    StaticFile(Cow::Borrowed("index.html"))
+    StaticFile(None)
 }
 
 async fn static_handler(uri: Uri) -> impl IntoResponse {
-    StaticFile(Cow::Owned(uri.path().trim_start_matches('/').to_string()))
+    StaticFile(Some(uri.path().trim_start_matches('/').to_string()))
 }
 
 #[derive(RustEmbed)]
 #[folder = "../web/dist"]
 struct Asset;
 
-pub struct StaticFile(Cow<'static, str>);
+pub struct StaticFile(Option<String>);
 
 impl IntoResponse for StaticFile {
-    fn into_response(self) -> Response {
-        match Asset::get(self.0.as_ref()) {
-            Some(content) => {
-                let mime = mime_guess::from_path(self.0.as_ref()).first_or_octet_stream();
-                ([(header::CONTENT_TYPE, mime.as_ref())], content.data).into_response()
+    #[inline]
+    fn into_response(mut self) -> Response {
+        loop {
+            let value = self.0.take();
+            let file = value.as_ref().map(String::as_str).unwrap_or("index.html");
+
+            if let Some(content) = Asset::get(file) {
+                let mime = mime_guess::from_path(file).first_or_octet_stream();
+                return ([(header::CONTENT_TYPE, mime.as_ref())], content.data).into_response();
             }
-            None => (StatusCode::NOT_FOUND, "404 Not Found").into_response(),
+
+            if value.is_none() {
+                break;
+            }
         }
+
+        (StatusCode::NOT_FOUND, "404 Not Found").into_response()
     }
 }

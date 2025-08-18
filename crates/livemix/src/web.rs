@@ -193,7 +193,8 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.add_port(request.direction);
+                self.client
+                    .add_port(request.direction, request.name, request.channel);
                 outgoing.write(api::Empty);
             }
             api::RenamePort::KIND => {

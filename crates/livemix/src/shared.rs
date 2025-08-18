@@ -3,7 +3,7 @@ use std::future;
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::{Direction, PortUuid};
+use api::{Channel, Direction, PortUuid};
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 use system::EventFd;
@@ -280,16 +280,15 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn add_port(&self, direction: api::Direction) {
+    pub fn add_port(&self, direction: api::Direction, name: &str, channel: Channel) {
         let mut ports = match direction {
             api::Direction::Input => self.inner.shared.input_ports.lock(),
             api::Direction::Output => self.inner.shared.output_ports.lock(),
         };
 
         let port_id = PortUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
-        let n = ports.len();
-        let name = format!("{}/{n}", direction.short());
-        ports.insert(port_id, Port::new(port_id, name));
+        let order = ports.len() as u32;
+        ports.insert(port_id, Port::new(port_id, order, name.to_owned(), channel));
 
         self.inner
             .shared
@@ -417,6 +416,8 @@ pub struct Port {
     pub order: u32,
     /// The name of the input port.
     pub name: String,
+    /// The channel the port is assigned to.
+    pub channel: Channel,
     /// The volume set on the port.
     pub volume: f32,
     /// If the port is muted.
@@ -427,11 +428,12 @@ pub struct Port {
 
 impl Port {
     #[inline]
-    pub fn new(id: PortUuid, name: String) -> Self {
+    pub fn new(id: PortUuid, order: u32, name: String, channel: Channel) -> Self {
         Self {
             id,
-            order: 0,
+            order,
             name,
+            channel,
             volume: 0.0,
             mute: false,
             solo: false,
@@ -483,6 +485,7 @@ impl Shared {
                 order: port.order,
                 id: port.id,
                 name: port.name.clone(),
+                channel: port.channel,
                 volume: port.volume,
                 mute: port.mute,
                 solo: port.solo,

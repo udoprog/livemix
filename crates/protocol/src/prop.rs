@@ -25,6 +25,7 @@ macro_rules! properties {
 
 properties! {
     APPLICATION_NAME = "application.name";
+    AUDIO_CHANNEL = "audio.channel";
     FORMAT_DSP = "format.dsp";
     MEDIA_CATEGORY = "media.category";
     MEDIA_CLASS = "media.class";
@@ -35,9 +36,9 @@ properties! {
     NODE_NAME = "node.name";
     OBJECT_PATH = "object.path";
     PORT_ALIAS = "port.alias";
-    PORT_NAME = "port.name";
-    PORT_ID = "port.id";
     PORT_DIRECTION = "port.direction";
+    PORT_ID = "port.id";
+    PORT_NAME = "port.name";
 }
 
 /// The key of a property.

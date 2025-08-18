@@ -26,7 +26,7 @@ api::define! {
     }
 
     endpoint AddPort {
-        request<'de> = AddPortRequest;
+        request<'de> = AddPortRequest<'de>;
         response<'de> = Empty;
     }
 
@@ -126,6 +126,72 @@ pub enum Direction {
     Output,
 }
 
+impl Direction {
+    /// Long description.
+    #[inline]
+    pub fn long(self) -> &'static str {
+        match self {
+            Direction::Input => "Input",
+            Direction::Output => "Output",
+        }
+    }
+}
+
+impl fmt::Display for Direction {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Direction::Input => write!(f, "in"),
+            Direction::Output => write!(f, "out"),
+        }
+    }
+}
+
+impl FromStr for Direction {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "in" => Ok(Direction::Input),
+            "out" => Ok(Direction::Output),
+            _ => Err(()),
+        }
+    }
+}
+
+/// A channel mapping for a port.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Channel {
+    #[musli(Text, name = "none")]
+    #[default]
+    None,
+    #[musli(Text, name = "FL")]
+    FrontLeft,
+    #[musli(Text, name = "FR")]
+    FrontRight,
+}
+
+impl Channel {
+    /// Get the channel as a string.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Channel::None => "",
+            Channel::FrontLeft => "FL",
+            Channel::FrontRight => "FR",
+        }
+    }
+
+    /// Get the short human readable name of this channel.
+    pub fn short(&self) -> &'static str {
+        match self {
+            Channel::None => "--",
+            Channel::FrontLeft => "FL",
+            Channel::FrontRight => "FR",
+        }
+    }
+}
+
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
 pub struct SetVolumeRequest {
@@ -197,9 +263,13 @@ pub struct OrderEvent {
 
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
-pub struct AddPortRequest {
+pub struct AddPortRequest<'de> {
     /// The direction of the port to add.
     pub direction: Direction,
+    /// The name of the port to add.
+    pub name: &'de str,
+    /// Channel to add port to.
+    pub channel: Channel,
 }
 
 /// Remove a port.

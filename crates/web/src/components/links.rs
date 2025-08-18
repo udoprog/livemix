@@ -42,7 +42,7 @@ pub(crate) struct BtnLinkProps {
     pub(crate) class: Classes,
 }
 
-#[function_component(BtnLink)]
+#[function_component(ButtonLink)]
 pub(crate) fn btn_link(props: &BtnLinkProps) -> Html {
     let to = props.to.clone();
     let children = props.children.clone();
