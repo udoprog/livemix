@@ -17,20 +17,18 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
         }
         Route::PortRouting { direction, port_id } => {
             let text = if let Some(p) = global.ports(direction).borrow().get(&port_id) {
-                format!("Routing for port: {}", p.name)
+                format!("Routing: {}", p.name)
             } else {
-                format!("Routing for port: {direction}/{port_id}")
+                format!("Routing: {direction}/{port_id}")
             };
 
             html! {
-                <section class="nav-item active">{text}</section>
+                <section class="nav-item pad-sm active">{text}</section>
             }
         }
         Route::NotFound => {
             html! {
-                <section class="nav-item active">
-                    {"Not Found"}
-                </section>
+                <section class="nav-item pad-sm active">{"Not Found"}</section>
             }
         }
     }

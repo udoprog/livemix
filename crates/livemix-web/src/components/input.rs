@@ -71,3 +71,56 @@ pub(crate) fn text_input(props: &TextInputProps) -> Html {
         }
     }
 }
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct ConfirmButtonProps {
+    pub(crate) onconfirm: Callback<()>,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) children: Html,
+}
+
+#[function_component(ConfirmButton)]
+pub(crate) fn confirm_button(props: &ConfirmButtonProps) -> Html {
+    let confirm = use_state(|| false);
+
+    let mut class = props.class.clone();
+    class.push("btn");
+
+    if *confirm {
+        let onconfirm = props.onconfirm.reform({
+            let confirm = confirm.clone();
+
+            move |_| {
+                confirm.set(false);
+                ()
+            }
+        });
+
+        let oncancel = Callback::from(move |_| {
+            confirm.set(false);
+        });
+
+        let mut danger = class.clone();
+        danger.push("danger");
+
+        let mut primary = class.clone();
+        primary.push("primary");
+
+        html! {
+            <>
+            <div class={danger} onclick={onconfirm}>{"✔"}</div>
+            <div class={primary} onclick={oncancel}>{"✖"}</div>
+            </>
+        }
+    } else {
+        let onclick = Callback::from(move |_| {
+            confirm.set(true);
+        });
+
+        html! {
+            <div class={class} {onclick}>{props.children.clone()}</div>
+        }
+    }
+}

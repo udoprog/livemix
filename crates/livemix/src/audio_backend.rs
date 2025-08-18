@@ -38,6 +38,7 @@ struct Output<'a> {
 #[derive(Default, Clone, Copy)]
 pub struct PortData {
     uuid: PortUuid,
+    order: u32,
     gain: f32,
     muted: bool,
     sample: f32,
@@ -186,7 +187,7 @@ where
                                 if d.uuid.is_empty() {
                                     None
                                 } else {
-                                    Some((d.uuid, d.sample))
+                                    Some(((d.order, d.uuid), d.sample))
                                 }
                             }));
 
@@ -197,7 +198,7 @@ where
                                 if d.uuid.is_empty() {
                                     None
                                 } else {
-                                    Some((d.uuid, d.sample))
+                                    Some(((d.order, d.uuid), d.sample))
                                 }
                             }));
 
@@ -249,7 +250,7 @@ where
         Ok(())
     }
 
-    fn stream_drive(&mut self) -> Result<()> {
+    fn stream_drive(&mut self) -> Result<bool> {
         for &e in &self.events[..self.n] {
             if e.interest.is_error() || e.interest.is_hup() {
                 bail!(
@@ -263,7 +264,7 @@ where
                 let n = self.shutdown.read()?;
                 if n > 0 {
                     tracing::info!("Received shutdown signal, shutting down");
-                    return Ok(());
+                    return Ok(true);
                 }
             }
 
@@ -283,7 +284,7 @@ where
             self.stream.drive(&mut self.recv, e)?;
         }
 
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -313,7 +314,10 @@ impl<'a> AudioBackend<'a, Poll> {
         loop {
             self.run_stream()?;
             self.n = self.poll.poll(&mut self.events)?;
-            self.stream_drive()?;
+
+            if self.stream_drive()? {
+                return Ok(());
+            }
         }
     }
 }
@@ -353,7 +357,9 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
                 guard.clear_ready();
             }
 
-            self.stream_drive()?;
+            if self.stream_drive()? {
+                return Ok(());
+            }
         }
     }
 }
@@ -763,7 +769,8 @@ impl Processor {
                         datas.resize(local_id.index() + 1, PortData::default());
                     }
 
-                    datas[local_id.index()].uuid = uuid;
+                    datas[local_id.index()].uuid = p.id;
+                    datas[local_id.index()].order = p.order;
                     datas[local_id.index()].gain = p.volume;
                     datas[local_id.index()].muted = p.mute;
                 }
@@ -808,6 +815,27 @@ impl Processor {
 
                     if let Some(line) = self.routes.get_mut(from.index()) {
                         line.clear_bit(to.index() as u32);
+                    }
+                }
+                ClientEvent::PortsReordered(direction) => {
+                    let shared = client.shared();
+                    let ports = shared.shared_ports();
+
+                    let datas = match direction {
+                        api::Direction::Input => &mut self.input_data,
+                        api::Direction::Output => &mut self.output_data,
+                    };
+
+                    for p in ports.direction(direction).values() {
+                        let Some(local_id) = self.to_port.get(&(direction, p.id)) else {
+                            continue;
+                        };
+
+                        let Some(data) = datas.get_mut(local_id.index()) else {
+                            continue;
+                        };
+
+                        data.order = p.order;
                     }
                 }
             }

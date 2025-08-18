@@ -35,9 +35,13 @@ api::define! {
         response<'de> = Empty;
     }
 
-
     endpoint RemovePort {
         request<'de> = RemovePortRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint ReorderPort {
+        request<'de> = ReorderPortRequest;
         response<'de> = Empty;
     }
 
@@ -170,6 +174,8 @@ pub struct UpdatePortEvent {
     pub direction: Direction,
     /// The port to set the volume for.
     pub port_id: PortUuid,
+    /// The order of the port.
+    pub order: u32,
     /// The name of the port.
     pub name: String,
     /// The gain to set.
@@ -178,6 +184,15 @@ pub struct UpdatePortEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+}
+
+/// Update the order of a collection of ports.
+#[derive(Debug, Encode, Decode)]
+pub struct OrderEvent {
+    /// The direction of the port who's volume was modified.
+    pub direction: Direction,
+    /// Port orders to update.
+    pub orders: Vec<(PortUuid, u32)>,
 }
 
 /// Add a new port.
@@ -194,6 +209,17 @@ pub struct RemovePortRequest {
     pub direction: Direction,
     /// The port to remove.
     pub port_id: PortUuid,
+}
+
+/// Remove a port.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderPortRequest {
+    /// The direction of the port to add.
+    pub direction: Direction,
+    /// The port to remove.
+    pub port_id: PortUuid,
+    /// Where to move the port.
+    pub delta: i32,
 }
 
 /// Rename a port.
@@ -270,6 +296,8 @@ pub enum StateBody {
     LinkAdded(LinkAddedEvent),
     /// A link has been removed.
     LinkRemoved(LinkRemovedEvent),
+    /// Update ports order.
+    Order(OrderEvent),
 }
 
 /// Output samples send.

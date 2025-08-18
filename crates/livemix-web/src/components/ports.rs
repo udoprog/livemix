@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::{BtnLink, TextInput};
+use crate::components::{BtnLink, ConfirmButton, LineLevels, TextInput};
 use crate::{Direction, Global, Route};
 
 pub(crate) enum Msg {
@@ -14,8 +14,10 @@ pub(crate) enum Msg {
     OnAddPort(ws::Packet<api::AddPort>),
     RenamePort(Direction, PortUuid, String),
     RemovePort(Direction, PortUuid),
+    ReorderPort(Direction, PortUuid, i32),
     OnRemovePort(ws::Packet<api::RemovePort>),
     OnRenamePort(ws::Packet<api::RenamePort>),
+    OnReorderPort(ws::Packet<api::ReorderPort>),
 }
 
 impl From<ws::Error> for Msg {
@@ -35,8 +37,9 @@ pub(crate) struct Ports {
     global: Global,
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
-    remove_port: ws::Request<api::RemovePort>,
     rename_port: ws::Request<api::RenamePort>,
+    remove_port: ws::Request<api::RemovePort>,
+    reorder_port: ws::Request<api::ReorderPort>,
 }
 
 impl Component for Ports {
@@ -55,6 +58,7 @@ impl Component for Ports {
             add_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
             rename_port: ws::Request::empty(),
+            reorder_port: ws::Request::empty(),
         }
     }
 
@@ -109,6 +113,19 @@ impl Component for Ports {
                 );
                 true
             }
+            Msg::ReorderPort(direction, port_id, delta) => {
+                self.reorder_port = ctx.props().ws.request(
+                    ctx,
+                    api::ReorderPortRequest {
+                        direction: direction.to_api(),
+                        port_id,
+                        delta,
+                    },
+                    Msg::OnReorderPort,
+                );
+
+                true
+            }
             Msg::OnRemovePort(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
@@ -123,6 +140,13 @@ impl Component for Ports {
 
                 true
             }
+            Msg::OnReorderPort(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
         }
     }
 
@@ -131,20 +155,18 @@ impl Component for Ports {
 
         for direction in [Direction::Input, Direction::Output] {
             let ports = self.global.ports(direction).borrow();
+            let gains = self.global.samples(direction).borrow();
             let onclick = ctx.link().callback(move |_| Msg::AddPort(direction));
 
             inner.push(html! {
-                <div class="rows fill gap">
+                <div class="rows fill gap-sm">
                     <h4>{direction.long()}</h4>
 
-                    <div>
-                        <button class="btn btn-sm primary" {onclick}>{"Add Port"}</button>
-                    </div>
-
-                    {for ports.values().map(move |port| {
+                    {for ports.values().enumerate().map(move |(index, port)| {
                         let port_id = port.id;
+                        let gain = gains.get(index).copied().unwrap_or_default();
 
-                        let onremove = ctx.link().callback(move |_| {
+                        let onremove = ctx.link().callback(move |()| {
                             Msg::RemovePort(direction, port_id)
                         });
 
@@ -158,21 +180,35 @@ impl Component for Ports {
                             <TextInput {onsave} value={port.name.clone()} />
                         );
 
+                        let reorder = |delta: i32| {
+                            ctx.link().callback(move |_| Msg::ReorderPort(direction, port_id, delta))
+                        };
+
                         html! {
                             <div key={port.id} class="columns gap-sm table">
-                                <section class="table-cell text-sm">
-                                    {name}
+                                <section class="table-cell text-sm rows">
+                                    <section>
+                                        {name}
+                                    </section>
+
+                                    <LineLevels {gain} />
                                 </section>
                                 <section class="table-fill"></section>
                                 <section class="table-cell">
                                     <section class="push btn-group">
-                                        <div class="btn btn-sm danger" onclick={onremove}>{"remove"}</div>
-                                        <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routing"}</BtnLink>
+                                        <ConfirmButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmButton>
+                                        <BtnLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</BtnLink>
+                                        <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
+                                        <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
                                     </section>
                                 </section>
                             </div>
                         }
                     })}
+
+                    <div>
+                        <button class="btn btn-sm primary" {onclick}>{"+port"}</button>
+                    </div>
 
                     {ports.is_empty().then(|| html! {
                         <div>

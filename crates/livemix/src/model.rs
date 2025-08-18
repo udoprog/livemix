@@ -59,6 +59,7 @@ impl Config {
                         .iter_mut()
                         .find(|p| p.direction == direction && p.id == port_uuid)
                     {
+                        port.order = p.order;
                         port.name = p.name.clone();
                         port.volume = p.volume;
                         port.mute = p.mute;
@@ -67,6 +68,7 @@ impl Config {
                         self.ports.push(Port {
                             direction,
                             id: port_uuid,
+                            order: p.order,
                             name: p.name.clone(),
                             volume: p.volume,
                             mute: p.mute,
@@ -89,6 +91,18 @@ impl Config {
                 ClientEvent::LinkRemoved(from, to) => {
                     if self.links.remove(&(from, to)) {
                         self.changed = true;
+                    }
+                }
+                ClientEvent::PortsReordered(direction) => {
+                    let ports = state.shared_ports();
+                    let ports = ports.direction(direction);
+
+                    for p in &mut self.ports {
+                        if p.direction == direction {
+                            if let Some(port) = ports.get(&p.id) {
+                                p.order = port.order;
+                            }
+                        }
                     }
                 }
             }
@@ -183,10 +197,15 @@ pub struct Port {
     pub direction: Direction,
     /// The port identifiers.
     pub id: PortUuid,
+    /// Explicit ordering of the port.
+    ///
+    /// If two order values are equal, the ports are ordered by their id.
+    #[musli(default, skip_encoding_if = is_default)]
+    pub order: u32,
     /// The name of the output port.
     pub name: String,
     /// The volume of the port.
-    #[musli(default, skip_encoding_if = is_zero)]
+    #[musli(default, skip_encoding_if = is_default)]
     pub volume: f32,
     /// If the port is muted.
     #[musli(default, skip_encoding_if = is_false)]
@@ -197,8 +216,11 @@ pub struct Port {
 }
 
 #[inline]
-fn is_zero(value: &f32) -> bool {
-    *value == 0.0
+fn is_default<T>(value: &T) -> bool
+where
+    T: Copy + Default + PartialEq,
+{
+    *value == T::default()
 }
 
 #[inline]

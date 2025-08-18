@@ -27,7 +27,7 @@ pub(crate) fn nav_link(props: &NavLinkProps) -> Html {
     });
 
     html! {
-        <section {onclick} class={classes!("nav-item", (route == props.to).then_some("active"))}>
+        <section {onclick} class={classes!("nav-item", "pad-sm", (route == props.to).then_some("active"))}>
             {children}
         </section>
     }

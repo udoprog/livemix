@@ -53,6 +53,7 @@ async fn handler(
                     events.push(api::StateBody::PortUpdated(api::UpdatePortEvent {
                         direction,
                         port_id,
+                        order: p.order,
                         name: p.name.clone(),
                         volume: p.volume,
                         mute: p.mute,
@@ -72,6 +73,18 @@ async fn handler(
                     events.push(api::StateBody::LinkRemoved(api::LinkRemovedEvent {
                         from,
                         to,
+                    }));
+                }
+                ClientEvent::PortsReordered(direction) => {
+                    let ports = shared.shared_ports();
+
+                    events.push(api::StateBody::Order(api::OrderEvent {
+                        direction,
+                        orders: ports
+                            .direction(direction)
+                            .values()
+                            .map(|p| (p.id, p.order))
+                            .collect(),
                     }));
                 }
             }
@@ -171,6 +184,15 @@ impl ws::Handler for MyHandler {
                 self.client.add_port(request.direction);
                 outgoing.write(api::Empty);
             }
+            api::RenamePort::KIND => {
+                let Some(request) = incoming.read::<api::RenamePortRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .rename_port(request.direction, request.port_id, request.name);
+                outgoing.write(api::Empty);
+            }
             api::RemovePort::KIND => {
                 let Some(request) = incoming.read::<api::RemovePortRequest>() else {
                     return Ok(());
@@ -179,13 +201,13 @@ impl ws::Handler for MyHandler {
                 self.client.remove_port(request.direction, request.port_id);
                 outgoing.write(api::Empty);
             }
-            api::RenamePort::KIND => {
-                let Some(request) = incoming.read::<api::RenamePortRequest>() else {
+            api::ReorderPort::KIND => {
+                let Some(request) = incoming.read::<api::ReorderPortRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .rename_port(request.direction, request.port_id, request.name);
+                    .reorder_port(request.direction, request.port_id, request.delta);
                 outgoing.write(api::Empty);
             }
             api::SetVolume::KIND => {

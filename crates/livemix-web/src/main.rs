@@ -211,6 +211,7 @@ impl Component for App {
                     api::StateBody::PortUpdated(api::UpdatePortEvent {
                         direction,
                         port_id,
+                        order,
                         name,
                         volume,
                         mute,
@@ -222,6 +223,7 @@ impl Component for App {
                             port_id,
                             Port {
                                 id: port_id,
+                                order,
                                 name: name.to_owned(),
                             },
                         );
@@ -230,11 +232,30 @@ impl Component for App {
                             port_id,
                             Slider {
                                 port_id,
+                                order,
                                 volume,
                                 mute,
                                 solo,
                             },
                         );
+                    }
+                    api::StateBody::Order(api::OrderEvent { direction, orders }) => {
+                        let direction = Direction::from_api(direction);
+                        let mut ports = self.global.ports(direction).borrow_mut();
+                        let mut sliders = self.global.sliders(direction).borrow_mut();
+
+                        for (port_id, order) in orders {
+                            if let Some(port) = ports.get_mut(&port_id) {
+                                port.order = order;
+                            }
+
+                            if let Some(slider) = sliders.get_mut(&port_id) {
+                                slider.order = order;
+                            }
+                        }
+
+                        ports.sort();
+                        sliders.sort();
                     }
                 }
 
@@ -275,14 +296,14 @@ impl Component for App {
 
         let status = if self.open {
             html! {
-                <div class="status success">
+                <div class="status pad-sm success">
                     {format!("Connected / {started}")}
                     {error}
                 </div>
             }
         } else {
             html! {
-                <div class="status danger">
+                <div class="status pad-sm danger">
                     {format!("Disconnected / {started}")}
                     {error}
                 </div>
@@ -348,7 +369,7 @@ impl Component for App {
 
                         {status}
 
-                        <div class="rows gap fill padding-sm">
+                        <div class="rows gap fill pad-sm">
                             <Switch<Route> render={switch} />
                         </div>
                     </div>

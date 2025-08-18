@@ -212,7 +212,7 @@ fn main() -> Result<()> {
 
     let mut poll = Poll::new()?;
 
-    let mut c = Connection::open()?;
+    let c = Connection::open()?;
     c.set_nonblocking(true)?;
 
     let timer = TimerFd::new()?;

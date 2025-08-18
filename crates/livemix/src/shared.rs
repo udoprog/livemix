@@ -56,6 +56,8 @@ pub enum ClientEvent {
     LinkAdded(PortUuid, PortUuid),
     /// A link was removed.
     LinkRemoved(PortUuid, PortUuid),
+    /// Ports have been reordered.
+    PortsReordered(api::Direction),
 }
 
 #[derive(Default)]
@@ -151,10 +153,7 @@ pub struct SharedPorts<'a> {
 impl SharedPorts<'_> {
     /// Get a reference to a port.
     pub fn get(&self, direction: Direction, port_id: PortUuid) -> Option<&Port> {
-        match direction {
-            Direction::Input => self.inputs.get(&port_id),
-            Direction::Output => self.outputs.get(&port_id),
-        }
+        self.direction(direction).get(&port_id)
     }
 
     /// Get a reference to an input port.
@@ -165,6 +164,15 @@ impl SharedPorts<'_> {
     /// Get a reference to an output port.
     pub fn output(&self, port_id: PortUuid) -> Option<&Port> {
         self.outputs.get(&port_id)
+    }
+
+    /// Get a reference to a port.
+    #[inline]
+    pub fn direction(&self, direction: Direction) -> &BTreeMap<PortUuid, Port> {
+        match direction {
+            Direction::Input => &self.inputs,
+            Direction::Output => &self.outputs,
+        }
     }
 }
 
@@ -320,6 +328,53 @@ impl SharedClient {
         }
     }
 
+    /// Reorder the given port.
+    pub fn reorder_port(&self, direction: api::Direction, port_id: PortUuid, delta: i32) {
+        let mut ports = match direction {
+            api::Direction::Input => self.inner.shared.input_ports.lock(),
+            api::Direction::Output => self.inner.shared.output_ports.lock(),
+        };
+
+        let mut current = ports.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
+        current.sort();
+
+        // Get the current position.
+        let Some(old) = current.iter().position(|(_, id)| *id == port_id) else {
+            return;
+        };
+
+        let Ok(old) = u32::try_from(old) else {
+            return;
+        };
+
+        let Some(new) = old.checked_add_signed(delta) else {
+            return;
+        };
+
+        let value = current.remove(old as usize);
+        current.insert((new as usize).min(current.len()), value);
+
+        for (new_order, (order, id)) in current.into_iter().enumerate() {
+            let Ok(new_order) = u32::try_from(new_order) else {
+                continue;
+            };
+
+            if order != new_order {
+                let Some(p) = ports.get_mut(&id) else {
+                    continue;
+                };
+
+                p.order = new_order;
+            }
+        }
+
+        // NB: We include ourselves in the update, since we expect the add port
+        // event to be triggered with the chosen name.
+        self.inner
+            .shared
+            .notify(ClientEvent::PortsReordered(direction));
+    }
+
     /// Add a link.
     pub fn add_link(&self, from: PortUuid, to: PortUuid) {
         if !self.inner.shared.links.lock().insert((from, to)) {
@@ -358,6 +413,8 @@ impl SharedClient {
 pub struct Port {
     /// The port identifier.
     pub id: PortUuid,
+    /// Order specification for the port.
+    pub order: u32,
     /// The name of the input port.
     pub name: String,
     /// The volume set on the port.
@@ -373,6 +430,7 @@ impl Port {
     pub fn new(id: PortUuid, name: String) -> Self {
         Self {
             id,
+            order: 0,
             name,
             volume: 0.0,
             mute: false,
@@ -383,8 +441,8 @@ impl Port {
 
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) inputs: Vec<(PortUuid, f32)>,
-    pub(crate) outputs: Vec<(PortUuid, f32)>,
+    pub(crate) inputs: Vec<((u32, PortUuid), f32)>,
+    pub(crate) outputs: Vec<((u32, PortUuid), f32)>,
 }
 
 struct SharedInner {
@@ -422,6 +480,7 @@ impl Shared {
     pub fn from_config(config: &Config) -> Result<Self> {
         fn to_shared(port: &model::Port) -> Port {
             Port {
+                order: port.order,
                 id: port.id,
                 name: port.name.clone(),
                 volume: port.volume,

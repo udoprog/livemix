@@ -49,7 +49,7 @@ impl Component for Slider {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetInput(input) => {
-                let value = crate::gain::to_gain(input, &gain::SLIDER_STEPS);
+                let value = gain::to_gain(input, &gain::SLIDER_STEPS);
                 ctx.props().onvolume.emit(value);
             }
         }
@@ -60,7 +60,7 @@ impl Component for Slider {
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         if old.volume != ctx.props().volume {
             if let Some(input) = self.node.cast::<HtmlInputElement>() {
-                let value = crate::gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
+                let value = gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
                 let value = value.to_string();
                 input.set_value(&value);
             }
@@ -71,7 +71,7 @@ impl Component for Slider {
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if let Some(input) = self.node.cast::<HtmlInputElement>() {
-            let value = crate::gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
+            let value = gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
             let value = value.to_string();
             input.set_value(&value);
         }
@@ -173,7 +173,7 @@ impl Component for Slider {
 
         html! {
             <div class="slider rows center gap-xs">
-                <button class="btn disabled square title">{ctx.props().title.clone()}</button>
+                <button class="btn btn-xs disabled">{ctx.props().title.clone()}</button>
                 <button class={mute_classes} onclick={onmute}>{"MUTE"}</button>
                 <button class={solo_classes} onclick={onsolo}>{"SOLO"}</button>
 
