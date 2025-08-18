@@ -7,7 +7,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::components::input::AddedPort;
-use crate::components::{AddPort, ButtonLink, ConfirmableButton, EditPort, LineLevels};
+use crate::components::{AddPort, ButtonLink, EditPort, LineLevels};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -15,7 +15,7 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     AddPort(Direction, AddedPort),
     OnAddPort(ws::Packet<api::AddPort>),
-    EditPort(Direction, PortUuid, AddedPort),
+    SavePort(Direction, PortUuid, AddedPort),
     ToggleEditPort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
@@ -97,7 +97,7 @@ impl Component for Ports {
 
                 true
             }
-            Msg::EditPort(direction, port_id, port) => {
+            Msg::SavePort(direction, port_id, port) => {
                 self.rename_port = ctx.props().ws.request(
                     ctx,
                     api::EditPortRequest {
@@ -109,6 +109,7 @@ impl Component for Ports {
                     Msg::OnRenamePort,
                 );
 
+                self.edited.remove(&port_id);
                 true
             }
             Msg::ToggleEditPort(port_id, edit) => {
@@ -181,48 +182,55 @@ impl Component for Ports {
                     <h4>{direction.long()}</h4>
 
                     {for ports.values().enumerate().map(move |(index, port)| {
-                        let port_id = port.id;
                         let gain = gains.get(index).copied().unwrap_or_default();
-
-                        let onremove = ctx.link().callback(move |()| {
-                            Msg::RemovePort(direction, port_id)
-                        });
-
                         let port_id = port.id;
+                        let edit = self.edited.contains(&port_id);
 
-                        let onsave = ctx.link().callback(move |port| {
-                            Msg::EditPort(direction, port_id, port)
-                        });
+                        let mut right = None;
 
-                        let onedit = ctx.link().callback(move |edit| {
-                            Msg::ToggleEditPort(port_id, edit)
-                        });
+                        let left = if edit {
+                            let onsave = ctx.link().callback(move |port| {
+                                Msg::SavePort(direction, port_id, port)
+                            });
 
-                        let reorder = |delta: i32| {
-                            ctx.link().callback(move |_| Msg::ReorderPort(direction, port_id, delta))
+                            let onremove = ctx.link().callback(move |()| {
+                                Msg::RemovePort(direction, port_id)
+                            });
+
+                            let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
+                            let oncancel = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, false));
+
+                            html! {
+                                <EditPort {onsave} name={port.name.clone()} {number} {direction} channel={port.channel} {onreorder} edited={true} {oncancel} {onremove} />
+                            }
+                        } else {
+                            let onclick = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, true));
+
+                            right = Some(html! {
+                                <>
+                                    <section class="table-fill"></section>
+                                    <section class="table-cell">
+                                        <section class="push btn-group">
+                                            <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
+                                        </section>
+                                    </section>
+                                </>
+                            });
+
+                            html! {
+                                <section class="rows gap-sm">
+                                    <span class="link text text-sm" title="Click to edit" {onclick}>{port.name.clone()}</span>
+                                </section>
+                            }
                         };
-
-                        let edit = self.edited.contains(&port_id).then(|| html! {
-                            <>
-                                <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmableButton>
-                                <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
-                                <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
-                            </>
-                        });
 
                         html! {
                             <>
                                 <div key={port.id} class="columns gap-sm table">
                                     <section class="table-cell text-sm rows">
-                                        <EditPort {onsave} {onedit} name={port.name.clone()} {direction} channel={port.channel} />
+                                        {left}
                                     </section>
-                                    <section class="table-fill"></section>
-                                    <section class="table-cell">
-                                        <section class="push btn-group">
-                                            {edit}
-                                            <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
-                                        </section>
-                                    </section>
+                                    {right}
                                 </div>
 
                                 <LineLevels gain={gain} />

@@ -7,74 +7,18 @@ pub(crate) struct EditPortProps {
     pub(crate) name: String,
     pub(crate) direction: Direction,
     pub(crate) channel: Channel,
+    pub(crate) number: u32,
+    pub(crate) edited: bool,
     pub(crate) onsave: Callback<AddedPort>,
-    pub(crate) onedit: Callback<bool>,
+    pub(crate) oncancel: Callback<()>,
+    #[prop_or_default]
+    pub(crate) onremove: Option<Callback<()>>,
+    #[prop_or_default]
+    pub(crate) onreorder: Option<Callback<i32>>,
 }
 
 #[function_component(EditPort)]
-pub(crate) fn edit_port(props: &EditPortProps) -> Html {
-    let editing = use_state(|| false);
-    let onedit = props.onedit.clone();
-
-    use_effect_with(*editing, move |editing| {
-        onedit.emit(*editing);
-    });
-
-    if *editing {
-        let oncancel = Callback::from({
-            let editing = editing.setter();
-
-            move |_| {
-                editing.set(false);
-            }
-        });
-
-        let onsave = props.onsave.reform(move |value| {
-            editing.set(false);
-            value
-        });
-
-        html!(
-            <EditPortInput
-                name={props.name.clone()}
-                direction={props.direction}
-                channel={props.channel}
-                number={0}
-                edited={true}
-                {onsave} {oncancel} />
-        )
-    } else {
-        let onclick = Callback::from({
-            let editing = editing.setter();
-
-            move |_| {
-                editing.set(true);
-            }
-        });
-
-        html! {
-            html! {
-                <section class="rows gap-sm">
-                    <span class="link text text-sm" title="Click to edit" onclick={onclick.clone()}>{props.name.clone()}</span>
-                </section>
-            }
-        }
-    }
-}
-
-#[derive(Properties, Clone, PartialEq)]
-pub(crate) struct EditPortInputProps {
-    name: String,
-    direction: Direction,
-    channel: Channel,
-    number: u32,
-    edited: bool,
-    onsave: Callback<AddedPort>,
-    oncancel: Callback<()>,
-}
-
-#[function_component(EditPortInput)]
-pub(crate) fn edit_port_input(props: &EditPortInputProps) -> Html {
+pub(crate) fn edit_port_input(props: &EditPortProps) -> Html {
     let value = use_state(|| AddedPort {
         name: props.name.clone(),
         channel: props.channel.clone(),
@@ -130,12 +74,19 @@ pub(crate) fn edit_port_input(props: &EditPortInputProps) -> Html {
         }
     });
 
+    let onreorder = |number: i32| Some(props.onreorder.as_ref()?.reform(move |_| number));
     let oncancel = props.oncancel.reform(|_| ());
+    let remove = props.onremove.as_ref().map(|c| c.reform(|_| ())).map(|onconfirm| html!(<ConfirmableButton class="btn-sm danger" {onconfirm}>{"Remove"}</ConfirmableButton>));
+    let up = onreorder(-1).map(|onclick| html!(<span class="btn btn-sm" {onclick}>{"↑"}</span>));
+    let down = onreorder(1).map(|onclick| html!(<span class="btn btn-sm" {onclick}>{"↓"}</span>));
 
     html!(
         <section class="rows gap-xs">
             <section class="inline-form text-sm">
                 <input type="text" value={value.name.clone()} {oninput} {onkeydown} />
+                {remove}
+                {up}
+                {down}
                 <span class="btn primary btn-sm" onclick={onsave}>{"Save"}</span>
                 <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
             </section>
@@ -254,7 +205,7 @@ pub(crate) fn add_port(props: &AddPortProps) -> Html {
         });
 
         html! {
-            <EditPortInput
+            <EditPort
                 name={p.name.clone()}
                 direction={props.direction}
                 channel={p.channel}

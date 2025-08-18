@@ -2,7 +2,7 @@ mod slider;
 pub(crate) use self::slider::Slider;
 
 mod input;
-pub(crate) use self::input::{AddPort, ConfirmableButton, EditPort};
+pub(crate) use self::input::{AddPort, EditPort};
 
 mod mix;
 pub(crate) use self::mix::Mix;

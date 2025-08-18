@@ -131,8 +131,8 @@ impl Direction {
     #[inline]
     pub fn port_name(&self) -> &'static str {
         match self {
-            Direction::Input => "capture",
-            Direction::Output => "playback",
+            Direction::Input => "input",
+            Direction::Output => "output",
         }
     }
 
