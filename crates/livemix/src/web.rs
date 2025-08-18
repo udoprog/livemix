@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 
-use anyhow::Result;
+use anyhow::{Context, Result, anyhow};
 use axum::Router;
 use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
@@ -11,19 +11,31 @@ use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
 use tokio::net::TcpListener;
+use tower_http::cors::{AllowMethods, AllowOrigin, CorsLayer};
 use tracing::Instrument;
 
 use crate::shared::ClientEvent;
 use crate::{Shared, SharedClient};
 
+pub(crate) fn common_routes(router: Router, shared: Shared) -> Router {
+    router.route("/ws", any(handler).with_state(shared))
+}
+
 /// Set up the server that interacts with livemix.
-pub async fn serve(shared: Shared) -> Result<()> {
-    let app = Router::new().route("/ws", any(handler).with_state(shared));
-    let listener = TcpListener::bind("0.0.0.0:3000").await?;
+pub async fn serve(shared: Shared, bind: &str) -> Result<()> {
+    let listener = TcpListener::bind(bind)
+        .await
+        .with_context(|| anyhow!("Binding {bind}"))?;
 
-    tracing::info!("Listening on {}", listener.local_addr()?);
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::any())
+        .allow_methods(AllowMethods::any());
 
-    let service = app.into_make_service_with_connect_info::<SocketAddr>();
+    let router = crate::bundle::router(shared).layer(cors);
+
+    tracing::info!("Listening on http://{}", listener.local_addr()?);
+
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, service).await?;
     Ok(())
 }

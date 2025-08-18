@@ -4,13 +4,22 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use async_fuse::Fuse;
+use clap::Parser;
 use livemix::{AudioBackend, GainSampler, Shared, model};
 use system::EventFd;
 use tokio::{signal::ctrl_c, time};
 
+#[derive(Parser)]
+struct Args {
+    #[clap(long, default_value = "localhost:8140")]
+    bind: String,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
+
+    let args = Args::try_parse()?;
 
     let (sampling_sender_send, sampling_sender_recv) = tokio::sync::mpsc::channel(4);
     let (sampling_return_send, sampling_return_recv) = std::sync::mpsc::channel();
@@ -18,7 +27,7 @@ async fn main() -> Result<()> {
     let mut config = model::from_config().context("loading configuration from file")?;
     let shared = Shared::from_config(&config).context("setting up shared state from config")?;
 
-    let mut serve = pin!(livemix::web::serve(shared.clone()));
+    let mut serve = pin!(livemix::web::serve(shared.clone(), &args.bind));
 
     let audio_notify = Arc::new(EventFd::new(0)?);
     audio_notify.set_nonblocking()?;
