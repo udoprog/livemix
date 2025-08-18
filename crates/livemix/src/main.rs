@@ -1,6 +1,9 @@
-use std::{pin::pin, sync::Arc};
+use std::mem;
+use std::pin::pin;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use async_fuse::Fuse;
 use livemix::{AudioBackend, GainSampler, Shared, model};
 use system::EventFd;
 use tokio::{signal::ctrl_c, time};
@@ -41,10 +44,11 @@ async fn main() -> Result<()> {
 
     let client = shared.notify_client();
 
-    let mut timer = pin!(time::sleep(time::Duration::from_secs(5)));
-    let mut timer_active = config.changed;
+    let mut timer = pin!(Fuse::empty());
     let mut shutdown = pin!(ctrl_c());
     let mut audio_is_running = true;
+    let mut saving = pin!(Fuse::empty());
+    let mut save_again = false;
 
     let mut resampler =
         GainSampler::new(shared.clone(), sampling_sender_recv, sampling_return_send);
@@ -57,18 +61,27 @@ async fn main() -> Result<()> {
             }
             () = client.notified() => {
                 config.update_from_shared(&client).context("updating and saving configuration")?;
-                timer.as_mut().reset(time::Instant::now() + time::Duration::from_secs(5));
-                timer_active = true;
+                timer.as_mut().set(Fuse::new(time::sleep(time::Duration::from_secs(5))));
             }
-            _ = timer.as_mut(), if timer_active => {
-                timer_active = false;
+            _ = timer.as_mut() => {
+                if !saving.is_empty() {
+                    save_again = true;
+                    continue;
+                }
 
                 if let Some(file) = config.serialize() {
-                    tokio::task::spawn_blocking(move || {
+                    saving.set(Fuse::new(tokio::task::spawn_blocking(move || {
                         if let Err(error) = file.save() {
                             tracing::error!("Failed to save configuration: {error}");
                         }
-                    });
+                    })));
+                }
+            }
+            _ = saving.as_mut() => {
+                tracing::info!("Configuration saved");
+
+                if mem::take(&mut save_again) {
+                    timer.as_mut().set(Fuse::new(time::sleep(time::Duration::from_secs(0))));
                 }
             }
             _ = resampler.work() => {

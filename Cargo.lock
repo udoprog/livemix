@@ -49,6 +49,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d301b3b94cb4b2f23d7917810addbbaff90738e0ca2be692bd027e70d7e0330c"
 
 [[package]]
+name = "async-fuse"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5faff4997128d337d920683a91ec70c8bb1b2f0cb748db3b876ada8109fd4f97"
+
+[[package]]
 name = "atomic"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1111,6 +1117,7 @@ name = "livemix"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "async-fuse",
  "axum",
  "bittle",
  "client",
@@ -1240,6 +1247,8 @@ dependencies = [
 [[package]]
 name = "musli"
 version = "0.0.133"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bdae30a2f3795f15b597b11051319b46ee399408c4cfb9a82a9b14e49c63c37"
 dependencies = [
  "itoa",
  "loom",
@@ -1252,6 +1261,8 @@ dependencies = [
 [[package]]
 name = "musli-core"
 version = "0.0.133"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a9f298ad00b217ad3ccd3ac3b9f649259555066294a05cfa2d82c59fa6bb3c6"
 dependencies = [
  "musli-macros",
 ]
@@ -1259,6 +1270,8 @@ dependencies = [
 [[package]]
 name = "musli-macros"
 version = "0.0.133"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "109baa575836a0f633a823db0141b3d4cb25b72f2a7104695ee77b428518e8eb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1268,6 +1281,8 @@ dependencies = [
 [[package]]
 name = "musli-web"
 version = "0.0.133"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91c599b83d3af9501b7334937974751556c57b5fb1f2bfb6fba3f1b5e46f428d"
 dependencies = [
  "axum",
  "axum-core",
@@ -1500,9 +1515,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.97"
+version = "1.0.101"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d61789d7719defeb74ea5fe81f2fdfdbd28a803847077cecce2ff14e1472f6f1"
+checksum = "89ae43fd86e4158d6db51ad8e2b80f313af9cc74f5c0e03ccb87de09998732de"
 dependencies = [
  "unicode-ident",
 ]
@@ -1916,11 +1931,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.14"
+version = "2.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b0949c3a6c842cbde3f1686d6eea5a010516deb7085f79db747562d4102f41e"
+checksum = "80d76d3f064b981389ecb4b6b7f45a0bf9fdac1d5b9204c7bd6714fecc302850"
 dependencies = [
- "thiserror-impl 2.0.14",
+ "thiserror-impl 2.0.15",
 ]
 
 [[package]]
@@ -1936,9 +1951,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.14"
+version = "2.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc5b44b4ab9c2fdd0e0512e6bece8388e214c0749f5862b114cc5b7a25daf227"
+checksum = "44d29feb33e986b6ea906bd9c3559a856983f92371b3eaa5e83782a351623de0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2169,7 +2184,7 @@ dependencies = [
  "log",
  "rand",
  "sha1",
- "thiserror 2.0.14",
+ "thiserror 2.0.15",
  "utf-8",
 ]
 
@@ -2750,3 +2765,11 @@ dependencies = [
  "quote",
  "syn 2.0.106",
 ]
+
+[[patch.unused]]
+name = "musli"
+version = "0.0.134"
+
+[[patch.unused]]
+name = "musli-web"
+version = "0.0.134"
