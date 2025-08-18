@@ -8,23 +8,29 @@ pub(crate) struct EditPortProps {
     pub(crate) direction: Direction,
     pub(crate) channel: Channel,
     pub(crate) onsave: Callback<AddedPort>,
+    pub(crate) onedit: Callback<bool>,
 }
 
 #[function_component(EditPort)]
 pub(crate) fn edit_port(props: &EditPortProps) -> Html {
-    let renaming = use_state(|| false);
+    let editing = use_state(|| false);
+    let onedit = props.onedit.clone();
 
-    if *renaming {
+    use_effect_with(*editing, move |editing| {
+        onedit.emit(*editing);
+    });
+
+    if *editing {
         let oncancel = Callback::from({
-            let renaming = renaming.clone();
+            let editing = editing.setter();
 
             move |_| {
-                renaming.set(false);
+                editing.set(false);
             }
         });
 
         let onsave = props.onsave.reform(move |value| {
-            renaming.set(false);
+            editing.set(false);
             value
         });
 
@@ -39,24 +45,17 @@ pub(crate) fn edit_port(props: &EditPortProps) -> Html {
         )
     } else {
         let onclick = Callback::from({
-            let renaming = renaming.clone();
+            let editing = editing.setter();
 
             move |_| {
-                renaming.set(true);
+                editing.set(true);
             }
-        });
-
-        let channel = (props.channel != Channel::None).then(|| html! {
-            <section>
-                <span class="btn btn-xs channel" onclick={onclick.clone()} title="Channel">{props.channel.short()}</span>
-            </section>
         });
 
         html! {
             html! {
                 <section class="rows gap-sm">
                     <span class="link text text-sm" title="Click to edit" onclick={onclick.clone()}>{props.name.clone()}</span>
-                    {channel}
                 </section>
             }
         }

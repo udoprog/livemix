@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use api::{Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
@@ -14,6 +16,7 @@ pub(crate) enum Msg {
     AddPort(Direction, AddedPort),
     OnAddPort(ws::Packet<api::AddPort>),
     EditPort(Direction, PortUuid, AddedPort),
+    ToggleEditPort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
     OnRemovePort(ws::Packet<api::RemovePort>),
@@ -36,6 +39,7 @@ pub(crate) struct Props {
 
 pub(crate) struct Ports {
     global: Global,
+    edited: HashSet<PortUuid>,
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
     rename_port: ws::Request<api::EditPort>,
@@ -55,6 +59,7 @@ impl Component for Ports {
 
         Self {
             global,
+            edited: HashSet::new(),
             _state_handle,
             add_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
@@ -103,6 +108,15 @@ impl Component for Ports {
                     },
                     Msg::OnRenamePort,
                 );
+
+                true
+            }
+            Msg::ToggleEditPort(port_id, edit) => {
+                if edit {
+                    self.edited.insert(port_id);
+                } else {
+                    self.edited.remove(&port_id);
+                }
 
                 true
             }
@@ -180,23 +194,33 @@ impl Component for Ports {
                             Msg::EditPort(direction, port_id, port)
                         });
 
+                        let onedit = ctx.link().callback(move |edit| {
+                            Msg::ToggleEditPort(port_id, edit)
+                        });
+
                         let reorder = |delta: i32| {
                             ctx.link().callback(move |_| Msg::ReorderPort(direction, port_id, delta))
                         };
+
+                        let edit = self.edited.contains(&port_id).then(|| html! {
+                            <>
+                                <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmableButton>
+                                <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
+                                <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
+                            </>
+                        });
 
                         html! {
                             <>
                                 <div key={port.id} class="columns gap-sm table">
                                     <section class="table-cell text-sm rows">
-                                        <EditPort {onsave} name={port.name.clone()} {direction} channel={port.channel} />
+                                        <EditPort {onsave} {onedit} name={port.name.clone()} {direction} channel={port.channel} />
                                     </section>
                                     <section class="table-fill"></section>
                                     <section class="table-cell">
                                         <section class="push btn-group">
-                                            <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"del"}</ConfirmableButton>
+                                            {edit}
                                             <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
-                                            <span class="btn btn-sm" onclick={reorder(-1)}>{"↑"}</span>
-                                            <span class="btn btn-sm" onclick={reorder(1)}>{"↓"}</span>
                                         </section>
                                     </section>
                                 </div>
