@@ -143,7 +143,7 @@ h6 {
 .columns, .rows {
     display: flex;
 
-    &.fill {
+    .fill {
         flex: 1;
     }
 
@@ -242,6 +242,10 @@ input {
         border-radius: 0;
     }
 
+    .fill {
+        flex: 1;
+    }
+
     & > input {
         min-width: 10em;
     }
@@ -302,6 +306,11 @@ input {
     overflow: hidden;
     box-sizing: border-box;
     user-select: none;
+
+    &.symbol {
+        font-weight: bold;
+        width: 2em;
+    }
 
     &:not(.disabled) {
         cursor: pointer;

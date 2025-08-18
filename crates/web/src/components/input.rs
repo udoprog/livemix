@@ -77,18 +77,24 @@ pub(crate) fn edit_port_input(props: &EditPortProps) -> Html {
     let onreorder = |number: i32| Some(props.onreorder.as_ref()?.reform(move |_| number));
     let oncancel = props.oncancel.reform(|_| ());
     let remove = props.onremove.as_ref().map(|c| c.reform(|_| ())).map(|onconfirm| html!(<ConfirmableButton class="btn-sm danger" {onconfirm}>{"Remove"}</ConfirmableButton>));
-    let up = onreorder(-1).map(|onclick| html!(<span class="btn btn-sm" {onclick}>{"↑"}</span>));
-    let down = onreorder(1).map(|onclick| html!(<span class="btn btn-sm" {onclick}>{"↓"}</span>));
+    let up =
+        onreorder(-1).map(|onclick| html!(<span class="btn btn-sm symbol" {onclick}>{"🠉"}</span>));
+    let down =
+        onreorder(1).map(|onclick| html!(<span class="btn btn-sm symbol" {onclick}>{"🠋"}</span>));
 
     html!(
         <section class="rows gap-xs">
-            <section class="inline-form text-sm">
-                <input type="text" value={value.name.clone()} {oninput} {onkeydown} />
+            <section class="columns gap-xs">
+            <section class="inline-form text-sm fill">
+                <input class="fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
                 {remove}
-                {up}
-                {down}
                 <span class="btn primary btn-sm" onclick={onsave}>{"Save"}</span>
                 <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
+            </section>
+            <section class="inline-form text-sm">
+                {up}
+                {down}
+            </section>
             </section>
             <section class="inline-form">
                 <ChannelSelect class="btn btn-xs channel" value={value.channel} onchange={onchangechannel} />

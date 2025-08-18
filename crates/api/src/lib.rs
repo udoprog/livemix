@@ -194,7 +194,7 @@ impl Channel {
     /// Get the short human readable name of this channel.
     pub fn short(&self) -> &'static str {
         match self {
-            Channel::None => "",
+            Channel::None => "∅",
             Channel::FrontLeft => "FL",
             Channel::FrontRight => "FR",
         }
