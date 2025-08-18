@@ -12,8 +12,8 @@ protocol = { path = "../protocol" }
 client = { path = "../client" }
 system = { path = "../system" }
 
-musli = { version = "0.0.133", features = ["json"] }
-musli-web = { version = "0.0.133", features = ["axum08"] }
+musli = { version = "0.0.134", features = ["json"] }
+musli-web = { version = "0.0.134", features = ["axum08"] }
 api = { package = "livemix-api", path = "../livemix-api" }
 
 anyhow = "1.0.98"

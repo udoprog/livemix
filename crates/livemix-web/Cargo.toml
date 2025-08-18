@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-musli-web = { version = "0.0.133", features = ["yew021"] }
+musli-web = { version = "0.0.134", features = ["yew021"] }
 api = { package = "livemix-api", path = "../livemix-api" }
 
 log = "0.4.27"

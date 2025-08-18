@@ -22,25 +22,20 @@ async fn main() -> Result<()> {
 
     let audio_notify = Arc::new(EventFd::new(0)?);
     audio_notify.set_nonblocking()?;
-    let audio_shutdown = Arc::new(EventFd::new(0)?);
+
+    let audio_shutdown = EventFd::new(0)?;
     audio_shutdown.set_nonblocking()?;
     let audio_client = shared.event_fd_client(audio_notify.clone());
 
-    let mut audio = tokio::task::spawn_blocking({
-        let audio_shutdown = audio_shutdown.clone();
+    let mut audio_backend = AudioBackend::new_async(
+        &audio_shutdown,
+        &audio_notify,
+        &audio_client,
+        sampling_return_recv,
+        sampling_sender_send,
+    )?;
 
-        move || {
-            let mut audio_backend = AudioBackend::new();
-            audio_backend.run(
-                &audio_shutdown,
-                &audio_notify,
-                &audio_client,
-                sampling_return_recv,
-                sampling_sender_send,
-            )?;
-            Ok::<_, anyhow::Error>(())
-        }
-    });
+    let mut audio = pin!(audio_backend.run_async());
 
     let client = shared.notify_client();
 
@@ -91,9 +86,9 @@ async fn main() -> Result<()> {
                 result?;
                 break;
             },
-            result = &mut audio => {
+            result = audio.as_mut() => {
                 tracing::info!("Audio backend shut down");
-                result??;
+                result?;
                 audio_is_running = false;
                 break;
             },
@@ -103,9 +98,7 @@ async fn main() -> Result<()> {
     if audio_is_running {
         tracing::info!("Waiting for audio backend to finish");
         audio_shutdown.write(1)?;
-        audio
-            .await?
-            .context("waiting for audio backend to finish")?;
+        audio.await.context("waiting for audio backend to finish")?;
     }
 
     if let Some(file) = config.serialize() {

@@ -17,7 +17,8 @@ use protocol::object;
 use protocol::param;
 use protocol::prop;
 use protocol::{Properties, id};
-use system::{EventFd, Interest, Poll, PollEvent, RecvBuf};
+use system::{EventFd, Interest, Poll, PollEvent, RecvBuf, Token};
+use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc::Sender;
 
 use crate::SharedClient;
@@ -42,7 +43,322 @@ pub struct PortData {
     sample: f32,
 }
 
-pub struct AudioBackend {
+pub struct AudioBackend<'a, P> {
+    inner: Processor,
+    shutdown_token: Token,
+    notify_token: Token,
+    shutdown: &'a EventFd,
+    notify: &'a EventFd,
+    client: &'a SharedClient,
+    sampling_return: Receiver<Sampling>,
+    sampling_send: Sender<Sampling>,
+    current_node: Option<ClientNodeId>,
+    events: [PollEvent; 4],
+    recv: RecvBuf,
+    stream: Stream,
+    poll: P,
+    n: usize,
+}
+
+// SAFETY: Sending the audio backend across threads is not an issue.
+unsafe impl<P> Send for AudioBackend<'_, P> {}
+
+/// Trait for coercing something into a [`Poll`] reference.
+pub trait AsPoll {
+    fn as_poll(&self) -> &Poll;
+}
+
+impl AsPoll for AsyncFd<Poll> {
+    #[inline]
+    fn as_poll(&self) -> &Poll {
+        AsyncFd::get_ref(self)
+    }
+}
+
+impl AsPoll for Poll {
+    #[inline]
+    fn as_poll(&self) -> &Poll {
+        self
+    }
+}
+
+impl<'a, P> AudioBackend<'a, P>
+where
+    P: AsPoll,
+{
+    fn new_inner(
+        shutdown: &'a EventFd,
+        notify: &'a EventFd,
+        client: &'a SharedClient,
+        sampling_return: Receiver<Sampling>,
+        sampling_send: Sender<Sampling>,
+        poll: P,
+    ) -> Result<Self> {
+        let c = Connection::open()?;
+        c.set_nonblocking(true)?;
+
+        let mut properties = Properties::new();
+        properties.insert(prop::APPLICATION_NAME, "livemix");
+
+        let mut stream = Stream::new(c, properties)?;
+
+        let shutdown_token = stream.token()?;
+        poll.as_poll()
+            .add(shutdown.as_raw_fd(), shutdown_token, Interest::READ)?;
+
+        let notify_token = stream.token()?;
+        poll.as_poll()
+            .add(notify.as_raw_fd(), notify_token, Interest::READ)?;
+
+        let events = [PollEvent::EMPTY; 4];
+        let recv = RecvBuf::new();
+
+        Ok(AudioBackend {
+            inner: Processor {
+                tick: 0,
+                formats: HashMap::new(),
+                stats: Stats::default(),
+                input_data: Vec::new(),
+                output_data: Vec::new(),
+                to_port: HashMap::new(),
+                routes: Box::new([0; 64]),
+                input_queue: VecDeque::new(),
+                output_queue: VecDeque::new(),
+                input_mix: Vec::new(),
+            },
+            shutdown_token,
+            notify_token,
+            shutdown,
+            notify,
+            client,
+            sampling_return,
+            sampling_send,
+            current_node: None,
+            events,
+            recv,
+            stream,
+            poll,
+            n: 0,
+        })
+    }
+
+    fn run_stream(&mut self) -> Result<()> {
+        while let Some(ev) = self.stream.run(self.poll.as_poll(), &mut self.recv)? {
+            match ev {
+                StreamEvent::Started => {
+                    let mut properties = Properties::new();
+
+                    properties.insert(prop::NODE_NAME, "livemix");
+                    properties.insert(prop::NODE_DESCRIPTION, "Livemix I/O node");
+                    properties.insert(prop::MEDIA_CLASS, "Audio/Duplex");
+                    properties.insert(prop::MEDIA_TYPE, "Audio");
+                    properties.insert(prop::MEDIA_CATEGORY, "Duplex");
+                    properties.insert(prop::MEDIA_ROLE, "DSP");
+
+                    self.stream.create_object("client-node", &properties)?;
+                }
+                StreamEvent::ObjectCreated(kind) => match kind {
+                    ObjectKind::Node(node_id) => {
+                        let node = self.stream.node_mut(node_id)?;
+                        node.params.set_writable(id::Param::PROPS);
+                        self.stream.client_node_set_active(node_id, true)?;
+                        self.current_node = Some(node_id);
+                        self.client.initialize();
+                        self.inner.update_from_client(
+                            &self.client,
+                            self.current_node,
+                            &mut self.stream,
+                        )?;
+                    }
+                    _ => {
+                        bail!("Unsupported object kind {kind:?}");
+                    }
+                },
+                StreamEvent::Process(node) => {
+                    let node = self.stream.node(node)?;
+                    self.inner.process(node).context("Processing node")?;
+
+                    if let Ok(mut sampling) = self.sampling_return.try_recv() {
+                        sampling.inputs.clear();
+                        sampling
+                            .inputs
+                            .extend(self.inner.input_data.iter().filter_map(|d| {
+                                if d.uuid.is_empty() {
+                                    None
+                                } else {
+                                    Some((d.uuid, d.sample))
+                                }
+                            }));
+
+                        sampling.outputs.clear();
+                        sampling
+                            .outputs
+                            .extend(self.inner.output_data.iter().filter_map(|d| {
+                                if d.uuid.is_empty() {
+                                    None
+                                } else {
+                                    Some((d.uuid, d.sample))
+                                }
+                            }));
+
+                        _ = self.sampling_send.try_send(sampling);
+                    }
+                }
+                StreamEvent::SetPortParam(SetPortParamEvent {
+                    node_id,
+                    direction,
+                    port_id,
+                    param: id::Param::FORMAT,
+                    ..
+                }) => {
+                    let node = self.stream.node(node_id)?;
+                    let port = node.ports.get(direction, port_id)?;
+
+                    if let [param] = port.params.get(id::Param::FORMAT) {
+                        let format = param.value.as_ref().read::<object::Format>()?;
+
+                        match format.media_type {
+                            id::MediaType::AUDIO => {
+                                let audio_format =
+                                    param.value.as_ref().read::<object::AudioFormat>()?;
+                                self.inner
+                                    .formats
+                                    .insert((direction, port_id), audio_format);
+                            }
+                            other => {
+                                tracing::error!(?other, "Unsupported media type on port");
+                            }
+                        }
+                    }
+                }
+                StreamEvent::RemovePortParam(RemovePortParamEvent {
+                    direction,
+                    port_id,
+                    param: id::Param::FORMAT,
+                    ..
+                }) => {
+                    tracing::trace!("Removed format parameter from port {direction}/{port_id}");
+                    self.inner.formats.remove(&(direction, port_id));
+                }
+                _ => {
+                    // Other events, ignore.
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn stream_drive(&mut self) -> Result<()> {
+        for &e in &self.events[..self.n] {
+            if e.interest.is_error() || e.interest.is_hup() {
+                bail!(
+                    "File descriptor with token {:?} and interest {:?} unexpectedly errored or huped",
+                    e.token,
+                    e.interest
+                );
+            }
+
+            if e.token == self.shutdown_token {
+                let n = self.shutdown.read()?;
+                if n > 0 {
+                    tracing::info!("Received shutdown signal, shutting down");
+                    return Ok(());
+                }
+            }
+
+            if e.token == self.notify_token {
+                let n = self.notify.read()?;
+
+                if n > 0 {
+                    self.inner.update_from_client(
+                        &self.client,
+                        self.current_node,
+                        &mut self.stream,
+                    )?;
+                    continue;
+                }
+            }
+
+            self.stream.drive(&mut self.recv, e)?;
+        }
+
+        Ok(())
+    }
+}
+
+impl<'a> AudioBackend<'a, Poll> {
+    /// Construct a new synchronous audio backend.
+    pub fn new(
+        shutdown: &'a EventFd,
+        notify: &'a EventFd,
+        client: &'a SharedClient,
+        sampling_return: Receiver<Sampling>,
+        sampling_send: Sender<Sampling>,
+    ) -> Result<Self> {
+        let poll = Poll::new()?;
+
+        Self::new_inner(
+            shutdown,
+            notify,
+            client,
+            sampling_return,
+            sampling_send,
+            poll,
+        )
+    }
+
+    /// Run the audio backend synchronously.
+    pub fn run(&mut self) -> Result<()> {
+        loop {
+            self.run_stream()?;
+            self.n = self.poll.poll(&mut self.events)?;
+            self.stream_drive()?;
+        }
+    }
+}
+
+impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
+    /// Construct a new asynchronous audio backend.
+    pub fn new_async(
+        shutdown: &'a EventFd,
+        notify: &'a EventFd,
+        client: &'a SharedClient,
+        sampling_return: Receiver<Sampling>,
+        sampling_send: Sender<Sampling>,
+    ) -> Result<Self> {
+        let poll = Poll::new()?;
+        poll.set_nonblocking(true)?;
+        let poll = AsyncFd::new(poll)?;
+
+        Self::new_inner(
+            shutdown,
+            notify,
+            client,
+            sampling_return,
+            sampling_send,
+            poll,
+        )
+    }
+
+    /// Run the audio backend asynchronously.
+    pub async fn run_async(&mut self) -> Result<()> {
+        loop {
+            self.run_stream()?;
+
+            let mut guard = self.poll.readable().await?;
+            self.n = guard.get_ref().get_ref().poll(&mut self.events)?;
+
+            if self.n == 0 {
+                guard.clear_ready();
+            }
+
+            self.stream_drive()?;
+        }
+    }
+}
+
+struct Processor {
     tick: usize,
     formats: HashMap<(Direction, PortId), object::AudioFormat>,
     stats: Stats,
@@ -56,25 +372,7 @@ pub struct AudioBackend {
     input_mix: Vec<f32>,
 }
 
-// SAFETY: Sending the audio backend across threads is not an issue.
-unsafe impl Send for AudioBackend {}
-
-impl AudioBackend {
-    pub fn new() -> Self {
-        AudioBackend {
-            tick: 0,
-            formats: HashMap::new(),
-            stats: Stats::default(),
-            input_data: Vec::new(),
-            output_data: Vec::new(),
-            to_port: HashMap::new(),
-            routes: Box::new([0; 64]),
-            input_queue: VecDeque::new(),
-            output_queue: VecDeque::new(),
-            input_mix: Vec::new(),
-        }
-    }
-
+impl Processor {
     fn format_matches(&self, port: &Port) -> bool {
         let Some(f) = self.formats.get(&(port.direction, port.id)) else {
             return false;
@@ -520,167 +818,6 @@ impl AudioBackend {
         }
 
         Ok(())
-    }
-
-    /// Run the audio backend asynchronously.
-    pub fn run(
-        &mut self,
-        shutdown: &EventFd,
-        notify: &EventFd,
-        client: &SharedClient,
-        sampling_return: Receiver<Sampling>,
-        sampling_send: Sender<Sampling>,
-    ) -> Result<()> {
-        let mut poll = Poll::new()?;
-
-        let mut c = Connection::open()?;
-        c.set_nonblocking(true)?;
-
-        let mut properties = Properties::new();
-        properties.insert(prop::APPLICATION_NAME, "livemix");
-
-        let mut stream = Stream::new(c, properties)?;
-
-        let shutdown_token = stream.token()?;
-        poll.add(shutdown.as_raw_fd(), shutdown_token, Interest::READ)?;
-
-        let notify_token = stream.token()?;
-        poll.add(notify.as_raw_fd(), notify_token, Interest::READ)?;
-
-        let mut events = [PollEvent::EMPTY; 4];
-        let mut recv = RecvBuf::new();
-
-        let mut current_node = None;
-
-        loop {
-            while let Some(ev) = stream.run(&mut poll, &mut recv)? {
-                match ev {
-                    StreamEvent::Started => {
-                        let mut properties = Properties::new();
-
-                        properties.insert(prop::NODE_NAME, "livemix");
-                        properties.insert(prop::NODE_DESCRIPTION, "Livemix I/O node");
-                        properties.insert(prop::MEDIA_CLASS, "Audio/Duplex");
-                        properties.insert(prop::MEDIA_TYPE, "Audio");
-                        properties.insert(prop::MEDIA_CATEGORY, "Duplex");
-                        properties.insert(prop::MEDIA_ROLE, "DSP");
-
-                        stream.create_object("client-node", &properties)?;
-                    }
-                    StreamEvent::ObjectCreated(kind) => match kind {
-                        ObjectKind::Node(node_id) => {
-                            let node = stream.node_mut(node_id)?;
-                            node.params.set_writable(id::Param::PROPS);
-                            stream.client_node_set_active(node_id, true)?;
-                            current_node = Some(node_id);
-                            client.initialize();
-                            self.update_from_client(&client, current_node, &mut stream)?;
-                        }
-                        _ => {
-                            bail!("Unsupported object kind {kind:?}");
-                        }
-                    },
-                    StreamEvent::Process(node) => {
-                        let node = stream.node(node)?;
-                        self.process(node).context("Processing node")?;
-
-                        if let Ok(mut sampling) = sampling_return.try_recv() {
-                            sampling.inputs.clear();
-                            sampling
-                                .inputs
-                                .extend(self.input_data.iter().filter_map(|d| {
-                                    if d.uuid.is_empty() {
-                                        None
-                                    } else {
-                                        Some((d.uuid, d.sample))
-                                    }
-                                }));
-
-                            sampling.outputs.clear();
-                            sampling
-                                .outputs
-                                .extend(self.output_data.iter().filter_map(|d| {
-                                    if d.uuid.is_empty() {
-                                        None
-                                    } else {
-                                        Some((d.uuid, d.sample))
-                                    }
-                                }));
-
-                            _ = sampling_send.try_send(sampling);
-                        }
-                    }
-                    StreamEvent::SetPortParam(SetPortParamEvent {
-                        node_id,
-                        direction,
-                        port_id,
-                        param: id::Param::FORMAT,
-                        ..
-                    }) => {
-                        let node = stream.node(node_id)?;
-                        let port = node.ports.get(direction, port_id)?;
-
-                        if let [param] = port.params.get(id::Param::FORMAT) {
-                            let format = param.value.as_ref().read::<object::Format>()?;
-
-                            match format.media_type {
-                                id::MediaType::AUDIO => {
-                                    let audio_format =
-                                        param.value.as_ref().read::<object::AudioFormat>()?;
-                                    self.formats.insert((direction, port_id), audio_format);
-                                }
-                                other => {
-                                    tracing::error!(?other, "Unsupported media type on port");
-                                }
-                            }
-                        }
-                    }
-                    StreamEvent::RemovePortParam(RemovePortParamEvent {
-                        direction,
-                        port_id,
-                        param: id::Param::FORMAT,
-                        ..
-                    }) => {
-                        tracing::trace!("Removed format parameter from port {direction}/{port_id}");
-                        self.formats.remove(&(direction, port_id));
-                    }
-                    _ => {
-                        // Other events, ignore.
-                    }
-                }
-            }
-
-            let n = poll.poll(&mut events)?;
-
-            for &e in &events[..n] {
-                if e.interest.is_error() || e.interest.is_hup() {
-                    bail!(
-                        "File descriptor with token {:?} and interest {:?} unexpectedly errored or huped",
-                        e.token,
-                        e.interest
-                    );
-                }
-
-                if e.token == shutdown_token {
-                    let n = shutdown.read()?;
-                    if n > 0 {
-                        tracing::info!("Received shutdown signal, shutting down");
-                        return Ok(());
-                    }
-                }
-
-                if e.token == notify_token {
-                    let n = notify.read()?;
-
-                    if n > 0 {
-                        self.update_from_client(client, current_node, &mut stream)?;
-                        continue;
-                    }
-                }
-
-                stream.drive(&mut recv, e)?;
-            }
-        }
     }
 }
 

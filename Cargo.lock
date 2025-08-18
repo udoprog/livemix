@@ -1246,9 +1246,9 @@ dependencies = [
 
 [[package]]
 name = "musli"
-version = "0.0.133"
+version = "0.0.134"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bdae30a2f3795f15b597b11051319b46ee399408c4cfb9a82a9b14e49c63c37"
+checksum = "18c153da71d64fe61f2bbf48f3f0ac81d940268730395d277224129a475ef54f"
 dependencies = [
  "itoa",
  "loom",
@@ -1260,18 +1260,18 @@ dependencies = [
 
 [[package]]
 name = "musli-core"
-version = "0.0.133"
+version = "0.0.134"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a9f298ad00b217ad3ccd3ac3b9f649259555066294a05cfa2d82c59fa6bb3c6"
+checksum = "77efc48d17f716b8997c805ce8f4a64ddadb8f7a4219da28749699e7852b6b0c"
 dependencies = [
  "musli-macros",
 ]
 
 [[package]]
 name = "musli-macros"
-version = "0.0.133"
+version = "0.0.134"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "109baa575836a0f633a823db0141b3d4cb25b72f2a7104695ee77b428518e8eb"
+checksum = "38a3c65b877dda6efaa1db1e57ad4c63a12b378519ba42d1fde2d90f6d06d246"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1280,9 +1280,9 @@ dependencies = [
 
 [[package]]
 name = "musli-web"
-version = "0.0.133"
+version = "0.0.134"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91c599b83d3af9501b7334937974751556c57b5fb1f2bfb6fba3f1b5e46f428d"
+checksum = "0c0c500c2bc9f556fdb90a4d1440a2e4ac8a6f0a9e3d6fca6af1e05eb037adbb"
 dependencies = [
  "axum",
  "axum-core",
@@ -2765,11 +2765,3 @@ dependencies = [
  "quote",
  "syn 2.0.106",
 ]
-
-[[patch.unused]]
-name = "musli"
-version = "0.0.134"
-
-[[patch.unused]]
-name = "musli-web"
-version = "0.0.134"

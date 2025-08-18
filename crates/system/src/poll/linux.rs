@@ -31,7 +31,7 @@ impl Poll {
     }
 
     /// Set the poller to non-blocking mode.
-    pub fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()> {
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
             let flags = libc::fcntl(self.fd.as_raw_fd(), libc::F_GETFL);
@@ -55,7 +55,7 @@ impl Poll {
     }
 
     /// Add interest for a file descriptor.
-    pub fn add(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
+    pub fn add(&self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
             let mut ev: epoll_event = mem::zeroed();
@@ -72,7 +72,7 @@ impl Poll {
     }
 
     /// Modify interest for the given file descriptor.
-    pub fn modify(&mut self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
+    pub fn modify(&self, fd: RawFd, token: Token, interest: Interest) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
             let mut ev: epoll_event = mem::zeroed();

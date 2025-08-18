@@ -396,7 +396,7 @@ impl Stream {
 
     /// Process client.
     #[tracing::instrument(skip(self, poll, recv))]
-    pub fn run(&mut self, poll: &mut Poll, recv: &mut RecvBuf) -> Result<Option<StreamEvent>> {
+    pub fn run(&mut self, poll: &Poll, recv: &mut RecvBuf) -> Result<Option<StreamEvent>> {
         loop {
             if let Some(ev) = self.process_operations()? {
                 return Ok(Some(ev));

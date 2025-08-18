@@ -77,7 +77,7 @@ impl Connection {
 
     /// Set the connection to non-blocking mode.
     #[inline]
-    pub fn set_nonblocking(&mut self, nonblocking: bool) -> Result<(), Error> {
+    pub fn set_nonblocking(&self, nonblocking: bool) -> Result<(), Error> {
         self.socket
             .set_nonblocking(nonblocking)
             .map_err(ErrorKind::SetNonBlockingFailed)?;
