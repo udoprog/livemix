@@ -154,6 +154,11 @@ pub struct ClientNode {
 unsafe impl Send for ClientNode {}
 
 impl ClientNode {
+    /// Get the time that processing started.
+    pub fn processing_started(&self) -> Option<NonZeroU64> {
+        self.then.get()
+    }
+
     pub(crate) fn new(
         id: LocalId,
         ports: Ports,

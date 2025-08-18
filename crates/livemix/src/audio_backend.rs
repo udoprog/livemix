@@ -579,6 +579,15 @@ impl Processor {
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
 
+        #[cfg(feature = "log-timings")]
+        if let Some(a) = &node.activation {
+            if let Some(started) = node.processing_started().map(|t| t.get()) {
+                let signal_time = unsafe { client::ptr::volatile!(a, signal_time).read() };
+                let diff = started.wrapping_sub(signal_time);
+                tracing::warn!(?diff, ?signal_time, ?started);
+            }
+        }
+
         let Some(duration) = node.duration() else {
             bail!("Clock duration is not configured on node")
         };

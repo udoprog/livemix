@@ -23,19 +23,55 @@ async fn main() -> Result<()> {
     let audio_notify = Arc::new(EventFd::new(0)?);
     audio_notify.set_nonblocking()?;
 
-    let audio_shutdown = EventFd::new(0)?;
+    let audio_shutdown = Arc::new(EventFd::new(0)?);
     audio_shutdown.set_nonblocking()?;
     let audio_client = shared.event_fd_client(audio_notify.clone());
 
-    let mut audio_backend = AudioBackend::new_async(
-        &audio_shutdown,
-        &audio_notify,
-        &audio_client,
-        sampling_return_recv,
-        sampling_sender_send,
-    )?;
+    #[cfg(feature = "spawn-blocking")]
+    macro_rules! audio_backend {
+        () => {{
+            let audio = tokio::task::spawn_blocking({
+                let audio_shutdown = audio_shutdown.clone();
 
-    let mut audio = pin!(audio_backend.run_async());
+                move || {
+                    let mut audio_backend = AudioBackend::new(
+                        &audio_shutdown,
+                        &audio_notify,
+                        &audio_client,
+                        sampling_return_recv,
+                        sampling_sender_send,
+                    )?;
+
+                    audio_backend.run()?;
+                    Ok::<_, anyhow::Error>(())
+                }
+            });
+
+            pin!(async move {
+                audio.await.context("audio backend panicked")??;
+                Ok::<_, anyhow::Error>(())
+            })
+        }};
+    }
+
+    #[cfg(not(feature = "spawn-blocking"))]
+    macro_rules! audio_backend {
+        () => {{
+            pin!(async {
+                let mut audio_backend = AudioBackend::new_async(
+                    &audio_shutdown,
+                    &audio_notify,
+                    &audio_client,
+                    sampling_return_recv,
+                    sampling_sender_send,
+                )?;
+
+                audio_backend.run_async().await
+            })
+        }};
+    }
+
+    let mut audio = audio_backend!();
 
     let client = shared.notify_client();
 

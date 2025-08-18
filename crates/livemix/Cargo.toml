@@ -5,6 +5,10 @@ publish = false
 
 [features]
 test-pipewire-sys = []
+# If enabled, causes the audio backend to be run on a blocking thread.
+# If disabled, wraps the audio backend in an AsyncFd.
+spawn-blocking = []
+log-timings = []
 
 [dependencies]
 pod = { path = "../pod" }
