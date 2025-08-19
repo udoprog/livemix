@@ -1,13 +1,13 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
-use musli::{Decode, Encode};
+use musli::mode::{Binary, Text};
+use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
 use musli_web::api;
 use uuid::Uuid;
-use yew::{
-    html::IntoPropValue,
-    virtual_dom::{Key, VNode},
-};
+use yew::html::IntoPropValue;
+use yew::virtual_dom::{Key, VNode};
 
 api::define! {
     endpoint SetVolume {
@@ -175,13 +175,79 @@ macro_rules! first {
     };
 }
 
+/// An aux port.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub struct AuxPort(u32);
+
+impl AuxPort {
+    /// Raw value that the first `0` port is mapped to.
+    const BASE: u32 = 0x1000;
+    /// Max allowed value.
+    const MAX: u32 = 0x1000;
+
+    /// Create a new aux port.
+    #[inline]
+    pub const fn new(value: u32) -> Option<Self> {
+        if value < Self::MAX {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    /// Get the value of the aux port.
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl fmt::Display for AuxPort {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct InvalidAuxError;
+
+impl fmt::Display for InvalidAuxError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Invalid aux port value")
+    }
+}
+
+impl core::error::Error for InvalidAuxError {}
+
+impl FromStr for AuxPort {
+    type Err = InvalidAuxError;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let Ok(value) = s.parse::<u32>() else {
+            return Err(InvalidAuxError);
+        };
+
+        match Self::new(value) {
+            Some(port) => Ok(port),
+            None => Err(InvalidAuxError),
+        }
+    }
+}
+
 macro_rules! channels {
     (
         $(#[doc = $doc:literal])*
         $vis:vis enum $name:ident {
+            $(#[doc = $aux_doc:literal])*
+            $aux:ident($aux_ty:ty),
             $(
                 $(#[doc = $variant_doc:literal])*
-                #[prop = $variant_prop:literal, title = $variant_title:literal $(, repr = $variant_repr:literal)?]
+                #[prop = $variant_prop:literal, value = $variant_value:literal, title = $variant_title:literal $(, repr = $variant_repr:literal)?]
                 $(#[$($variant_meta:meta)*])?
                 $variant:ident
             ),*
@@ -190,38 +256,154 @@ macro_rules! channels {
         }
     ) => {
         /// A channel mapping for a port.
-        #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum $name {
             $(
                 $(#[doc = $variant_doc])*
+                #[doc = ""]
+                #[doc = concat!(" ", $variant_title)]
                 $(#[$($variant_meta)*])*
-                #[musli(Text, name = $variant_prop)]
                 $variant,
             )*
+            $(#[doc = $aux_doc])*
+            $aux($aux_ty),
         }
 
         impl $name {
             /// Get the title of the channel.
-            pub fn title(&self) -> &'static str {
+            pub fn title(&self) -> Cow<'static, str> {
                 match self {
-                    $(Self::$variant => $variant_title,)*
+                    $(Self::$variant => Cow::Borrowed($variant_title),)*
+                    Self::$aux(n) => Cow::Owned(format!("Aux Channel {n}")),
                 }
             }
 
             /// Get the channel as a string used when writing as a pipewire property.
-            pub fn as_prop_value(&self) -> &str {
+            pub fn as_prop_value(&self) -> Cow<'static, str> {
                 match self {
-                    $(Self::$variant => $variant_prop,)*
+                    $(Self::$variant => Cow::Borrowed($variant_prop),)*
+                    Self::$aux(n) => Cow::Owned(format!("AUX{n}")),
                 }
             }
 
             /// Get the short human readable name of this channel.
-            pub fn as_repr(&self) -> &'static str {
+            pub fn as_repr(&self) -> Cow<'static, str> {
                 match self {
                     $(
-                        Self::$variant => first!($($variant_repr,)* $variant_prop),
+                        Self::$variant => Cow::Borrowed(first!($($variant_repr,)* $variant_prop)),
                     )*
+                    Self::$aux(n) => Cow::Owned(format!("AUX{n}")),
                 }
+            }
+        }
+
+        impl Encode<Binary> for $name {
+            type Encode = Self;
+
+            const IS_BITWISE_ENCODE: bool = false;
+
+            #[inline]
+            fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
+            where
+                E: Encoder<Mode = Binary>,
+            {
+                match *self {
+                    $(
+                        Self::$variant => {
+                            const VALUE: u32 = $variant_value;
+                            VALUE.encode(encoder)
+                        }
+                    )*
+                    Self::$aux(value) => {
+                        (<$aux_ty>::BASE + value.get()).encode(encoder)
+                    },
+                }
+            }
+
+            #[inline]
+            fn as_encode(&self) -> &Self::Encode {
+                self
+            }
+        }
+
+        impl Encode<Text> for $name {
+            type Encode = Self;
+
+            const IS_BITWISE_ENCODE: bool = false;
+
+            #[inline]
+            fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
+            where
+                E: Encoder<Mode = Text>,
+            {
+                match *self {
+                    $(Self::$variant => $variant_prop.encode(encoder),)*
+                    Self::Aux(n) => encoder.collect_string(&format_args!("AUX{n}")),
+                }
+            }
+
+            #[inline]
+            fn as_encode(&self) -> &Self::Encode {
+                self
+            }
+        }
+
+        impl<'de, A> Decode<'de, Binary, A> for $name
+        where
+            A: Allocator,
+        {
+            const IS_BITWISE_DECODE: bool = false;
+
+            #[inline]
+            fn decode<D>(decoder: D) -> Result<Self, D::Error>
+            where
+                D: Decoder<'de>,
+            {
+                let cx = decoder.cx();
+                let value = u32::decode(decoder)?;
+
+                if let Some(value) = value.checked_sub(<$aux_ty>::BASE) && let Some(value) = <$aux_ty>::new(value) {
+                    return Ok(Self::$aux(value));
+                }
+
+                match value {
+                    $($variant_value => return Ok(Self::$variant),)*
+                    _ => Err(cx.message(format_args!("Unknown binary channel value {value}"))),
+                }
+            }
+        }
+
+        impl<'de, A> Decode<'de, Text, A> for $name
+        where
+            A: Allocator,
+        {
+            const IS_BITWISE_DECODE: bool = false;
+
+            #[inline]
+            fn decode<D>(decoder: D) -> Result<Self, D::Error>
+            where
+                D: Decoder<'de>,
+            {
+                let cx = decoder.cx();
+
+                decoder.decode_unsized(|string: &str| {
+                    if let Some(rest) = string.strip_prefix("AUX") {
+                        let Ok(value) = rest.parse::<u32>() else {
+                            return Err(cx.message(&format_args!("Expected AUX number, got {rest}")));
+                        };
+
+                        let Some(value) = <$aux_ty>::new(value) else {
+                            return Err(cx.message(&format_args!("Invalid AUX channel value {value}")));
+                        };
+
+                        return Ok(Self::$aux(value));
+                    }
+
+                    match string {
+                        $($variant_prop => Ok(Self::$variant),)*
+                        fallback => Err(cx.message(&format_args!("Unknown channel {fallback}"))),
+                    }
+                })
             }
         }
     }
@@ -230,124 +412,88 @@ macro_rules! channels {
 channels! {
     /// A channel mapping for a port.
     pub enum Channel {
-        /// N/A, silent.
-        #[prop = "NA", title = "Silent", repr = "∅"]
+        /// An aux port.
+        Aux(AuxPort),
+        /// Unspecified.
+        #[prop = "UNKNOWN", value = 0, title = "No Channel", repr = "?"]
         #[default]
+        Unknown,
+        /// N/A, silent.
+        #[prop = "NA", value = 1, title = "Silent", repr = "∅"]
         Silent,
-        /// mono stream.
-        #[prop = "MONO", title = "Mono stream"]
+        #[prop = "MONO", value = 2, title = "Mono Stream"]
         Mono,
-        /// front left.
-        #[prop = "FL", title = "Front Left"]
+        #[prop = "FL", value = 3, title = "Front Left"]
         FrontLeft,
-        /// front right.
-        #[prop = "FR", title = "Front Right"]
+        #[prop = "FR", value = 4, title = "Front Right"]
         FrontRight,
-        /// front center.
-        #[prop = "FC", title = "Front Center"]
+        #[prop = "FC", value = 5, title = "Front Center"]
         FrontCenter,
-        /// LFE.
-        #[prop = "LFE", title = "LFE"]
+        #[prop = "LFE", value = 6, title = "LFE"]
         LFE,
-        /// side left.
-        #[prop = "SL", title = "Side Left"]
+        #[prop = "SL", value = 7, title = "Side Left"]
         SideLeft,
-        /// side right.
-        #[prop = "SR", title = "Side Right"]
+        #[prop = "SR", value = 8, title = "Side Right"]
         SideRight,
-        /// front left center.
-        #[prop = "FLC", title = "Front Left Center"]
+        #[prop = "FLC", value = 9, title = "Front Left Center"]
         FrontLeftCenter,
-        /// front right center.
-        #[prop = "FRC", title = "Front Right Center"]
+        #[prop = "FRC", value = 10, title = "Front Right Center"]
         FrontRightCenter,
-        /// rear center.
-        #[prop = "RC", title = "Rear Center"]
+        #[prop = "RC", value = 11, title = "Rear Center"]
         RightCenter,
-        /// rear left.
-        #[prop = "RL", title = "Rear Left"]
+        #[prop = "RL", value = 12, title = "Rear Left"]
         RearLeft,
-        /// rear right.
-        #[prop = "RR", title = "Rear Right"]
+        #[prop = "RR", value = 13, title = "Rear Right"]
         RearRight,
-        /// top center.
-        #[prop = "TC", title = "Top Center"]
+        #[prop = "TC", value = 14, title = "Top Center"]
         TopCenter,
-        /// top front left.
-        #[prop = "TFL", title = "Top front Left"]
+        #[prop = "TFL", value = 15, title = "Top Front Left"]
         TopFrontLeft,
-        /// top front center.
-        #[prop = "TFC", title = "Top front Center"]
+        #[prop = "TFC", value = 16, title = "Top Front Center"]
         TopFrontCenter,
-        /// top front right.
-        #[prop = "TFR", title = "Top front Right"]
+        #[prop = "TFR", value = 17, title = "Top Front Right"]
         TopFrontRight,
-        /// top rear left.
-        #[prop = "TRL", title = "Top Rear Left"]
+        #[prop = "TRL", value = 18, title = "Top Rear Left"]
         TopRightLeft,
-        /// top rear center.
-        #[prop = "TRC", title = "Top Rear Center"]
+        #[prop = "TRC", value = 19, title = "Top Rear Center"]
         TopRightightCenter,
-        /// top rear right.
-        #[prop = "TRR", title = "Top Rear Right"]
+        #[prop = "TRR", value = 20, title = "Top Rear Right"]
         TopRightRight,
-        /// rear left center.
-        #[prop = "RLC", title = "Rear Left Center"]
+        #[prop = "RLC", value = 21, title = "Rear Left Center"]
         RearLeftCenter,
-        /// rear right center.
-        #[prop = "RRC", title = "Rear Right Center"]
+        #[prop = "RRC", value = 22, title = "Rear Right Center"]
         RearRightCenter,
-        /// front left wide.
-        #[prop = "FLW", title = "Front Left Wide"]
+        #[prop = "FLW", value = 23, title = "Front Left Wide"]
         FrontLeftWide,
-        /// front right wide.
-        #[prop = "FRW", title = "Front Right Wide"]
+        #[prop = "FRW", value = 24, title = "Front Right Wide"]
         FrontRightWide,
-        /// LFE 2.
-        #[prop = "LFE2", title = "LFE 2"]
+        #[prop = "LFE2", value = 25, title = "LFE 2"]
         LFE2,
-        /// front left high.
-        #[prop = "FLH", title = "Front Left high"]
+        #[prop = "FLH", value = 26, title = "Front Left high"]
         FrontLeftHigh,
-        /// front center high.
-        #[prop = "FCH", title = "Front Center high"]
+        #[prop = "FCH", value = 27, title = "Front Center high"]
         FrontCenterHigh,
-        /// front right high.
-        #[prop = "FRH", title = "Front Right high"]
+        #[prop = "FRH", value = 28, title = "Front Right high"]
         FrontRightHigh,
-        /// top front left center.
-        #[prop = "TFLC", title = "Top front Left Center"]
+        #[prop = "TFLC", value = 29, title = "Top Front Left Center"]
         TopFrontLeftCenter,
-        /// top front right center.
-        #[prop = "TFRC", title = "Top front Right Center"]
+        #[prop = "TFRC", value = 30, title = "Top Front Right Center"]
         TopFrontRightCenter,
-        /// top side left.
-        #[prop = "TSL", title = "Top side Left"]
+        #[prop = "TSL", value = 31, title = "Top side Left"]
         TopSideLeft,
-        /// top side right.
-        #[prop = "TSR", title = "Top side Right"]
+        #[prop = "TSR", value = 32, title = "Top side Right"]
         TopSideRight,
-        /// left LFE.
-        #[prop = "LLFE", title = "Left LFE"]
+        #[prop = "LLFE", value = 33, title = "Left LFE"]
         LeftLFE,
-        /// right LFE.
-        #[prop = "RLFE", title = "Right LFE"]
+        #[prop = "RLFE", value = 34, title = "Right LFE"]
         RightLFE,
-        /// bottom center.
-        #[prop = "BC", title = "Bottom Center"]
+        #[prop = "BC", value = 35, title = "Bottom Center"]
         BottomCenter,
-        /// bottom left center.
-        #[prop = "BLC", title = "Bottom Left Center"]
+        #[prop = "BLC", value = 36, title = "Bottom Left Center"]
         BottomLeftCenter,
-        /// bottom right center.
-        #[prop = "BRC", title = "Bottom Right Center"]
+        #[prop = "BRC", value = 37, title = "Bottom Right Center"]
         BottomRightCenter,
     }
-}
-
-impl Channel {
-    /// List of common channels available for quick selection.
-    pub const COMMON: [Channel; 3] = [Channel::Mono, Channel::FrontLeft, Channel::FrontRight];
 }
 
 /// Set the volume of a port.

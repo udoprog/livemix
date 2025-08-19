@@ -1,4 +1,4 @@
-use api::{Channel, Direction};
+use api::{AuxPort, Channel, Direction};
 use web_sys::HtmlInputElement;
 use yew::{prelude::*, virtual_dom::VList};
 
@@ -287,21 +287,175 @@ pub(crate) struct ChannelSelectProps {
     pub(crate) class: Classes,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Category<'a> {
+    Channel(Channel),
+    Aux,
+    Sub(&'a str, &'a [Category<'a>]),
+}
+
+pub const FRONT: &[Category<'static>] = &[
+    Category::Channel(Channel::FrontLeft),
+    Category::Channel(Channel::FrontRight),
+    Category::Channel(Channel::FrontCenter),
+    Category::Channel(Channel::FrontLeftCenter),
+    Category::Channel(Channel::FrontRightCenter),
+    Category::Channel(Channel::FrontLeftWide),
+    Category::Channel(Channel::FrontRightWide),
+    Category::Channel(Channel::FrontLeftHigh),
+    Category::Channel(Channel::FrontCenterHigh),
+    Category::Channel(Channel::FrontRightHigh),
+];
+
+pub const SIDE: &[Category<'static>] = &[
+    Category::Channel(Channel::SideLeft),
+    Category::Channel(Channel::SideRight),
+];
+
+pub const REAR: &[Category<'_>] = &[
+    Category::Channel(Channel::RearLeft),
+    Category::Channel(Channel::RearRight),
+    Category::Channel(Channel::RearLeftCenter),
+    Category::Channel(Channel::RearRightCenter),
+];
+
+pub const TOP: &[Category<'_>] = &[
+    Category::Channel(Channel::TopCenter),
+    Category::Channel(Channel::TopFrontLeft),
+    Category::Channel(Channel::TopFrontCenter),
+    Category::Channel(Channel::TopFrontRight),
+    Category::Channel(Channel::TopRightLeft),
+    Category::Channel(Channel::TopRightightCenter),
+    Category::Channel(Channel::TopRightRight),
+    Category::Channel(Channel::TopFrontLeftCenter),
+    Category::Channel(Channel::TopFrontRightCenter),
+    Category::Channel(Channel::TopSideLeft),
+    Category::Channel(Channel::TopSideRight),
+];
+
+pub const BOTTOM: &[Category<'_>] = &[
+    Category::Channel(Channel::BottomCenter),
+    Category::Channel(Channel::BottomLeftCenter),
+    Category::Channel(Channel::BottomRightCenter),
+];
+
+pub const OTHER: &[Category<'static>] = &[
+    Category::Sub("Front", FRONT),
+    Category::Sub("Side", SIDE),
+    Category::Sub("Rear", REAR),
+    Category::Sub("Top", TOP),
+    Category::Sub("Bottom", BOTTOM),
+];
+
+pub const BASE: &[Category<'static>] = &[
+    Category::Channel(Channel::Unknown),
+    Category::Channel(Channel::Silent),
+    Category::Channel(Channel::Mono),
+    Category::Channel(Channel::FrontLeft),
+    Category::Channel(Channel::FrontRight),
+    Category::Aux,
+    Category::Sub("Other", OTHER),
+];
+
 #[function_component(ChannelSelect)]
 pub(crate) fn channel_select(props: &ChannelSelectProps) -> Html {
-    let class = props.class.clone();
+    let parents = use_mut_ref(|| Vec::new());
+    let this = use_mut_ref(|| BASE);
+
+    let current = &**this.borrow();
 
     let mut html = VList::new();
 
-    for channel in [Channel::Silent].into_iter().chain(Channel::COMMON) {
-        let onclick = props.onchange.reform(move |_| channel);
-        let title = channel.title();
+    if let Some(back) = parents.borrow().last().copied() {
+        let mut class = props.class.clone();
+        class.push("btn-primary");
+
+        let onclick = Callback::from({
+            let this = this.clone();
+            let parents = parents.clone();
+
+            move |_| {
+                *this.borrow_mut() = back;
+                parents.borrow_mut().pop();
+            }
+        });
 
         html.push(html! {
-            <section class={classes!(class.clone(), (props.value == channel).then_some("active"))} {onclick} {title}>
-                {channel.as_repr()}
-            </section>
+            <section {class} {onclick}>{"Back"}</section>
         });
+    }
+
+    for category in current {
+        match *category {
+            Category::Channel(channel) => {
+                let class = props.class.clone();
+
+                let onclick = props.onchange.reform({
+                    let this = this.clone();
+                    let parents = parents.clone();
+
+                    move |_| {
+                        *this.borrow_mut() = BASE;
+                        parents.borrow_mut().clear();
+                        channel
+                    }
+                });
+
+                let title = channel.title();
+
+                html.push(html! {
+                    <section class={classes!(class.clone(), (props.value == channel).then_some("active"))} {onclick} {title}>
+                        {channel.as_repr()}
+                    </section>
+                });
+            }
+            Category::Aux => {
+                let class = classes!(
+                    "btn",
+                    "btn-xs",
+                    (matches!(props.value, Channel::Aux(..))).then_some("active")
+                );
+
+                let oninput = props.onchange.reform(move |e: InputEvent| {
+                    let input: HtmlInputElement = e.target_unchecked_into();
+
+                    match input.value().parse::<AuxPort>() {
+                        Ok(value) => Channel::Aux(value),
+                        Err(..) => Channel::Unknown,
+                    }
+                });
+
+                let value = match props.value {
+                    Channel::Aux(value) => value.to_string(),
+                    _ => String::new(),
+                };
+
+                html.push(html! {
+                    <>
+                        <section {class}>{"Aux:"}</section>
+                        <input class="input input-xs" type="text" {oninput} {value} />
+                    </>
+                });
+            }
+            Category::Sub(title, category) => {
+                let mut class = props.class.clone();
+                class.push("btn-primary");
+
+                let onclick = Callback::from({
+                    let this = this.clone();
+                    let parents = parents.clone();
+
+                    move |_| {
+                        *this.borrow_mut() = category;
+                        parents.borrow_mut().push(current);
+                    }
+                });
+
+                html.push(html! {
+                    <section {class} {onclick}>{title}</section>
+                });
+            }
+        }
     }
 
     html.into()
