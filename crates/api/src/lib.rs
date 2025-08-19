@@ -169,36 +169,185 @@ impl FromStr for Direction {
     }
 }
 
-/// A channel mapping for a port.
-#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Channel {
-    #[musli(Text, name = "none")]
-    #[default]
-    None,
-    #[musli(Text, name = "FL")]
-    FrontLeft,
-    #[musli(Text, name = "FR")]
-    FrontRight,
+macro_rules! first {
+    ($first:literal $(, $_:literal),*) => {
+        $first
+    };
+}
+
+macro_rules! channels {
+    (
+        $(#[doc = $doc:literal])*
+        $vis:vis enum $name:ident {
+            $(
+                $(#[doc = $variant_doc:literal])*
+                #[prop = $variant_prop:literal, title = $variant_title:literal $(, repr = $variant_repr:literal)?]
+                $(#[$($variant_meta:meta)*])?
+                $variant:ident
+            ),*
+
+            $(,)?
+        }
+    ) => {
+        /// A channel mapping for a port.
+        #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum $name {
+            $(
+                $(#[doc = $variant_doc])*
+                $(#[$($variant_meta)*])*
+                #[musli(Text, name = $variant_prop)]
+                $variant,
+            )*
+        }
+
+        impl $name {
+            /// Get the title of the channel.
+            pub fn title(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => $variant_title,)*
+                }
+            }
+
+            /// Get the channel as a string used when writing as a pipewire property.
+            pub fn as_prop_value(&self) -> &str {
+                match self {
+                    $(Self::$variant => $variant_prop,)*
+                }
+            }
+
+            /// Get the short human readable name of this channel.
+            pub fn as_repr(&self) -> &'static str {
+                match self {
+                    $(
+                        Self::$variant => first!($($variant_repr,)* $variant_prop),
+                    )*
+                }
+            }
+        }
+    }
+}
+
+channels! {
+    /// A channel mapping for a port.
+    pub enum Channel {
+        /// N/A, silent.
+        #[prop = "NA", title = "Silent", repr = "∅"]
+        #[default]
+        Silent,
+        /// mono stream.
+        #[prop = "MONO", title = "Mono stream"]
+        Mono,
+        /// front left.
+        #[prop = "FL", title = "Front Left"]
+        FrontLeft,
+        /// front right.
+        #[prop = "FR", title = "Front Right"]
+        FrontRight,
+        /// front center.
+        #[prop = "FC", title = "Front Center"]
+        FrontCenter,
+        /// LFE.
+        #[prop = "LFE", title = "LFE"]
+        LFE,
+        /// side left.
+        #[prop = "SL", title = "Side Left"]
+        SideLeft,
+        /// side right.
+        #[prop = "SR", title = "Side Right"]
+        SideRight,
+        /// front left center.
+        #[prop = "FLC", title = "Front Left Center"]
+        FrontLeftCenter,
+        /// front right center.
+        #[prop = "FRC", title = "Front Right Center"]
+        FrontRightCenter,
+        /// rear center.
+        #[prop = "RC", title = "Rear Center"]
+        RightCenter,
+        /// rear left.
+        #[prop = "RL", title = "Rear Left"]
+        RearLeft,
+        /// rear right.
+        #[prop = "RR", title = "Rear Right"]
+        RearRight,
+        /// top center.
+        #[prop = "TC", title = "Top Center"]
+        TopCenter,
+        /// top front left.
+        #[prop = "TFL", title = "Top front Left"]
+        TopFrontLeft,
+        /// top front center.
+        #[prop = "TFC", title = "Top front Center"]
+        TopFrontCenter,
+        /// top front right.
+        #[prop = "TFR", title = "Top front Right"]
+        TopFrontRight,
+        /// top rear left.
+        #[prop = "TRL", title = "Top Rear Left"]
+        TopRightLeft,
+        /// top rear center.
+        #[prop = "TRC", title = "Top Rear Center"]
+        TopRightightCenter,
+        /// top rear right.
+        #[prop = "TRR", title = "Top Rear Right"]
+        TopRightRight,
+        /// rear left center.
+        #[prop = "RLC", title = "Rear Left Center"]
+        RearLeftCenter,
+        /// rear right center.
+        #[prop = "RRC", title = "Rear Right Center"]
+        RearRightCenter,
+        /// front left wide.
+        #[prop = "FLW", title = "Front Left Wide"]
+        FrontLeftWide,
+        /// front right wide.
+        #[prop = "FRW", title = "Front Right Wide"]
+        FrontRightWide,
+        /// LFE 2.
+        #[prop = "LFE2", title = "LFE 2"]
+        LFE2,
+        /// front left high.
+        #[prop = "FLH", title = "Front Left high"]
+        FrontLeftHigh,
+        /// front center high.
+        #[prop = "FCH", title = "Front Center high"]
+        FrontCenterHigh,
+        /// front right high.
+        #[prop = "FRH", title = "Front Right high"]
+        FrontRightHigh,
+        /// top front left center.
+        #[prop = "TFLC", title = "Top front Left Center"]
+        TopFrontLeftCenter,
+        /// top front right center.
+        #[prop = "TFRC", title = "Top front Right Center"]
+        TopFrontRightCenter,
+        /// top side left.
+        #[prop = "TSL", title = "Top side Left"]
+        TopSideLeft,
+        /// top side right.
+        #[prop = "TSR", title = "Top side Right"]
+        TopSideRight,
+        /// left LFE.
+        #[prop = "LLFE", title = "Left LFE"]
+        LeftLFE,
+        /// right LFE.
+        #[prop = "RLFE", title = "Right LFE"]
+        RightLFE,
+        /// bottom center.
+        #[prop = "BC", title = "Bottom Center"]
+        BottomCenter,
+        /// bottom left center.
+        #[prop = "BLC", title = "Bottom Left Center"]
+        BottomLeftCenter,
+        /// bottom right center.
+        #[prop = "BRC", title = "Bottom Right Center"]
+        BottomRightCenter,
+    }
 }
 
 impl Channel {
-    /// Get the channel as a string.
-    pub fn as_str(&self) -> &str {
-        match self {
-            Channel::None => "",
-            Channel::FrontLeft => "FL",
-            Channel::FrontRight => "FR",
-        }
-    }
-
-    /// Get the short human readable name of this channel.
-    pub fn short(&self) -> &'static str {
-        match self {
-            Channel::None => "∅",
-            Channel::FrontLeft => "FL",
-            Channel::FrontRight => "FR",
-        }
-    }
+    /// List of common channels available for quick selection.
+    pub const COMMON: [Channel; 3] = [Channel::Mono, Channel::FrontLeft, Channel::FrontRight];
 }
 
 /// Set the volume of a port.

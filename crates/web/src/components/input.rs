@@ -21,7 +21,7 @@ pub(crate) struct EditPortProps {
 
 #[function_component(EditPort)]
 pub(crate) fn edit_port(props: &EditPortProps) -> Html {
-    let value = use_state(|| AddedPort {
+    let value = use_mut_ref(|| AddedPort {
         name: props.name.clone(),
         channel: props.channel.clone(),
         edited: props.edited,
@@ -32,10 +32,9 @@ pub(crate) fn edit_port(props: &EditPortProps) -> Html {
 
         move |e: InputEvent| {
             let input = e.target_unchecked_into::<HtmlInputElement>();
-            let mut v = (*value).clone();
+            let mut v = value.borrow_mut();
             v.name = input.value();
             v.edited = true;
-            value.set(v);
         }
     });
 
@@ -44,15 +43,15 @@ pub(crate) fn edit_port(props: &EditPortProps) -> Html {
         let onsave = props.onsave.clone();
 
         move |e: KeyboardEvent| {
-            if e.key() == "enter" {
-                onsave.emit((*value).clone());
+            if e.key().eq_ignore_ascii_case("enter") {
+                onsave.emit(value.borrow().clone());
             }
         }
     });
 
     let onsave = props.onsave.reform({
         let value = value.clone();
-        move |_| (*value).clone()
+        move |_| value.borrow().clone()
     });
 
     let length = props.length;
@@ -62,18 +61,16 @@ pub(crate) fn edit_port(props: &EditPortProps) -> Html {
         let direction = props.direction;
 
         move |channel: Channel| {
-            let mut v = (*value).clone();
+            let mut v = value.borrow_mut();
             v.channel = channel;
 
             if !v.edited {
-                if channel == Channel::None {
-                    v.name = format!("{}_{length}", direction.port_name());
+                if channel == Channel::Mono {
+                    v.name = format!("{}{length}", direction.port_name());
                 } else {
-                    v.name = format!("{}_{length}_{}", direction.port_name(), channel.short());
+                    v.name = format!("{}{length}_{}", direction.port_name(), channel.as_repr());
                 }
             }
-
-            value.set(v);
         }
     });
 
@@ -88,6 +85,8 @@ pub(crate) fn edit_port(props: &EditPortProps) -> Html {
     let remove = props.onremove.as_ref().map(|c| c.reform(|_| ())).map(|onconfirm| {
         html!(<ConfirmableButton class="btn-sm btn-danger" {onconfirm}>{"Remove"}</ConfirmableButton>)
     });
+
+    let value = value.borrow();
 
     html!(
         <section class="rows gap-xs">
@@ -220,7 +219,7 @@ pub(crate) fn confirm_button(props: &ConfirmableButtonProps) -> Html {
     }
 }
 
-#[derive(Clone)]
+#[derive(PartialEq, Eq, Debug, Clone)]
 pub(crate) struct AddedPort {
     pub(crate) name: String,
     pub(crate) channel: Channel,
@@ -263,7 +262,7 @@ pub(crate) fn add_port(props: &AddPortProps) -> Html {
             <EditPort
                 name={format!("{base}_{length}")}
                 direction={props.direction}
-                channel={Channel::None}
+                channel={Channel::Mono}
                 edited={false}
                 {length}
                 {onsave}
@@ -294,12 +293,13 @@ pub(crate) fn channel_select(props: &ChannelSelectProps) -> Html {
 
     let mut html = VList::new();
 
-    for channel in [Channel::None, Channel::FrontLeft, Channel::FrontRight] {
+    for channel in [Channel::Silent].into_iter().chain(Channel::COMMON) {
         let onclick = props.onchange.reform(move |_| channel);
+        let title = channel.title();
 
         html.push(html! {
-            <section class={classes!(class.clone(), (props.value == channel).then_some("active"))} {onclick}>
-                {channel.short()}
+            <section class={classes!(class.clone(), (props.value == channel).then_some("active"))} {onclick} {title}>
+                {channel.as_repr()}
             </section>
         });
     }

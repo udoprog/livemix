@@ -173,7 +173,7 @@ impl Component for Slider {
                 <span class="btn btn-xs disabled">{ctx.props().name.clone()}</span>
                 <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
-                <span class="btn btn-xs channel">{ctx.props().channel.short()}</span>
+                <span class="btn btn-xs channel">{ctx.props().channel.as_repr()}</span>
 
                 <section class="columns">
                     <Levels class="slider-adjust" gain={ctx.props().gain} />

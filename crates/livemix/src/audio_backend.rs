@@ -752,7 +752,10 @@ impl Processor {
                                 node_changed = true;
                             }
 
-                            if port.props.insert(prop::AUDIO_CHANNEL, p.channel.as_str()) {
+                            if port
+                                .props
+                                .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value())
+                            {
                                 node_changed = true;
                             }
 
@@ -764,7 +767,8 @@ impl Processor {
 
                             port.props.insert(prop::PORT_NAME, &p.name);
                             port.props.insert(prop::PORT_ALIAS, &p.name);
-                            port.props.insert(prop::AUDIO_CHANNEL, p.channel.as_str());
+                            port.props
+                                .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value());
                             port.props
                                 .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                             add_port_params(port)?;

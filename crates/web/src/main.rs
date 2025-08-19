@@ -401,6 +401,6 @@ fn main() {
         panic!("Failed to set logger: {error:?}");
     }
 
-    tracing::trace!("Started up");
+    tracing::info!("Started up");
     yew::Renderer::<App>::new().render();
 }
