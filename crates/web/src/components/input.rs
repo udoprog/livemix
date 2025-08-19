@@ -7,18 +7,20 @@ pub(crate) struct EditPortProps {
     pub(crate) name: String,
     pub(crate) direction: Direction,
     pub(crate) channel: Channel,
-    pub(crate) number: u32,
+    pub(crate) length: usize,
     pub(crate) edited: bool,
     pub(crate) onsave: Callback<AddedPort>,
     pub(crate) oncancel: Callback<()>,
     #[prop_or_default]
     pub(crate) onremove: Option<Callback<()>>,
     #[prop_or_default]
+    pub(crate) index: Option<usize>,
+    #[prop_or_default]
     pub(crate) onreorder: Option<Callback<i32>>,
 }
 
 #[function_component(EditPort)]
-pub(crate) fn edit_port_input(props: &EditPortProps) -> Html {
+pub(crate) fn edit_port(props: &EditPortProps) -> Html {
     let value = use_state(|| AddedPort {
         name: props.name.clone(),
         channel: props.channel.clone(),
@@ -53,10 +55,11 @@ pub(crate) fn edit_port_input(props: &EditPortProps) -> Html {
         move |_| (*value).clone()
     });
 
+    let length = props.length;
+
     let onchangechannel = Callback::from({
         let value = value.clone();
         let direction = props.direction;
-        let number = props.number;
 
         move |channel: Channel| {
             let mut v = (*value).clone();
@@ -64,9 +67,9 @@ pub(crate) fn edit_port_input(props: &EditPortProps) -> Html {
 
             if !v.edited {
                 if channel == Channel::None {
-                    v.name = format!("{}_{}", direction.port_name(), number);
+                    v.name = format!("{}_{length}", direction.port_name());
                 } else {
-                    v.name = format!("{}_{}_{}", direction.port_name(), number, channel.short());
+                    v.name = format!("{}_{length}_{}", direction.port_name(), channel.short());
                 }
             }
 
@@ -74,33 +77,76 @@ pub(crate) fn edit_port_input(props: &EditPortProps) -> Html {
         }
     });
 
-    let onreorder = |number: i32| Some(props.onreorder.as_ref()?.reform(move |_| number));
+    let index = props.index;
+
+    let onreorder = props.onreorder.clone().and_then(move |onreorder| {
+        let index = index?;
+        Some(html!(<ReorderPort {index} {length} {onreorder} />))
+    });
+
     let oncancel = props.oncancel.reform(|_| ());
-    let remove = props.onremove.as_ref().map(|c| c.reform(|_| ())).map(|onconfirm| html!(<ConfirmableButton class="btn-sm danger" {onconfirm}>{"Remove"}</ConfirmableButton>));
-    let up =
-        onreorder(-1).map(|onclick| html!(<span class="btn btn-sm symbol" {onclick}>{"🠉"}</span>));
-    let down =
-        onreorder(1).map(|onclick| html!(<span class="btn btn-sm symbol" {onclick}>{"🠋"}</span>));
+    let remove = props.onremove.as_ref().map(|c| c.reform(|_| ())).map(|onconfirm| {
+        html!(<ConfirmableButton class="btn-sm btn-danger" {onconfirm}>{"Remove"}</ConfirmableButton>)
+    });
 
     html!(
         <section class="rows gap-xs">
             <section class="columns gap-xs">
-            <section class="inline-form text-sm fill">
-                <input class="fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
+            <section class="inline-form fill">
+                <input class="input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
                 {remove}
-                <span class="btn primary btn-sm" onclick={onsave}>{"Save"}</span>
+                <span class="btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
                 <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
             </section>
-            <section class="inline-form text-sm">
-                {up}
-                {down}
-            </section>
+            {onreorder}
             </section>
             <section class="inline-form">
                 <ChannelSelect class="btn btn-xs channel" value={value.channel} onchange={onchangechannel} />
             </section>
         </section>
     )
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct ReorderPortProps {
+    pub(crate) index: usize,
+    pub(crate) length: usize,
+    #[prop_or_default]
+    pub(crate) onreorder: Callback<i32>,
+}
+
+#[function_component(ReorderPort)]
+pub(crate) fn edit_port(props: &ReorderPortProps) -> Html {
+    let onreorder = |number: i32| props.onreorder.reform(move |_| number);
+
+    let up = {
+        let class = classes!(
+            "btn",
+            "btn-sm",
+            "btn-symbol",
+            (props.index == 0).then_some("disabled")
+        );
+        let onclick = onreorder(-1);
+        html!(<span {class} {onclick}>{"🠉"}</span>)
+    };
+
+    let down = {
+        let class = classes!(
+            "btn",
+            "btn-sm",
+            "btn-symbol",
+            (props.index.saturating_add(1) >= props.length).then_some("disabled")
+        );
+        let onclick = onreorder(1);
+        html!(<span {class} {onclick}>{"🠋"}</span>)
+    };
+
+    html! {
+        <section class="inline-form">
+            {up}
+            {down}
+        </section>
+    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -119,10 +165,10 @@ pub(crate) fn confirm_button(props: &ConfirmButtonProps) -> Html {
     class.push("btn");
 
     let mut danger = class.clone();
-    danger.push("danger");
+    danger.push("btn-danger");
 
     let mut primary = class.clone();
-    primary.push("primary");
+    primary.push("btn-primary");
 
     html! {
         <>
@@ -185,20 +231,20 @@ pub(crate) struct AddedPort {
 pub(crate) struct AddPortProps {
     pub(crate) onaddport: Callback<AddedPort>,
     pub(crate) direction: Direction,
-    pub(crate) number: u32,
+    pub(crate) length: usize,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
 
 #[function_component(AddPort)]
 pub(crate) fn add_port(props: &AddPortProps) -> Html {
-    let state = use_state(|| None::<AddedPort>);
+    let state = use_state(|| false);
 
-    if let Some(p) = &*state {
+    if *state {
         let onsave = props.onaddport.reform({
             let state = state.clone();
             move |value| {
-                state.set(None);
+                state.set(false);
                 value
             }
         });
@@ -206,34 +252,30 @@ pub(crate) fn add_port(props: &AddPortProps) -> Html {
         let oncancel = Callback::from({
             let state = state.clone();
             move |_| {
-                state.set(None);
+                state.set(false);
             }
         });
 
+        let base = props.direction.port_name();
+        let length = props.length;
+
         html! {
             <EditPort
-                name={p.name.clone()}
+                name={format!("{base}_{length}")}
                 direction={props.direction}
-                channel={p.channel}
-                number={props.number}
-                edited={p.edited}
+                channel={Channel::None}
+                edited={false}
+                {length}
                 {onsave}
                 {oncancel} />
         }
     } else {
-        let base = props.direction.port_name();
-        let number = props.number;
-
         let onclick = Callback::from(move |_| {
-            state.set(Some(AddedPort {
-                name: format!("{base}_{number}"),
-                channel: Channel::None,
-                edited: false,
-            }));
+            state.set(true);
         });
 
         html! {
-            <button class="btn btn-sm primary" {onclick}>{"+port"}</button>
+            <button class="btn btn-sm btn-primary" {onclick}>{"+port"}</button>
         }
     }
 }

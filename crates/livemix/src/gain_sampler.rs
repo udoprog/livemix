@@ -18,8 +18,8 @@ const MAX_QUEUE: usize = BIAS.len();
 #[derive(Clone)]
 struct Entry {
     timeout: Instant,
-    inputs: BTreeMap<(u32, PortUuid), f32>,
-    outputs: BTreeMap<(u32, PortUuid), f32>,
+    inputs: BTreeMap<PortUuid, f32>,
+    outputs: BTreeMap<PortUuid, f32>,
 }
 
 impl Entry {
@@ -39,8 +39,8 @@ pub struct GainSampler {
     deadline: Instant,
     shared: Shared,
     queue: VecDeque<Entry>,
-    input_samples: BTreeMap<(u32, PortUuid), f32>,
-    output_samples: BTreeMap<(u32, PortUuid), f32>,
+    input_samples: BTreeMap<PortUuid, f32>,
+    output_samples: BTreeMap<PortUuid, f32>,
     sampling_receive: Receiver<Sampling>,
     sampling_return: Sender<Sampling>,
 }

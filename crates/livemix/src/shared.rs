@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future;
 use std::sync::{Arc, Weak};
 
@@ -62,8 +62,8 @@ pub enum ClientEvent {
 
 #[derive(Default)]
 pub(crate) struct ClientSampling {
-    inputs: Vec<f32>,
-    outputs: Vec<f32>,
+    inputs: Vec<(PortUuid, f32)>,
+    outputs: Vec<(PortUuid, f32)>,
 }
 
 struct ClientInner {
@@ -83,20 +83,22 @@ struct ClientInner {
 impl ClientInner {
     /// Update samples.
     #[inline]
-    pub fn update_samples<'a, K>(
+    pub fn update_samples<'a>(
         &self,
-        inputs: impl IntoIterator<Item = (K, &'a f32)>,
-        outputs: impl IntoIterator<Item = (K, &'a f32)>,
+        inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
+        outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
     ) {
         let mut sampling = self.sampling.lock();
 
         sampling.inputs.clear();
         sampling.outputs.clear();
 
-        sampling.inputs.extend(inputs.into_iter().map(|(_, &s)| s));
+        sampling
+            .inputs
+            .extend(inputs.into_iter().map(|(&id, &s)| (id, s)));
         sampling
             .outputs
-            .extend(outputs.into_iter().map(|(_, &s)| s));
+            .extend(outputs.into_iter().map(|(&id, &s)| (id, s)));
 
         self.samples_notify.notify_one();
     }
@@ -117,7 +119,7 @@ pub struct SharedState<'a> {
 
 impl SharedState<'_> {
     /// Lock and return information on input ports.
-    pub fn ports(&self, direction: Direction) -> &Mutex<BTreeMap<PortUuid, Port>> {
+    pub fn ports(&self, direction: Direction) -> &Mutex<HashMap<PortUuid, Port>> {
         match direction {
             Direction::Input => &self.inner.input_ports,
             Direction::Output => &self.inner.output_ports,
@@ -131,10 +133,10 @@ impl SharedState<'_> {
         SharedPorts { inputs, outputs }
     }
 
-    pub fn update_client_samples<'a, K>(
+    pub fn update_client_samples<'a>(
         &self,
-        inputs: impl IntoIterator<Item = (K, &'a f32)> + Copy,
-        outputs: impl IntoIterator<Item = (K, &'a f32)> + Copy,
+        inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
+        outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
@@ -146,8 +148,8 @@ impl SharedState<'_> {
 
 /// Shared access to input and output ports.
 pub struct SharedPorts<'a> {
-    inputs: MutexGuard<'a, BTreeMap<PortUuid, Port>>,
-    outputs: MutexGuard<'a, BTreeMap<PortUuid, Port>>,
+    inputs: MutexGuard<'a, HashMap<PortUuid, Port>>,
+    outputs: MutexGuard<'a, HashMap<PortUuid, Port>>,
 }
 
 impl SharedPorts<'_> {
@@ -168,7 +170,7 @@ impl SharedPorts<'_> {
 
     /// Get a reference to a port.
     #[inline]
-    pub fn direction(&self, direction: Direction) -> &BTreeMap<PortUuid, Port> {
+    pub fn direction(&self, direction: Direction) -> &HashMap<PortUuid, Port> {
         match direction {
             Direction::Input => &self.inputs,
             Direction::Output => &self.outputs,
@@ -205,7 +207,11 @@ impl SharedClient {
 
     /// Collect output samples.
     #[inline]
-    pub fn take_samples(&self, inputs: &mut Vec<f32>, outputs: &mut Vec<f32>) {
+    pub fn take_samples(
+        &self,
+        inputs: &mut Vec<(PortUuid, f32)>,
+        outputs: &mut Vec<(PortUuid, f32)>,
+    ) {
         inputs.clear();
         outputs.clear();
 
@@ -216,10 +222,10 @@ impl SharedClient {
 
     /// Update and replace samples.
     #[inline]
-    pub fn update_samples<'a, K>(
+    pub fn update_samples<'a>(
         &self,
-        inputs: impl IntoIterator<Item = (K, &'a f32)>,
-        outputs: impl IntoIterator<Item = (K, &'a f32)>,
+        inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
+        outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
     ) {
         self.inner.update_samples(inputs, outputs);
     }
@@ -347,49 +353,48 @@ impl SharedClient {
 
     /// Reorder the given port.
     pub fn reorder_port(&self, direction: api::Direction, port_id: PortUuid, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
         let mut ports = match direction {
             api::Direction::Input => self.inner.shared.input_ports.lock(),
             api::Direction::Output => self.inner.shared.output_ports.lock(),
         };
 
-        let mut current = ports.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
-        current.sort();
+        let mut sort = ports.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
+        sort.sort();
 
-        // Get the current position.
-        let Some(old) = current.iter().position(|(_, id)| *id == port_id) else {
+        // Get current defacto position and calculate the new position.
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == port_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
             return;
         };
 
-        let Ok(old) = u32::try_from(old) else {
-            return;
-        };
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
 
-        let Some(new) = old.checked_add_signed(delta) else {
-            return;
-        };
+        let mut changed = false;
 
-        let value = current.remove(old as usize);
-        current.insert((new as usize).min(current.len()), value);
+        for (new_order, (order, id)) in sort.into_iter().enumerate() {
+            let new_order = new_order as u32;
 
-        for (new_order, (order, id)) in current.into_iter().enumerate() {
-            let Ok(new_order) = u32::try_from(new_order) else {
-                continue;
-            };
-
-            if order != new_order {
-                let Some(p) = ports.get_mut(&id) else {
-                    continue;
-                };
-
+            if order != new_order
+                && let Some(p) = ports.get_mut(&id)
+            {
                 p.order = new_order;
+                changed = true;
             }
         }
 
-        // NB: We include ourselves in the update, since we expect the add port
-        // event to be triggered with the chosen name.
-        self.inner
-            .shared
-            .notify(ClientEvent::PortsReordered(direction));
+        if changed {
+            self.inner
+                .shared
+                .notify(ClientEvent::PortsReordered(direction));
+        }
     }
 
     /// Add a link.
@@ -461,16 +466,16 @@ impl Port {
 
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) inputs: Vec<((u32, PortUuid), f32)>,
-    pub(crate) outputs: Vec<((u32, PortUuid), f32)>,
+    pub(crate) inputs: Vec<(PortUuid, f32)>,
+    pub(crate) outputs: Vec<(PortUuid, f32)>,
 }
 
 struct SharedInner {
     /// Unique machine identifier.
     machine_id: [u8; 6],
-    input_ports: Mutex<BTreeMap<PortUuid, Port>>,
-    output_ports: Mutex<BTreeMap<PortUuid, Port>>,
-    links: Mutex<BTreeSet<(PortUuid, PortUuid)>>,
+    input_ports: Mutex<HashMap<PortUuid, Port>>,
+    output_ports: Mutex<HashMap<PortUuid, Port>>,
+    links: Mutex<HashSet<(PortUuid, PortUuid)>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
@@ -515,16 +520,16 @@ impl Shared {
             .iter()
             .filter(|p| p.direction == Direction::Input)
             .map(|p| (p.id, to_shared(p)))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<HashMap<_, _>>();
 
         let output_ports = config
             .ports
             .iter()
             .filter(|p| p.direction == Direction::Output)
             .map(|p| (p.id, to_shared(p)))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<HashMap<_, _>>();
 
-        let links = config.links.clone();
+        let links = config.links.iter().cloned().collect();
 
         Ok(Self {
             inner: Arc::new(SharedInner {

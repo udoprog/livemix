@@ -6,6 +6,9 @@ use std::fmt::Write;
 
 use api::{Direction, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
+use tracing::Level;
+use tracing_subscriber::{Registry, layer::SubscriberExt};
+use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
@@ -271,8 +274,16 @@ impl Component for App {
                     return false;
                 };
 
-                *self.global.input_samples.borrow_mut() = input_samples;
-                *self.global.output_samples.borrow_mut() = output_samples;
+                self.global
+                    .input_samples
+                    .borrow_mut()
+                    .replace(&input_samples);
+
+                self.global
+                    .output_samples
+                    .borrow_mut()
+                    .replace(&output_samples);
+
                 self.global.bump();
                 true
             }
@@ -286,7 +297,7 @@ impl Component for App {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let error = if !self.error.is_empty() {
             let onclick = ctx.link().callback(|_| Msg::ClearError);
-            html! { <><span>{" / "}</span><span class="danger clickable" {onclick}>{self.error.clone()}</span></> }
+            html! { <><span>{" / "}</span><span class="text danger clickable" {onclick}>{self.error.clone()}</span></> }
         } else {
             html! {}
         };
@@ -295,14 +306,14 @@ impl Component for App {
 
         let status = if self.open {
             html! {
-                <div class="status pad-sm success">
+                <div id="status" class="text text-xs text-success pad-xs">
                     {format!("Connected / {started}")}
                     {error}
                 </div>
             }
         } else {
             html! {
-                <div class="status pad-sm danger">
+                <div id="status" class="text text-xs text-danger pad-xs">
                     {format!("Disconnected / {started}")}
                     {error}
                 </div>
@@ -349,7 +360,7 @@ impl Component for App {
                 }
                 Route::NotFound => {
                     html! {
-                        <div id="content" class="container">{"There is nothing here"}</div>
+                        <div id="content" class="page banner danger">{"There is nothing here"}</div>
                     }
                 }
             }
@@ -379,7 +390,17 @@ impl Component for App {
 }
 
 fn main() {
-    wasm_logger::init(wasm_logger::Config::default());
-    log::trace!("Started up");
+    console_error_panic_hook::set_once();
+
+    let mut config = WASMLayerConfigBuilder::new();
+    config.set_max_level(Level::INFO);
+
+    if let Err(error) = tracing::subscriber::set_global_default(
+        Registry::default().with(WASMLayer::new(config.build())),
+    ) {
+        panic!("Failed to set logger: {error:?}");
+    }
+
+    tracing::trace!("Started up");
     yew::Renderer::<App>::new().render();
 }

@@ -387,7 +387,7 @@ pub enum StateBody {
 #[derive(Debug, Encode, Decode)]
 pub struct SamplesBody {
     /// Input samples collected.
-    pub input_samples: Vec<f32>,
+    pub input_samples: Vec<(PortUuid, f32)>,
     /// Output samples collected.
-    pub output_samples: Vec<f32>,
+    pub output_samples: Vec<(PortUuid, f32)>,
 }

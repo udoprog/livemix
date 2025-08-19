@@ -2,7 +2,7 @@ mod slider;
 pub(crate) use self::slider::Slider;
 
 mod input;
-pub(crate) use self::input::{AddPort, EditPort};
+pub(crate) use self::input::{AddPort, AddedPort, EditPort, ReorderPort};
 
 mod mix;
 pub(crate) use self::mix::Mix;

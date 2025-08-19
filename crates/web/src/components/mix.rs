@@ -81,9 +81,9 @@ impl Component for Mix {
                     <h4>{direction.long()}</h4>
 
                     <div class="columns gap-sm">
-                        {for sliders.values().enumerate().map(|(index, s)| {
+                        {for sliders.values().map(|s| {
                             let port_id = s.port_id;
-                            let gain = gains.get(index).copied().unwrap_or_default();
+                            let gain = gains.get(s.port_id);
 
                             let name;
                             let channel;
@@ -125,7 +125,7 @@ impl Component for Mix {
                 let onclick = ctx.link().callback(move |_| Msg::Toggle(direction));
                 let classes = classes!(
                     "btn",
-                    "primary",
+                    "btn-primary",
                     (!self.hide.contains(&direction)).then_some("active")
                 );
 

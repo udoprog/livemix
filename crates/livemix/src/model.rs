@@ -86,7 +86,7 @@ impl Config {
                     self.changed = true;
                 }
                 ClientEvent::LinkAdded(from, to) => {
-                    if self.links.insert((from, to)) {
+                    if !self.links.insert((from, to)) {
                         self.changed = true;
                     }
                 }
@@ -100,10 +100,8 @@ impl Config {
                     let ports = ports.direction(direction);
 
                     for p in &mut self.ports {
-                        if p.direction == direction {
-                            if let Some(port) = ports.get(&p.id) {
-                                p.order = port.order;
-                            }
+                        if let Some(port) = ports.get(&p.id) {
+                            p.order = port.order;
                         }
                     }
                 }

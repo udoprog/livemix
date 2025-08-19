@@ -28,14 +28,43 @@ pub(crate) struct Slider {
 }
 
 #[derive(Debug)]
+pub(crate) struct Samples {
+    data: HashMap<PortUuid, f32>,
+}
+
+impl Samples {
+    fn new() -> Self {
+        Self {
+            data: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn replace(&mut self, samples: &[(PortUuid, f32)]) {
+        for (id, value) in samples {
+            self.data.insert(*id, *value);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, id: PortUuid) -> f32 {
+        let Some(s) = self.data.get(&id) else {
+            return 0.0;
+        };
+
+        *s
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct State {
     pub(crate) input_sliders: RefCell<ById<PortUuid, Slider>>,
     pub(crate) output_sliders: RefCell<ById<PortUuid, Slider>>,
     pub(crate) input_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) links: RefCell<BTreeSet<(PortUuid, PortUuid)>>,
-    pub(crate) input_samples: RefCell<Vec<f32>>,
-    pub(crate) output_samples: RefCell<Vec<f32>>,
+    pub(crate) input_samples: RefCell<Samples>,
+    pub(crate) output_samples: RefCell<Samples>,
 }
 
 pub(crate) trait Identifiable<I> {
@@ -209,8 +238,8 @@ impl State {
             input_ports: RefCell::new(ById::new()),
             output_ports: RefCell::new(ById::new()),
             links: RefCell::new(BTreeSet::new()),
-            input_samples: RefCell::new(Vec::new()),
-            output_samples: RefCell::new(Vec::new()),
+            input_samples: RefCell::new(Samples::new()),
+            output_samples: RefCell::new(Samples::new()),
         }
     }
 
@@ -233,7 +262,7 @@ impl State {
     }
 
     #[inline]
-    pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Vec<f32>> {
+    pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Samples> {
         match direction {
             Direction::Input => &self.input_samples,
             Direction::Output => &self.output_samples,

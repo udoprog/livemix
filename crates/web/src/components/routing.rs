@@ -61,7 +61,7 @@ impl Component for Routing {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
-                log::error!("WebSocket error: {error}");
+                tracing::error!("WebSocket error: {error}");
                 false
             }
             Msg::AddLink(from, to) => {
@@ -117,14 +117,14 @@ impl Component for Routing {
                     <section class="table-row">
                         <section class="table-cell"></section>
 
-                        {for outputs.values().enumerate().filter_map(|(index, to)| {
+                        {for outputs.values().filter_map(|to| {
                             if !filter_to.is_empty() {
                                 if to.id != filter_to {
                                     return None;
                                 }
                             }
 
-                            let gain = output_samples.get(index).copied().unwrap_or(0.0);
+                            let gain = output_samples.get(to.id);
 
                             Some(html! {
                                 <section class="table-cell column-header">
@@ -142,14 +142,14 @@ impl Component for Routing {
                         })}
                     </section>
 
-                    {for inputs.values().enumerate().filter_map(|(index, from)| {
+                    {for inputs.values().filter_map(|from| {
                         if !filter_from.is_empty() {
                             if from.id != filter_from {
                                 return None;
                             }
                         }
 
-                        let gain = input_samples.get(index).copied().unwrap_or(0.0);
+                        let gain = input_samples.get(from.id);
 
                         let from_id = from.id;
 

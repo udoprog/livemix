@@ -38,7 +38,6 @@ struct Output<'a> {
 #[derive(Default, Clone, Copy)]
 pub struct PortData {
     uuid: PortUuid,
-    order: u32,
     gain: f32,
     muted: bool,
     sample: f32,
@@ -187,7 +186,7 @@ where
                                 if d.uuid.is_empty() {
                                     None
                                 } else {
-                                    Some(((d.order, d.uuid), d.sample))
+                                    Some((d.uuid, d.sample))
                                 }
                             }));
 
@@ -198,7 +197,7 @@ where
                                 if d.uuid.is_empty() {
                                     None
                                 } else {
-                                    Some(((d.order, d.uuid), d.sample))
+                                    Some((d.uuid, d.sample))
                                 }
                             }));
 
@@ -784,7 +783,6 @@ impl Processor {
                     }
 
                     datas[local_id.index()].uuid = p.id;
-                    datas[local_id.index()].order = p.order;
                     datas[local_id.index()].gain = p.volume;
                     datas[local_id.index()].muted = p.mute;
                 }
@@ -803,6 +801,19 @@ impl Processor {
 
                         node_changed = true;
                         datas[local_id.index()] = PortData::default();
+                    }
+
+                    match direction {
+                        api::Direction::Input => {
+                            if let Some(line) = self.routes.get_mut(local_id.index()) {
+                                *line = 0;
+                            }
+                        }
+                        api::Direction::Output => {
+                            for line in &mut self.routes[..] {
+                                line.clear_bit(local_id.index() as u32);
+                            }
+                        }
                     }
                 }
                 ClientEvent::LinkAdded(from, to) => {
@@ -831,27 +842,7 @@ impl Processor {
                         line.clear_bit(to.index() as u32);
                     }
                 }
-                ClientEvent::PortsReordered(direction) => {
-                    let shared = client.shared();
-                    let ports = shared.shared_ports();
-
-                    let datas = match direction {
-                        api::Direction::Input => &mut self.input_data,
-                        api::Direction::Output => &mut self.output_data,
-                    };
-
-                    for p in ports.direction(direction).values() {
-                        let Some(local_id) = self.to_port.get(&(direction, p.id)) else {
-                            continue;
-                        };
-
-                        let Some(data) = datas.get_mut(local_id.index()) else {
-                            continue;
-                        };
-
-                        data.order = p.order;
-                    }
-                }
+                ClientEvent::PortsReordered(..) => { /* not interested in re-ordering events */ }
             }
         }
 

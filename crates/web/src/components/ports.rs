@@ -6,8 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::input::AddedPort;
-use crate::components::{AddPort, ButtonLink, EditPort, LineLevels};
+use crate::components::{AddPort, AddedPort, ButtonLink, EditPort, LineLevels, ReorderPort};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -71,7 +70,7 @@ impl Component for Ports {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
-                log::error!("WebSocket error: {error}");
+                tracing::error!("WebSocket error: {error}");
                 false
             }
             Msg::SetGlobal(global) => {
@@ -175,14 +174,14 @@ impl Component for Ports {
             let onaddport = ctx
                 .link()
                 .callback(move |port: AddedPort| Msg::AddPort(direction, port));
-            let number = u32::try_from(ports.len()).unwrap_or(u32::MAX);
+            let length = ports.len();
 
             inner.push(html! {
                 <div class="rows fill gap-sm">
                     <h4>{direction.long()}</h4>
 
                     {for ports.values().enumerate().map(move |(index, port)| {
-                        let gain = gains.get(index).copied().unwrap_or_default();
+                        let gain = gains.get(port.id);
                         let port_id = port.id;
                         let edit = self.edited.contains(&port_id);
 
@@ -201,17 +200,31 @@ impl Component for Ports {
                             let oncancel = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, false));
 
                             html! {
-                                <EditPort {onsave} name={port.name.clone()} {number} {direction} channel={port.channel} {onreorder} edited={true} {oncancel} {onremove} />
+                                <EditPort
+                                    {onsave}
+                                    name={port.name.clone()}
+                                    {index}
+                                    {length}
+                                    {direction}
+                                    channel={port.channel}
+                                    {onreorder}
+                                    edited={true}
+                                    {oncancel} {onremove} />
                             }
                         } else {
+                            let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
                             let onclick = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, true));
 
                             right = Some(html! {
                                 <>
                                     <section class="table-fill"></section>
                                     <section class="table-cell">
-                                        <section class="push btn-group">
-                                            <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"routes"}</ButtonLink>
+                                        <section class="columns gap-xs">
+                                            <section class="btn-group">
+                                                <span class="btn btn-sm btn-warning" onclick={&onclick}>{"Edit"}</span>
+                                                <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"Routes"}</ButtonLink>
+                                            </section>
+                                            <ReorderPort {index} {length} {onreorder} />
                                         </section>
                                     </section>
                                 </>
@@ -219,7 +232,7 @@ impl Component for Ports {
 
                             html! {
                                 <section class="rows gap-sm">
-                                    <span class="link text text-sm" title="Click to edit" {onclick}>{port.name.clone()}</span>
+                                    <span class="link text-block text-block-sm" title="Click to edit" {onclick}>{port.name.clone()}</span>
                                 </section>
                             }
                         };
@@ -227,7 +240,7 @@ impl Component for Ports {
                         html! {
                             <>
                                 <div key={port.id} class="columns gap-sm table">
-                                    <section class="table-cell text-sm rows">
+                                    <section class="table-cell rows">
                                         {left}
                                     </section>
                                     {right}
@@ -239,12 +252,12 @@ impl Component for Ports {
                     })}
 
                     <div>
-                        <AddPort {onaddport} {direction} {number} />
+                        <AddPort {onaddport} {direction} {length} />
                     </div>
 
                     {ports.is_empty().then(|| html! {
                         <div>
-                            <span class="text warning">{"No ports"}</span>
+                            <span class="text btn-warning">{"No ports"}</span>
                         </div>
                     })}
                 </div>

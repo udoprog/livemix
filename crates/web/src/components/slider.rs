@@ -152,15 +152,15 @@ impl Component for Slider {
 
         let mute_classes = classes!(
             "btn",
-            "square",
-            "mute",
+            "btn-square",
+            "btn-mute",
             "blink-active",
             mute.then_some("active")
         );
         let solo_classes = classes!(
             "btn",
-            "square",
-            "solo",
+            "btn-square",
+            "btn-solo",
             "blink-active",
             solo.then_some("active")
         );
