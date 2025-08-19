@@ -3,3 +3,7 @@ resolver = "3"
 members = [
     "crates/*"
 ]
+
+[patch.crates-io]
+yew = { git = "https://github.com/udoprog/yew", branch = "remove-spans" }
+yew-router = { git = "https://github.com/udoprog/yew", branch = "remove-spans" }
