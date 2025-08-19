@@ -40,6 +40,8 @@ pub(crate) struct BtnLinkProps {
     pub(crate) children: Html,
     #[prop_or_default]
     pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) title: Option<String>,
 }
 
 #[function_component(ButtonLink)]
@@ -61,7 +63,7 @@ pub(crate) fn btn_link(props: &BtnLinkProps) -> Html {
     class.push("btn");
 
     html! {
-        <section {onclick} {class}>{children}</section>
+        <section {onclick} {class} title={props.title.clone()}>{children}</section>
     }
 }
 
