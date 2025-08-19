@@ -6,7 +6,9 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::{AddPort, AddedPort, ButtonLink, EditPort, LineLevels, ReorderPort};
+use crate::components::{
+    AddPort, AddedPort, ButtonLink, ConfirmableButton, EditPort, LineLevels, ReorderPort,
+};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -192,10 +194,6 @@ impl Component for Ports {
                                 Msg::SavePort(direction, port_id, port)
                             });
 
-                            let onremove = ctx.link().callback(move |()| {
-                                Msg::RemovePort(direction, port_id)
-                            });
-
                             let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
                             let oncancel = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, false));
 
@@ -209,11 +207,15 @@ impl Component for Ports {
                                     channel={port.channel}
                                     {onreorder}
                                     edited={true}
-                                    {oncancel} {onremove} />
+                                    {oncancel} />
                             }
                         } else {
                             let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
                             let onclick = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, true));
+
+                            let onremove = ctx.link().callback(move |()| {
+                                Msg::RemovePort(direction, port_id)
+                            });
 
                             right = Some(html! {
                                 <>
@@ -221,7 +223,8 @@ impl Component for Ports {
                                     <section class="table-cell">
                                         <section class="columns gap-xs">
                                             <section class="btn-group">
-                                                <span class="btn btn-sm btn-warning" onclick={&onclick}>{"Edit"}</span>
+                                                <span class="btn btn-sm" onclick={&onclick}>{"Edit"}</span>
+                                                <ConfirmableButton class="btn-sm" onconfirm={onremove}>{"Remove"}</ConfirmableButton>
                                                 <ButtonLink to={Route::PortRouting { direction, port_id: port.id }} class={"btn-sm"}>{"Routes"}</ButtonLink>
                                             </section>
                                             <ReorderPort {index} {length} {onreorder} />

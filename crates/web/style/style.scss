@@ -277,10 +277,6 @@ input {
         flex: 1;
     }
 
-    & > input {
-        min-width: 10em;
-    }
-
     & > input[type=text] {
         color: $text-color;
         background-color: $input-background;
@@ -293,17 +289,24 @@ input {
         &:focus {
             outline: none;
         }
+    }
 
-        &.input {
-            padding-left: $input-padding;
-            padding-right: $input-padding;
-            padding-top: 0;
-            padding-bottom: 0;
+    .input {
+        min-width: 10em;
 
-            @include sizes(height, $input-height, $height-scale);
-            @include sizes(line-height, $input-height, $height-scale);
-            @include sizes(font-size, $font-size, $font-scale);
+        &-narrow {
+            min-width: 2em;
+            width: 2em;
         }
+
+        padding-left: $input-padding;
+        padding-right: $input-padding;
+        padding-top: 0;
+        padding-bottom: 0;
+
+        @include sizes(height, $input-height, $height-scale);
+        @include sizes(line-height, $input-height, $height-scale);
+        @include sizes(font-size, $font-size, $font-scale);
     }
 }
 
@@ -358,6 +361,10 @@ input {
     @include sizes(font-size, $font-size, $font-scale);
     @include block-variant($button-color, btn);
     @include block-variants(btn, $hover: true);
+
+    &-input {
+        background-color: $input-background;
+    }
 
     &-solo {
         @include block-variant($solo-color, btn-solo, $hover: true);
