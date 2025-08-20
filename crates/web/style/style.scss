@@ -145,6 +145,28 @@ h6 {
     }
 }
 
+@mixin input-padding($values: 14px 12px 10px 6px) {
+    &-lg {
+        padding-left: nth($values, 1);
+        padding-right: nth($values, 1);
+    }
+
+    &, &-md {
+        padding-left: nth($values, 2);
+        padding-right: nth($values, 2);
+    }
+
+    &-sm {
+        padding-left: nth($values, 3);
+        padding-right: nth($values, 3);
+    }
+
+    &-xs {
+        padding-left: nth($values, 4);
+        padding-right: nth($values, 4);
+    }
+}
+
 .pad {
     @include sizes(padding, $padding, 1.5);
 }
@@ -320,6 +342,7 @@ input {
 
         @include sizes(height, $input-height, $height-scale);
         @include font-sizes();
+        @include input-padding();
     }
 }
 
@@ -348,8 +371,6 @@ input {
 }
 
 .btn {
-    padding-left: $input-padding;
-    padding-right: $input-padding;
     padding-top: 0;
     padding-bottom: 0;
 
@@ -368,7 +389,7 @@ input {
 
     &-symbol {
         font-weight: bold;
-        width: 2em;
+        width: 2.6em;
     }
 
     &:not(.disabled) {
@@ -378,6 +399,7 @@ input {
     @include sizes(height, $input-height, $height-scale);
     @include sizes(line-height, $input-height, $height-scale);
     @include font-sizes();
+    @include input-padding();
     @include block-variant($button-color, btn, $hover: true);
     @include block-variants(btn, $hover: true);
 
@@ -414,9 +436,8 @@ input {
 
 .text-block {
     display: block;
-    padding: $input-padding;
-
     @include color-variants();
+    @include sizes(line-height, $input-height, $height-scale);
     @include font-sizes();
 }
 
