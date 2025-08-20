@@ -7,6 +7,9 @@ pub(crate) use self::mix::Mix;
 mod ports;
 pub(crate) use self::ports::Ports;
 
+mod buses;
+pub(crate) use self::buses::Buses;
+
 mod routing;
 pub(crate) use self::routing::Routing;
 

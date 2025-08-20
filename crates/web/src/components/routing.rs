@@ -26,11 +26,14 @@ impl From<ws::Error> for Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ws: ws::Handle,
+    pub(crate) onwebsocketerror: Callback<ws::Error>,
     pub(crate) ready: bool,
     #[prop_or_default]
     pub(crate) filter_from: PortUuid,
     #[prop_or_default]
     pub(crate) filter_to: PortUuid,
+    #[prop_or_default]
+    pub(crate) filter_bus: Option<BusUuid>,
 }
 
 pub(crate) struct Routing {
@@ -61,7 +64,7 @@ impl Component for Routing {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
-                tracing::error!("WebSocket error: {error}");
+                ctx.props().onwebsocketerror.emit(error);
                 false
             }
             Msg::AddLink(bus_id, from, to) => {
@@ -109,16 +112,20 @@ impl Component for Routing {
         let buses = self.global.buses.borrow();
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
+        let filter_bus = ctx.props().filter_bus;
 
-        let buses = buses.values().map(|bus| {
-            let name = match bus.id {
-                BusUuid::MAIN => String::from("Main Bus"),
-                id => format!("Bus {id}"),
-            };
+        let buses = buses.values().flat_map(|bus| {
+            if let Some(filter_bus) = filter_bus {
+                if bus.id != filter_bus {
+                    return None;
+                }
+            }
 
-            html! {
+            let bus_id = bus.id;
+
+            let content = html! {
                 <div class="rows gap-xs page">
-                    <h4><TextLink to={Route::Routing} title="Show all routes">{name}</TextLink></h4>
+                    <h4><TextLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</TextLink></h4>
 
                     <section class="table table-routing">
                         <section class="table-row">
@@ -181,7 +188,6 @@ impl Component for Routing {
                                             }
                                         }
 
-                                        let bus_id = bus.id;
                                         let to_id = to.id;
 
                                         let onchange = ctx.link().callback(move |e: Event| {
@@ -207,7 +213,9 @@ impl Component for Routing {
                         })}
                     </section>
                 </div>
-            }
+            };
+
+            Some(content)
         });
 
         html! {

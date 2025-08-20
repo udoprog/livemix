@@ -34,6 +34,7 @@ impl From<ws::Error> for Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ws: ws::Handle,
+    pub(crate) onwebsocketerror: Callback<ws::Error>,
     pub(crate) ready: bool,
 }
 
@@ -71,7 +72,7 @@ impl Component for Ports {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
-                tracing::error!("WebSocket error: {error}");
+                ctx.props().onwebsocketerror.emit(error);
                 false
             }
             Msg::SetGlobal(global) => {

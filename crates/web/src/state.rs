@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -9,6 +9,8 @@ use api::{BusUuid, Channel, Direction, PortUuid};
 #[derive(Debug)]
 pub(crate) struct Bus {
     pub(crate) id: BusUuid,
+    pub(crate) order: u32,
+    pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) links: BTreeSet<(PortUuid, PortUuid)>,
 }
@@ -69,7 +71,7 @@ pub(crate) struct State {
     pub(crate) output_sliders: RefCell<ById<PortUuid, Slider>>,
     pub(crate) input_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<ById<PortUuid, Port>>,
-    pub(crate) buses: RefCell<BTreeMap<BusUuid, Bus>>,
+    pub(crate) buses: RefCell<ById<BusUuid, Bus>>,
     pub(crate) input_samples: RefCell<Samples>,
     pub(crate) output_samples: RefCell<Samples>,
 }
@@ -102,7 +104,7 @@ impl Identifiable<BusUuid> for Bus {
 
     #[inline]
     fn order(&self) -> u32 {
-        0
+        self.order
     }
 }
 
@@ -191,6 +193,32 @@ where
         old
     }
 
+    /// Insert or update an element already in the collection.
+    ///
+    /// Returns `true` if the element was updated, `false` otherwise.
+    ///
+    /// The provided `update` function is expected to return a boolean indicating them same.
+    #[inline]
+    pub(crate) fn insert_or_update(
+        &mut self,
+        id: I,
+        new: impl FnOnce() -> T,
+        update: impl FnOnce(&mut T) -> bool,
+    ) -> bool {
+        let changed = if let Some(index) = self.mapping.get(&id).copied() {
+            update(&mut self.data[index])
+        } else {
+            self.data.push(new());
+            true
+        };
+
+        if changed {
+            self.sort();
+        }
+
+        changed
+    }
+
     /// Sort the current collection.
     #[inline]
     pub(crate) fn sort(&mut self) {
@@ -256,7 +284,7 @@ impl State {
             output_sliders: RefCell::new(ById::new()),
             input_ports: RefCell::new(ById::new()),
             output_ports: RefCell::new(ById::new()),
-            buses: RefCell::new(BTreeMap::new()),
+            buses: RefCell::new(ById::new()),
             input_samples: RefCell::new(Samples::new()),
             output_samples: RefCell::new(Samples::new()),
         }

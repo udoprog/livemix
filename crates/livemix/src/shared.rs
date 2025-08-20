@@ -53,16 +53,18 @@ pub enum ClientEvent {
     PortUpdated(api::Direction, PortUuid),
     /// A port has been removed.
     PortRemoved(api::Direction, PortUuid),
+    /// Ports have been reordered.
+    PortsReordered(api::Direction),
     /// A bus has been added.
     BusUpdated(BusUuid),
     /// A bus has been removed.
     BusRemoved(BusUuid),
+    /// Buses have been reordered.
+    BusesReordered,
     /// A link was added.
     LinkAdded(BusUuid, PortUuid, PortUuid),
     /// A link was removed.
     LinkRemoved(BusUuid, PortUuid, PortUuid),
-    /// Ports have been reordered.
-    PortsReordered(api::Direction),
 }
 
 #[derive(Default)]
@@ -199,6 +201,12 @@ impl SharedBuses<'_> {
     #[inline]
     pub fn get(&self, bus_id: &BusUuid) -> Option<&Bus> {
         self.buses.get(bus_id)
+    }
+
+    /// Iterate over buses.
+    #[inline]
+    pub fn values(&self) -> impl Iterator<Item = &Bus> {
+        self.buses.values()
     }
 }
 
@@ -425,6 +433,87 @@ impl SharedClient {
         }
     }
 
+    /// Set the volume for a port.
+    pub fn add_bus(&self, name: &str) {
+        let mut buses = self.inner.shared.buses.lock();
+
+        let bus_id = BusUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
+        let order = buses.len() as u32;
+        buses.insert(bus_id, Bus::new(bus_id, order, name.to_owned()));
+
+        self.inner.shared.notify(ClientEvent::BusUpdated(bus_id));
+    }
+
+    /// Remove the given bus.
+    pub fn remove_bus(&self, bus_id: BusUuid) {
+        let mut buses = self.inner.shared.buses.lock();
+
+        if buses.remove(&bus_id).is_some() {
+            self.inner.shared.notify(ClientEvent::BusRemoved(bus_id));
+        }
+    }
+
+    /// Remove the given bus.
+    pub fn edit_bus(&self, bus_id: BusUuid, name: &str) {
+        let mut buses = self.inner.shared.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        let mut changed = false;
+
+        if bus.name != name {
+            bus.name = name.to_owned();
+            changed = true;
+        }
+
+        if changed {
+            self.inner.shared.notify(ClientEvent::BusUpdated(bus_id));
+        }
+    }
+
+    /// Reorder the given bus.
+    pub fn reorder_bus(&self, bus_id: BusUuid, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        let mut buses = self.inner.shared.buses.lock();
+
+        let mut sort = buses.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
+        sort.sort();
+
+        // Get current defacto position and calculate the new position.
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == bus_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
+            return;
+        };
+
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
+
+        let mut changed = false;
+
+        for (new_order, (order, id)) in sort.into_iter().enumerate() {
+            let new_order = new_order as u32;
+
+            if order != new_order
+                && let Some(p) = buses.get_mut(&id)
+            {
+                p.order = new_order;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.inner.shared.notify(ClientEvent::BusesReordered);
+        }
+    }
+
     /// Add a link.
     pub fn add_link(&self, bus_id: BusUuid, from: PortUuid, to: PortUuid) {
         let mut buses = self.inner.shared.buses.lock();
@@ -479,10 +568,27 @@ impl SharedClient {
 pub struct Bus {
     /// The identifier of the bus.
     pub id: BusUuid,
+    /// The order of the bus.
+    pub order: u32,
+    /// The name of the bus.
+    pub name: String,
     /// The gain set on the bus.
     pub gain: f32,
     /// The links of the bus.
     pub(crate) links: HashSet<(PortUuid, PortUuid)>,
+}
+
+impl Bus {
+    #[inline]
+    fn new(id: BusUuid, order: u32, name: String) -> Self {
+        Self {
+            id,
+            order,
+            name,
+            gain: 1.0,
+            links: HashSet::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -591,6 +697,8 @@ impl Shared {
                     id.clone(),
                     Bus {
                         id: id.clone(),
+                        order: bus.order,
+                        name: bus.name.clone(),
                         gain: bus.gain,
                         links: bus.links.iter().cloned().collect(),
                     },

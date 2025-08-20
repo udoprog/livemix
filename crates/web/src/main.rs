@@ -2,12 +2,10 @@ mod components;
 mod gain;
 mod state;
 
-use std::{
-    collections::{BTreeSet, btree_map::Entry},
-    fmt::Write,
-};
+use std::collections::BTreeSet;
+use std::fmt::Write;
 
-use api::{Direction, PortUuid};
+use api::{BusUuid, Direction, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -15,7 +13,7 @@ use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use self::components::{Mix, NavExtra, NavLink, Ports, Routing};
+use self::components::{Buses, Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{Global, Port, Slider};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -24,6 +22,8 @@ pub(crate) enum Route {
     Mix,
     #[at("/ports")]
     Ports,
+    #[at("/buses")]
+    Buses,
     #[at("/routing")]
     Routing,
     #[at("/routing/:direction/:port_id")]
@@ -31,6 +31,8 @@ pub(crate) enum Route {
         direction: Direction,
         port_id: PortUuid,
     },
+    #[at("/routing/bus/:bus_id")]
+    BusRouting { bus_id: BusUuid },
     #[not_found]
     #[at("/404")]
     NotFound,
@@ -239,27 +241,38 @@ impl Component for App {
                             },
                         );
                     }
-                    api::Event::BusUpdated(api::BusUpdatedEvent { bus_id, gain }) => {
+                    api::Event::BusUpdated(api::BusUpdatedEvent {
+                        bus_id,
+                        order,
+                        name,
+                        gain,
+                    }) => {
                         let mut buses = self.global.buses.borrow_mut();
 
-                        match buses.entry(bus_id) {
-                            Entry::Occupied(e) => {
-                                let e = e.into_mut();
+                        let new = || state::Bus {
+                            id: bus_id,
+                            order,
+                            name: name.clone(),
+                            links: BTreeSet::new(),
+                            gain,
+                        };
 
-                                if e.gain == gain {
-                                    return false;
-                                }
+                        let update = |b: &mut state::Bus| {
+                            if b.gain == gain && b.name == name && b.order == order {
+                                return false;
+                            }
 
-                                e.gain = gain;
-                            }
-                            Entry::Vacant(e) => {
-                                e.insert(state::Bus {
-                                    id: bus_id,
-                                    links: BTreeSet::new(),
-                                    gain,
-                                });
-                            }
+                            b.name = name.clone();
+                            b.gain = gain;
+                            b.order = order;
+                            true
+                        };
+
+                        if !buses.insert_or_update(bus_id, new, update) {
+                            return false;
                         }
+
+                        tracing::info!("BUS UPDATED");
                     }
                     api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         let mut buses = self.global.buses.borrow_mut();
@@ -272,9 +285,7 @@ impl Component for App {
                             return false;
                         };
 
-                        if !bus.links.insert((from, to)) {
-                            return false;
-                        }
+                        bus.links.insert((from, to));
                     }
                     api::Event::LinkRemoved(api::LinkRemovedEvent { bus_id, from, to }) => {
                         let mut buses = self.global.buses.borrow_mut();
@@ -285,7 +296,7 @@ impl Component for App {
 
                         bus.links.remove(&(from, to));
                     }
-                    api::Event::Order(api::OrderEvent { direction, orders }) => {
+                    api::Event::PortsOrdered(api::PortsOrderedEvent { direction, orders }) => {
                         let mut ports = self.global.ports(direction).borrow_mut();
                         let mut sliders = self.global.sliders(direction).borrow_mut();
 
@@ -301,6 +312,17 @@ impl Component for App {
 
                         ports.sort();
                         sliders.sort();
+                    }
+                    api::Event::BusesOrdered(api::BusesOrderedEvent { orders }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+
+                        for (bus_id, order) in orders {
+                            if let Some(bus) = buses.get_mut(&bus_id) {
+                                bus.order = order;
+                            }
+                        }
+
+                        buses.sort();
                     }
                 }
 
@@ -340,27 +362,45 @@ impl Component for App {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let error = if !self.error.is_empty() {
             let onclick = ctx.link().callback(|_| Msg::ClearError);
-            html! { <><span>{" / "}</span><span class="text danger clickable" {onclick}>{self.error.clone()}</span></> }
+
+            html! {
+                <>
+                    <span class="text text-xs">{"/"}</span>
+                    <span class="text text-xs text-danger clickable" onclick={onclick.clone()} title="Click to hide">{format!("{}", self.error)}</span>
+                    <span class="text text-xs clickable" onclick={onclick.clone()}>{"🗙"}</span>
+                </>
+            }
         } else {
             html! {}
         };
 
-        let started = if self.ready { "Ready" } else { "Not ready" };
-
-        let status = if self.open {
+        let connection = if self.open {
             html! {
-                <div id="status" class="text text-xs text-success pad-xs">
-                    {format!("Connected / {started}")}
-                    {error}
-                </div>
+                <span class="text text-xs text-success">{format!("Connected")}</span>
             }
         } else {
             html! {
-                <div id="status" class="text text-xs text-danger pad-xs">
-                    {format!("Disconnected / {started}")}
-                    {error}
-                </div>
+                <span class="text text-xs text-danger">{format!("Disconnected")}</span>
             }
+        };
+
+        let started = if self.ready {
+            html! {
+                <span class="text text-xs text-success">{"Ready"}</span>
+            }
+        } else {
+            html! {
+                <span class="text text-xs text-warning">{"Not ready"}</span>
+            }
+        };
+
+        let status = html! {
+            <div id="status" class="columns gap-xs pad-xs">
+                {connection}
+                <span class="text text-xs">{"/"}</span>
+                {started}
+                {error}
+            </div>
         };
 
         let ready = self.ready;
@@ -368,7 +408,11 @@ impl Component for App {
 
         let link = ctx.link().clone();
 
+        let onwebsocketerror = link.callback(|error| Msg::WebSocketError(error));
+
         let switch = Callback::from(move |route: Route| -> Html {
+            let onwebsocketerror = onwebsocketerror.clone();
+
             match route {
                 Route::Mix => {
                     let onvolume = link.callback(move |(direction, port, volume)| {
@@ -386,10 +430,13 @@ impl Component for App {
                     }
                 }
                 Route::Ports => html! {
-                    <Ports {ready} ws={ws.clone()} />
+                    <Ports {ready} ws={ws.clone()} {onwebsocketerror} />
+                },
+                Route::Buses => html! {
+                    <Buses {ready} ws={ws.clone()} {onwebsocketerror} />
                 },
                 Route::Routing => html! {
-                    <Routing {ready} ws={ws.clone()} />
+                    <Routing {ready} ws={ws.clone()} {onwebsocketerror} />
                 },
                 Route::PortRouting { direction, port_id } => {
                     let (filter_from, filter_to) = match direction {
@@ -398,7 +445,12 @@ impl Component for App {
                     };
 
                     html! {
-                        <Routing {ready} ws={ws.clone()} {filter_from} {filter_to} />
+                        <Routing {ready} ws={ws.clone()} {onwebsocketerror} {filter_from} {filter_to} />
+                    }
+                }
+                Route::BusRouting { bus_id } => {
+                    html! {
+                        <Routing {ready} ws={ws.clone()} {onwebsocketerror} filter_bus={bus_id} />
                     }
                 }
                 Route::NotFound => {
@@ -412,20 +464,23 @@ impl Component for App {
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <BrowserRouter>
-                    <div class="container rows">
-                        <div class="columns nav">
-                            <NavLink to={Route::Mix}>{"Mix"}</NavLink>
-                            <NavLink to={Route::Ports}>{"Ports"}</NavLink>
-                            <NavLink to={Route::Routing}>{"Routing"}</NavLink>
-                            <NavExtra />
-                        </div>
+                    <section class="container rows">
+                        <nav>
+                            <section class="nav-items">
+                                <NavLink to={Route::Mix}>{"Mix"}</NavLink>
+                                <NavLink to={Route::Ports}>{"Ports"}</NavLink>
+                                <NavLink to={Route::Buses}>{"Buses"}</NavLink>
+                                <NavLink to={Route::Routing}>{"Routing"}</NavLink>
+                                <NavExtra />
+                            </section>
+                        </nav>
 
                         {status}
 
-                        <div class="rows gap fill pad-sm">
+                        <section class="rows gap fill pad-sm">
                             <Switch<Route> render={switch} />
-                        </div>
-                    </div>
+                        </section>
+                    </section>
                 </BrowserRouter>
             </ContextProvider<Global>>
         }

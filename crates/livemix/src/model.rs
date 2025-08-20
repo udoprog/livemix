@@ -1,4 +1,3 @@
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -10,6 +9,7 @@ use api::{Channel, Direction, PortUuid};
 use musli::{Decode, Encode};
 use rand::Rng;
 use tempfile::NamedTempFile;
+use uuid::Uuid;
 
 use crate::SharedClient;
 use crate::shared::ClientEvent;
@@ -19,8 +19,14 @@ const PATH: &str = "livemix.json";
 const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
 
-#[derive(Default, Debug)]
+#[derive(Default, Clone, Debug, Encode, Decode)]
 pub struct Bus {
+    /// The unique id of the bus.
+    pub id: BusUuid,
+    /// The name of the bus.
+    pub name: String,
+    /// Explicit ordering of the bus.
+    pub order: u32,
     /// Master gain on the bus.
     pub gain: f32,
     /// Links
@@ -98,29 +104,28 @@ impl Config {
                 ClientEvent::BusUpdated(bus_id) => {
                     let buses = state.shared_buses();
 
-                    let Some(bus) = buses.get(&bus_id) else {
+                    let Some(b) = buses.get(&bus_id) else {
                         continue;
                     };
 
-                    match self.buses.entry(bus_id) {
-                        Entry::Vacant(e) => {
-                            e.insert(Bus {
-                                gain: bus.gain,
-                                links: bus.links.iter().cloned().collect(),
-                            });
-
-                            self.changed = true;
-                        }
-                        Entry::Occupied(e) => {
-                            // Update fields of the bus.
-                            let e = e.into_mut();
-
-                            if e.gain != bus.gain {
-                                e.gain = bus.gain;
-                                self.changed = true;
-                            }
-                        }
+                    if let Some(bus) = self.buses.get_mut(&bus_id) {
+                        bus.order = b.order;
+                        bus.name = b.name.clone();
+                        bus.gain = b.gain;
+                    } else {
+                        self.buses.insert(
+                            bus_id,
+                            Bus {
+                                id: bus_id,
+                                order: b.order,
+                                name: b.name.clone(),
+                                gain: b.gain,
+                                links: b.links.iter().cloned().collect(),
+                            },
+                        );
                     }
+
+                    self.changed = true;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     if self.buses.remove(&bus_id).is_some() {
@@ -155,6 +160,15 @@ impl Config {
                         }
                     }
                 }
+                ClientEvent::BusesReordered => {
+                    let buses = state.shared_buses();
+
+                    for (bus_id, bus) in &mut self.buses {
+                        if let Some(b) = buses.get(bus_id) {
+                            bus.order = b.order;
+                        }
+                    }
+                }
             }
         }
 
@@ -170,14 +184,13 @@ impl Config {
         let mut config = FileConfig::default();
         config.id = Some(self.id.clone());
         config.ports = self.ports.clone();
-        config.ports.sort_by_key(|p| (p.direction, p.order, p.id));
 
-        if let Some(main) = self.buses.get(&BusUuid::MAIN) {
-            for &(from, to) in &main.links {
-                config.links.push(Link { from, to });
-            }
+        for bus in self.buses.values() {
+            config.buses.push(bus.clone());
         }
 
+        config.ports.sort_by_key(|p| (p.direction, p.order, p.id));
+        config.buses.sort_by_key(|b| (b.order, b.id));
         Some(config)
     }
 }
@@ -206,14 +219,11 @@ pub fn from_config() -> Result<Config> {
                 None => (random_id(), true),
             };
 
-            let mut links = BTreeSet::new();
-
-            for link in file_config.links {
-                links.insert((link.from, link.to));
-            }
-
             let mut buses = BTreeMap::new();
-            buses.insert(BusUuid::MAIN, Bus { gain: 1.0, links });
+
+            for bus in file_config.buses {
+                buses.insert(bus.id, bus);
+            }
 
             Config {
                 id,
@@ -223,21 +233,27 @@ pub fn from_config() -> Result<Config> {
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let mut buses = BTreeMap::new();
-            buses.insert(
-                BusUuid::MAIN,
+            let mut config = Config {
+                id: random_id(),
+                ports: Vec::new(),
+                buses: BTreeMap::new(),
+                changed: true,
+            };
+
+            let main_bus_id = BusUuid::new(Uuid::now_v6(&config.machine_id()));
+
+            config.buses.insert(
+                main_bus_id,
                 Bus {
+                    id: main_bus_id,
+                    name: String::from("main"),
+                    order: 0,
                     gain: 1.0,
                     links: BTreeSet::new(),
                 },
             );
 
-            Config {
-                id: random_id(),
-                ports: Vec::new(),
-                buses,
-                changed: true,
-            }
+            config
         }
         Err(e) => return Err(anyhow::Error::new(e)),
     };
@@ -263,14 +279,14 @@ pub struct Port {
     pub direction: Direction,
     /// The port identifiers.
     pub id: PortUuid,
-    /// The channel the port is assigned to.
-    #[musli(default, skip_encoding_if = is_default)]
-    pub channel: Channel,
     /// Explicit ordering of the port.
     ///
     /// If two order values are equal, the ports are ordered by their id.
     #[musli(default, skip_encoding_if = is_default)]
     pub order: u32,
+    /// The channel the port is assigned to.
+    #[musli(default, skip_encoding_if = is_default)]
+    pub channel: Channel,
     /// The name of the output port.
     pub name: String,
     /// The volume of the port.
@@ -315,7 +331,7 @@ pub struct FileConfig {
     ports: Vec<Port>,
     /// Links.
     #[musli(default)]
-    links: Vec<Link>,
+    buses: Vec<Bus>,
 }
 
 impl FileConfig {

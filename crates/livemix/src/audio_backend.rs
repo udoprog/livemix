@@ -375,6 +375,8 @@ impl BusId {
     }
 }
 
+const BITSET_WIDTH: usize = u64::BITS as usize;
+
 struct BusData {
     id: BusUuid,
     routes: Vec<Vec<u64>>,
@@ -844,7 +846,9 @@ impl Processor {
                             }
                             api::Direction::Output => {
                                 for line in &mut bus.routes[..] {
-                                    line.clear_bit(local_id.index() as u32);
+                                    if !line.is_empty() {
+                                        line.clear_bit(local_id.index() as u32);
+                                    }
                                 }
                             }
                         }
@@ -924,17 +928,20 @@ impl Processor {
                         continue;
                     };
 
-                    if bus.routes.len() <= from.index() {
-                        bus.routes.resize(from.index() + 1, Vec::new());
+                    let needed = from.index().saturating_add(1);
+
+                    if bus.routes.len() < needed {
+                        bus.routes.resize(needed, Vec::new());
                     }
 
                     if let Some(line) = bus.routes.get_mut(from.index()) {
-                        let words = to.index() / 64;
+                        let needed = (to.index() / BITSET_WIDTH).saturating_add(1);
 
-                        if line.len() <= words {
-                            line.resize(words + 1, 0);
+                        if line.len() < needed {
+                            line.resize(needed, 0);
                         }
 
+                        // We don't need to check if the line is empty since we just resized it if necessary.
                         line.set_bit(to.index() as u32);
                     }
                 }
@@ -955,11 +962,14 @@ impl Processor {
                         continue;
                     };
 
-                    if let Some(line) = bus.routes.get_mut(from.index() / 64) {
-                        line.clear_bit(to.index() as u32);
+                    if let Some(line) = bus.routes.get_mut(from.index()) {
+                        if !line.is_empty() {
+                            line.clear_bit(to.index() as u32);
+                        }
                     }
                 }
-                ClientEvent::PortsReordered(..) => { /* not interested in re-ordering events */ }
+                ClientEvent::PortsReordered { .. } => { /* not interested in re-ordering events */ }
+                ClientEvent::BusesReordered { .. } => { /* not interested in re-ordering events */ }
             }
         }
 

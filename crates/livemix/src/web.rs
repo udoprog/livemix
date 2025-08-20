@@ -88,6 +88,8 @@ async fn handler(
 
                     events.push(api::Event::BusUpdated(api::BusUpdatedEvent {
                         bus_id,
+                        order: bus.order,
+                        name: bus.name.clone(),
                         gain: bus.gain,
                     }));
                 }
@@ -111,13 +113,20 @@ async fn handler(
                 ClientEvent::PortsReordered(direction) => {
                     let ports = shared.shared_ports();
 
-                    events.push(api::Event::Order(api::OrderEvent {
+                    events.push(api::Event::PortsOrdered(api::PortsOrderedEvent {
                         direction,
                         orders: ports
                             .direction(direction)
                             .values()
                             .map(|p| (p.id, p.order))
                             .collect(),
+                    }));
+                }
+                ClientEvent::BusesReordered => {
+                    let buses = shared.shared_buses();
+
+                    events.push(api::Event::BusesOrdered(api::BusesOrderedEvent {
+                        orders: buses.values().map(|b| (b.id, b.order)).collect(),
                     }));
                 }
             }
@@ -246,6 +255,38 @@ impl ws::Handler for MyHandler {
 
                 self.client
                     .reorder_port(request.direction, request.port_id, request.delta);
+                outgoing.write(api::Empty);
+            }
+            api::AddBus::KIND => {
+                let Some(request) = incoming.read::<api::AddBusRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.add_bus(request.name);
+                outgoing.write(api::Empty);
+            }
+            api::EditBus::KIND => {
+                let Some(request) = incoming.read::<api::EditBusRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.edit_bus(request.bus_id, request.name);
+                outgoing.write(api::Empty);
+            }
+            api::RemoveBus::KIND => {
+                let Some(request) = incoming.read::<api::RemoveBusRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.remove_bus(request.bus_id);
+                outgoing.write(api::Empty);
+            }
+            api::ReorderBus::KIND => {
+                let Some(request) = incoming.read::<api::ReorderBusRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.reorder_bus(request.bus_id, request.delta);
                 outgoing.write(api::Empty);
             }
             api::SetVolume::KIND => {

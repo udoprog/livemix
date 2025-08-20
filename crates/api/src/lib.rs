@@ -45,6 +45,26 @@ api::define! {
         response<'de> = Empty;
     }
 
+    endpoint AddBus {
+        request<'de> = AddBusRequest<'de>;
+        response<'de> = Empty;
+    }
+
+    endpoint EditBus {
+        request<'de> = EditBusRequest<'de>;
+        response<'de> = Empty;
+    }
+
+    endpoint RemoveBus {
+        request<'de> = RemoveBusRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint ReorderBus {
+        request<'de> = ReorderBusRequest;
+        response<'de> = Empty;
+    }
+
     endpoint AddLink {
         request<'de> = AddLinkRequest;
         response<'de> = Empty;
@@ -134,11 +154,6 @@ uuid! {
     pub struct BusUuid;
 }
 
-impl BusUuid {
-    /// The identifier for the main bus, which is the empty identifier.
-    pub const MAIN: Self = Self::EMPTY;
-}
-
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
     /// The port is in the input direction.
@@ -165,6 +180,17 @@ impl Direction {
         match self {
             Direction::Input => "Input",
             Direction::Output => "Output",
+        }
+    }
+
+    /// Get a short string for the given direction.
+    ///
+    /// This is the same that's used when parsing the direction from a string.
+    #[inline]
+    pub fn short(&self) -> &'static str {
+        match self {
+            Direction::Input => "in",
+            Direction::Output => "out",
         }
     }
 }
@@ -595,6 +621,10 @@ pub struct PortRemovedEvent {
 pub struct BusUpdatedEvent {
     /// The bus being updated.
     pub bus_id: BusUuid,
+    /// The order of the bus.
+    pub order: u32,
+    /// The name of the updated bus.
+    pub name: String,
     /// The gain of the bus.
     pub gain: f32,
 }
@@ -608,11 +638,18 @@ pub struct BusRemovedEvent {
 
 /// Update the order of a collection of ports.
 #[derive(Debug, Encode, Decode)]
-pub struct OrderEvent {
+pub struct PortsOrderedEvent {
     /// The direction of the port who's volume was modified.
     pub direction: Direction,
     /// Port orders to update.
     pub orders: Vec<(PortUuid, u32)>,
+}
+
+/// Update the order of a collection of buses.
+#[derive(Debug, Encode, Decode)]
+pub struct BusesOrderedEvent {
+    /// Bus orders to update.
+    pub orders: Vec<(BusUuid, u32)>,
 }
 
 /// Add a new port.
@@ -635,17 +672,6 @@ pub struct RemovePortRequest {
     pub port_id: PortUuid,
 }
 
-/// Remove a port.
-#[derive(Debug, Encode, Decode)]
-pub struct ReorderPortRequest {
-    /// The direction of the port to add.
-    pub direction: Direction,
-    /// The port to remove.
-    pub port_id: PortUuid,
-    /// Where to move the port.
-    pub delta: i32,
-}
-
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
 pub struct EditPortRequest<'de> {
@@ -657,6 +683,49 @@ pub struct EditPortRequest<'de> {
     pub name: &'de str,
     /// Channel to set.
     pub channel: Channel,
+}
+
+/// Remove a port.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderPortRequest {
+    /// The direction of the port to add.
+    pub direction: Direction,
+    /// The port to remove.
+    pub port_id: PortUuid,
+    /// Where to move the port.
+    pub delta: i32,
+}
+
+/// Add a new port.
+#[derive(Debug, Encode, Decode)]
+pub struct AddBusRequest<'de> {
+    /// The name of the bus to add.
+    pub name: &'de str,
+}
+
+/// Remove a bus.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveBusRequest {
+    /// The bus to remove.
+    pub bus_id: BusUuid,
+}
+
+/// Rename a bus.
+#[derive(Debug, Encode, Decode)]
+pub struct EditBusRequest<'de> {
+    /// The bus to rename.
+    pub bus_id: BusUuid,
+    /// Name to set.
+    pub name: &'de str,
+}
+
+/// Remove a bus.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderBusRequest {
+    /// The bus to remove.
+    pub bus_id: BusUuid,
+    /// Where to move the bus.
+    pub delta: i32,
 }
 
 /// Add a new link.
@@ -691,16 +760,6 @@ pub struct LinkRemovedEvent {
     pub to: PortUuid,
 }
 
-impl Direction {
-    /// Get a short string for the given direction.
-    pub fn short(&self) -> &'static str {
-        match self {
-            Direction::Input => "in",
-            Direction::Output => "out",
-        }
-    }
-}
-
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
@@ -722,7 +781,9 @@ pub enum Event {
     /// A link has been removed.
     LinkRemoved(LinkRemovedEvent),
     /// Update ports order.
-    Order(OrderEvent),
+    PortsOrdered(PortsOrderedEvent),
+    /// Update buses order.
+    BusesOrdered(BusesOrderedEvent),
 }
 
 /// Output samples send.

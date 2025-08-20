@@ -34,7 +34,7 @@ $table-border: #3a3a3a;
 $input-background: #1d1b1b;
 $input-padding: 0.5em;
 $size-default: inherit;
-$padding: 20px;
+$padding: 16px;
 $font-scale: 1.2;
 $height-scale: 1.1;
 $font-size: 16px;
@@ -129,7 +129,7 @@ h6 {
 }
 
 .pad {
-    @include sizes(padding, $padding);
+    @include sizes(padding, $padding, 1.5);
 }
 
 .columns, .rows {
@@ -508,15 +508,29 @@ input {
     }
 }
 
-.nav {
-    border-bottom: 1px solid $table-border;
+nav {
+    display: block;
     background-color: $input-background;
-    width: 100%;
+    border-bottom: 1px solid $table-border;
 
-    &-item {
+    .nav-items {
+        display: table;
+        width: fit-content;
+        font-weight: bold;
+        font-size: 14px;
+    }
+
+    .nav-item {
+        display: table-cell;
         cursor: pointer;
         user-select: none;
         @include colorize($nav-color);
+    }
+
+    .nav-extra {
+        font-weight: bold;
+        font-size: 12px;
+        vertical-align: middle;
     }
 }
 
