@@ -178,6 +178,7 @@ impl Config {
                     port.gain = p.gain;
                     port.mute = p.mute;
                     port.solo = p.solo;
+                    self.changed = true;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     if self.buses.remove(&bus_id).is_some() {
@@ -189,7 +190,7 @@ impl Config {
                         continue;
                     };
 
-                    if !bus.links.insert((from, to)) {
+                    if bus.links.insert((from, to)) {
                         self.changed = true;
                     }
                 }
