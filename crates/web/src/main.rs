@@ -13,8 +13,10 @@ use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use crate::state::Entry;
+
 use self::components::{Buses, Mix, NavExtra, NavLink, Ports, Routing};
-pub(crate) use self::state::{Global, Port, Slider};
+pub(crate) use self::state::{Global, Knob, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -189,8 +191,6 @@ impl Component for App {
 
                 match state {
                     api::Event::Connected => {
-                        self.global.input_sliders.borrow_mut().clear();
-                        self.global.output_sliders.borrow_mut().clear();
                         self.global.input_ports.borrow_mut().clear();
                         self.global.output_ports.borrow_mut().clear();
                         self.ready = false;
@@ -202,11 +202,9 @@ impl Component for App {
                         match direction {
                             api::Direction::Input => {
                                 self.global.input_ports.borrow_mut().remove(&port_id);
-                                self.global.input_sliders.borrow_mut().remove(&port_id);
                             }
                             api::Direction::Output => {
                                 self.global.output_ports.borrow_mut().remove(&port_id);
-                                self.global.output_sliders.borrow_mut().remove(&port_id);
                             }
                         }
                     }
@@ -219,45 +217,41 @@ impl Component for App {
                         volume,
                         mute,
                         solo,
-                    }) => {
-                        self.global.ports(direction).borrow_mut().insert(
-                            port_id,
-                            Port {
+                    }) => match self.global.ports(direction).borrow_mut().entry(port_id) {
+                        Entry::Occupied(e) => {
+                            let port = e.into_mut();
+                            port.order = order;
+                            port.name = name.to_owned();
+                            port.channel = channel;
+                            port.slider.volume = volume;
+                            port.slider.mute = mute;
+                            port.slider.solo = solo;
+                        }
+                        Entry::Vacant(e) => {
+                            e.insert(Port {
                                 id: port_id,
                                 order,
                                 name: name.to_owned(),
                                 channel,
-                            },
-                        );
-
-                        self.global.sliders(direction).borrow_mut().insert(
-                            port_id,
-                            Slider {
-                                port_id,
-                                order,
-                                volume,
-                                mute,
-                                solo,
-                            },
-                        );
-                    }
+                                slider: Knob {
+                                    port_id,
+                                    order,
+                                    volume,
+                                    mute,
+                                    solo,
+                                },
+                            });
+                        }
+                    },
                     api::Event::BusUpdated(api::BusUpdatedEvent {
                         bus_id,
                         order,
                         name,
                         gain,
-                    }) => {
-                        let mut buses = self.global.buses.borrow_mut();
+                    }) => match self.global.buses.borrow_mut().entry(bus_id) {
+                        Entry::Occupied(e) => {
+                            let b = e.into_mut();
 
-                        let new = || state::Bus {
-                            id: bus_id,
-                            order,
-                            name: name.clone(),
-                            links: BTreeSet::new(),
-                            gain,
-                        };
-
-                        let update = |b: &mut state::Bus| {
                             if b.gain == gain && b.name == name && b.order == order {
                                 return false;
                             }
@@ -265,13 +259,17 @@ impl Component for App {
                             b.name = name.clone();
                             b.gain = gain;
                             b.order = order;
-                            true
-                        };
-
-                        if !buses.insert_or_update(bus_id, new, update) {
-                            return false;
                         }
-                    }
+                        Entry::Vacant(e) => {
+                            e.insert(state::Bus {
+                                id: bus_id,
+                                order,
+                                name: name.clone(),
+                                links: BTreeSet::new(),
+                                gain,
+                            });
+                        }
+                    },
                     api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         let mut buses = self.global.buses.borrow_mut();
                         _ = buses.remove(&bus_id).is_some();
@@ -296,20 +294,14 @@ impl Component for App {
                     }
                     api::Event::PortsOrdered(api::PortsOrderedEvent { direction, orders }) => {
                         let mut ports = self.global.ports(direction).borrow_mut();
-                        let mut sliders = self.global.sliders(direction).borrow_mut();
 
                         for (port_id, order) in orders {
                             if let Some(port) = ports.get_mut(&port_id) {
                                 port.order = order;
                             }
-
-                            if let Some(slider) = sliders.get_mut(&port_id) {
-                                slider.order = order;
-                            }
                         }
 
                         ports.sort();
-                        sliders.sort();
                     }
                     api::Event::BusesOrdered(api::BusesOrderedEvent { orders }) => {
                         let mut buses = self.global.buses.borrow_mut();

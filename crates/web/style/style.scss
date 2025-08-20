@@ -127,21 +127,21 @@ h6 {
     }
 }
 
-@mixin font-sizes() {
+@mixin font-sizes($sizes: 18px 14px 12px 10px) {
     &-lg {
-        font-size: 18px;
+        font-size: nth($sizes, 1);
     }
 
     &, &-md {
-        font-size: 14px;
+        font-size: nth($sizes, 2);
     }
 
     &-sm {
-        font-size: 12px;
+        font-size: nth($sizes, 3);
     }
 
     &-xs {
-        font-size: 10px;
+        font-size: nth($sizes, 4);
     }
 }
 

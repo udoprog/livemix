@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{BusUuid, Channel, Direction, PortUuid};
+use api::{BusUuid, Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -80,7 +80,6 @@ impl Component for Mix {
                 continue;
             }
 
-            let sliders = self.global.sliders(direction).borrow();
             let ports = self.global.ports(direction).borrow();
             let gains = self.global.samples(direction).borrow();
 
@@ -89,20 +88,9 @@ impl Component for Mix {
                     <h4>{direction.long()}</h4>
 
                     <div class="columns gap-sm">
-                        {for sliders.values().map(|s| {
-                            let port_id = s.port_id;
-                            let gain = gains.get(s.port_id);
-
-                            let name;
-                            let channel;
-
-                            if let Some(p) = ports.get(&s.port_id) {
-                                name = p.name.clone();
-                                channel = p.channel;
-                            } else {
-                                name = String::default();
-                                channel = Channel::default();
-                            }
+                        {for ports.values().map(|p| {
+                            let port_id = p.id;
+                            let gain = gains.get(p.id);
 
                             let onvolume = ctx.props().onvolume.reform(move |v: f32| (direction, port_id, v));
                             let onmute = ctx.props().onmute.reform(move |v: bool| (direction, port_id, v));
@@ -111,15 +99,15 @@ impl Component for Mix {
                             html! {
                                 <Slider
                                     {onvolume}
-                                    volume={s.volume}
+                                    volume={p.slider.volume}
                                     disabled={!ctx.props().ready}
-                                    {name}
-                                    {channel}
+                                    name={p.name.clone()}
+                                    channel={p.channel}
                                     {gain}
                                     {onmute}
-                                    mute={s.mute}
+                                    mute={p.slider.mute}
                                     {onsolo}
-                                    solo={s.solo} />
+                                    solo={p.slider.solo} />
                             }
                         })}
                     </div>

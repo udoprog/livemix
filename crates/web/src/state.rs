@@ -25,10 +25,12 @@ pub(crate) struct Port {
     pub(crate) name: String,
     /// The channel of the port.
     pub(crate) channel: Channel,
+    /// The knob associated with the port.
+    pub(crate) slider: Knob,
 }
 
 #[derive(Debug)]
-pub(crate) struct Slider {
+pub(crate) struct Knob {
     pub(crate) port_id: PortUuid,
     pub(crate) order: u32,
     pub(crate) volume: f32,
@@ -67,8 +69,6 @@ impl Samples {
 
 #[derive(Debug)]
 pub(crate) struct State {
-    pub(crate) input_sliders: RefCell<ById<PortUuid, Slider>>,
-    pub(crate) output_sliders: RefCell<ById<PortUuid, Slider>>,
     pub(crate) input_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) buses: RefCell<ById<BusUuid, Bus>>,
@@ -108,7 +108,7 @@ impl Identifiable<BusUuid> for Bus {
     }
 }
 
-impl Identifiable<PortUuid> for Slider {
+impl Identifiable<PortUuid> for Knob {
     #[inline]
     fn id(&self) -> &PortUuid {
         &self.port_id
@@ -118,6 +118,40 @@ impl Identifiable<PortUuid> for Slider {
     fn order(&self) -> u32 {
         self.order
     }
+}
+
+pub(crate) struct Occupied<'a, T> {
+    entry: &'a mut T,
+}
+
+impl<'a, T> Occupied<'a, T> {
+    /// Coerce into the mutable entry.
+    pub(crate) fn into_mut(self) -> &'a mut T {
+        self.entry
+    }
+}
+
+pub(crate) struct Vacant<'a, I, T> {
+    collection: &'a mut ById<I, T>,
+}
+
+impl<'a, I, T> Vacant<'a, I, T>
+where
+    T: Identifiable<I>,
+    I: Copy + Hash + Eq + Ord,
+{
+    /// Insert a new value into the collection.
+    pub(crate) fn insert(self, value: T) -> &'a mut T {
+        let at = self.collection.data.len();
+        self.collection.data.push(value);
+        self.collection.sort();
+        &mut self.collection.data[at]
+    }
+}
+
+pub enum Entry<'a, I, T> {
+    Occupied(Occupied<'a, T>),
+    Vacant(Vacant<'a, I, T>),
 }
 
 #[derive(Debug)]
@@ -165,6 +199,16 @@ where
     T: Identifiable<I>,
     I: Copy + Hash + Eq + Ord,
 {
+    pub(crate) fn entry(&mut self, id: I) -> Entry<'_, I, T> {
+        if let Some(&index) = self.mapping.get(&id) {
+            Entry::Occupied(Occupied {
+                entry: &mut self.data[index],
+            })
+        } else {
+            Entry::Vacant(Vacant { collection: self })
+        }
+    }
+
     /// Get a value by id.
     #[inline]
     pub(crate) fn get(&self, id: &I) -> Option<&T> {
@@ -177,46 +221,6 @@ where
         self.mapping
             .get(id)
             .and_then(|&index| self.data.get_mut(index))
-    }
-
-    /// Insert a value.
-    #[inline]
-    pub(crate) fn insert(&mut self, id: I, value: T) -> Option<T> {
-        let old = if let Some(index) = self.mapping.remove(&id) {
-            Some(self.data.swap_remove(index))
-        } else {
-            None
-        };
-
-        self.data.push(value);
-        self.sort();
-        old
-    }
-
-    /// Insert or update an element already in the collection.
-    ///
-    /// Returns `true` if the element was updated, `false` otherwise.
-    ///
-    /// The provided `update` function is expected to return a boolean indicating them same.
-    #[inline]
-    pub(crate) fn insert_or_update(
-        &mut self,
-        id: I,
-        new: impl FnOnce() -> T,
-        update: impl FnOnce(&mut T) -> bool,
-    ) -> bool {
-        let changed = if let Some(index) = self.mapping.get(&id).copied() {
-            update(&mut self.data[index])
-        } else {
-            self.data.push(new());
-            true
-        };
-
-        if changed {
-            self.sort();
-        }
-
-        changed
     }
 
     /// Sort the current collection.
@@ -280,8 +284,6 @@ impl State {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            input_sliders: RefCell::new(ById::new()),
-            output_sliders: RefCell::new(ById::new()),
             input_ports: RefCell::new(ById::new()),
             output_ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
@@ -296,15 +298,6 @@ impl State {
         match direction {
             Direction::Input => &self.input_ports,
             Direction::Output => &self.output_ports,
-        }
-    }
-
-    /// Access sliders in the specified direction.
-    #[inline]
-    pub(crate) fn sliders(&self, direction: Direction) -> &RefCell<ById<PortUuid, Slider>> {
-        match direction {
-            Direction::Input => &self.input_sliders,
-            Direction::Output => &self.output_sliders,
         }
     }
 
