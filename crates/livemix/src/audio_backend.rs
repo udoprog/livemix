@@ -202,6 +202,19 @@ where
                                 }
                             }));
 
+                        let iter = self.inner.bus_data.iter().flat_map(|b| {
+                            b.ports.iter().flat_map(|p| {
+                                if p.id.is_empty() {
+                                    return None;
+                                }
+
+                                Some(((b.id, p.id), p.sample))
+                            })
+                        });
+
+                        sampling.buses.clear();
+                        sampling.buses.extend(iter);
+
                         _ = self.sampling_send.try_send(sampling);
                     }
                 }
@@ -379,12 +392,15 @@ const BITSET_WIDTH: usize = u64::BITS as usize;
 
 #[derive(Clone, Copy)]
 struct PortState {
+    id: PortUuid,
     gain: f32,
     mute: bool,
     solo: bool,
+    sample: f32,
 }
 
 struct BusData {
+    /// The associated bus identifier.
     id: BusUuid,
     // The routes of the bus.
     routes: Vec<Vec<u64>>,
@@ -475,7 +491,7 @@ impl Processor {
                 break 'skip;
             }
 
-            for bus in self.bus_data.iter() {
+            for bus in self.bus_data.iter_mut() {
                 if bus.destroyed {
                     continue;
                 }
@@ -486,14 +502,28 @@ impl Processor {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
 
-                let bus_gain = match bus.ports.get(port.id.index()) {
-                    Some(d) if d.mute => 0.0,
-                    Some(d) => d.gain,
+                let (bus_gain, sample) = match bus.ports.get_mut(port.id.index()) {
+                    Some(d) if d.mute => (0.0, Some(&mut d.sample)),
+                    Some(d) => (d.gain, Some(&mut d.sample)),
                     // Since we don't want to blow people's eardrums off, IF
                     // we don't have a port setting, we assume that the
                     // channel is quiet.
-                    None => 0.0,
+                    None => (0.0, None),
                 };
+
+                if let Some(s) = sample {
+                    let mut v = 0.0;
+
+                    for mut s in self.input_mix.iter().copied() {
+                        s *= input_gain * bus_gain;
+
+                        if s > v {
+                            v = s;
+                        }
+                    }
+
+                    *s = v;
+                }
 
                 for id in line.iter_ones() {
                     let Some(output) = outputs.get_mut(id as usize) else {
@@ -505,7 +535,7 @@ impl Processor {
                     };
 
                     // Premultiply all the relevant gains for profit.
-                    let gain = input_gain * output.gain * bus_gain;
+                    let gain = input_gain * bus_gain * output.gain;
 
                     let output_buffer = ob.buffer();
                     let output_data = &output_buffer.datas[0];
@@ -911,7 +941,7 @@ impl Processor {
                         let at = self.bus_data.len();
 
                         self.bus_data.push(BusData {
-                            id: BusUuid::EMPTY,
+                            id: bus_id,
                             routes: Vec::new(),
                             destroyed: false,
                             gain,
@@ -952,14 +982,17 @@ impl Processor {
                         bus.ports.resize(
                             needed,
                             PortState {
+                                id: PortUuid::EMPTY,
                                 gain: 0.0,
                                 mute: false,
                                 solo: false,
+                                sample: 0.0,
                             },
                         );
                     }
 
                     if let Some(state) = bus.ports.get_mut(port_id.index()) {
+                        state.id = port_uuid;
                         state.gain = p.gain;
                         state.mute = p.mute;
                         state.solo = p.solo;

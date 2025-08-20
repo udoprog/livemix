@@ -1,4 +1,4 @@
-use api::PortUuid;
+use api::{BusUuid, PortUuid};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ struct Entry {
     timeout: Instant,
     inputs: BTreeMap<PortUuid, f32>,
     outputs: BTreeMap<PortUuid, f32>,
+    buses: BTreeMap<(BusUuid, PortUuid), f32>,
 }
 
 impl Entry {
@@ -29,6 +30,7 @@ impl Entry {
             timeout: deadline,
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
+            buses: BTreeMap::new(),
         }
     }
 }
@@ -41,6 +43,7 @@ pub struct GainSampler {
     queue: VecDeque<Entry>,
     input_samples: BTreeMap<PortUuid, f32>,
     output_samples: BTreeMap<PortUuid, f32>,
+    buses_samples: BTreeMap<(BusUuid, PortUuid), f32>,
     sampling_receive: Receiver<Sampling>,
     sampling_return: Sender<Sampling>,
 }
@@ -56,6 +59,7 @@ impl GainSampler {
             _ = sampling_return.send(Sampling {
                 inputs: Vec::with_capacity(64),
                 outputs: Vec::with_capacity(64),
+                buses: Vec::with_capacity(64),
             });
         }
 
@@ -67,6 +71,7 @@ impl GainSampler {
             queue: VecDeque::new(),
             input_samples: BTreeMap::new(),
             output_samples: BTreeMap::new(),
+            buses_samples: BTreeMap::new(),
             sampling_receive,
             sampling_return,
         }
@@ -74,7 +79,7 @@ impl GainSampler {
 
     /// Fetch all samples seen so far.
     pub async fn work(&mut self) {
-        let Some(sampling) = self.sampling_receive.recv().await else {
+        let Some(mut sampling) = self.sampling_receive.recv().await else {
             return;
         };
 
@@ -96,14 +101,17 @@ impl GainSampler {
 
         entry.inputs.clear();
         entry.outputs.clear();
+        entry.buses.clear();
 
-        entry.inputs.extend(sampling.inputs.iter().copied());
-        entry.outputs.extend(sampling.outputs.iter().copied());
+        entry.inputs.extend(sampling.inputs.drain(..));
+        entry.outputs.extend(sampling.outputs.drain(..));
+        entry.buses.extend(sampling.buses.drain(..));
 
         _ = self.sampling_return.send(sampling);
 
         self.input_samples.clear();
         self.output_samples.clear();
+        self.buses_samples.clear();
 
         self.queue.push_front(entry);
 
@@ -122,11 +130,18 @@ impl GainSampler {
                     let v = self.output_samples.entry(id).or_default();
                     *v = v.max(s * bias);
                 }
+
+                for (&key, &s) in entry.buses.iter() {
+                    let v = self.buses_samples.entry(key).or_default();
+                    *v = v.max(s * bias);
+                }
             }
 
-            self.shared
-                .shared()
-                .update_client_samples(&self.input_samples, &self.output_samples);
+            self.shared.shared().update_client_samples(
+                &self.input_samples,
+                &self.output_samples,
+                &self.buses_samples,
+            );
 
             self.deadline = now + SIGNAL_TIMEOUT;
         }

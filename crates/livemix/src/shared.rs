@@ -73,6 +73,7 @@ pub enum ClientEvent {
 pub(crate) struct ClientSampling {
     inputs: Vec<(PortUuid, f32)>,
     outputs: Vec<(PortUuid, f32)>,
+    buses: Vec<((BusUuid, PortUuid), f32)>,
 }
 
 struct ClientInner {
@@ -96,18 +97,25 @@ impl ClientInner {
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
         outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
+        buses: impl IntoIterator<Item = (&'a (BusUuid, PortUuid), &'a f32)>,
     ) {
         let mut sampling = self.sampling.lock();
 
         sampling.inputs.clear();
         sampling.outputs.clear();
+        sampling.buses.clear();
 
         sampling
             .inputs
             .extend(inputs.into_iter().map(|(&id, &s)| (id, s)));
+
         sampling
             .outputs
             .extend(outputs.into_iter().map(|(&id, &s)| (id, s)));
+
+        sampling
+            .buses
+            .extend(buses.into_iter().map(|(&key, &s)| (key, s)));
 
         self.samples_notify.notify_one();
     }
@@ -157,10 +165,11 @@ impl SharedState<'_> {
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
         outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
+        buses: impl IntoIterator<Item = (&'a (BusUuid, PortUuid), &'a f32)> + Copy,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
-                client.update_samples(inputs, outputs);
+                client.update_samples(inputs, outputs, buses);
             }
         });
     }
@@ -250,13 +259,12 @@ impl SharedClient {
         &self,
         inputs: &mut Vec<(PortUuid, f32)>,
         outputs: &mut Vec<(PortUuid, f32)>,
+        buses: &mut Vec<((BusUuid, PortUuid), f32)>,
     ) {
-        inputs.clear();
-        outputs.clear();
-
         let mut sampling = self.inner.sampling.lock();
         inputs.extend(sampling.inputs.drain(..));
         outputs.extend(sampling.outputs.drain(..));
+        buses.extend(sampling.buses.drain(..));
     }
 
     /// Update and replace samples.
@@ -265,8 +273,9 @@ impl SharedClient {
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
         outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
+        buses: impl IntoIterator<Item = (&'a (BusUuid, PortUuid), &'a f32)>,
     ) {
-        self.inner.update_samples(inputs, outputs);
+        self.inner.update_samples(inputs, outputs, buses);
     }
 
     /// Initialize client with events.
@@ -698,6 +707,7 @@ impl Port {
 pub struct Sampling {
     pub(crate) inputs: Vec<(PortUuid, f32)>,
     pub(crate) outputs: Vec<(PortUuid, f32)>,
+    pub(crate) buses: Vec<((BusUuid, PortUuid), f32)>,
 }
 
 struct SharedInner {

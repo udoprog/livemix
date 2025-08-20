@@ -171,6 +171,7 @@ async fn handler(
 
         let mut input_samples = Vec::new();
         let mut output_samples = Vec::new();
+        let mut buses_samples = Vec::new();
 
         loop {
             tokio::select! {
@@ -178,12 +179,16 @@ async fn handler(
                     server_updates(server.as_mut(), &client).await?;
                 }
                 _ = client.samples_notified() => {
+                    input_samples.clear();
                     output_samples.clear();
-                    client.take_samples(&mut input_samples, &mut output_samples);
+                    buses_samples.clear();
+
+                    client.take_samples(&mut input_samples, &mut output_samples, &mut buses_samples);
 
                     server.as_mut().broadcast(api::SamplesBody {
                         input_samples: input_samples.clone(),
                         output_samples: output_samples.clone(),
+                        buses_samples: buses_samples.clone(),
                     }).await?;
                 }
                 result = server.as_mut().run() => {

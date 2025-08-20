@@ -802,4 +802,6 @@ pub struct SamplesBody {
     pub input_samples: Vec<(PortUuid, f32)>,
     /// Output samples collected.
     pub output_samples: Vec<(PortUuid, f32)>,
+    /// Bus samples collected.
+    pub buses_samples: Vec<((BusUuid, PortUuid), f32)>,
 }

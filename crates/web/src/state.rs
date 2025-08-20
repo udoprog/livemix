@@ -67,12 +67,42 @@ impl Samples {
 }
 
 #[derive(Debug)]
+pub(crate) struct BusSamples {
+    data: HashMap<(BusUuid, PortUuid), f32>,
+}
+
+impl BusSamples {
+    fn new() -> Self {
+        Self {
+            data: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn replace(&mut self, samples: &[((BusUuid, PortUuid), f32)]) {
+        for (id, value) in samples {
+            self.data.insert(*id, *value);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, bus_id: BusUuid, port_id: PortUuid) -> f32 {
+        let Some(s) = self.data.get(&(bus_id, port_id)) else {
+            return 0.0;
+        };
+
+        *s
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct State {
     pub(crate) input_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) buses: RefCell<ById<BusUuid, Bus>>,
     pub(crate) input_samples: RefCell<Samples>,
     pub(crate) output_samples: RefCell<Samples>,
+    pub(crate) bus_samples: RefCell<BusSamples>,
 }
 
 pub(crate) trait Identifiable<I> {
@@ -276,6 +306,7 @@ impl State {
             buses: RefCell::new(ById::new()),
             input_samples: RefCell::new(Samples::new()),
             output_samples: RefCell::new(Samples::new()),
+            bus_samples: RefCell::new(BusSamples::new()),
         }
     }
 
@@ -288,11 +319,18 @@ impl State {
         }
     }
 
+    /// Access samples in the given direction.
     #[inline]
     pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Samples> {
         match direction {
             Direction::Input => &self.input_samples,
             Direction::Output => &self.output_samples,
         }
+    }
+
+    /// Access bus samples.
+    #[inline]
+    pub(crate) fn bus_samples(&self) -> &RefCell<BusSamples> {
+        &self.bus_samples
     }
 }

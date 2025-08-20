@@ -323,6 +323,7 @@ impl Component for App {
                 let Some(api::SamplesBody {
                     input_samples,
                     output_samples,
+                    buses_samples,
                 }) = packet.decode_broadcast(ctx)
                 else {
                     return false;
@@ -337,6 +338,8 @@ impl Component for App {
                     .output_samples
                     .borrow_mut()
                     .replace(&output_samples);
+
+                self.global.bus_samples.borrow_mut().replace(&buses_samples);
 
                 self.global.bump();
                 true

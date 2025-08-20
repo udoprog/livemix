@@ -137,6 +137,7 @@ impl Component for Mix {
 
             let input_ports = self.global.ports(Direction::Input).borrow();
             let output_ports = self.global.ports(Direction::Output).borrow();
+            let samples = self.global.bus_samples().borrow();
 
             let mut links = Vec::new();
 
@@ -161,6 +162,7 @@ impl Component for Mix {
                             let from_port_id = from.id;
 
                             let state = bus.ports.get(&from_port_id)?;
+                            let sample = samples.get(bus.id, from.id);
 
                             let base = MixPortState {
                                 gain: state.gain,
@@ -179,6 +181,8 @@ impl Component for Mix {
                                     disabled={!ctx.props().ready}
                                     from={from.name.clone()}
                                     to={to.name.clone()}
+                                    channel={to.channel}
+                                    {sample}
                                     {onmute}
                                     mute={state.mute}
                                     {onsolo}
