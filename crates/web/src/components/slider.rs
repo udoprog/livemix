@@ -170,16 +170,22 @@ impl Component for Slider {
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
 
-        let to = ctx
-            .props()
-            .to
-            .as_ref()
-            .map(|to| html!(<span class="btn btn-xs disabled">{to.clone()}</span>));
+        let to = ctx.props().to.as_ref().map(|to| {
+            html! {
+                <>
+                    <span class="text text-m">{"🡇"}</span>
+                    <span class="text text-sm">{to}</span>
+                </>
+            }
+        });
 
         html! {
             <div class="slider rows center gap-xs">
-                <span class="btn btn-xs disabled">{ctx.props().from.clone()}</span>
-                {to}
+                <section class="rows rows-center gap-m">
+                    <span class="text text-sm">{ctx.props().from.clone()}</span>
+                    {to}
+                </section>
+
                 <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
                 <span class="btn btn-xs channel">{ctx.props().channel.as_repr()}</span>

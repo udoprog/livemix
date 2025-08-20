@@ -93,8 +93,8 @@ impl Component for Mix {
             let samples = self.global.samples(direction).borrow();
 
             inner.push(html! {
-                <div class="rows fill">
-                    <h4>{direction.long()}</h4>
+                <div class="rows">
+                    <h4 class="mix-title">{direction.long()}</h4>
 
                     <div class="columns gap-sm">
                         {for ports.values().map(|p| {
@@ -152,8 +152,8 @@ impl Component for Mix {
             links.sort_by_key(|(from, to)| (from.order, from.id, to.order, to.id));
 
             inner.push(html! {
-                <div class="rows fill">
-                    <h4>{bus.name.clone()}</h4>
+                <div class="rows">
+                    <h4 class="mix-title">{bus.name.clone()}</h4>
 
                     <div class="columns gap-sm">
                         {for links.into_iter().flat_map(|(from, to)| {
@@ -200,7 +200,7 @@ impl Component for Mix {
                     "btn",
                     "btn-primary",
                     "btn-sm",
-                    (!self.show.contains(&group)).then_some("active")
+                    self.show.contains(&group).then_some("active")
                 );
 
                 html! {
@@ -217,7 +217,7 @@ impl Component for Mix {
                 "btn",
                 "btn-primary",
                 "btn-sm",
-                (!self.show.contains(&group)).then_some("active")
+                self.show.contains(&group).then_some("active")
             );
 
             html! {
@@ -234,7 +234,7 @@ impl Component for Mix {
                     {for controls}
                 </div>
 
-                <div class="columns push gap-xs">
+                <div class="columns columns-end push gap">
                     {inner}
                 </div>
             </>

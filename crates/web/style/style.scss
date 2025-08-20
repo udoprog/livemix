@@ -51,13 +51,15 @@ section {
 }
 
 html {
-    width: 100%;
+    width: max-content;
+    min-width: 100%;
     height: 100%;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
 
 body {
-    width: 100%;
+    width: max-content;
+    min-width: 100%;
     height: 100%;
     overflow-y: scroll;
     font-size: 18px;
@@ -182,8 +184,12 @@ h6 {
         @include sizes(gap, $padding);
     }
 
-    &.center {
+    &-center {
         align-items: center;
+    }
+
+    &-end {
+        align-items: end;
     }
 }
 
@@ -287,6 +293,17 @@ input {
     &[type=text], &[type=checkbox] {
         border: 1px solid $table-border;
     }
+}
+
+.mix {
+    &-title {
+        border-bottom: 1px solid $table-border;
+    }
+}
+
+.map-arrow {
+    margin-top: 0.5em;
+    margin-bottom: 0.5em;
 }
 
 .inline-form {
@@ -428,7 +445,6 @@ input {
         align-items: center;
         justify-content: center;
         height: 3.4rem;
-        width: 3.4rem;
         font-size: calc($font-size * 0.75);
         font-weight: bold;
     }
