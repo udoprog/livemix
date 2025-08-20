@@ -37,7 +37,7 @@ pub(crate) struct Props {
 
 pub(crate) struct Mix {
     global: Global,
-    hide: HashSet<Group>,
+    show: HashSet<Group>,
     _state_handle: ContextHandle<Global>,
 }
 
@@ -53,7 +53,10 @@ impl Component for Mix {
 
         Self {
             global: state,
-            hide: HashSet::new(),
+            show: HashSet::from([
+                Group::Direction(Direction::Input),
+                Group::Direction(Direction::Output),
+            ]),
             _state_handle,
         }
     }
@@ -61,10 +64,10 @@ impl Component for Mix {
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Toggle(group) => {
-                if self.hide.contains(&group) {
-                    self.hide.remove(&group);
+                if self.show.contains(&group) {
+                    self.show.remove(&group);
                 } else {
-                    self.hide.insert(group);
+                    self.show.insert(group);
                 }
 
                 true
@@ -82,7 +85,7 @@ impl Component for Mix {
         let mut inner = VList::default();
 
         for direction in [Direction::Input, Direction::Output] {
-            if self.hide.contains(&Group::Direction(direction)) {
+            if !self.show.contains(&Group::Direction(direction)) {
                 continue;
             }
 
@@ -113,7 +116,7 @@ impl Component for Mix {
                                     {ongain}
                                     gain={p.slider.gain}
                                     disabled={!ctx.props().ready}
-                                    name={p.name.clone()}
+                                    from={p.name.clone()}
                                     channel={p.channel}
                                     {sample}
                                     {onmute}
@@ -128,56 +131,59 @@ impl Component for Mix {
         }
 
         for bus in buses.values() {
-            if self.hide.contains(&Group::Bus(bus.id)) {
+            if !self.show.contains(&Group::Bus(bus.id)) {
                 continue;
             }
 
-            let gains = self.global.samples(Direction::Input).borrow();
-            let ports = self.global.ports(Direction::Input).borrow();
+            let input_ports = self.global.ports(Direction::Input).borrow();
+            let output_ports = self.global.ports(Direction::Output).borrow();
 
-            let mut input_ports = Vec::new();
+            let mut links = Vec::new();
 
-            for (port_id, _) in bus.links.iter() {
-                if let Some(p) = ports.get(&port_id) {
-                    input_ports.push(p);
+            for (from_port_id, to_port_id) in bus.links.iter() {
+                if let (Some(from), Some(to)) = (
+                    input_ports.get(&from_port_id),
+                    output_ports.get(&to_port_id),
+                ) {
+                    links.push((from, to));
                 }
             }
 
-            input_ports.sort_by_key(|p| (p.order, p.id));
+            links.sort_by_key(|(from, to)| (from.order, from.id, to.order, to.id));
 
             inner.push(html! {
                 <div class="rows fill">
                     <h4>{bus.name.clone()}</h4>
 
                     <div class="columns gap-sm">
-                        {for input_ports.into_iter().map(|p| {
+                        {for links.into_iter().flat_map(|(from, to)| {
                             let bus_id = bus.id;
-                            let port_id = p.id;
-                            let gain = gains.get(p.id);
+                            let from_port_id = from.id;
+
+                            let state = bus.ports.get(&from_port_id)?;
 
                             let base = MixPortState {
-                                gain: p.slider.gain,
-                                mute: p.slider.mute,
-                                solo: p.slider.solo,
+                                gain: state.gain,
+                                mute: state.mute,
+                                solo: state.solo,
                             };
 
-                            let ongain = ctx.props().onbusportstate.reform(move |gain| (bus_id, port_id, MixPortState { gain, ..base }));
-                            let onmute = ctx.props().onbusportstate.reform(move |mute| (bus_id, port_id, MixPortState { mute, ..base }));
-                            let onsolo = ctx.props().onbusportstate.reform(move |solo| (bus_id, port_id, MixPortState { solo, ..base }));
+                            let ongain = ctx.props().onbusportstate.reform(move |gain| (bus_id, from_port_id, MixPortState { gain, ..base }));
+                            let onmute = ctx.props().onbusportstate.reform(move |mute| (bus_id, from_port_id, MixPortState { mute, ..base }));
+                            let onsolo = ctx.props().onbusportstate.reform(move |solo| (bus_id, from_port_id, MixPortState { solo, ..base }));
 
-                            html! {
+                            Some(html! {
                                 <Slider
                                     {ongain}
-                                    gain={p.slider.gain}
+                                    gain={state.gain}
                                     disabled={!ctx.props().ready}
-                                    name={p.name.clone()}
-                                    channel={p.channel}
-                                    {gain}
+                                    from={from.name.clone()}
+                                    to={to.name.clone()}
                                     {onmute}
-                                    mute={p.slider.mute}
+                                    mute={state.mute}
                                     {onsolo}
-                                    solo={p.slider.solo} />
-                            }
+                                    solo={state.solo} />
+                            })
                         })}
                     </div>
                 </div>
@@ -194,7 +200,7 @@ impl Component for Mix {
                     "btn",
                     "btn-primary",
                     "btn-sm",
-                    (!self.hide.contains(&group)).then_some("active")
+                    (!self.show.contains(&group)).then_some("active")
                 );
 
                 html! {
@@ -211,7 +217,7 @@ impl Component for Mix {
                 "btn",
                 "btn-primary",
                 "btn-sm",
-                (!self.hide.contains(&group)).then_some("active")
+                (!self.show.contains(&group)).then_some("active")
             );
 
             html! {

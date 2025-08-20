@@ -289,6 +289,7 @@ impl SharedClient {
 
             for &(from, to) in bus.links.iter() {
                 queue.push_back(ClientEvent::LinkAdded(bus.id, from, to));
+                queue.push_back(ClientEvent::BusPortUpdated(bus.id, from));
             }
         }
     }
@@ -563,11 +564,18 @@ impl SharedClient {
             return;
         }
 
+        // Initialize port state.
+        bus.ports.insert(from, PortState::empty());
+
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
         self.inner
             .shared
             .notify(ClientEvent::LinkAdded(bus.id, from, to));
+
+        self.inner
+            .shared
+            .notify(ClientEvent::BusPortUpdated(bus_id, from));
     }
 
     /// Remove a link.
@@ -612,6 +620,17 @@ pub struct PortState {
     pub(crate) solo: bool,
 }
 
+impl PortState {
+    #[inline]
+    fn empty() -> Self {
+        Self {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        }
+    }
+}
+
 /// A bus that can group a set of outputs.
 pub struct Bus {
     /// The identifier of the bus.
@@ -620,7 +639,7 @@ pub struct Bus {
     pub(crate) order: u32,
     /// The name of the bus.
     pub(crate) name: String,
-    /// The gain set on the bus.
+    /// Master gain set on the bus.
     pub(crate) gain: f32,
     /// The links of the bus.
     pub(crate) links: HashSet<(PortUuid, PortUuid)>,
@@ -748,27 +767,30 @@ impl Shared {
             .map(|p| (p.id, to_shared(p)))
             .collect::<HashMap<_, _>>();
 
-        let buses = config
-            .buses
-            .iter()
-            .map(|(id, bus)| {
-                (
-                    id.clone(),
-                    Bus {
-                        id: id.clone(),
-                        order: bus.order,
-                        name: bus.name.clone(),
-                        gain: bus.gain,
-                        links: bus.links.iter().cloned().collect(),
-                        ports: bus
-                            .ports
-                            .iter()
-                            .map(|(key, v)| (*key, port_state_to_shared(v)))
-                            .collect(),
-                    },
-                )
-            })
-            .collect();
+        let mut buses = HashMap::new();
+
+        for (id, b) in &config.buses {
+            let mut bus = Bus {
+                id: id.clone(),
+                order: b.order,
+                name: b.name.clone(),
+                gain: b.gain,
+                links: b.links.iter().cloned().collect(),
+                ports: HashMap::new(),
+            };
+
+            for (id, port) in &b.ports {
+                bus.ports.insert(id.clone(), port_state_to_shared(port));
+            }
+
+            for (from, _) in &b.links {
+                if !bus.ports.contains_key(from) {
+                    bus.ports.insert(from.clone(), PortState::empty());
+                }
+            }
+
+            buses.insert(bus.id, bus);
+        }
 
         Ok(Self {
             inner: Arc::new(SharedInner {

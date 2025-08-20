@@ -377,13 +377,23 @@ impl BusId {
 
 const BITSET_WIDTH: usize = u64::BITS as usize;
 
-struct BusData {
-    id: BusUuid,
-    routes: Vec<Vec<u64>>,
-    destroyed: bool,
+#[derive(Clone, Copy)]
+struct PortState {
     gain: f32,
     mute: bool,
     solo: bool,
+}
+
+struct BusData {
+    id: BusUuid,
+    // The routes of the bus.
+    routes: Vec<Vec<u64>>,
+    // If the bus is destroyed (and can be re-used).
+    destroyed: bool,
+    // Master gain on the bus.
+    gain: f32,
+    // The state of input ports associated with the bus.
+    ports: Vec<PortState>,
 }
 
 struct Processor {
@@ -476,6 +486,15 @@ impl Processor {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
 
+                let bus_gain = match bus.ports.get(port.id.index()) {
+                    Some(d) if d.mute => 0.0,
+                    Some(d) => d.gain,
+                    // Since we don't want to blow people's eardrums off, IF
+                    // we don't have a port setting, we assume that the
+                    // channel is quiet.
+                    None => 0.0,
+                };
+
                 for id in line.iter_ones() {
                     let Some(output) = outputs.get_mut(id as usize) else {
                         continue;
@@ -485,7 +504,8 @@ impl Processor {
                         continue;
                     };
 
-                    let gain = input_gain * output.gain;
+                    // Premultiply all the relevant gains for profit.
+                    let gain = input_gain * output.gain * bus_gain;
 
                     let output_buffer = ob.buffer();
                     let output_data = &output_buffer.datas[0];
@@ -895,8 +915,7 @@ impl Processor {
                             routes: Vec::new(),
                             destroyed: false,
                             gain,
-                            mute: false,
-                            solo: false,
+                            ports: Vec::new(),
                         });
 
                         at
@@ -904,26 +923,46 @@ impl Processor {
 
                     self.to_bus.insert(bus_id, BusId(at));
                 }
-                ClientEvent::BusPortUpdated(bus_id, port_id) => {
+                ClientEvent::BusPortUpdated(bus_uuid, port_uuid) => {
                     let shared = client.shared();
                     let buses = shared.shared_buses();
 
-                    let Some(b) = buses.get(&bus_id) else {
+                    let Some(b) = buses.get(&bus_uuid) else {
                         continue;
                     };
 
-                    let Some(p) = b.ports.get(&port_id) else {
+                    let Some(p) = b.ports.get(&port_uuid) else {
                         continue;
                     };
 
-                    let Some(bus_id) = self.to_bus.get(&bus_id) else {
+                    let (Some(bus_id), Some(port_id)) = (
+                        self.to_bus.get(&bus_uuid),
+                        self.to_port.get(&(api::Direction::Input, port_uuid)),
+                    ) else {
                         continue;
                     };
 
-                    if let Some(bus) = self.bus_data.get_mut(bus_id.index()) {
-                        bus.gain = p.gain;
-                        bus.mute = p.mute;
-                        bus.solo = p.solo;
+                    let Some(bus) = self.bus_data.get_mut(bus_id.index()) else {
+                        continue;
+                    };
+
+                    let needed = port_id.index().saturating_add(1);
+
+                    if bus.ports.len() < needed {
+                        bus.ports.resize(
+                            needed,
+                            PortState {
+                                gain: 0.0,
+                                mute: false,
+                                solo: false,
+                            },
+                        );
+                    }
+
+                    if let Some(state) = bus.ports.get_mut(port_id.index()) {
+                        state.gain = p.gain;
+                        state.mute = p.mute;
+                        state.solo = p.solo;
                     }
                 }
                 ClientEvent::BusRemoved(bus_id) => {

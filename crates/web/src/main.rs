@@ -259,7 +259,7 @@ impl Component for App {
 
                         if let Some(bus) = buses.get_mut(&bus_id) {
                             let port = bus.ports.entry(port_id).or_insert_with(|| Knob {
-                                gain: 0.0,
+                                gain: 1.0,
                                 mute: false,
                                 solo: false,
                             });
