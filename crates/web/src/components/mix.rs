@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{Channel, Direction, PortUuid};
+use api::{BusUuid, Channel, Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -9,9 +9,15 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::Slider;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Group {
+    Direction(Direction),
+    Bus(BusUuid),
+}
+
 pub(crate) enum Msg {
     SetGlobal(Global),
-    Toggle(Direction),
+    Toggle(Group),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -25,7 +31,7 @@ pub(crate) struct Props {
 
 pub(crate) struct Mix {
     global: Global,
-    hide: HashSet<Direction>,
+    hide: HashSet<Group>,
     _state_handle: ContextHandle<Global>,
 }
 
@@ -48,11 +54,11 @@ impl Component for Mix {
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::Toggle(direction) => {
-                if self.hide.contains(&direction) {
-                    self.hide.remove(&direction);
+            Msg::Toggle(group) => {
+                if self.hide.contains(&group) {
+                    self.hide.remove(&group);
                 } else {
-                    self.hide.insert(direction);
+                    self.hide.insert(group);
                 }
 
                 true
@@ -65,10 +71,12 @@ impl Component for Mix {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let buses = self.global.buses.borrow();
+
         let mut inner = VList::default();
 
         for direction in [Direction::Input, Direction::Output] {
-            if self.hide.contains(&direction) {
+            if self.hide.contains(&Group::Direction(direction)) {
                 continue;
             }
 
@@ -119,24 +127,47 @@ impl Component for Mix {
             });
         }
 
-        let controls = [Direction::Input, Direction::Output]
+        let a = [Direction::Input, Direction::Output]
             .into_iter()
             .map(|direction| {
-                let onclick = ctx.link().callback(move |_| Msg::Toggle(direction));
+                let group = Group::Direction(direction);
+
+                let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
                 let classes = classes!(
                     "btn",
                     "btn-primary",
-                    (!self.hide.contains(&direction)).then_some("active")
+                    "btn-sm",
+                    (!self.hide.contains(&group)).then_some("active")
                 );
 
                 html! {
-                    <button class={classes} {onclick}>{direction.long()}</button>
+                    <button class={classes} {onclick}>{direction.short()}</button>
                 }
             });
 
+        let b = buses.values().into_iter().map(|bus| {
+            let group = Group::Bus(bus.id);
+
+            let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
+
+            let classes = classes!(
+                "btn",
+                "btn-primary",
+                "btn-sm",
+                (!self.hide.contains(&group)).then_some("active")
+            );
+
+            html! {
+                <button class={classes} {onclick}>{bus.name.clone()}</button>
+            }
+        });
+
+        let controls = a.chain(b);
+
         html! {
             <>
-                <div class="columns gap-sm">
+                <div class="btn-group">
+                    <span class="btn btn-sm btn-input disabled">{"Knobs:"}</span>
                     {for controls}
                 </div>
 

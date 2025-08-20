@@ -35,12 +35,11 @@ $input-background: #1d1b1b;
 $input-padding: 0.5em;
 $size-default: inherit;
 $padding: 16px;
-$font-scale: 1.2;
 $height-scale: 1.1;
-$font-size: 16px;
-$border-radius: 8px;
+$font-size: 18px;
+$border-radius: 5px;
 $levels-size: 100px;
-$input-height: 32px;
+$input-height: 34px;
 
 :root {
     --background-color: #2a2a2a;
@@ -112,19 +111,37 @@ h6 {
 
 @mixin sizes($what, $size, $factor: 1.5) {
     &-lg {
-        #{$what}: round(calc($size * $factor));
+        #{$what}: round(calc($size * $factor) / 2) * 2;
     }
 
     &, &-md {
-        #{$what}: round($size);
+        #{$what}: calc(round($size) / 2) * 2;
     }
 
     &-sm {
-        #{$what}: round(calc($size / $factor));
+        #{$what}: round(calc($size / $factor) / 2) * 2;
     }
 
     &-xs {
-        #{$what}: round(calc($size / ($factor * $factor)));
+        #{$what}: round(calc($size / ($factor * $factor) / 2)) * 2;
+    }
+}
+
+@mixin font-sizes() {
+    &-lg {
+        font-size: 18px;
+    }
+
+    &, &-md {
+        font-size: 14px;
+    }
+
+    &-sm {
+        font-size: 12px;
+    }
+
+    &-xs {
+        font-size: 10px;
     }
 }
 
@@ -167,14 +184,6 @@ h6 {
 @mixin colorize($color, $hover: false) {
     color: $color;
 
-    @if $hover {
-        &:not(.disabled) {
-            &:hover {
-                border-color: color.scale($color, $lightness: 50%) !important;
-            }
-        }
-    }
-
     &.active {
         color: $alternate-color;
         background-color: color.scale($color, $lightness: 20%);
@@ -184,10 +193,14 @@ h6 {
 @mixin block-variant($color, $base, $hover: false) {
     @include colorize($color, $hover: $hover);
 
+    @if $hover {
+        &:not(.disabled):not(.active):hover {
+            background-color: color.scale($color, $lightness: -60%) !important;
+        }
+    }
+
     background-color: color.scale($color, $lightness: -70%);
-    border-width: 1px;
-    border-style: solid;
-    border-color: color.scale($color, $lightness: -60%);
+    border-width: 0;
 
     @keyframes #{$base}-blink {
         to {
@@ -271,6 +284,7 @@ input {
 
     & > .btn, input[type=text] {
         border-radius: 0;
+        border-width: 0;
     }
 
     .fill {
@@ -305,14 +319,18 @@ input {
         padding-bottom: 0;
 
         @include sizes(height, $input-height, $height-scale);
-        @include sizes(line-height, $input-height, $height-scale);
-        @include sizes(font-size, $font-size, $font-scale);
+        @include font-sizes();
     }
 }
 
 .btn-group {
     display: flex;
     flex-direction: row;
+
+    & > .btn {
+        border-radius: 0;
+        border-width: 0;
+    }
 
     & > :first-child {
         border-top-left-radius: $border-radius !important;
@@ -324,8 +342,8 @@ input {
         border-bottom-right-radius: $border-radius !important;
     }
 
-    & > .btn {
-        border-radius: 0;
+    & > :not(:last-child) {
+        border-right-width: 0;
     }
 }
 
@@ -359,8 +377,8 @@ input {
 
     @include sizes(height, $input-height, $height-scale);
     @include sizes(line-height, $input-height, $height-scale);
-    @include sizes(font-size, $font-size, $font-scale);
-    @include block-variant($button-color, btn);
+    @include font-sizes();
+    @include block-variant($button-color, btn, $hover: true);
     @include block-variants(btn, $hover: true);
 
     &-input {
@@ -399,12 +417,12 @@ input {
     padding: $input-padding;
 
     @include color-variants();
-    @include sizes(font-size, $font-size, $font-scale);
+    @include font-sizes();
 }
 
 .text {
     @include color-variants();
-    @include sizes(font-size, $font-size, $font-scale);
+    @include font-sizes();
 }
 
 .levels {

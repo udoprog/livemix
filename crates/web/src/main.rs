@@ -271,8 +271,6 @@ impl Component for App {
                         if !buses.insert_or_update(bus_id, new, update) {
                             return false;
                         }
-
-                        tracing::info!("BUS UPDATED");
                     }
                     api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         let mut buses = self.global.buses.borrow_mut();
