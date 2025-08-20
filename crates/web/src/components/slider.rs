@@ -15,9 +15,9 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     #[prop_or_default]
-    pub(crate) onvolume: Callback<f32>,
+    pub(crate) ongain: Callback<f32>,
     #[prop_or_default]
-    pub(crate) volume: f32,
+    pub(crate) gain: f32,
     #[prop_or_default]
     pub(crate) disabled: bool,
     #[prop_or_default]
@@ -25,7 +25,7 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) channel: Channel,
     #[prop_or_default]
-    pub(crate) gain: f32,
+    pub(crate) sample: f32,
     #[prop_or_default]
     pub(crate) mute: bool,
     #[prop_or_default]
@@ -54,7 +54,7 @@ impl Component for Slider {
         match msg {
             Msg::SetInput(input) => {
                 let value = gain::to_gain(input, &gain::SLIDER_STEPS);
-                ctx.props().onvolume.emit(value);
+                ctx.props().ongain.emit(value);
             }
         }
 
@@ -62,9 +62,9 @@ impl Component for Slider {
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if old.volume != ctx.props().volume {
+        if old.gain != ctx.props().gain {
             if let Some(input) = self.node.cast::<HtmlInputElement>() {
-                let value = gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
+                let value = gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS);
                 let value = value.to_string();
                 input.set_value(&value);
             }
@@ -75,7 +75,7 @@ impl Component for Slider {
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if let Some(input) = self.node.cast::<HtmlInputElement>() {
-            let value = gain::from_gain(ctx.props().volume, &gain::SLIDER_STEPS);
+            let value = gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS);
             let value = value.to_string();
             input.set_value(&value);
         }
@@ -176,7 +176,7 @@ impl Component for Slider {
                 <span class="btn btn-xs channel">{ctx.props().channel.as_repr()}</span>
 
                 <section class="columns">
-                    <Levels class="slider-adjust" gain={ctx.props().gain} />
+                    <Levels class="slider-adjust" sample={ctx.props().sample} />
 
                     <input
                         ref={&self.node}

@@ -2,7 +2,7 @@ mod components;
 mod gain;
 mod state;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use api::{BusUuid, Direction, PortUuid};
@@ -15,7 +15,7 @@ use yew_router::prelude::*;
 
 use crate::state::Entry;
 
-use self::components::{Buses, Mix, NavExtra, NavLink, Ports, Routing};
+use self::components::{Buses, Mix, MixPortState, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{Global, Knob, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -46,12 +46,10 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
     OutputSamples(ws::Packet<api::Samples>),
-    SetVolume(Direction, PortUuid, f32),
-    OnSetVolume(ws::Packet<api::SetVolume>),
-    SetMute(Direction, PortUuid, bool),
-    OnSetMute(ws::Packet<api::SetMute>),
-    SetSolo(Direction, PortUuid, bool),
-    OnSetSolo(ws::Packet<api::SetSolo>),
+    SetPortState(Direction, PortUuid, MixPortState),
+    OnSetPortState(ws::Packet<api::SetPortState>),
+    SetBusPortState(BusUuid, PortUuid, MixPortState),
+    OnSetBusPortState(ws::Packet<api::SetBusPortState>),
     ClearError,
 }
 
@@ -79,9 +77,8 @@ struct App {
     ready: bool,
     error: String,
     global: Global,
-    set_volume: ws::Request<api::SetVolume>,
-    set_mute: ws::Request<api::SetMute>,
-    set_solo: ws::Request<api::SetSolo>,
+    port_state: ws::Request<api::SetPortState>,
+    bus_port_state: ws::Request<api::SetBusPortState>,
 }
 
 impl Component for App {
@@ -107,9 +104,8 @@ impl Component for App {
             ready: false,
             error: String::new(),
             global: Global::new(),
-            set_volume: ws::Request::empty(),
-            set_mute: ws::Request::empty(),
-            set_solo: ws::Request::empty(),
+            port_state: ws::Request::empty(),
+            bus_port_state: ws::Request::empty(),
         }
     }
 
@@ -133,51 +129,38 @@ impl Component for App {
 
                 true
             }
-            Msg::SetVolume(direction, port_id, volume) => {
-                let req = api::SetVolumeRequest {
+            Msg::SetPortState(direction, port_id, state) => {
+                let req = api::SetPortStateRequest {
                     direction,
                     port_id,
-                    volume,
+                    gain: state.gain,
+                    mute: state.mute,
+                    solo: state.solo,
                 };
 
-                self.set_volume = self.ws.request(ctx, req, Msg::OnSetVolume);
+                self.port_state = self.ws.request(ctx, req, Msg::OnSetPortState);
                 true
             }
-            Msg::OnSetVolume(packet) => {
+            Msg::OnSetPortState(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
                 true
             }
-            Msg::SetMute(direction, port_id, mute) => {
-                let req = api::SetMuteRequest {
-                    direction,
+            Msg::SetBusPortState(bus_id, port_id, state) => {
+                let req = api::SetBusPortStateRequest {
+                    bus_id,
                     port_id,
-                    mute,
+                    gain: state.gain,
+                    mute: state.mute,
+                    solo: state.solo,
                 };
 
-                self.set_mute = self.ws.request(ctx, req, Msg::OnSetMute);
+                self.bus_port_state = self.ws.request(ctx, req, Msg::OnSetBusPortState);
                 true
             }
-            Msg::OnSetMute(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::SetSolo(direction, port_id, solo) => {
-                let req = api::SetSoloRequest {
-                    direction,
-                    port_id,
-                    solo,
-                };
-
-                self.set_solo = self.ws.request(ctx, req, Msg::OnSetSolo);
-                true
-            }
-            Msg::OnSetSolo(packet) => {
+            Msg::OnSetBusPortState(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
@@ -214,7 +197,7 @@ impl Component for App {
                         order,
                         name,
                         channel,
-                        volume,
+                        gain,
                         mute,
                         solo,
                     }) => match self.global.ports(direction).borrow_mut().entry(port_id) {
@@ -223,7 +206,7 @@ impl Component for App {
                             port.order = order;
                             port.name = name.to_owned();
                             port.channel = channel;
-                            port.slider.volume = volume;
+                            port.slider.gain = gain;
                             port.slider.mute = mute;
                             port.slider.solo = solo;
                         }
@@ -233,13 +216,7 @@ impl Component for App {
                                 order,
                                 name: name.to_owned(),
                                 channel,
-                                slider: Knob {
-                                    port_id,
-                                    order,
-                                    volume,
-                                    mute,
-                                    solo,
-                                },
+                                slider: Knob { gain, mute, solo },
                             });
                         }
                     },
@@ -267,9 +244,31 @@ impl Component for App {
                                 name: name.clone(),
                                 links: BTreeSet::new(),
                                 gain,
+                                ports: HashMap::new(),
                             });
                         }
                     },
+                    api::Event::BusPortStateUpdated(api::BusPortStateUpdatedEvent {
+                        bus_id,
+                        port_id,
+                        gain,
+                        mute,
+                        solo,
+                    }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+
+                        if let Some(bus) = buses.get_mut(&bus_id) {
+                            let port = bus.ports.entry(port_id).or_insert_with(|| Knob {
+                                gain: 0.0,
+                                mute: false,
+                                solo: false,
+                            });
+
+                            port.gain = gain;
+                            port.mute = mute;
+                            port.solo = solo;
+                        }
+                    }
                     api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         let mut buses = self.global.buses.borrow_mut();
                         _ = buses.remove(&bus_id).is_some();
@@ -405,18 +404,11 @@ impl Component for App {
 
             match route {
                 Route::Mix => {
-                    let onvolume = link.callback(move |(direction, port, volume)| {
-                        Msg::SetVolume(direction, port, volume)
-                    });
-                    let onmute = link.callback(move |(direction, port, mute)| {
-                        Msg::SetMute(direction, port, mute)
-                    });
-                    let onsolo = link.callback(move |(direction, port, solo)| {
-                        Msg::SetSolo(direction, port, solo)
-                    });
+                    let onportstate = link.callback(|(a, b, c)| Msg::SetPortState(a, b, c));
+                    let onbusportstate = link.callback(|(a, b, c)| Msg::SetBusPortState(a, b, c));
 
                     html! {
-                        <Mix {ready} ws={ws.clone()} {onvolume} {onmute} {onsolo} />
+                        <Mix {ready} ws={ws.clone()} {onportstate} {onbusportstate} />
                     }
                 }
                 Route::Ports => html! {

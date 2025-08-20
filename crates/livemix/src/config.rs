@@ -12,12 +12,32 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 use crate::SharedClient;
-use crate::shared::ClientEvent;
+use crate::shared::{self, ClientEvent};
 
 const PATH: &str = "livemix.json";
 
 const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
+
+#[derive(Default, Clone, Debug, Encode, Decode)]
+pub struct PortState {
+    /// The volume of the port.
+    pub gain: f32,
+    /// If the port is muted.
+    pub mute: bool,
+    /// If the port is soloed.
+    pub solo: bool,
+}
+
+impl PortState {
+    fn from_shared(v: &shared::PortState) -> Self {
+        Self {
+            gain: v.gain,
+            mute: v.mute,
+            solo: v.solo,
+        }
+    }
+}
 
 #[derive(Default, Clone, Debug, Encode, Decode)]
 pub struct Bus {
@@ -29,8 +49,12 @@ pub struct Bus {
     pub order: u32,
     /// Master gain on the bus.
     pub gain: f32,
-    /// Links
+    /// Links.
+    #[musli(default, skip_encoding_if = BTreeSet::is_empty)]
     pub links: BTreeSet<(PortUuid, PortUuid)>,
+    /// Ports.
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    pub ports: BTreeMap<PortUuid, PortState>,
 }
 
 #[derive(Debug)]
@@ -78,7 +102,7 @@ impl Config {
                         port.order = p.order;
                         port.channel = p.channel;
                         port.name = p.name.clone();
-                        port.volume = p.volume;
+                        port.gain = p.gain;
                         port.mute = p.mute;
                         port.solo = p.solo;
                     } else {
@@ -88,7 +112,7 @@ impl Config {
                             channel: p.channel,
                             order: p.order,
                             name: p.name.clone(),
-                            volume: p.volume,
+                            gain: p.gain,
                             mute: p.mute,
                             solo: p.solo,
                         });
@@ -121,11 +145,39 @@ impl Config {
                                 name: b.name.clone(),
                                 gain: b.gain,
                                 links: b.links.iter().cloned().collect(),
+                                ports: b
+                                    .ports
+                                    .iter()
+                                    .map(|(key, v)| (*key, PortState::from_shared(v)))
+                                    .collect(),
                             },
                         );
                     }
 
                     self.changed = true;
+                }
+                ClientEvent::BusPortUpdated(bus_id, port_id) => {
+                    let buses = state.shared_buses();
+
+                    let Some(b) = buses.get(&bus_id) else {
+                        continue;
+                    };
+
+                    let Some(p) = b.ports.get(&port_id) else {
+                        continue;
+                    };
+
+                    let Some(bus) = self.buses.get_mut(&bus_id) else {
+                        continue;
+                    };
+
+                    let Some(port) = bus.ports.get_mut(&port_id) else {
+                        continue;
+                    };
+
+                    port.gain = p.gain;
+                    port.mute = p.mute;
+                    port.solo = p.solo;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     if self.buses.remove(&bus_id).is_some() {
@@ -250,6 +302,7 @@ pub fn from_config() -> Result<Config> {
                     order: 0,
                     gain: 1.0,
                     links: BTreeSet::new(),
+                    ports: BTreeMap::new(),
                 },
             );
 
@@ -291,7 +344,7 @@ pub struct Port {
     pub name: String,
     /// The volume of the port.
     #[musli(default, skip_encoding_if = is_default)]
-    pub volume: f32,
+    pub gain: f32,
     /// If the port is muted.
     #[musli(default, skip_encoding_if = is_false)]
     pub mute: bool,

@@ -10,18 +10,13 @@ use yew::html::IntoPropValue;
 use yew::virtual_dom::{Key, VNode};
 
 api::define! {
-    endpoint SetVolume {
-        request = SetVolumeRequest;
+    endpoint SetPortState {
+        request = SetPortStateRequest;
         response<'de> = Empty;
     }
 
-    endpoint SetMute {
-        request = SetMuteRequest;
-        response<'de> = Empty;
-    }
-
-    endpoint SetSolo {
-        request = SetSoloRequest;
+    endpoint SetBusPortState {
+        request = SetBusPortStateRequest;
         response<'de> = Empty;
     }
 
@@ -545,39 +540,36 @@ channels! {
     }
 }
 
+/// Empty response after a volume change has been processed.
+#[derive(Debug, Encode, Decode)]
+pub struct Empty;
+
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
-pub struct SetVolumeRequest {
+pub struct SetPortStateRequest {
     /// The direction of the port who's volume was modified.
     pub direction: Direction,
     /// The port to set the volume for.
     pub port_id: PortUuid,
     /// The gain to set.
-    pub volume: f32,
-}
-
-/// Empty response after a volume change has been processed.
-#[derive(Debug, Encode, Decode)]
-pub struct Empty;
-
-/// Set the muted state of a port.
-#[derive(Debug, Encode, Decode)]
-pub struct SetMuteRequest {
-    /// The direction of the port who's volume was modified.
-    pub direction: Direction,
-    /// The port to set the volume for.
-    pub port_id: PortUuid,
+    pub gain: f32,
     /// The mute state to set.
     pub mute: bool,
+    /// The solo state to set.
+    pub solo: bool,
 }
 
-/// Set the solo state of a port.
+/// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
-pub struct SetSoloRequest {
-    /// The direction of the port who's volume was modified.
-    pub direction: Direction,
+pub struct SetBusPortStateRequest {
+    /// The bus the port is associated with..
+    pub bus_id: BusUuid,
     /// The port to set the volume for.
     pub port_id: PortUuid,
+    /// The gain to set.
+    pub gain: f32,
+    /// The mute state to set.
+    pub mute: bool,
     /// The solo state to set.
     pub solo: bool,
 }
@@ -586,7 +578,7 @@ pub struct SetSoloRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct SetSoloResponse;
 
-/// Set the volume of a port.
+/// Port state update event.
 #[derive(Debug, Encode, Decode)]
 pub struct PortUpdatedEvent {
     /// The direction of the port who's volume was modified.
@@ -600,7 +592,22 @@ pub struct PortUpdatedEvent {
     /// The channel the port belongs to.
     pub channel: Channel,
     /// The gain to set.
-    pub volume: f32,
+    pub gain: f32,
+    /// Whether the port is muted.
+    pub mute: bool,
+    /// Whether the port is soloed.
+    pub solo: bool,
+}
+
+/// Bus port state update.
+#[derive(Debug, Encode, Decode)]
+pub struct BusPortStateUpdatedEvent {
+    /// The bus the port is associated with.
+    pub bus_id: BusUuid,
+    /// The port to set the volume for.
+    pub port_id: PortUuid,
+    /// The gain to set.
+    pub gain: f32,
     /// Whether the port is muted.
     pub mute: bool,
     /// Whether the port is soloed.
@@ -768,12 +775,14 @@ pub enum Event {
     Connected,
     /// A client is fully configured.
     Started,
-    /// A streamed volume update request.
+    /// A streamed port state update.
     PortUpdated(PortUpdatedEvent),
     /// A port has been removed.
     PortRemoved(PortRemovedEvent),
     /// A bus has been updated.
     BusUpdated(BusUpdatedEvent),
+    /// A streamed bus port state update.
+    BusPortStateUpdated(BusPortStateUpdatedEvent),
     /// A bus has been removed.
     BusRemoved(BusRemovedEvent),
     /// A link has been added.

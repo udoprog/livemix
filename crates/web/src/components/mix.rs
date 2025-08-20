@@ -9,6 +9,13 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::Slider;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MixPortState {
+    pub(crate) gain: f32,
+    pub(crate) mute: bool,
+    pub(crate) solo: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Group {
     Direction(Direction),
@@ -24,9 +31,8 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     pub(crate) ready: bool,
     pub(crate) ws: ws::Handle,
-    pub(crate) onvolume: Callback<(Direction, PortUuid, f32)>,
-    pub(crate) onmute: Callback<(Direction, PortUuid, bool)>,
-    pub(crate) onsolo: Callback<(Direction, PortUuid, bool)>,
+    pub(crate) onportstate: Callback<(Direction, PortUuid, MixPortState)>,
+    pub(crate) onbusportstate: Callback<(BusUuid, PortUuid, MixPortState)>,
 }
 
 pub(crate) struct Mix {
@@ -81,7 +87,7 @@ impl Component for Mix {
             }
 
             let ports = self.global.ports(direction).borrow();
-            let gains = self.global.samples(direction).borrow();
+            let samples = self.global.samples(direction).borrow();
 
             inner.push(html! {
                 <div class="rows fill">
@@ -90,16 +96,79 @@ impl Component for Mix {
                     <div class="columns gap-sm">
                         {for ports.values().map(|p| {
                             let port_id = p.id;
-                            let gain = gains.get(p.id);
+                            let sample = samples.get(p.id);
 
-                            let onvolume = ctx.props().onvolume.reform(move |v: f32| (direction, port_id, v));
-                            let onmute = ctx.props().onmute.reform(move |v: bool| (direction, port_id, v));
-                            let onsolo = ctx.props().onsolo.reform(move |v: bool| (direction, port_id, v));
+                            let base = MixPortState {
+                                gain: p.slider.gain,
+                                mute: p.slider.mute,
+                                solo: p.slider.solo,
+                            };
+
+                            let ongain = ctx.props().onportstate.reform(move |gain| (direction, port_id, MixPortState { gain, ..base }));
+                            let onmute = ctx.props().onportstate.reform(move |mute| (direction, port_id, MixPortState { mute, ..base }));
+                            let onsolo = ctx.props().onportstate.reform(move |solo| (direction, port_id, MixPortState { solo, ..base }));
 
                             html! {
                                 <Slider
-                                    {onvolume}
-                                    volume={p.slider.volume}
+                                    {ongain}
+                                    gain={p.slider.gain}
+                                    disabled={!ctx.props().ready}
+                                    name={p.name.clone()}
+                                    channel={p.channel}
+                                    {sample}
+                                    {onmute}
+                                    mute={p.slider.mute}
+                                    {onsolo}
+                                    solo={p.slider.solo} />
+                            }
+                        })}
+                    </div>
+                </div>
+            });
+        }
+
+        for bus in buses.values() {
+            if self.hide.contains(&Group::Bus(bus.id)) {
+                continue;
+            }
+
+            let gains = self.global.samples(Direction::Input).borrow();
+            let ports = self.global.ports(Direction::Input).borrow();
+
+            let mut input_ports = Vec::new();
+
+            for (port_id, _) in bus.links.iter() {
+                if let Some(p) = ports.get(&port_id) {
+                    input_ports.push(p);
+                }
+            }
+
+            input_ports.sort_by_key(|p| (p.order, p.id));
+
+            inner.push(html! {
+                <div class="rows fill">
+                    <h4>{bus.name.clone()}</h4>
+
+                    <div class="columns gap-sm">
+                        {for input_ports.into_iter().map(|p| {
+                            let bus_id = bus.id;
+                            let port_id = p.id;
+                            let gain = gains.get(p.id);
+
+                            let base = MixPortState {
+                                gain: p.slider.gain,
+                                mute: p.slider.mute,
+                                solo: p.slider.solo,
+                            };
+
+                            let ongain = ctx.props().onbusportstate.reform(move |gain| (bus_id, port_id, MixPortState { gain, ..base }));
+                            let onmute = ctx.props().onbusportstate.reform(move |mute| (bus_id, port_id, MixPortState { mute, ..base }));
+                            let onsolo = ctx.props().onbusportstate.reform(move |solo| (bus_id, port_id, MixPortState { solo, ..base }));
+
+                            html! {
+                                <Slider
+                                    {ongain}
+                                    gain={p.slider.gain}
                                     disabled={!ctx.props().ready}
                                     name={p.name.clone()}
                                     channel={p.channel}

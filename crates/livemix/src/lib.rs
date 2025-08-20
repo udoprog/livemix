@@ -14,7 +14,7 @@ pub mod web;
 mod shared;
 pub use shared::{Shared, SharedClient};
 
-pub mod model;
+pub mod config;
 
 mod gain_sampler;
 pub use gain_sampler::GainSampler;

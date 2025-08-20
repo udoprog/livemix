@@ -13,6 +13,7 @@ pub(crate) struct Bus {
     pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) links: BTreeSet<(PortUuid, PortUuid)>,
+    pub(crate) ports: HashMap<PortUuid, Knob>,
 }
 
 #[derive(Debug)]
@@ -31,9 +32,7 @@ pub(crate) struct Port {
 
 #[derive(Debug)]
 pub(crate) struct Knob {
-    pub(crate) port_id: PortUuid,
-    pub(crate) order: u32,
-    pub(crate) volume: f32,
+    pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
 }
@@ -100,18 +99,6 @@ impl Identifiable<BusUuid> for Bus {
     #[inline]
     fn id(&self) -> &BusUuid {
         &self.id
-    }
-
-    #[inline]
-    fn order(&self) -> u32 {
-        self.order
-    }
-}
-
-impl Identifiable<PortUuid> for Knob {
-    #[inline]
-    fn id(&self) -> &PortUuid {
-        &self.port_id
     }
 
     #[inline]

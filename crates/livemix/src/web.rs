@@ -68,10 +68,27 @@ async fn handler(
                         order: p.order,
                         name: p.name.clone(),
                         channel: p.channel,
-                        volume: p.volume,
+                        gain: p.gain,
                         mute: p.mute,
                         solo: p.solo,
                     }));
+                }
+                ClientEvent::BusPortUpdated(bus_id, port_id) => {
+                    let ports = shared.shared_buses();
+
+                    let Some(p) = ports.get(&bus_id).and_then(|b| b.ports.get(&port_id)) else {
+                        continue;
+                    };
+
+                    events.push(api::Event::BusPortStateUpdated(
+                        api::BusPortStateUpdatedEvent {
+                            bus_id,
+                            port_id,
+                            gain: p.gain,
+                            mute: p.mute,
+                            solo: p.solo,
+                        },
+                    ));
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
                     events.push(api::Event::PortRemoved(api::PortRemovedEvent {
@@ -238,6 +255,7 @@ impl ws::Handler for MyHandler {
                     request.name,
                     request.channel,
                 );
+
                 outgoing.write(api::Empty);
             }
             api::RemovePort::KIND => {
@@ -289,37 +307,29 @@ impl ws::Handler for MyHandler {
                 self.client.reorder_bus(request.bus_id, request.delta);
                 outgoing.write(api::Empty);
             }
-            api::SetVolume::KIND => {
-                let Some(request) = incoming.read::<api::SetVolumeRequest>() else {
+            api::SetPortState::KIND => {
+                let Some(request) = incoming.read::<api::SetPortStateRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .edit(request.direction, request.port_id, move |p| {
-                        p.volume = request.volume;
-                    });
-
-                outgoing.write(api::Empty);
-            }
-            api::SetMute::KIND => {
-                let Some(request) = incoming.read::<api::SetMuteRequest>() else {
-                    return Ok(());
-                };
-
-                self.client
-                    .edit(request.direction, request.port_id, move |p| {
+                    .edit_port_state(request.direction, request.port_id, move |p| {
+                        p.gain = request.gain;
                         p.mute = request.mute;
+                        p.solo = request.solo;
                     });
 
                 outgoing.write(api::Empty);
             }
-            api::SetSolo::KIND => {
-                let Some(request) = incoming.read::<api::SetSoloRequest>() else {
+            api::SetBusPortState::KIND => {
+                let Some(request) = incoming.read::<api::SetBusPortStateRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .edit(request.direction, request.port_id, move |p| {
+                    .edit_bus_port_state(request.bus_id, request.port_id, move |p| {
+                        p.gain = request.gain;
+                        p.mute = request.mute;
                         p.solo = request.solo;
                     });
 

@@ -138,7 +138,7 @@ impl Component for Routing {
                                     }
                                 }
 
-                                let gain = output_samples.get(to.id);
+                                let sample = output_samples.get(to.id);
 
                                 Some(html! {
                                     <section class="table-cell column-header">
@@ -149,7 +149,7 @@ impl Component for Routing {
                                                     {&to.name}
                                             </TextLink>
 
-                                            <LineLevels class="vertical-adjust" {gain} />
+                                            <LineLevels class="vertical-adjust" {sample} />
                                         </section>
                                     </section>
                                 })
@@ -163,7 +163,7 @@ impl Component for Routing {
                                 }
                             }
 
-                            let gain = input_samples.get(from.id);
+                            let sample = input_samples.get(from.id);
 
                             let from_id = from.id;
 
@@ -177,7 +177,7 @@ impl Component for Routing {
                                                 {&from.name}
                                             </TextLink>
 
-                                            <LineLevels {gain} />
+                                            <LineLevels {sample} />
                                         </section>
                                     </section>
 

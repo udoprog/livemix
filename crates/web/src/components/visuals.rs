@@ -5,14 +5,14 @@ use crate::gain;
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct LevelsProps {
     /// The gain to visualize.
-    pub(crate) gain: f32,
+    pub(crate) sample: f32,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
 
 #[function_component(LineLevels)]
 pub(crate) fn line_levels(props: &LevelsProps) -> Html {
-    let value = gain::from_gain(props.gain, &gain::SLIDER_STEPS) as f32 / 10.0;
+    let value = gain::from_gain(props.sample, &gain::SLIDER_STEPS) as f32 / 10.0;
 
     html! {
         <section class="line-levels">
@@ -23,7 +23,7 @@ pub(crate) fn line_levels(props: &LevelsProps) -> Html {
 
 #[function_component(Levels)]
 pub(crate) fn levels(props: &LevelsProps) -> Html {
-    let mut gain = 100f32 - gain::from_gain(props.gain, &gain::SLIDER_STEPS) as f32 / 10.0;
+    let mut gain = 100f32 - gain::from_gain(props.sample, &gain::SLIDER_STEPS) as f32 / 10.0;
 
     if gain < 0.0 {
         gain = 0.0;

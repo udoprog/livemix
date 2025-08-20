@@ -172,7 +172,7 @@ impl Component for Ports {
 
         for direction in [Direction::Input, Direction::Output] {
             let ports = self.global.ports(direction).borrow();
-            let gains = self.global.samples(direction).borrow();
+            let samples = self.global.samples(direction).borrow();
             let onaddport = ctx
                 .link()
                 .callback(move |port: AddedPort| Msg::AddPort(direction, port));
@@ -183,7 +183,7 @@ impl Component for Ports {
                     <h4>{direction.long()}</h4>
 
                     {for ports.values().enumerate().map(move |(index, port)| {
-                        let gain = gains.get(port.id);
+                        let sample = samples.get(port.id);
                         let port_id = port.id;
                         let edit = self.edited.contains(&port_id);
 
@@ -249,7 +249,7 @@ impl Component for Ports {
                                     {right}
                                 </div>
 
-                                <LineLevels gain={gain} />
+                                <LineLevels {sample} />
                             </>
                         }
                     })}

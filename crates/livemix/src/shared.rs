@@ -23,7 +23,7 @@ pod::macros::flags! {
     }
 }
 
-use crate::model::{self, Config};
+use crate::config::{self, Config};
 
 enum ClientNotify {
     /// Asynchronous notification.
@@ -59,6 +59,8 @@ pub enum ClientEvent {
     BusUpdated(BusUuid),
     /// A bus has been removed.
     BusRemoved(BusUuid),
+    /// A bus port has been added.
+    BusPortUpdated(BusUuid, PortUuid),
     /// Buses have been reordered.
     BusesReordered,
     /// A link was added.
@@ -125,12 +127,17 @@ pub struct SharedState<'a> {
 }
 
 impl SharedState<'_> {
-    /// Lock and return information on input ports.
+    /// Get ports.
     pub fn ports(&self, direction: Direction) -> &Mutex<HashMap<PortUuid, Port>> {
         match direction {
             Direction::Input => &self.inner.input_ports,
             Direction::Output => &self.inner.output_ports,
         }
+    }
+
+    /// Get buses.
+    pub fn buses(&self) -> &Mutex<HashMap<BusUuid, Bus>> {
+        &self.inner.buses
     }
 
     /// Lock and return information on input ports.
@@ -306,7 +313,12 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn edit(&self, direction: Direction, port_id: PortUuid, f: impl FnOnce(&mut Port)) {
+    pub fn edit_port_state(
+        &self,
+        direction: Direction,
+        port_id: PortUuid,
+        f: impl FnOnce(&mut Port),
+    ) {
         let shared = self.shared();
         let mut ports = shared.ports(direction).lock();
 
@@ -319,6 +331,31 @@ impl SharedClient {
         self.inner
             .shared
             .notify(ClientEvent::PortUpdated(direction, port_id));
+    }
+
+    /// Set the volume for a port.
+    pub fn edit_bus_port_state(
+        &self,
+        bus_id: BusUuid,
+        port_id: PortUuid,
+        f: impl FnOnce(&mut PortState),
+    ) {
+        let shared = self.shared();
+        let mut buses = shared.buses().lock();
+
+        let Some(entry) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        let Some(port) = entry.ports.get_mut(&port_id) else {
+            return;
+        };
+
+        f(port);
+
+        self.inner
+            .shared
+            .notify(ClientEvent::BusPortUpdated(bus_id, port_id));
     }
 
     /// Set the volume for a port.
@@ -564,18 +601,31 @@ impl SharedClient {
     }
 }
 
+/// The settings for a bus port.
+#[derive(Debug, Clone, Copy)]
+pub struct PortState {
+    /// The volume set on the port.
+    pub(crate) gain: f32,
+    /// If the port is muted.
+    pub(crate) mute: bool,
+    /// If the port is soloed.
+    pub(crate) solo: bool,
+}
+
 /// A bus that can group a set of outputs.
 pub struct Bus {
     /// The identifier of the bus.
-    pub id: BusUuid,
+    pub(crate) id: BusUuid,
     /// The order of the bus.
-    pub order: u32,
+    pub(crate) order: u32,
     /// The name of the bus.
-    pub name: String,
+    pub(crate) name: String,
     /// The gain set on the bus.
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// The links of the bus.
     pub(crate) links: HashSet<(PortUuid, PortUuid)>,
+    /// Bus port settings.
+    pub(crate) ports: HashMap<PortUuid, PortState>,
 }
 
 impl Bus {
@@ -587,6 +637,7 @@ impl Bus {
             name,
             gain: 1.0,
             links: HashSet::new(),
+            ports: HashMap::new(),
         }
     }
 }
@@ -602,7 +653,7 @@ pub struct Port {
     /// The channel the port is assigned to.
     pub channel: Channel,
     /// The volume set on the port.
-    pub volume: f32,
+    pub gain: f32,
     /// If the port is muted.
     pub mute: bool,
     /// If the port is soloed.
@@ -617,7 +668,7 @@ impl Port {
             order,
             name,
             channel,
-            volume: 0.0,
+            gain: 0.0,
             mute: false,
             solo: false,
         }
@@ -663,15 +714,23 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub fn from_config(config: &Config) -> Result<Self> {
-        fn to_shared(port: &model::Port) -> Port {
+        fn to_shared(port: &config::Port) -> Port {
             Port {
                 order: port.order,
                 id: port.id,
                 name: port.name.clone(),
                 channel: port.channel,
-                volume: port.volume,
+                gain: port.gain,
                 mute: port.mute,
                 solo: port.solo,
+            }
+        }
+
+        fn port_state_to_shared(state: &config::PortState) -> PortState {
+            PortState {
+                gain: state.gain,
+                mute: state.mute,
+                solo: state.solo,
             }
         }
 
@@ -701,6 +760,11 @@ impl Shared {
                         name: bus.name.clone(),
                         gain: bus.gain,
                         links: bus.links.iter().cloned().collect(),
+                        ports: bus
+                            .ports
+                            .iter()
+                            .map(|(key, v)| (*key, port_state_to_shared(v)))
+                            .collect(),
                     },
                 )
             })

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use async_fuse::Fuse;
 use clap::Parser;
-use livemix::{AudioBackend, GainSampler, Shared, model};
+use livemix::{AudioBackend, GainSampler, Shared, config};
 use system::EventFd;
 use tokio::{signal::ctrl_c, time};
 
@@ -24,7 +24,7 @@ async fn main() -> Result<()> {
     let (sampling_sender_send, sampling_sender_recv) = tokio::sync::mpsc::channel(4);
     let (sampling_return_send, sampling_return_recv) = std::sync::mpsc::channel();
 
-    let mut config = model::from_config().context("loading configuration from file")?;
+    let mut config = config::from_config().context("loading configuration from file")?;
     let shared = Shared::from_config(&config).context("setting up shared state from config")?;
 
     let mut serve = pin!(livemix::web::serve(shared.clone(), &args.bind));

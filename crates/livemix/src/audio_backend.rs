@@ -382,6 +382,8 @@ struct BusData {
     routes: Vec<Vec<u64>>,
     destroyed: bool,
     gain: f32,
+    mute: bool,
+    solo: bool,
 }
 
 struct Processor {
@@ -815,7 +817,7 @@ impl Processor {
                     }
 
                     datas[local_id.index()].uuid = p.id;
-                    datas[local_id.index()].gain = p.volume;
+                    datas[local_id.index()].gain = p.gain;
                     datas[local_id.index()].muted = p.mute;
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
@@ -893,12 +895,36 @@ impl Processor {
                             routes: Vec::new(),
                             destroyed: false,
                             gain,
+                            mute: false,
+                            solo: false,
                         });
 
                         at
                     };
 
                     self.to_bus.insert(bus_id, BusId(at));
+                }
+                ClientEvent::BusPortUpdated(bus_id, port_id) => {
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
+
+                    let Some(b) = buses.get(&bus_id) else {
+                        continue;
+                    };
+
+                    let Some(p) = b.ports.get(&port_id) else {
+                        continue;
+                    };
+
+                    let Some(bus_id) = self.to_bus.get(&bus_id) else {
+                        continue;
+                    };
+
+                    if let Some(bus) = self.bus_data.get_mut(bus_id.index()) {
+                        bus.gain = p.gain;
+                        bus.mute = p.mute;
+                        bus.solo = p.solo;
+                    }
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     let Some(bus_id) = self.to_bus.remove(&bus_id) else {
