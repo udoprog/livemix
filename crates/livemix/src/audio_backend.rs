@@ -5,7 +5,7 @@ use std::slice;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
-use api::PortUuid;
+use api::{BusUuid, PortUuid};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
@@ -120,8 +120,9 @@ where
                 stats: Stats::default(),
                 input_data: Vec::new(),
                 output_data: Vec::new(),
+                bus_data: Vec::new(),
                 to_port: HashMap::new(),
-                routes: Box::new([0; 64]),
+                to_bus: HashMap::new(),
                 input_queue: VecDeque::new(),
                 output_queue: VecDeque::new(),
                 input_mix: Vec::new(),
@@ -363,14 +364,33 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BusId(usize);
+
+impl BusId {
+    /// Get the index of the bus identifier.
+    #[inline]
+    fn index(&self) -> usize {
+        self.0
+    }
+}
+
+struct BusData {
+    id: BusUuid,
+    routes: Vec<Vec<u64>>,
+    destroyed: bool,
+    gain: f32,
+}
+
 struct Processor {
     tick: usize,
     formats: HashMap<(Direction, PortId), object::AudioFormat>,
     stats: Stats,
     input_data: Vec<PortData>,
     output_data: Vec<PortData>,
+    bus_data: Vec<BusData>,
     to_port: HashMap<(api::Direction, PortUuid), PortId>,
-    routes: Box<[u64; 64]>,
+    to_bus: HashMap<BusUuid, BusId>,
     input_queue: VecDeque<PortId>,
     output_queue: VecDeque<PortId>,
     // Buffer used to sum all input channels when mixing.
@@ -441,54 +461,60 @@ impl Processor {
                 break 'skip;
             }
 
-            let line = self
-                .routes
-                .get(port.id.index())
-                .copied()
-                .unwrap_or_default();
-
-            for id in line.iter_ones() {
-                let Some(output) = outputs.get_mut(id as usize) else {
+            for bus in self.bus_data.iter() {
+                if bus.destroyed {
                     continue;
-                };
+                }
 
-                let Some(ob) = &output.ob else {
-                    continue;
-                };
+                let line = bus
+                    .routes
+                    .get(port.id.index())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
 
-                let gain = input_gain * output.gain;
-
-                let output_buffer = ob.buffer();
-                let output_data = &output_buffer.datas[0];
-
-                let output_region = output_data
-                    .uninit_region()
-                    .cast_array::<MaybeUninit<f32>>()?;
-
-                let len = output_region.len();
-                let ptr = output_region.as_mut_ptr();
-                let init_at = output.init.min(len);
-                let uninit_len = len.saturating_sub(init_at);
-
-                let init = unsafe { slice::from_raw_parts_mut(ptr.cast::<f32>(), init_at) };
-                let uninit =
-                    unsafe { slice::from_raw_parts_mut(ptr.wrapping_add(init_at), uninit_len) };
-
-                let (input_mix_init, input_mix_uninit) =
-                    match self.input_mix.split_at_checked(init_at) {
-                        Some((head, tail)) => (head, tail),
-                        None => (&self.input_mix[..], &[][..]),
+                for id in line.iter_ones() {
+                    let Some(output) = outputs.get_mut(id as usize) else {
+                        continue;
                     };
 
-                for (o, i) in init.iter_mut().zip(input_mix_init) {
-                    *o += *i * gain;
-                }
+                    let Some(ob) = &output.ob else {
+                        continue;
+                    };
 
-                for (o, i) in uninit.iter_mut().zip(input_mix_uninit) {
-                    o.write(*i * gain);
-                }
+                    let gain = input_gain * output.gain;
 
-                output.init += uninit.len().min(input_mix_uninit.len());
+                    let output_buffer = ob.buffer();
+                    let output_data = &output_buffer.datas[0];
+
+                    let output_region = output_data
+                        .uninit_region()
+                        .cast_array::<MaybeUninit<f32>>()?;
+
+                    let len = output_region.len();
+                    let ptr = output_region.as_mut_ptr();
+                    let init_at = output.init.min(len);
+                    let uninit_len = len.saturating_sub(init_at);
+
+                    let init = unsafe { slice::from_raw_parts_mut(ptr.cast::<f32>(), init_at) };
+                    let uninit =
+                        unsafe { slice::from_raw_parts_mut(ptr.wrapping_add(init_at), uninit_len) };
+
+                    let (input_mix_init, input_mix_uninit) =
+                        match self.input_mix.split_at_checked(init_at) {
+                            Some((head, tail)) => (head, tail),
+                            None => (&self.input_mix[..], &[][..]),
+                        };
+
+                    for (o, i) in init.iter_mut().zip(input_mix_init) {
+                        *o += *i * gain;
+                    }
+
+                    for (o, i) in uninit.iter_mut().zip(input_mix_uninit) {
+                        o.write(*i * gain);
+                    }
+
+                    output.init += uninit.len().min(input_mix_uninit.len());
+                }
             }
         };
 
@@ -807,20 +833,81 @@ impl Processor {
                         datas[local_id.index()] = PortData::default();
                     }
 
-                    match direction {
-                        api::Direction::Input => {
-                            if let Some(line) = self.routes.get_mut(local_id.index()) {
-                                *line = 0;
+                    for bus in &mut self.bus_data {
+                        match direction {
+                            api::Direction::Input => {
+                                if let Some(line) = bus.routes.get_mut(local_id.index()) {
+                                    for w in line {
+                                        *w = 0;
+                                    }
+                                }
                             }
-                        }
-                        api::Direction::Output => {
-                            for line in &mut self.routes[..] {
-                                line.clear_bit(local_id.index() as u32);
+                            api::Direction::Output => {
+                                for line in &mut bus.routes[..] {
+                                    line.clear_bit(local_id.index() as u32);
+                                }
                             }
                         }
                     }
                 }
-                ClientEvent::LinkAdded(from, to) => {
+                ClientEvent::BusUpdated(bus_id) => {
+                    let gain;
+
+                    {
+                        let shared = client.shared();
+                        let buses = shared.shared_buses();
+
+                        let Some(bus) = buses.get(&bus_id) else {
+                            continue;
+                        };
+
+                        gain = bus.gain;
+                    }
+
+                    if let Some(id) = self.to_bus.get(&bus_id) {
+                        let Some(d) = self.bus_data.get_mut(id.index()) else {
+                            continue;
+                        };
+
+                        d.gain = gain;
+                        continue;
+                    }
+
+                    let at = if let Some(at) = self.bus_data.iter_mut().position(|b| b.destroyed) {
+                        let d = &mut self.bus_data[at];
+
+                        d.id = bus_id;
+                        d.destroyed = false;
+                        d.gain = gain;
+
+                        at
+                    } else {
+                        let at = self.bus_data.len();
+
+                        self.bus_data.push(BusData {
+                            id: BusUuid::EMPTY,
+                            routes: Vec::new(),
+                            destroyed: false,
+                            gain,
+                        });
+
+                        at
+                    };
+
+                    self.to_bus.insert(bus_id, BusId(at));
+                }
+                ClientEvent::BusRemoved(bus_id) => {
+                    let Some(bus_id) = self.to_bus.remove(&bus_id) else {
+                        continue;
+                    };
+
+                    if let Some(bus) = self.bus_data.get_mut(bus_id.index()) {
+                        bus.destroyed = true;
+                        bus.gain = 1.0;
+                        bus.routes.clear();
+                    }
+                }
+                ClientEvent::LinkAdded(bus_id, from, to) => {
                     let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
                         continue;
                     };
@@ -829,11 +916,29 @@ impl Processor {
                         continue;
                     };
 
-                    if let Some(line) = self.routes.get_mut(from.index()) {
+                    let Some(bus_id) = self.to_bus.get(&bus_id) else {
+                        continue;
+                    };
+
+                    let Some(bus) = self.bus_data.get_mut(bus_id.index()) else {
+                        continue;
+                    };
+
+                    if bus.routes.len() <= from.index() {
+                        bus.routes.resize(from.index() + 1, Vec::new());
+                    }
+
+                    if let Some(line) = bus.routes.get_mut(from.index()) {
+                        let words = to.index() / 64;
+
+                        if line.len() <= words {
+                            line.resize(words + 1, 0);
+                        }
+
                         line.set_bit(to.index() as u32);
                     }
                 }
-                ClientEvent::LinkRemoved(from, to) => {
+                ClientEvent::LinkRemoved(bus_id, from, to) => {
                     let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
                         continue;
                     };
@@ -842,7 +947,15 @@ impl Processor {
                         continue;
                     };
 
-                    if let Some(line) = self.routes.get_mut(from.index()) {
+                    let Some(bus_id) = self.to_bus.get(&bus_id) else {
+                        continue;
+                    };
+
+                    let Some(bus) = self.bus_data.get_mut(bus_id.index()) else {
+                        continue;
+                    };
+
+                    if let Some(line) = bus.routes.get_mut(from.index() / 64) {
                         line.clear_bit(to.index() as u32);
                     }
                 }

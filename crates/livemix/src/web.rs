@@ -62,7 +62,7 @@ async fn handler(
                         continue;
                     };
 
-                    events.push(api::StateBody::PortUpdated(api::UpdatePortEvent {
+                    events.push(api::Event::PortUpdated(api::PortUpdatedEvent {
                         direction,
                         port_id,
                         order: p.order,
@@ -74,16 +74,36 @@ async fn handler(
                     }));
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
-                    events.push(api::StateBody::PortRemoved(api::PortRemovedEvent {
+                    events.push(api::Event::PortRemoved(api::PortRemovedEvent {
                         direction,
                         port_id,
                     }));
                 }
-                ClientEvent::LinkAdded(from, to) => {
-                    events.push(api::StateBody::LinkAdded(api::LinkAddedEvent { from, to }));
+                ClientEvent::BusUpdated(bus_id) => {
+                    let buses = shared.shared_buses();
+
+                    let Some(bus) = buses.get(&bus_id) else {
+                        continue;
+                    };
+
+                    events.push(api::Event::BusUpdated(api::BusUpdatedEvent {
+                        bus_id,
+                        gain: bus.gain,
+                    }));
                 }
-                ClientEvent::LinkRemoved(from, to) => {
-                    events.push(api::StateBody::LinkRemoved(api::LinkRemovedEvent {
+                ClientEvent::BusRemoved(bus_id) => {
+                    events.push(api::Event::BusRemoved(api::BusRemovedEvent { bus_id }));
+                }
+                ClientEvent::LinkAdded(bus_id, from, to) => {
+                    events.push(api::Event::LinkAdded(api::LinkAddedEvent {
+                        bus_id,
+                        from,
+                        to,
+                    }));
+                }
+                ClientEvent::LinkRemoved(bus_id, from, to) => {
+                    events.push(api::Event::LinkRemoved(api::LinkRemovedEvent {
+                        bus_id,
                         from,
                         to,
                     }));
@@ -91,7 +111,7 @@ async fn handler(
                 ClientEvent::PortsReordered(direction) => {
                     let ports = shared.shared_ports();
 
-                    events.push(api::StateBody::Order(api::OrderEvent {
+                    events.push(api::Event::Order(api::OrderEvent {
                         direction,
                         orders: ports
                             .direction(direction)
@@ -119,9 +139,9 @@ async fn handler(
         ));
 
         client.initialize();
-        server.as_mut().broadcast(api::StateBody::Connected).await?;
+        server.as_mut().broadcast(api::Event::Connected).await?;
         server_updates(server.as_mut(), &client).await?;
-        server.as_mut().broadcast(api::StateBody::Started).await?;
+        server.as_mut().broadcast(api::Event::Started).await?;
 
         let mut input_samples = Vec::new();
         let mut output_samples = Vec::new();
@@ -269,7 +289,8 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.add_link(request.from, request.to);
+                self.client
+                    .add_link(request.bus_id, request.from, request.to);
                 outgoing.write(api::Empty);
             }
             api::RemoveLink::KIND => {
@@ -277,7 +298,8 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.remove_link(request.from, request.to);
+                self.client
+                    .remove_link(request.bus_id, request.from, request.to);
                 outgoing.write(api::Empty);
             }
             _ => {}

@@ -1,9 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::mem;
 
 use anyhow::Result;
+use api::BusUuid;
 use api::{Channel, Direction, PortUuid};
 use musli::{Decode, Encode};
 use rand::Rng;
@@ -17,14 +19,22 @@ const PATH: &str = "livemix.json";
 const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
 
+#[derive(Default, Debug)]
+pub struct Bus {
+    /// Master gain on the bus.
+    pub gain: f32,
+    /// Links
+    pub links: BTreeSet<(PortUuid, PortUuid)>,
+}
+
 #[derive(Debug)]
 pub struct Config {
     /// Machine id.
     pub id: String,
     /// Ports.
     pub ports: Vec<Port>,
-    /// Links
-    pub links: BTreeSet<(PortUuid, PortUuid)>,
+    /// Buses.
+    pub buses: BTreeMap<BusUuid, Bus>,
     /// If the config in-memory has been modified.
     pub changed: bool,
 }
@@ -85,13 +95,53 @@ impl Config {
                         .retain(|p| p.direction != direction || p.id != port_uuid);
                     self.changed = true;
                 }
-                ClientEvent::LinkAdded(from, to) => {
-                    if !self.links.insert((from, to)) {
+                ClientEvent::BusUpdated(bus_id) => {
+                    let buses = state.shared_buses();
+
+                    let Some(bus) = buses.get(&bus_id) else {
+                        continue;
+                    };
+
+                    match self.buses.entry(bus_id) {
+                        Entry::Vacant(e) => {
+                            e.insert(Bus {
+                                gain: bus.gain,
+                                links: bus.links.iter().cloned().collect(),
+                            });
+
+                            self.changed = true;
+                        }
+                        Entry::Occupied(e) => {
+                            // Update fields of the bus.
+                            let e = e.into_mut();
+
+                            if e.gain != bus.gain {
+                                e.gain = bus.gain;
+                                self.changed = true;
+                            }
+                        }
+                    }
+                }
+                ClientEvent::BusRemoved(bus_id) => {
+                    if self.buses.remove(&bus_id).is_some() {
                         self.changed = true;
                     }
                 }
-                ClientEvent::LinkRemoved(from, to) => {
-                    if self.links.remove(&(from, to)) {
+                ClientEvent::LinkAdded(bus_id, from, to) => {
+                    let Some(bus) = self.buses.get_mut(&bus_id) else {
+                        continue;
+                    };
+
+                    if !bus.links.insert((from, to)) {
+                        self.changed = true;
+                    }
+                }
+                ClientEvent::LinkRemoved(bus_id, from, to) => {
+                    let Some(bus) = self.buses.get_mut(&bus_id) else {
+                        continue;
+                    };
+
+                    if bus.links.remove(&(from, to)) {
                         self.changed = true;
                     }
                 }
@@ -122,8 +172,10 @@ impl Config {
         config.ports = self.ports.clone();
         config.ports.sort_by_key(|p| (p.direction, p.order, p.id));
 
-        for &(from, to) in &self.links {
-            config.links.push(Link { from, to });
+        if let Some(main) = self.buses.get(&BusUuid::MAIN) {
+            for &(from, to) in &main.links {
+                config.links.push(Link { from, to });
+            }
         }
 
         Some(config)
@@ -160,19 +212,33 @@ pub fn from_config() -> Result<Config> {
                 links.insert((link.from, link.to));
             }
 
+            let mut buses = BTreeMap::new();
+            buses.insert(BusUuid::MAIN, Bus { gain: 1.0, links });
+
             Config {
                 id,
                 ports,
-                links,
+                buses,
                 changed,
             }
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Config {
-            id: random_id(),
-            ports: Vec::new(),
-            links: BTreeSet::new(),
-            changed: true,
-        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut buses = BTreeMap::new();
+            buses.insert(
+                BusUuid::MAIN,
+                Bus {
+                    gain: 1.0,
+                    links: BTreeSet::new(),
+                },
+            );
+
+            Config {
+                id: random_id(),
+                ports: Vec::new(),
+                buses,
+                changed: true,
+            }
+        }
         Err(e) => return Err(anyhow::Error::new(e)),
     };
 

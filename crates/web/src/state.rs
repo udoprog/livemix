@@ -1,10 +1,17 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::ops::Deref;
 use std::rc::Rc;
 
-use api::{Channel, Direction, PortUuid};
+use api::{BusUuid, Channel, Direction, PortUuid};
+
+#[derive(Debug)]
+pub(crate) struct Bus {
+    pub(crate) id: BusUuid,
+    pub(crate) gain: f32,
+    pub(crate) links: BTreeSet<(PortUuid, PortUuid)>,
+}
 
 #[derive(Debug)]
 pub(crate) struct Port {
@@ -62,7 +69,7 @@ pub(crate) struct State {
     pub(crate) output_sliders: RefCell<ById<PortUuid, Slider>>,
     pub(crate) input_ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) output_ports: RefCell<ById<PortUuid, Port>>,
-    pub(crate) links: RefCell<BTreeSet<(PortUuid, PortUuid)>>,
+    pub(crate) buses: RefCell<BTreeMap<BusUuid, Bus>>,
     pub(crate) input_samples: RefCell<Samples>,
     pub(crate) output_samples: RefCell<Samples>,
 }
@@ -84,6 +91,18 @@ impl Identifiable<PortUuid> for Port {
     #[inline]
     fn order(&self) -> u32 {
         self.order
+    }
+}
+
+impl Identifiable<BusUuid> for Bus {
+    #[inline]
+    fn id(&self) -> &BusUuid {
+        &self.id
+    }
+
+    #[inline]
+    fn order(&self) -> u32 {
+        0
     }
 }
 
@@ -237,7 +256,7 @@ impl State {
             output_sliders: RefCell::new(ById::new()),
             input_ports: RefCell::new(ById::new()),
             output_ports: RefCell::new(ById::new()),
-            links: RefCell::new(BTreeSet::new()),
+            buses: RefCell::new(BTreeMap::new()),
             input_samples: RefCell::new(Samples::new()),
             output_samples: RefCell::new(Samples::new()),
         }

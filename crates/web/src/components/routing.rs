@@ -1,4 +1,4 @@
-use api::{Direction, PortUuid};
+use api::{BusUuid, Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -9,8 +9,8 @@ use crate::{Global, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
-    AddLink(PortUuid, PortUuid),
-    RemoveLink(PortUuid, PortUuid),
+    AddLink(BusUuid, PortUuid, PortUuid),
+    RemoveLink(BusUuid, PortUuid, PortUuid),
     OnAddLink(ws::Packet<api::AddLink>),
     OnRemoveLink(ws::Packet<api::RemoveLink>),
     SetGlobal(Global),
@@ -64,17 +64,18 @@ impl Component for Routing {
                 tracing::error!("WebSocket error: {error}");
                 false
             }
-            Msg::AddLink(from, to) => {
-                self.add_link =
-                    ctx.props()
-                        .ws
-                        .request(ctx, api::AddLinkRequest { from, to }, Msg::OnAddLink);
+            Msg::AddLink(bus_id, from, to) => {
+                self.add_link = ctx.props().ws.request(
+                    ctx,
+                    api::AddLinkRequest { bus_id, from, to },
+                    Msg::OnAddLink,
+                );
                 true
             }
-            Msg::RemoveLink(from, to) => {
+            Msg::RemoveLink(bus_id, from, to) => {
                 self.remove_link = ctx.props().ws.request(
                     ctx,
-                    api::RemoveLinkRequest { from, to },
+                    api::RemoveLinkRequest { bus_id, from, to },
                     Msg::OnRemoveLink,
                 );
                 true
@@ -105,100 +106,112 @@ impl Component for Routing {
         let input_samples = self.global.samples(Direction::Input).borrow();
         let outputs = self.global.ports(Direction::Output).borrow();
         let output_samples = self.global.samples(Direction::Output).borrow();
-        let links = self.global.links.borrow();
+        let buses = self.global.buses.borrow();
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
 
-        html! {
-            <div class="rows gap-xs page">
-                <h4><TextLink to={Route::Routing} title="Show all routes">{format!("Routing")}</TextLink></h4>
+        let buses = buses.values().map(|bus| {
+            let name = match bus.id {
+                BusUuid::MAIN => String::from("Main Bus"),
+                id => format!("Bus {id}"),
+            };
 
-                <section class="table table-routing">
-                    <section class="table-row">
-                        <section class="table-cell"></section>
+            html! {
+                <div class="rows gap-xs page">
+                    <h4><TextLink to={Route::Routing} title="Show all routes">{name}</TextLink></h4>
 
-                        {for outputs.values().filter_map(|to| {
-                            if !filter_to.is_empty() {
-                                if to.id != filter_to {
+                    <section class="table table-routing">
+                        <section class="table-row">
+                            <section class="table-cell"></section>
+
+                            {for outputs.values().filter_map(|to| {
+                                if !filter_to.is_empty() {
+                                    if to.id != filter_to {
+                                        return None;
+                                    }
+                                }
+
+                                let gain = output_samples.get(to.id);
+
+                                Some(html! {
+                                    <section class="table-cell column-header">
+                                        <section class="rows gap-xs">
+                                            <TextLink
+                                                to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                                title={format!("Only show all routes related to `{}`", to.name)}>
+                                                    {&to.name}
+                                            </TextLink>
+
+                                            <LineLevels class="vertical-adjust" {gain} />
+                                        </section>
+                                    </section>
+                                })
+                            })}
+                        </section>
+
+                        {for inputs.values().filter_map(|from| {
+                            if !filter_from.is_empty() {
+                                if from.id != filter_from {
                                     return None;
                                 }
                             }
 
-                            let gain = output_samples.get(to.id);
+                            let gain = input_samples.get(from.id);
+
+                            let from_id = from.id;
 
                             Some(html! {
-                                <section class="table-cell column-header">
-                                    <section class="rows gap-xs">
-                                        <TextLink
-                                            to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
-                                            title={format!("Only show all routes related to `{}`", to.name)}>
-                                                {&to.name}
-                                        </TextLink>
+                                <section class="table-row">
+                                    <section class="table-cell row-header">
+                                        <section class="rows gap-xs">
+                                            <TextLink
+                                                to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
+                                                title={format!("Only show all routes related to `{}`", from.name)}>
+                                                {&from.name}
+                                            </TextLink>
 
-                                        <LineLevels class="vertical-adjust" {gain} />
+                                            <LineLevels {gain} />
+                                        </section>
                                     </section>
+
+                                    {for outputs.values().filter_map(|to| {
+                                        if !filter_to.is_empty() {
+                                            if to.id != filter_to {
+                                                return None;
+                                            }
+                                        }
+
+                                        let bus_id = bus.id;
+                                        let to_id = to.id;
+
+                                        let onchange = ctx.link().callback(move |e: Event| {
+                                            let input: HtmlInputElement = e.target_unchecked_into();
+
+                                            if input.checked() {
+                                                Msg::AddLink(bus_id, from_id, to_id)
+                                            } else {
+                                                Msg::RemoveLink(bus_id, from_id, to_id)
+                                            }
+                                        });
+
+                                        let checked = bus.links.contains(&(from_id, to_id));
+
+                                        Some(html! {
+                                            <section class="table-cell middle route">
+                                                <input class="input-grid" type="checkbox" {checked} {onchange} />
+                                            </section>
+                                        })
+                                    })}
                                 </section>
                             })
                         })}
                     </section>
+                </div>
+            }
+        });
 
-                    {for inputs.values().filter_map(|from| {
-                        if !filter_from.is_empty() {
-                            if from.id != filter_from {
-                                return None;
-                            }
-                        }
-
-                        let gain = input_samples.get(from.id);
-
-                        let from_id = from.id;
-
-                        Some(html! {
-                            <section class="table-row">
-                                <section class="table-cell row-header">
-                                    <section class="rows gap-xs">
-                                        <TextLink
-                                            to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
-                                            title={format!("Only show all routes related to `{}`", from.name)}>
-                                            {&from.name}
-                                        </TextLink>
-
-                                        <LineLevels {gain} />
-                                    </section>
-                                </section>
-
-                                {for outputs.values().filter_map(|to| {
-                                    if !filter_to.is_empty() {
-                                        if to.id != filter_to {
-                                            return None;
-                                        }
-                                    }
-
-                                    let to_id = to.id;
-
-                                    let onchange = ctx.link().callback(move |e: Event| {
-                                        let input: HtmlInputElement = e.target_unchecked_into();
-
-                                        if input.checked() {
-                                            Msg::AddLink(from_id, to_id)
-                                        } else {
-                                            Msg::RemoveLink(from_id, to_id)
-                                        }
-                                    });
-
-                                    let checked = links.contains(&(from_id, to_id));
-
-                                    Some(html! {
-                                        <section class="table-cell middle route">
-                                            <input class="input-grid" type="checkbox" {checked} {onchange} />
-                                        </section>
-                                    })
-                                })}
-                            </section>
-                        })
-                    })}
-                </section>
-            </div>
+        html! {
+            {for buses}
         }
     }
 }

@@ -56,7 +56,7 @@ api::define! {
     }
 
     broadcast State {
-        body<'de> = StateBody;
+        body<'de> = Event;
     }
 
     broadcast Samples {
@@ -64,56 +64,79 @@ api::define! {
     }
 }
 
-/// The identifier of a port.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
-#[repr(transparent)]
-#[musli(transparent)]
-pub struct PortUuid(#[musli(with = musli::serde)] Uuid);
+macro_rules! uuid {
+    (
+        $(
+            $(#[doc = $doc:literal])*
+            $vis:vis struct $name:ident;
+        )*
+    ) => {
+        $(
+            $(#[doc = $doc])*
+            #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+            #[repr(transparent)]
+            #[musli(transparent)]
+            $vis struct $name(#[musli(with = musli::serde)] ::uuid::Uuid);
 
-impl PortUuid {
-    /// An empty port identifier.
-    pub const EMPTY: Self = Self(Uuid::nil());
+            impl $name {
+                /// An empty port identifier.
+                $vis const EMPTY: Self = Self(::uuid::Uuid::nil());
 
-    /// Construct a new port identifier.
-    #[inline]
-    pub fn new(uuid: Uuid) -> Self {
-        Self(uuid)
-    }
+                /// Construct a new port identifier.
+                #[inline]
+                $vis fn new(uuid: ::uuid::Uuid) -> Self {
+                    Self(uuid)
+                }
 
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_nil()
-    }
+                #[inline]
+                $vis fn is_empty(&self) -> bool {
+                    self.0.is_nil()
+                }
+            }
+
+            impl IntoPropValue<VNode> for $name {
+                #[inline]
+                fn into_prop_value(self) -> VNode {
+                    self.0.to_string().into()
+                }
+            }
+
+            impl FromStr for $name {
+                type Err = uuid::Error;
+
+                #[inline]
+                fn from_str(s: &str) -> Result<Self, Self::Err> {
+                    Ok(Self(Uuid::from_str(s)?))
+                }
+            }
+
+            impl fmt::Display for $name {
+                #[inline]
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    self.0.fmt(f)
+                }
+            }
+
+            impl From<$name> for Key {
+                #[inline]
+                fn from(port: $name) -> Self {
+                    Key::from(u128::from_ne_bytes(*port.0.as_bytes()))
+                }
+            }
+        )*
+    };
 }
 
-impl IntoPropValue<VNode> for PortUuid {
-    #[inline]
-    fn into_prop_value(self) -> VNode {
-        self.0.to_string().into()
-    }
+uuid! {
+    /// The global identifier of a port.
+    pub struct PortUuid;
+    /// The global identifier of a bus.
+    pub struct BusUuid;
 }
 
-impl FromStr for PortUuid {
-    type Err = uuid::Error;
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self(Uuid::from_str(s)?))
-    }
-}
-
-impl fmt::Display for PortUuid {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl From<PortUuid> for Key {
-    #[inline]
-    fn from(port: PortUuid) -> Self {
-        Key::from(u128::from_ne_bytes(*port.0.as_bytes()))
-    }
+impl BusUuid {
+    /// The identifier for the main bus, which is the empty identifier.
+    pub const MAIN: Self = Self::EMPTY;
 }
 
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -539,7 +562,7 @@ pub struct SetSoloResponse;
 
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
-pub struct UpdatePortEvent {
+pub struct PortUpdatedEvent {
     /// The direction of the port who's volume was modified.
     pub direction: Direction,
     /// The port to set the volume for.
@@ -556,6 +579,31 @@ pub struct UpdatePortEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+}
+
+/// Remove a port.
+#[derive(Debug, Encode, Decode)]
+pub struct PortRemovedEvent {
+    /// The direction of the port to add.
+    pub direction: Direction,
+    /// The identifier of the port.
+    pub port_id: PortUuid,
+}
+
+/// Update a bus.
+#[derive(Debug, Encode, Decode)]
+pub struct BusUpdatedEvent {
+    /// The bus being updated.
+    pub bus_id: BusUuid,
+    /// The gain of the bus.
+    pub gain: f32,
+}
+
+/// Remove a bus.
+#[derive(Debug, Encode, Decode)]
+pub struct BusRemovedEvent {
+    /// The bus being updated.
+    pub bus_id: BusUuid,
 }
 
 /// Update the order of a collection of ports.
@@ -611,18 +659,10 @@ pub struct EditPortRequest<'de> {
     pub channel: Channel,
 }
 
-/// Add a new port.
-#[derive(Debug, Encode, Decode)]
-pub struct PortRemovedEvent {
-    /// The direction of the port to add.
-    pub direction: Direction,
-    /// The identifier of the port.
-    pub port_id: PortUuid,
-}
-
 /// Add a new link.
 #[derive(Debug, Encode, Decode)]
 pub struct AddLinkRequest {
+    pub bus_id: BusUuid,
     pub from: PortUuid,
     pub to: PortUuid,
 }
@@ -630,6 +670,7 @@ pub struct AddLinkRequest {
 /// Remove a link.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveLinkRequest {
+    pub bus_id: BusUuid,
     pub from: PortUuid,
     pub to: PortUuid,
 }
@@ -637,6 +678,7 @@ pub struct RemoveLinkRequest {
 /// A link has been added.
 #[derive(Debug, Encode, Decode)]
 pub struct LinkAddedEvent {
+    pub bus_id: BusUuid,
     pub from: PortUuid,
     pub to: PortUuid,
 }
@@ -644,6 +686,7 @@ pub struct LinkAddedEvent {
 /// A link has been removed.
 #[derive(Debug, Encode, Decode)]
 pub struct LinkRemovedEvent {
+    pub bus_id: BusUuid,
     pub from: PortUuid,
     pub to: PortUuid,
 }
@@ -661,15 +704,19 @@ impl Direction {
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
-pub enum StateBody {
+pub enum Event {
     /// The client is connected.
     Connected,
     /// A client is fully configured.
     Started,
     /// A streamed volume update request.
-    PortUpdated(UpdatePortEvent),
+    PortUpdated(PortUpdatedEvent),
     /// A port has been removed.
     PortRemoved(PortRemovedEvent),
+    /// A bus has been updated.
+    BusUpdated(BusUpdatedEvent),
+    /// A bus has been removed.
+    BusRemoved(BusRemovedEvent),
     /// A link has been added.
     LinkAdded(LinkAddedEvent),
     /// A link has been removed.

@@ -3,7 +3,7 @@ use std::future;
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::{Channel, Direction, PortUuid};
+use api::{BusUuid, Channel, Direction, PortUuid};
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 use system::EventFd;
@@ -47,15 +47,20 @@ impl ClientNotify {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum ClientEvent {
     /// A port has been added.
     PortUpdated(api::Direction, PortUuid),
     /// A port has been removed.
     PortRemoved(api::Direction, PortUuid),
+    /// A bus has been added.
+    BusUpdated(BusUuid),
+    /// A bus has been removed.
+    BusRemoved(BusUuid),
     /// A link was added.
-    LinkAdded(PortUuid, PortUuid),
+    LinkAdded(BusUuid, PortUuid, PortUuid),
     /// A link was removed.
-    LinkRemoved(PortUuid, PortUuid),
+    LinkRemoved(BusUuid, PortUuid, PortUuid),
     /// Ports have been reordered.
     PortsReordered(api::Direction),
 }
@@ -133,6 +138,12 @@ impl SharedState<'_> {
         SharedPorts { inputs, outputs }
     }
 
+    /// Lock and return information on buses.
+    pub fn shared_buses(&self) -> SharedBuses<'_> {
+        let buses = self.inner.buses.lock();
+        SharedBuses { buses }
+    }
+
     pub fn update_client_samples<'a>(
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
@@ -175,6 +186,19 @@ impl SharedPorts<'_> {
             Direction::Input => &self.inputs,
             Direction::Output => &self.outputs,
         }
+    }
+}
+
+/// Shared collection of buses.
+pub struct SharedBuses<'a> {
+    buses: MutexGuard<'a, HashMap<BusUuid, Bus>>,
+}
+
+impl SharedBuses<'_> {
+    /// Get a reference to a bus.
+    #[inline]
+    pub fn get(&self, bus_id: &BusUuid) -> Option<&Bus> {
+        self.buses.get(bus_id)
     }
 }
 
@@ -245,8 +269,12 @@ impl SharedClient {
             queue.push_back(ClientEvent::PortUpdated(Direction::Output, port.id));
         }
 
-        for &(from, to) in shared.inner.links.lock().iter() {
-            queue.push_back(ClientEvent::LinkAdded(from, to));
+        for bus in shared.inner.buses.lock().values() {
+            queue.push_back(ClientEvent::BusUpdated(bus.id));
+
+            for &(from, to) in bus.links.iter() {
+                queue.push_back(ClientEvent::LinkAdded(bus.id, from, to));
+            }
         }
     }
 
@@ -398,25 +426,41 @@ impl SharedClient {
     }
 
     /// Add a link.
-    pub fn add_link(&self, from: PortUuid, to: PortUuid) {
-        if !self.inner.shared.links.lock().insert((from, to)) {
+    pub fn add_link(&self, bus_id: BusUuid, from: PortUuid, to: PortUuid) {
+        let mut buses = self.inner.shared.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        if !bus.links.insert((from, to)) {
             return;
         }
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
-        self.inner.shared.notify(ClientEvent::LinkAdded(from, to));
+        self.inner
+            .shared
+            .notify(ClientEvent::LinkAdded(bus.id, from, to));
     }
 
     /// Remove a link.
-    pub fn remove_link(&self, from: PortUuid, to: PortUuid) {
-        if !self.inner.shared.links.lock().remove(&(from, to)) {
+    pub fn remove_link(&self, bus_id: BusUuid, from: PortUuid, to: PortUuid) {
+        let mut buses = self.inner.shared.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        if !bus.links.remove(&(from, to)) {
             return;
         }
 
         // NB: We include ourselves in the update, since we expect the add port
         // event to be triggered with the chosen name.
-        self.inner.shared.notify(ClientEvent::LinkRemoved(from, to));
+        self.inner
+            .shared
+            .notify(ClientEvent::LinkRemoved(bus.id, from, to));
     }
 
     /// Return a future that can be awaited for notification.
@@ -429,6 +473,16 @@ impl SharedClient {
             ClientNotify::EventFd(..) => future::pending().await,
         }
     }
+}
+
+/// A bus that can group a set of outputs.
+pub struct Bus {
+    /// The identifier of the bus.
+    pub id: BusUuid,
+    /// The gain set on the bus.
+    pub gain: f32,
+    /// The links of the bus.
+    pub(crate) links: HashSet<(PortUuid, PortUuid)>,
 }
 
 #[derive(Debug, Clone)]
@@ -451,7 +505,7 @@ pub struct Port {
 
 impl Port {
     #[inline]
-    pub fn new(id: PortUuid, order: u32, name: String, channel: Channel) -> Self {
+    fn new(id: PortUuid, order: u32, name: String, channel: Channel) -> Self {
         Self {
             id,
             order,
@@ -475,7 +529,7 @@ struct SharedInner {
     machine_id: [u8; 6],
     input_ports: Mutex<HashMap<PortUuid, Port>>,
     output_ports: Mutex<HashMap<PortUuid, Port>>,
-    links: Mutex<HashSet<(PortUuid, PortUuid)>>,
+    buses: Mutex<HashMap<BusUuid, Bus>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
 }
@@ -529,14 +583,27 @@ impl Shared {
             .map(|p| (p.id, to_shared(p)))
             .collect::<HashMap<_, _>>();
 
-        let links = config.links.iter().cloned().collect();
+        let buses = config
+            .buses
+            .iter()
+            .map(|(id, bus)| {
+                (
+                    id.clone(),
+                    Bus {
+                        id: id.clone(),
+                        gain: bus.gain,
+                        links: bus.links.iter().cloned().collect(),
+                    },
+                )
+            })
+            .collect();
 
         Ok(Self {
             inner: Arc::new(SharedInner {
                 machine_id: config.machine_id(),
                 input_ports: Mutex::new(input_ports),
                 output_ports: Mutex::new(output_ports),
-                links: Mutex::new(links),
+                buses: Mutex::new(buses),
                 clients: Mutex::new(Slab::new()),
             }),
         })

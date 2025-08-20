@@ -2,7 +2,10 @@ mod components;
 mod gain;
 mod state;
 
-use std::fmt::Write;
+use std::{
+    collections::{BTreeSet, btree_map::Entry},
+    fmt::Write,
+};
 
 use api::{Direction, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
@@ -183,17 +186,17 @@ impl Component for App {
                 };
 
                 match state {
-                    api::StateBody::Connected => {
+                    api::Event::Connected => {
                         self.global.input_sliders.borrow_mut().clear();
                         self.global.output_sliders.borrow_mut().clear();
                         self.global.input_ports.borrow_mut().clear();
                         self.global.output_ports.borrow_mut().clear();
                         self.ready = false;
                     }
-                    api::StateBody::Started => {
+                    api::Event::Started => {
                         self.ready = true;
                     }
-                    api::StateBody::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
+                    api::Event::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
                         match direction {
                             api::Direction::Input => {
                                 self.global.input_ports.borrow_mut().remove(&port_id);
@@ -205,13 +208,7 @@ impl Component for App {
                             }
                         }
                     }
-                    api::StateBody::LinkAdded(api::LinkAddedEvent { from, to }) => {
-                        self.global.links.borrow_mut().insert((from, to));
-                    }
-                    api::StateBody::LinkRemoved(api::LinkRemovedEvent { from, to }) => {
-                        self.global.links.borrow_mut().remove(&(from, to));
-                    }
-                    api::StateBody::PortUpdated(api::UpdatePortEvent {
+                    api::Event::PortUpdated(api::PortUpdatedEvent {
                         direction,
                         port_id,
                         order,
@@ -242,7 +239,53 @@ impl Component for App {
                             },
                         );
                     }
-                    api::StateBody::Order(api::OrderEvent { direction, orders }) => {
+                    api::Event::BusUpdated(api::BusUpdatedEvent { bus_id, gain }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+
+                        match buses.entry(bus_id) {
+                            Entry::Occupied(e) => {
+                                let e = e.into_mut();
+
+                                if e.gain == gain {
+                                    return false;
+                                }
+
+                                e.gain = gain;
+                            }
+                            Entry::Vacant(e) => {
+                                e.insert(state::Bus {
+                                    id: bus_id,
+                                    links: BTreeSet::new(),
+                                    gain,
+                                });
+                            }
+                        }
+                    }
+                    api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+                        _ = buses.remove(&bus_id).is_some();
+                    }
+                    api::Event::LinkAdded(api::LinkAddedEvent { bus_id, from, to }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        if !bus.links.insert((from, to)) {
+                            return false;
+                        }
+                    }
+                    api::Event::LinkRemoved(api::LinkRemovedEvent { bus_id, from, to }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        bus.links.remove(&(from, to));
+                    }
+                    api::Event::Order(api::OrderEvent { direction, orders }) => {
                         let mut ports = self.global.ports(direction).borrow_mut();
                         let mut sliders = self.global.sliders(direction).borrow_mut();
 
