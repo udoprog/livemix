@@ -430,11 +430,6 @@ impl<T> Matrix<T> {
     }
 
     #[inline]
-    fn clear(&mut self) {
-        self.data.clear();
-    }
-
-    #[inline]
     fn reserve(&mut self, x: usize, y: usize, default: T)
     where
         T: Clone,
@@ -548,8 +543,6 @@ struct BusData {
     id: BusUuid,
     // The routes of the bus.
     routes: Matrix<u64>,
-    // If the bus is destroyed (and can be re-used).
-    destroyed: bool,
     // Master gain on the bus.
     gain: f32,
     // The state of input ports associated with the bus.
@@ -636,10 +629,6 @@ impl Processor {
             }
 
             for bus in self.bus_data.iter_mut() {
-                if bus.destroyed {
-                    continue;
-                }
-
                 let iter = bus.routes.iter_outputs(port.id.index());
 
                 for output_id in iter {
@@ -1080,27 +1069,14 @@ impl Processor {
                         continue;
                     }
 
-                    let at = if let Some(at) = self.bus_data.iter_mut().position(|b| b.destroyed) {
-                        let d = &mut self.bus_data[at];
+                    let at = self.bus_data.len();
 
-                        d.id = bus_id;
-                        d.destroyed = false;
-                        d.gain = gain;
-
-                        at
-                    } else {
-                        let at = self.bus_data.len();
-
-                        self.bus_data.push(BusData {
-                            id: bus_id,
-                            routes: Matrix::new(),
-                            destroyed: false,
-                            gain,
-                            links: Matrix::new(),
-                        });
-
-                        at
-                    };
+                    self.bus_data.push(BusData {
+                        id: bus_id,
+                        routes: Matrix::new(),
+                        gain,
+                        links: Matrix::new(),
+                    });
 
                     self.to_bus.insert(bus_id, BusId(at));
                 }
@@ -1109,10 +1085,16 @@ impl Processor {
                         continue;
                     };
 
+                    if bus_id.index() >= self.bus_data.len() {
+                        continue;
+                    }
+
+                    // Remove the bus efficiently.
+                    self.bus_data.swap_remove(bus_id.index());
+
+                    // Map the moved bus to the correct id.
                     if let Some(bus) = self.bus_data.get_mut(bus_id.index()) {
-                        bus.destroyed = true;
-                        bus.gain = 1.0;
-                        bus.routes.clear();
+                        self.to_bus.insert(bus.id, bus_id);
                     }
                 }
                 ClientEvent::LinkUpdated(bus_uuid, link) => {
