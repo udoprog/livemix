@@ -8,11 +8,12 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::components::{ButtonLink, LineLevels};
-use crate::{Global, Route};
+use crate::{Global, GlobalSamples, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
     SetGlobal(Global),
+    SetGlobalSamples(GlobalSamples),
     AddPort(Direction, SavePort),
     OnAddPort(ws::Packet<api::AddPort>),
     UpdatePort(PortUuid, SavePort),
@@ -40,8 +41,10 @@ pub(crate) struct Props {
 
 pub(crate) struct Ports {
     global: Global,
+    samples: GlobalSamples,
     edited: HashSet<PortUuid>,
-    _state_handle: ContextHandle<Global>,
+    _global_handle: ContextHandle<Global>,
+    _samples_handle: ContextHandle<GlobalSamples>,
     add_port: ws::Request<api::AddPort>,
     update_port: ws::Request<api::UpdatePort>,
     remove_port: ws::Request<api::RemovePort>,
@@ -58,10 +61,17 @@ impl Component for Ports {
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
+        let (samples, _samples_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetGlobalSamples))
+            .expect_throw("missing global samples");
+
         Self {
             global,
+            samples,
             edited: HashSet::new(),
-            _state_handle,
+            _global_handle: _state_handle,
+            _samples_handle,
             add_port: ws::Request::empty(),
             update_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
@@ -77,6 +87,10 @@ impl Component for Ports {
             }
             Msg::SetGlobal(global) => {
                 self.global = global;
+                true
+            }
+            Msg::SetGlobalSamples(samples) => {
+                self.samples = samples;
                 true
             }
             Msg::AddPort(direction, port) => {
@@ -172,7 +186,7 @@ impl Component for Ports {
         let mut inner = VList::new();
 
         let ports = self.global.ports().borrow();
-        let samples = self.global.samples().borrow();
+        let samples = self.samples.samples().borrow();
 
         for direction in [Direction::Input, Direction::Output] {
             let onaddport = ctx

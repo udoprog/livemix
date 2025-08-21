@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::ops::Deref;
 use std::rc::Rc;
 
 use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
@@ -97,14 +96,6 @@ impl BusSamples {
 
         *s
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct State {
-    pub(crate) ports: RefCell<ById<PortUuid, Port>>,
-    pub(crate) buses: RefCell<ById<BusUuid, Bus>>,
-    pub(crate) samples: RefCell<Samples>,
-    pub(crate) bus_samples: RefCell<BusSamples>,
 }
 
 pub(crate) trait Identifiable<I> {
@@ -261,17 +252,31 @@ where
     }
 }
 
+struct GlobalSamplesState {
+    samples: RefCell<Samples>,
+    bus_samples: RefCell<BusSamples>,
+}
+
+impl GlobalSamplesState {
+    pub(crate) fn new() -> Self {
+        Self {
+            samples: RefCell::new(Samples::new()),
+            bus_samples: RefCell::new(BusSamples::new()),
+        }
+    }
+}
+
 #[derive(Clone)]
-pub(crate) struct Global {
-    state: Rc<State>,
+pub(crate) struct GlobalSamples {
+    state: Rc<GlobalSamplesState>,
     version: u64,
 }
 
-impl Global {
+impl GlobalSamples {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            state: Rc::new(State::new()),
+            state: Rc::new(GlobalSamplesState::new()),
             version: 0,
         }
     }
@@ -281,14 +286,74 @@ impl Global {
     pub(crate) fn bump(&mut self) {
         self.version = self.version.wrapping_add(1);
     }
+
+    /// Access samples.
+    #[inline]
+    pub(crate) fn samples(&self) -> &RefCell<Samples> {
+        &self.state.samples
+    }
+
+    /// Access bus samples.
+    #[inline]
+    pub(crate) fn bus_samples(&self) -> &RefCell<BusSamples> {
+        &self.state.bus_samples
+    }
 }
 
-impl Deref for Global {
-    type Target = State;
-
+impl PartialEq<GlobalSamples> for GlobalSamples {
     #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.state
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+    }
+}
+
+#[derive(Debug)]
+struct GlobalState {
+    ports: RefCell<ById<PortUuid, Port>>,
+    buses: RefCell<ById<BusUuid, Bus>>,
+}
+
+impl GlobalState {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            ports: RefCell::new(ById::new()),
+            buses: RefCell::new(ById::new()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Global {
+    state: Rc<GlobalState>,
+    version: u64,
+}
+
+impl Global {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Rc::new(GlobalState::new()),
+            version: 0,
+        }
+    }
+
+    /// Bump version.
+    #[inline]
+    pub(crate) fn bump(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// Access ports.
+    #[inline]
+    pub(crate) fn ports(&self) -> &RefCell<ById<PortUuid, Port>> {
+        &self.state.ports
+    }
+
+    /// Access buses.
+    #[inline]
+    pub(crate) fn buses(&self) -> &RefCell<ById<BusUuid, Bus>> {
+        &self.state.buses
     }
 }
 
@@ -296,35 +361,5 @@ impl PartialEq<Global> for Global {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.version == other.version
-    }
-}
-
-impl State {
-    #[inline]
-    pub(crate) fn new() -> Self {
-        Self {
-            ports: RefCell::new(ById::new()),
-            buses: RefCell::new(ById::new()),
-            samples: RefCell::new(Samples::new()),
-            bus_samples: RefCell::new(BusSamples::new()),
-        }
-    }
-
-    /// Access ports in the specified direction.
-    #[inline]
-    pub(crate) fn ports(&self) -> &RefCell<ById<PortUuid, Port>> {
-        &self.ports
-    }
-
-    /// Access samples in the given direction.
-    #[inline]
-    pub(crate) fn samples(&self) -> &RefCell<Samples> {
-        &self.samples
-    }
-
-    /// Access bus samples.
-    #[inline]
-    pub(crate) fn bus_samples(&self) -> &RefCell<BusSamples> {
-        &self.bus_samples
     }
 }

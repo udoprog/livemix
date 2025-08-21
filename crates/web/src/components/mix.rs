@@ -8,7 +8,7 @@ use yew::virtual_dom::VList;
 use yew_router::prelude::*;
 
 use crate::components::Slider;
-use crate::{Global, Route};
+use crate::{Global, GlobalSamples, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
@@ -19,6 +19,7 @@ pub(crate) struct MixPortState {
 
 pub(crate) enum Msg {
     SetGlobal(Global),
+    SetGlobalSamples(GlobalSamples),
     SelectBus(BusUuid),
     SelectIO,
 }
@@ -35,8 +36,10 @@ pub(crate) struct Props {
 
 pub(crate) struct Mix {
     global: Global,
-    _state_handle: ContextHandle<Global>,
+    samples: GlobalSamples,
     navigator: Navigator,
+    _global_handle: ContextHandle<Global>,
+    _samples_handle: ContextHandle<GlobalSamples>,
 }
 
 impl Component for Mix {
@@ -44,17 +47,24 @@ impl Component for Mix {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (state, _state_handle) = ctx
+        let (global, _global_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
+        let (samples, _samples_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetGlobalSamples))
+            .expect_throw("missing global samples");
+
         let navigator = ctx.link().navigator().expect("missing navigator");
 
         Self {
-            global: state,
-            _state_handle,
+            global,
+            samples,
             navigator,
+            _global_handle,
+            _samples_handle,
         }
     }
 
@@ -62,6 +72,10 @@ impl Component for Mix {
         match msg {
             Msg::SetGlobal(global) => {
                 self.global = global;
+                true
+            }
+            Msg::SetGlobalSamples(samples) => {
+                self.samples = samples;
                 true
             }
             Msg::SelectBus(bus_id) => {
@@ -76,7 +90,7 @@ impl Component for Mix {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let buses = self.global.buses.borrow();
+        let buses = self.global.buses().borrow();
 
         let bus = ctx.props().bus.and_then(|id| buses.get(&id));
 
@@ -96,7 +110,7 @@ impl Component for Mix {
 
         let direction_sliders = |direction: Direction, filters: &HashSet<PortUuid>| {
             let ports = self.global.ports().borrow();
-            let samples = self.global.samples().borrow();
+            let samples = self.samples.samples().borrow();
 
             Some(html! {
                 <div class="rows">
@@ -187,7 +201,7 @@ impl Component for Mix {
 
         if let Some(bus) = bus {
             let ports = self.global.ports().borrow();
-            let samples = self.global.bus_samples().borrow();
+            let samples = self.samples.bus_samples().borrow();
 
             let mut links = Vec::new();
 

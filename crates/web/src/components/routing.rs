@@ -5,13 +5,14 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{LineLevels, TextLink};
-use crate::{Global, Route};
+use crate::{Global, GlobalSamples, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
     EnableLink(BusUuid, Link, bool),
     OnEnableLink(ws::Packet<api::EnableLink>),
     SetGlobal(Global),
+    SetGlobalSamples(GlobalSamples),
 }
 
 impl From<ws::Error> for Msg {
@@ -36,7 +37,9 @@ pub(crate) struct Props {
 
 pub(crate) struct Routing {
     global: Global,
+    samples: GlobalSamples,
     _state_handle: ContextHandle<Global>,
+    _samples_handle: ContextHandle<GlobalSamples>,
     enable_link: ws::Request<api::EnableLink>,
 }
 
@@ -50,9 +53,16 @@ impl Component for Routing {
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
+        let (samples, _samples_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetGlobalSamples))
+            .expect_throw("missing global samples");
+
         Self {
             global,
+            samples,
             _state_handle,
+            _samples_handle,
             enable_link: ws::Request::default(),
         }
     }
@@ -86,13 +96,17 @@ impl Component for Routing {
                 self.global = global;
                 true
             }
+            Msg::SetGlobalSamples(samples) => {
+                self.samples = samples;
+                true
+            }
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ports = self.global.ports().borrow();
-        let samples = self.global.samples().borrow();
-        let buses = self.global.buses.borrow();
+        let buses = self.global.buses().borrow();
+        let samples = self.samples.samples().borrow();
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
         let filter_bus = ctx.props().filter_bus;

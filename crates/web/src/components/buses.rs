@@ -156,7 +156,7 @@ impl Component for Buses {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let buses = self.global.buses.borrow();
+        let buses = self.global.buses().borrow();
         let length = buses.len();
 
         let onaddbus = ctx.link().callback(move |bus: AddedBus| Msg::AddBus(bus));

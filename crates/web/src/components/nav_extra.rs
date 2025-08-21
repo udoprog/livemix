@@ -34,7 +34,7 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
             }
         }
         Route::BusRouting { bus_id } => {
-            let text = if let Some(b) = global.buses.borrow().get(&bus_id) {
+            let text = if let Some(b) = global.buses().borrow().get(&bus_id) {
                 format!("Routing for bus: {}", b.name)
             } else {
                 format!("Routing for bus: {{{bus_id}}}")

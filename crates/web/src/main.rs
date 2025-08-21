@@ -16,7 +16,7 @@ use yew_router::prelude::*;
 use crate::state::Entry;
 
 use self::components::{Buses, Mix, MixPortState, NavExtra, NavLink, Ports, Routing};
-pub(crate) use self::state::{BusLink, Global, Port};
+pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -80,6 +80,7 @@ struct App {
     bump_when_ready: bool,
     error: String,
     global: Global,
+    samples: GlobalSamples,
     port_state: ws::Request<api::UpdatePortState>,
     bus_port_state: ws::Request<api::UpdateLink>,
 }
@@ -108,6 +109,7 @@ impl Component for App {
             bump_when_ready: false,
             error: String::new(),
             global: Global::new(),
+            samples: GlobalSamples::new(),
             port_state: ws::Request::empty(),
             bus_port_state: ws::Request::empty(),
         }
@@ -177,7 +179,7 @@ impl Component for App {
 
                 match state {
                     api::Event::Connected => {
-                        self.global.ports.borrow_mut().clear();
+                        self.global.ports().borrow_mut().clear();
                         self.ready = false;
                     }
                     api::Event::Started => {
@@ -185,10 +187,11 @@ impl Component for App {
 
                         if self.bump_when_ready {
                             self.global.bump();
+                            self.samples.bump();
                         }
                     }
                     api::Event::PortRemoved(api::PortRemovedEvent { port_id }) => {
-                        self.global.ports.borrow_mut().remove(&port_id);
+                        self.global.ports().borrow_mut().remove(&port_id);
                     }
                     api::Event::PortUpdated(api::PortUpdatedEvent {
                         direction,
@@ -234,7 +237,7 @@ impl Component for App {
                         order,
                         name,
                         gain,
-                    }) => match self.global.buses.borrow_mut().entry(bus_id) {
+                    }) => match self.global.buses().borrow_mut().entry(bus_id) {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
@@ -257,7 +260,7 @@ impl Component for App {
                         }
                     },
                     api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
-                        let mut buses = self.global.buses.borrow_mut();
+                        let mut buses = self.global.buses().borrow_mut();
                         _ = buses.remove(&bus_id).is_some();
                     }
                     api::Event::LinkUpdated(api::LinkUpdatedEvent {
@@ -268,7 +271,7 @@ impl Component for App {
                         mute,
                         solo,
                     }) => {
-                        let mut buses = self.global.buses.borrow_mut();
+                        let mut buses = self.global.buses().borrow_mut();
 
                         if let Some(bus) = buses.get_mut(&bus_id) {
                             let link = bus.links.entry(link).or_insert_with(BusLink::default);
@@ -280,7 +283,7 @@ impl Component for App {
                         }
                     }
                     api::Event::LinkRemoved(api::LinkRemovedEvent { bus_id, link }) => {
-                        let mut buses = self.global.buses.borrow_mut();
+                        let mut buses = self.global.buses().borrow_mut();
 
                         let Some(bus) = buses.get_mut(&bus_id) else {
                             return false;
@@ -300,7 +303,7 @@ impl Component for App {
                         ports.sort();
                     }
                     api::Event::BusesOrdered(api::BusesOrderedEvent { orders }) => {
-                        let mut buses = self.global.buses.borrow_mut();
+                        let mut buses = self.global.buses().borrow_mut();
 
                         for (bus_id, order) in orders {
                             if let Some(bus) = buses.get_mut(&bus_id) {
@@ -331,12 +334,14 @@ impl Component for App {
                     return false;
                 };
 
-                self.global.samples.borrow_mut().replace(&port_samples);
-
-                self.global.bus_samples.borrow_mut().replace(&bus_samples);
+                self.samples.samples().borrow_mut().replace(&port_samples);
+                self.samples
+                    .bus_samples()
+                    .borrow_mut()
+                    .replace(&bus_samples);
 
                 if self.ready {
-                    self.global.bump();
+                    self.samples.bump();
                     true
                 } else {
                     self.bump_when_ready = true;
@@ -467,23 +472,25 @@ impl Component for App {
 
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
-                <BrowserRouter>
-                    <section class="container rows">
-                        <nav>
-                            <section class="nav-items">
-                                <NavLink to={Route::Mix}>{"Mix"}</NavLink>
-                                <NavLink to={Route::Ports}>{"Ports"}</NavLink>
-                                <NavLink to={Route::Buses}>{"Buses"}</NavLink>
-                                <NavLink to={Route::Routing}>{"Routing"}</NavLink>
-                                <NavExtra />
-                            </section>
-                        </nav>
+                <ContextProvider<GlobalSamples> context={self.samples.clone()}>
+                    <BrowserRouter>
+                        <section class="container rows">
+                            <nav>
+                                <section class="nav-items">
+                                    <NavLink to={Route::Mix}>{"Mix"}</NavLink>
+                                    <NavLink to={Route::Ports}>{"Ports"}</NavLink>
+                                    <NavLink to={Route::Buses}>{"Buses"}</NavLink>
+                                    <NavLink to={Route::Routing}>{"Routing"}</NavLink>
+                                    <NavExtra />
+                                </section>
+                            </nav>
 
-                        {status}
+                            {status}
 
-                        <Switch<Route> render={switch} />
-                    </section>
-                </BrowserRouter>
+                            <Switch<Route> render={switch} />
+                        </section>
+                    </BrowserRouter>
+                </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
         }
     }
