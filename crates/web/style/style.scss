@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'sass:map';
 
 @import "_reset";
 @import "_mixins";
@@ -9,10 +10,8 @@ $slider-base-width: 140px;
 $thumb-base-height: 400px;
 $thumb-base-width: 200px;
 
-$slider-height: 380px;
-$slider-width: calc(($slider-height * $slider-base-width) / $slider-base-height);
-$thumb-height: calc($slider-height * (140 / 1000));
-$thumb-width: calc(($thumb-height * $thumb-base-width) / $thumb-base-height);
+// The thumb knob is 140 / 1000 % the height of the slider.
+$thumb-factor: calc(140 / 1000);
 
 $link-color: #9cc4c7;
 $link-hover-color: color.scale($link-color, $lightness: 40%);
@@ -40,6 +39,10 @@ $font-size: 18px;
 $border-radius: 5px;
 $levels-size: 100px;
 $input-height: 34px;
+
+$mobile-slider: (font-size: 1.6vw, border-radius: 1vw, slider-gap: 1vw, slider-width: 7.25vw);
+$desktop-slider: (font-size: 0.8vw, border-radius: 0.5vw, slider-gap: 0.5vw, slider-width: 3.625vw);
+$desktop-wide-slider: (font-size: 0.4vw, border-radius: 0.25vw, slider-gap: 0.25vw, slider-width: 1.8125vw);
 
 :root {
     --background-color: #2a2a2a;
@@ -90,10 +93,6 @@ h6 {
     font-size: 1.2em;
     margin-bottom: 0.4em;
 }
-
-@include until($mobile) {}
-
-@include from($mobile) {}
 
 .container {
     width: 100%;
@@ -423,31 +422,6 @@ input {
     &-input {
         background-color: $input-background;
     }
-
-    &-solo {
-        @include block-variant($solo-color, btn-solo, $hover: true);
-    }
-
-    &-mute {
-        @include block-variant($mute-color, btn-mute, $hover: true);
-    }
-
-    &-channel {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 1.8rem;
-        width: 1.8rem;
-    }
-
-    &-square {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 3.4rem;
-        font-size: calc($font-size * 0.75);
-        font-weight: bold;
-    }
 }
 
 .text-block {
@@ -476,14 +450,13 @@ input {
     }
 
     &.vertical-adjust {
-        // transform: rotate(180deg);
         margin-right: 4px;
         height: $levels-size;
         margin-bottom: -40px;
     }
 
     &-cover {
-        width: 6px;
+        width: auto;
         margin-left: -1px;
         position: absolute;
         top: 0;
@@ -518,16 +491,137 @@ input {
     }
 }
 
-.slider {
+@mixin slider-knob-style($width) {
+    $height: round(calc(($width * $slider-base-height) / $slider-base-width));
+    $thumb-height: round(calc($height * $thumb-factor));
+    $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
+
+    height: $height;
+    width: $width;
+
+    &::-webkit-slider-thumb {
+        width: $thumb-width;
+        height: $thumb-height;
+    }
+
+    &::-moz-range-thumb {
+        width: $thumb-width;
+        height: $thumb-height;
+    }
+}
+
+@mixin slider-sizes($slider) {
+    $slider-width: map.get($slider, slider-width);
+    $slider-gap: map.get($slider, slider-gap);
+    $font-size: map.get($slider, font-size);
+    $border-radius: map.get($slider, border-radius);
+
+    $slider-knob-width: $slider-width * 0.9;
+    $slider-levels-width: $slider-width - $slider-knob-width;
+
+    width: $slider-width;
+
     input[type=range].gain {
+        @include slider-knob-style($slider-knob-width);
+    }
+
+    .levels {
+        width: $slider-levels-width;
+    }
+
+    &-pad {
+        padding-left: $slider-gap;
+        padding-right: $slider-gap;
+        padding-bottom: $slider-gap;
+    }
+
+    &-gap {
+        gap: $slider-gap !important;
+    }
+
+    &-ports {
+        border-radius: $border-radius !important;
+        font-size: calc($font-size * 0.75);
+    }
+
+    &-square {
+        height: $slider-width;
+        border-radius: $border-radius !important;
+        font-size: $font-size;
+    }
+
+    &-channel {
+        font-size: $font-size;
+        border-radius: $border-radius !important;
+        padding-top: $border-radius;
+        padding-bottom: $border-radius;
+    }
+}
+
+@include until($desktop) {
+    .slider {
+        @include slider-sizes($mobile-slider);
+    }
+}
+
+@include from($desktop) {
+    .slider {
+        @include slider-sizes($desktop-slider);
+    }
+}
+
+@include from($desktop-wide) {
+    .slider {
+        @include slider-sizes($desktop-wide-slider);
+    }
+}
+
+.slider {
+    &-ports {
+        border-radius: 0.5vw !important;
+    }
+
+    &-square {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.5vw !important;
+        font-weight: bold;
+    }
+
+    &-channel {
+        @include block-variant($button-color, slider-channel);
+
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        border-radius: 0.5vw !important;
+        padding-top: 0.5vw;
+        padding-bottom: 0.5vw;
+    }
+
+    &-solo {
+        cursor: pointer;
+        @include block-variant($solo-color, slider-solo, $hover: true);
+    }
+
+    &-mute {
+        cursor: pointer;
+        @include block-variant($mute-color, slider-mute, $hover: true);
+    }
+
+    input[type=range].gain {
+        flex: 1;
+        margin: 0;
+        padding: 0;
+
         -webkit-appearance: none;
         appearance: none;
         writing-mode: vertical-lr;
         direction: rtl;
 
         vertical-align: bottom;
-        width: $slider-width;
-        height: $slider-height;
 
         background: transparent;
         background: url('/assets/notches.svg') no-repeat center center;
@@ -543,8 +637,6 @@ input {
             appearance: none;
             background: url('/assets/thumb.svg') no-repeat center center;
             background-size: auto 100%;
-            width: $thumb-width;
-            height: $thumb-height;
             border: 0;
             border-radius: $border-radius;
             cursor: pointer;
@@ -554,8 +646,6 @@ input {
             appearance: none;
             background: url('/assets/thumb.svg') no-repeat center center;
             background-size: auto 100%;
-            width: $thumb-width;
-            height: $thumb-height;
             border: 0;
             border-radius: $border-radius;
             cursor: pointer;

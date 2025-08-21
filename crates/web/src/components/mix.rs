@@ -82,21 +82,19 @@ impl Component for Mix {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let buses = self.global.buses.borrow();
 
-        let mut inner = VList::default();
-
-        for direction in [Direction::Input, Direction::Output] {
+        let direction_sliders = |direction: Direction| {
             if !self.show.contains(&Group::Direction(direction)) {
-                continue;
+                return None;
             }
 
             let ports = self.global.ports(direction).borrow();
             let samples = self.global.samples(direction).borrow();
 
-            inner.push(html! {
+            Some(html! {
                 <div class="rows">
                     <h4 class="mix-title">{direction.long()}</h4>
 
-                    <div class="columns gap-sm">
+                    <div class="columns slider-gap">
                         {for ports.values().map(|p| {
                             let port_id = p.id;
                             let sample = samples.get(p.id);
@@ -127,8 +125,27 @@ impl Component for Mix {
                         })}
                     </div>
                 </div>
-            });
-        }
+            })
+        };
+
+        let direction_button = |direction: Direction| {
+            let group = Group::Direction(direction);
+
+            let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
+            let classes = classes!(
+                "btn",
+                "btn-primary",
+                "btn-sm",
+                self.show.contains(&group).then_some("active")
+            );
+
+            html! {
+                <button class={classes} {onclick}>{direction.short()}</button>
+            }
+        };
+
+        let mut inner = VList::default();
+        inner.extend(direction_sliders(Direction::Input));
 
         for bus in buses.values() {
             if !self.show.contains(&Group::Bus(bus.id)) {
@@ -156,7 +173,7 @@ impl Component for Mix {
                 <div class="rows">
                     <h4 class="mix-title">{bus.name.clone()}</h4>
 
-                    <div class="columns gap-sm">
+                    <div class="columns slider-gap">
                         {for links.into_iter().flat_map(|(from, to)| {
                             let bus_id = bus.id;
                             let from_port_id = from.id;
@@ -194,25 +211,9 @@ impl Component for Mix {
             });
         }
 
-        let a = [Direction::Input, Direction::Output]
-            .into_iter()
-            .map(|direction| {
-                let group = Group::Direction(direction);
+        inner.extend(direction_sliders(Direction::Output));
 
-                let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
-                let classes = classes!(
-                    "btn",
-                    "btn-primary",
-                    "btn-sm",
-                    self.show.contains(&group).then_some("active")
-                );
-
-                html! {
-                    <button class={classes} {onclick}>{direction.short()}</button>
-                }
-            });
-
-        let b = buses.values().into_iter().map(|bus| {
+        let buses = buses.values().into_iter().map(|bus| {
             let group = Group::Bus(bus.id);
 
             let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
@@ -229,19 +230,24 @@ impl Component for Mix {
             }
         });
 
-        let controls = a.chain(b);
+        let controls = [direction_button(Direction::Input)]
+            .into_iter()
+            .chain(buses)
+            .chain([direction_button(Direction::Output)]);
 
         html! {
-            <>
-                <div class="btn-group">
-                    <span class="btn btn-sm btn-input disabled">{"Knobs:"}</span>
-                    {for controls}
-                </div>
+            <section class="rows gap fill slider-pad">
+                <section class="pad-sm">
+                    <div class="btn-group">
+                        <span class="btn btn-sm btn-input disabled">{"Knobs:"}</span>
+                        {for controls}
+                    </div>
+                </section>
 
-                <div class="columns columns-end push gap">
+                <div class="columns columns-end push slider-gap">
                     {inner}
                 </div>
-            </>
+            </section>
         }
     }
 }

@@ -415,13 +415,19 @@ impl Component for App {
                     }
                 }
                 Route::Ports => html! {
-                    <Ports {ready} ws={ws.clone()} {onwebsocketerror} />
+                    <section class="rows gap fill pad-sm">
+                        <Ports {ready} ws={ws.clone()} {onwebsocketerror} />
+                    </section>
                 },
                 Route::Buses => html! {
-                    <Buses {ready} ws={ws.clone()} {onwebsocketerror} />
+                    <section class="rows gap fill pad-sm">
+                        <Buses {ready} ws={ws.clone()} {onwebsocketerror} />
+                    </section>
                 },
                 Route::Routing => html! {
-                    <Routing {ready} ws={ws.clone()} {onwebsocketerror} />
+                    <section class="rows gap fill pad-sm">
+                        <Routing {ready} ws={ws.clone()} {onwebsocketerror} />
+                    </section>
                 },
                 Route::PortRouting { direction, port_id } => {
                     let (filter_from, filter_to) = match direction {
@@ -430,17 +436,23 @@ impl Component for App {
                     };
 
                     html! {
+                        <section class="rows gap fill pad-sm">
                         <Routing {ready} ws={ws.clone()} {onwebsocketerror} {filter_from} {filter_to} />
+                        </section>
                     }
                 }
                 Route::BusRouting { bus_id } => {
                     html! {
-                        <Routing {ready} ws={ws.clone()} {onwebsocketerror} filter_bus={bus_id} />
+                        <section class="rows gap fill pad-sm">
+                            <Routing {ready} ws={ws.clone()} {onwebsocketerror} filter_bus={bus_id} />
+                        </section>
                     }
                 }
                 Route::NotFound => {
                     html! {
-                        <div id="content" class="page banner danger">{"There is nothing here"}</div>
+                        <section class="rows gap fill pad-sm">
+                            <div id="content" class="page banner danger">{"There is nothing here"}</div>
+                        </section>
                     }
                 }
             }
@@ -462,9 +474,7 @@ impl Component for App {
 
                         {status}
 
-                        <section class="rows gap fill pad-sm">
-                            <Switch<Route> render={switch} />
-                        </section>
+                        <Switch<Route> render={switch} />
                     </section>
                 </BrowserRouter>
             </ContextProvider<Global>>

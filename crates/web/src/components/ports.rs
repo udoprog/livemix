@@ -410,7 +410,7 @@ pub(crate) fn EditPort(props: &EditPortProps) -> Html {
             {onreorder}
             </section>
             <section class="inline-form">
-                <ChannelSelect class="btn btn-xs channel" value={value.channel} onchange={onchangechannel} />
+                <ChannelSelect class="btn btn-xs btn-channel" value={value.channel} onchange={onchangechannel} />
             </section>
         </section>
     )

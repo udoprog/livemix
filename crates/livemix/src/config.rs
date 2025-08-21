@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -39,7 +40,7 @@ impl PortState {
     }
 }
 
-#[derive(Default, Clone, Debug, Encode, Decode)]
+#[derive(Default, Clone, Debug)]
 pub struct Bus {
     /// The unique id of the bus.
     pub id: BusUuid,
@@ -50,11 +51,48 @@ pub struct Bus {
     /// Master gain on the bus.
     pub gain: f32,
     /// Links.
-    #[musli(default, skip_encoding_if = BTreeSet::is_empty)]
     pub links: BTreeSet<(PortUuid, PortUuid)>,
     /// Ports.
-    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     pub ports: BTreeMap<PortUuid, PortState>,
+}
+
+impl Bus {
+    #[inline]
+    fn from_shared(bus_id: BusUuid, bus: &shared::Bus) -> Self {
+        Self {
+            id: bus_id,
+            order: bus.order,
+            name: bus.name.clone(),
+            gain: bus.gain,
+            links: BTreeSet::new(),
+            ports: BTreeMap::new(),
+        }
+    }
+
+    #[inline]
+    fn from_config(bus: FileBus) -> Self {
+        let mut ports = BTreeMap::new();
+
+        for port in bus.ports {
+            ports.insert(
+                port.input,
+                PortState {
+                    gain: port.gain,
+                    mute: port.mute,
+                    solo: port.solo,
+                },
+            );
+        }
+
+        Self {
+            id: bus.id,
+            name: bus.name,
+            order: bus.order,
+            gain: bus.gain,
+            links: bus.links.into_iter().collect(),
+            ports,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -137,21 +175,7 @@ impl Config {
                         bus.name = b.name.clone();
                         bus.gain = b.gain;
                     } else {
-                        self.buses.insert(
-                            bus_id,
-                            Bus {
-                                id: bus_id,
-                                order: b.order,
-                                name: b.name.clone(),
-                                gain: b.gain,
-                                links: b.links.iter().cloned().collect(),
-                                ports: b
-                                    .ports
-                                    .iter()
-                                    .map(|(key, v)| (*key, PortState::from_shared(v)))
-                                    .collect(),
-                            },
-                        );
+                        self.buses.insert(bus_id, Bus::from_shared(bus_id, b));
                     }
 
                     self.changed = true;
@@ -163,7 +187,7 @@ impl Config {
                         continue;
                     };
 
-                    let Some(p) = b.ports.get(&port_id) else {
+                    let Some(state) = b.ports.get(&port_id) else {
                         continue;
                     };
 
@@ -171,14 +195,19 @@ impl Config {
                         continue;
                     };
 
-                    let Some(port) = bus.ports.get_mut(&port_id) else {
-                        continue;
-                    };
-
-                    port.gain = p.gain;
-                    port.mute = p.mute;
-                    port.solo = p.solo;
-                    self.changed = true;
+                    match bus.ports.entry(port_id) {
+                        Entry::Occupied(mut e) => {
+                            let port = e.get_mut();
+                            port.gain = state.gain;
+                            port.mute = state.mute;
+                            port.solo = state.solo;
+                            self.changed = true;
+                        }
+                        Entry::Vacant(e) => {
+                            e.insert(PortState::from_shared(state));
+                            self.changed = true;
+                        }
+                    }
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     if self.buses.remove(&bus_id).is_some() {
@@ -238,8 +267,26 @@ impl Config {
         config.id = Some(self.id.clone());
         config.ports = self.ports.clone();
 
-        for bus in self.buses.values() {
-            config.buses.push(bus.clone());
+        for b in self.buses.values() {
+            let mut bus = FileBus {
+                id: b.id,
+                name: b.name.clone(),
+                order: b.order,
+                gain: b.gain,
+                links: b.links.clone(),
+                ports: Vec::new(),
+            };
+
+            for (port_id, port) in &b.ports {
+                bus.ports.push(FilePortState {
+                    input: *port_id,
+                    gain: port.gain,
+                    mute: port.mute,
+                    solo: port.solo,
+                });
+            }
+
+            config.buses.push(bus);
         }
 
         config.ports.sort_by_key(|p| (p.direction, p.order, p.id));
@@ -275,7 +322,7 @@ pub fn from_config() -> Result<Config> {
             let mut buses = BTreeMap::new();
 
             for bus in file_config.buses {
-                buses.insert(bus.id, bus);
+                buses.insert(bus.id, Bus::from_config(bus));
             }
 
             Config {
@@ -375,6 +422,36 @@ pub struct Link {
     pub to: PortUuid,
 }
 
+#[derive(Default, Clone, Debug, Encode, Decode)]
+pub struct FilePortState {
+    /// The input port the state belongs to.
+    pub input: PortUuid,
+    /// The volume of the port.
+    pub gain: f32,
+    /// If the port is muted.
+    pub mute: bool,
+    /// If the port is soloed.
+    pub solo: bool,
+}
+
+#[derive(Default, Clone, Debug, Encode, Decode)]
+pub struct FileBus {
+    /// The unique id of the bus.
+    pub id: BusUuid,
+    /// The name of the bus.
+    pub name: String,
+    /// Explicit ordering of the bus.
+    pub order: u32,
+    /// Master gain on the bus.
+    pub gain: f32,
+    /// Links.
+    #[musli(default, skip_encoding_if = BTreeSet::is_empty)]
+    pub links: BTreeSet<(PortUuid, PortUuid)>,
+    /// Ports.
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    pub ports: Vec<FilePortState>,
+}
+
 #[derive(Default, Debug, Encode, Decode)]
 pub struct FileConfig {
     /// The unique identifier for the instance.
@@ -385,7 +462,7 @@ pub struct FileConfig {
     ports: Vec<Port>,
     /// Links.
     #[musli(default)]
-    buses: Vec<Bus>,
+    buses: Vec<FileBus>,
 }
 
 impl FileConfig {

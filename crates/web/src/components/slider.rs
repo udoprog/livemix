@@ -153,16 +153,14 @@ impl Component for Slider {
         let solo = ctx.props().solo;
 
         let mute_classes = classes!(
-            "btn",
-            "btn-square",
-            "btn-mute",
+            "slider-mute",
+            "slider-square",
             "blink-active",
             mute.then_some("active")
         );
         let solo_classes = classes!(
-            "btn",
-            "btn-square",
-            "btn-solo",
+            "slider-solo",
+            "slider-square",
             "blink-active",
             solo.then_some("active")
         );
@@ -173,22 +171,22 @@ impl Component for Slider {
         let to = ctx.props().to.as_ref().map(|to| {
             html! {
                 <>
-                    <span class="text text-m">{"🡇"}</span>
-                    <span class="text text-sm">{to}</span>
+                    <span>{"🡇"}</span>
+                    <span>{to}</span>
                 </>
             }
         });
 
         html! {
-            <div class="slider rows center gap-xs">
-                <section class="rows rows-center gap-m">
-                    <span class="text text-sm">{ctx.props().from.clone()}</span>
+            <div class="slider slider-gap rows center">
+                <section class="rows rows-center gap-m slider-ports">
+                    <span>{ctx.props().from.clone()}</span>
                     {to}
                 </section>
 
                 <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
-                <span class="btn btn-xs channel">{ctx.props().channel.as_repr()}</span>
+                <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
 
                 <section class="columns">
                     <Levels class="slider-adjust" sample={ctx.props().sample} />
