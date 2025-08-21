@@ -421,6 +421,7 @@ impl<T> Matrix<T> {
     fn new() -> Self {
         let mut data = Vec::with_capacity(64);
 
+        // Pre-size buffers to avoid future allocations.
         for _ in 0..64 {
             data.push(Vec::with_capacity(64));
         }
@@ -464,6 +465,11 @@ impl<T> Matrix<T> {
     fn iter(&self) -> impl Iterator<Item = &T> {
         self.data.iter().flat_map(|row| row.iter())
     }
+
+    #[inline]
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.data.iter_mut().flat_map(|row| row.iter_mut())
+    }
 }
 
 impl<T> Matrix<T>
@@ -471,12 +477,13 @@ where
     [T]: Bits,
 {
     #[inline]
-    fn iter_ones(&self, x: usize) -> impl Iterator<Item = u32> + '_ {
+    fn iter_outputs(&self, x: usize) -> impl Iterator<Item = PortId> + '_ {
         self.data
             .get(x)
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter_ones()
+            .map(PortId::new)
     }
 }
 
@@ -633,17 +640,18 @@ impl Processor {
                     continue;
                 }
 
-                let iter = bus.routes.iter_ones(port.id.index());
+                let iter = bus.routes.iter_outputs(port.id.index());
 
-                for id in iter {
-                    let (bus_gain, sample) = match bus.links.get_mut(port.id.index(), id as usize) {
-                        Some(d) if d.mute => (0.0, Some(&mut d.sample)),
-                        Some(d) => (d.gain, Some(&mut d.sample)),
-                        // Since we don't want to blow people's eardrums off, IF
-                        // we don't have a port setting, we assume that the
-                        // channel is quiet.
-                        None => (0.0, None),
-                    };
+                for output_id in iter {
+                    let (bus_gain, sample) =
+                        match bus.links.get_mut(port.id.index(), output_id.index()) {
+                            Some(d) if d.mute => (0.0, Some(&mut d.sample)),
+                            Some(d) => (d.gain, Some(&mut d.sample)),
+                            // Since we don't want to blow people's eardrums off, IF
+                            // we don't have a port setting, we assume that the
+                            // channel is quiet.
+                            None => (0.0, None),
+                        };
 
                     if let Some(s) = sample {
                         let mut v = 0.0;
@@ -659,7 +667,7 @@ impl Processor {
                         *s = v;
                     }
 
-                    let Some(output) = outputs.get_mut(id as usize) else {
+                    let Some(output) = outputs.get_mut(output_id.index()) else {
                         continue;
                     };
 
@@ -999,9 +1007,27 @@ impl Processor {
                         datas.resize(local_id.index() + 1, PortData::default());
                     }
 
-                    datas[local_id.index()].uuid = p.id;
-                    datas[local_id.index()].gain = p.gain;
-                    datas[local_id.index()].muted = p.mute;
+                    if let Some(data) = datas.get_mut(local_id.index()) {
+                        data.uuid = p.id;
+                        data.gain = p.gain;
+                        data.muted = p.mute;
+
+                        // If the port is muted, and it's an input buffer, we
+                        // need to zero the collected samples in the bus link
+                        // since they'll no longer be updating.
+                        if data.muted && matches!(direction, api::Direction::Input) {
+                            for bus in self.bus_data.iter_mut() {
+                                let has_one =
+                                    bus.routes.iter_outputs(local_id.index()).next().is_some();
+
+                                if has_one {
+                                    for link in bus.links.iter_mut() {
+                                        link.sample = 0.0;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 ClientEvent::PortRemoved(direction, port_id) => {
                     let Some(local_id) = self.to_port.remove(&(direction, port_id)) else {

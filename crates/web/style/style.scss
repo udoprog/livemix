@@ -445,6 +445,7 @@ input {
 
     padding-left: $input-padding;
     padding-right: $input-padding;
+    white-space: nowrap;
 }
 
 .text {
@@ -582,6 +583,7 @@ input {
         font-size: $font-size;
         border-radius: $border-radius;
         height: $slider-width;
+        user-select: none;
     }
 }
 
@@ -794,6 +796,7 @@ td, .table-cell {
             // transform: rotate(45deg);
             vertical-align: bottom;
             user-select: none;
+            white-space: nowrap;
 
             & > section {
                 transform: rotate(-45deg);
@@ -808,8 +811,8 @@ td, .table-cell {
             padding: $border-radius;
             vertical-align: middle;
             text-align: right;
-            cursor: pointer;
             user-select: none;
+            white-space: nowrap;
         }
     }
 }

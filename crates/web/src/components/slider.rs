@@ -156,8 +156,8 @@ impl Component for Slider {
         let mute = ctx.props().mute;
         let solo = ctx.props().solo;
 
-        let mute_classes = classes!("slider-mute", "blink-active", mute.then_some("active"));
-        let solo_classes = classes!("slider-solo", "blink-active", solo.then_some("active"));
+        let mute_classes = classes!("slider-mute", mute.then_some("active"));
+        let solo_classes = classes!("slider-solo", solo.then_some("active"));
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
