@@ -77,6 +77,7 @@ struct App {
     _updates: ws::StateListener,
     open: bool,
     ready: bool,
+    bump_when_ready: bool,
     error: String,
     global: Global,
     port_state: ws::Request<api::UpdatePortState>,
@@ -104,6 +105,7 @@ impl Component for App {
             _updates,
             open: false,
             ready: false,
+            bump_when_ready: false,
             error: String::new(),
             global: Global::new(),
             port_state: ws::Request::empty(),
@@ -182,6 +184,10 @@ impl Component for App {
                     }
                     api::Event::Started => {
                         self.ready = true;
+
+                        if self.bump_when_ready {
+                            self.global.bump();
+                        }
                     }
                     api::Event::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
                         match direction {
@@ -314,8 +320,14 @@ impl Component for App {
                 }
 
                 // Indicates that interior state has been changed.
-                self.global.bump();
-                true
+
+                if self.ready {
+                    self.global.bump();
+                    true
+                } else {
+                    self.bump_when_ready = true;
+                    false
+                }
             }
             Msg::OutputSamples(packet) => {
                 let Some(api::SamplesBody {
@@ -338,8 +350,14 @@ impl Component for App {
                     .replace(&output_samples);
 
                 self.global.bus_samples.borrow_mut().replace(&buses_samples);
-                self.global.bump();
-                true
+
+                if self.ready {
+                    self.global.bump();
+                    true
+                } else {
+                    self.bump_when_ready = true;
+                    false
+                }
             }
             Msg::ClearError => {
                 self.error.clear();

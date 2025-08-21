@@ -203,12 +203,9 @@ where
                             }));
 
                         let iter = self.inner.bus_data.iter().flat_map(|b| {
-                            b.links.iter().flat_map(|d| {
-                                if d.destroyed {
-                                    None
-                                } else {
-                                    Some(((b.id, Link::new(d.from, d.to)), d.sample))
-                                }
+                            b.routes.iter_ports().flat_map(|(from, to)| {
+                                let link = b.links.get(from.index(), to.index())?;
+                                Some(((b.id, Link::new(link.from, link.to)), link.sample))
                             })
                         });
 
@@ -396,7 +393,6 @@ struct BusLink {
     mute: bool,
     solo: bool,
     sample: f32,
-    destroyed: bool,
 }
 
 impl Default for BusLink {
@@ -408,7 +404,6 @@ impl Default for BusLink {
             mute: false,
             solo: false,
             sample: 0.0,
-            destroyed: true,
         }
     }
 }
@@ -452,13 +447,13 @@ impl<T> Matrix<T> {
     }
 
     #[inline]
-    fn get_mut(&mut self, x: usize, y: usize) -> Option<&mut T> {
-        self.data.get_mut(x)?.get_mut(y)
+    fn get(&self, x: usize, y: usize) -> Option<&T> {
+        self.data.get(x)?.get(y)
     }
 
     #[inline]
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        self.data.iter().flat_map(|row| row.iter())
+    fn get_mut(&mut self, x: usize, y: usize) -> Option<&mut T> {
+        self.data.get_mut(x)?.get_mut(y)
     }
 
     #[inline]
@@ -479,6 +474,14 @@ where
             .unwrap_or_default()
             .iter_ones()
             .map(PortId::new)
+    }
+
+    #[inline]
+    fn iter_ports(&self) -> impl Iterator<Item = (PortId, PortId)> {
+        self.data.iter().enumerate().flat_map(|(from, row)| {
+            row.iter_ones()
+                .map(move |to| (PortId::new(from as u32), PortId::new(to)))
+        })
     }
 }
 
@@ -1133,7 +1136,6 @@ impl Processor {
                         data.gain = d.gain;
                         data.mute = d.mute;
                         data.solo = d.solo;
-                        data.destroyed = false;
                         d.enabled
                     } else {
                         false
@@ -1171,7 +1173,6 @@ impl Processor {
                         data.mute = false;
                         data.solo = false;
                         data.sample = 0.0;
-                        data.destroyed = true;
                     }
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested in re-ordering events */ }

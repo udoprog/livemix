@@ -161,6 +161,31 @@ impl Component for Slider {
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
+        let onmousedown = Callback::from(|e: MouseEvent| {
+            const LIMIT: f32 = 30.0;
+
+            let slider: HtmlInputElement = e.target_unchecked_into();
+
+            let value = slider.value();
+            let min = slider.min();
+            let max = slider.max();
+
+            let (Ok(value), Ok(min), Ok(max)) = (
+                str::parse::<f32>(&value),
+                str::parse::<f32>(&min),
+                str::parse::<f32>(&max),
+            ) else {
+                return;
+            };
+
+            let client_height = slider.client_height() as f32;
+            let offset_y = client_height - e.offset_y() as f32;
+            let at = client_height * (value - min) / (max - min);
+
+            if offset_y > at + LIMIT {
+                e.prevent_default();
+            }
+        });
 
         let from = ctx.props().from.as_ref().map(|name| {
             let from_style = ctx.props().from_color.border_style();
@@ -200,7 +225,7 @@ impl Component for Slider {
                 <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
 
-                <section class="columns">
+                <section class="columns knob">
                     <Levels class="slider-adjust" sample={ctx.props().sample} />
 
                     <input
@@ -212,7 +237,8 @@ impl Component for Slider {
                         disabled={ctx.props().disabled}
                         {onwheel}
                         {oninput}
-                        {onchange} />
+                        {onchange}
+                        {onmousedown} />
                 </section>
             </div>
         }

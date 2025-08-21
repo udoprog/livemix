@@ -661,6 +661,10 @@ input {
         font-weight: bold;
     }
 
+    .knob {
+        background-color: $input-background;
+    }
+
     input[type=range].gain {
         flex: 1;
         margin: 0;
@@ -673,8 +677,11 @@ input {
 
         vertical-align: bottom;
 
-        background: transparent;
-        background: url('/assets/notches.svg') no-repeat center center;
+        background-color: $input-background;
+        background-image: url('/assets/notches.svg');
+        background-repeat: no-repeat;
+        background-position-x: center;
+        background-position-y: center;
         background-size: auto 100%;
 
         &::-webkit-slider-runnable-track {
