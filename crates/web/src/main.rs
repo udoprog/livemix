@@ -22,6 +22,8 @@ pub(crate) use self::state::{BusLink, Global, Port};
 pub(crate) enum Route {
     #[at("/")]
     Mix,
+    #[at("/mix/:bus_id")]
+    MixBus { bus_id: BusUuid },
     #[at("/ports")]
     Ports,
     #[at("/buses")]
@@ -407,6 +409,14 @@ impl Component for App {
 
                     html! {
                         <Mix {ready} ws={ws.clone()} {onportstate} {onbusportstate} />
+                    }
+                }
+                Route::MixBus { bus_id } => {
+                    let onportstate = link.callback(|(a, b, c)| Msg::UpdatePortState(a, b, c));
+                    let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
+
+                    html! {
+                        <Mix {ready} ws={ws.clone()} bus={bus_id} {onportstate} {onbusportstate} />
                     }
                 }
                 Route::Ports => html! {

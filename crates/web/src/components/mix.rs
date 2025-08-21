@@ -5,9 +5,10 @@ use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
+use yew_router::prelude::*;
 
-use crate::Global;
 use crate::components::Slider;
+use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
@@ -16,29 +17,26 @@ pub(crate) struct MixPortState {
     pub(crate) solo: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Group {
-    Direction(Direction),
-    Bus(BusUuid),
-}
-
 pub(crate) enum Msg {
     SetGlobal(Global),
-    Toggle(Group),
+    SelectBus(BusUuid),
+    SelectIO,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
     pub(crate) ws: ws::Handle,
+    #[prop_or_default]
+    pub(crate) bus: Option<BusUuid>,
     pub(crate) onportstate: Callback<(Direction, PortUuid, MixPortState)>,
     pub(crate) onbusportstate: Callback<(BusUuid, Link, MixPortState)>,
 }
 
 pub(crate) struct Mix {
     global: Global,
-    show: HashSet<Group>,
     _state_handle: ContextHandle<Global>,
+    navigator: Navigator,
 }
 
 impl Component for Mix {
@@ -51,29 +49,27 @@ impl Component for Mix {
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
+        let navigator = ctx.link().navigator().expect("missing navigator");
+
         Self {
             global: state,
-            show: HashSet::from([
-                Group::Direction(Direction::Input),
-                Group::Direction(Direction::Output),
-            ]),
             _state_handle,
+            navigator,
         }
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::Toggle(group) => {
-                if self.show.contains(&group) {
-                    self.show.remove(&group);
-                } else {
-                    self.show.insert(group);
-                }
-
-                true
-            }
             Msg::SetGlobal(global) => {
                 self.global = global;
+                true
+            }
+            Msg::SelectBus(bus_id) => {
+                self.navigator.push(&Route::MixBus { bus_id });
+                true
+            }
+            Msg::SelectIO => {
+                self.navigator.push(&Route::Mix);
                 true
             }
         }
@@ -82,11 +78,23 @@ impl Component for Mix {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let buses = self.global.buses.borrow();
 
-        let direction_sliders = |direction: Direction| {
-            if !self.show.contains(&Group::Direction(direction)) {
-                return None;
-            }
+        let bus = ctx.props().bus.and_then(|id| buses.get(&id));
 
+        let inputs = bus
+            .into_iter()
+            .flat_map(|b| {
+                b.links
+                    .iter()
+                    .flat_map(|(k, d)| d.enabled.then_some(k.from))
+            })
+            .collect::<HashSet<PortUuid>>();
+
+        let outputs = bus
+            .into_iter()
+            .flat_map(|b| b.links.iter().flat_map(|(k, d)| d.enabled.then_some(k.to)))
+            .collect::<HashSet<PortUuid>>();
+
+        let direction_sliders = |direction: Direction, filters: &HashSet<PortUuid>| {
             let ports = self.global.ports(direction).borrow();
             let samples = self.global.samples(direction).borrow();
 
@@ -95,7 +103,11 @@ impl Component for Mix {
                     <h4 class="mix-title">{direction.long()}</h4>
 
                     <div class="columns slider-gap">
-                        {for ports.values().map(|p| {
+                        {for ports.values().flat_map(|p| {
+                            if bus.is_some() && !filters.contains(&p.id) {
+                                return None;
+                            }
+
                             let port_id = p.id;
                             let sample = samples.get(p.id);
 
@@ -109,7 +121,7 @@ impl Component for Mix {
                             let onmute = ctx.props().onportstate.reform(move |mute| (direction, port_id, MixPortState { mute, ..base }));
                             let onsolo = ctx.props().onportstate.reform(move |solo| (direction, port_id, MixPortState { solo, ..base }));
 
-                            html! {
+                            Some(html! {
                                 <Slider
                                     {ongain}
                                     gain={p.slider.gain}
@@ -121,7 +133,7 @@ impl Component for Mix {
                                     mute={p.slider.mute}
                                     {onsolo}
                                     solo={p.slider.solo} />
-                            }
+                            })
                         })}
                     </div>
                 </div>
@@ -129,14 +141,13 @@ impl Component for Mix {
         };
 
         let direction_button = |direction: Direction| {
-            let group = Group::Direction(direction);
+            let onclick = ctx.link().callback(move |_| Msg::SelectIO);
 
-            let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
             let classes = classes!(
                 "btn",
                 "btn-primary",
                 "btn-sm",
-                self.show.contains(&group).then_some("active")
+                ctx.props().bus.is_none().then_some("active")
             );
 
             html! {
@@ -145,13 +156,9 @@ impl Component for Mix {
         };
 
         let mut inner = VList::default();
-        inner.extend(direction_sliders(Direction::Input));
+        inner.extend(direction_sliders(Direction::Input, &inputs));
 
-        for bus in buses.values() {
-            if !self.show.contains(&Group::Bus(bus.id)) {
-                continue;
-            }
-
+        if let Some(bus) = bus {
             let input_ports = self.global.ports(Direction::Input).borrow();
             let output_ports = self.global.ports(Direction::Output).borrow();
             let samples = self.global.bus_samples().borrow();
@@ -213,18 +220,18 @@ impl Component for Mix {
             });
         }
 
-        inner.extend(direction_sliders(Direction::Output));
+        inner.extend(direction_sliders(Direction::Output, &outputs));
 
         let buses = buses.values().into_iter().map(|bus| {
-            let group = Group::Bus(bus.id);
+            let bus_id = bus.id;
 
-            let onclick = ctx.link().callback(move |_| Msg::Toggle(group));
+            let onclick = ctx.link().callback(move |_| Msg::SelectBus(bus_id));
 
             let classes = classes!(
                 "btn",
                 "btn-primary",
                 "btn-sm",
-                self.show.contains(&group).then_some("active")
+                (ctx.props().bus == Some(bus.id)).then_some("active")
             );
 
             html! {
