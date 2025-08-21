@@ -1,11 +1,11 @@
+use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::mem;
 
 use anyhow::Result;
-use api::BusUuid;
+use api::{BusUuid, Link};
 use api::{Channel, Direction, PortUuid};
 use musli::{Decode, Encode};
 use rand::Rng;
@@ -20,8 +20,11 @@ const PATH: &str = "livemix.json";
 const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
 
-#[derive(Default, Clone, Debug, Encode, Decode)]
-pub struct PortState {
+#[derive(Default, Clone, Debug)]
+pub struct BusLink {
+    /// Whether the link is enabled or not. Enabled is whether or not it's
+    /// checked in the matrix and determines whether the link is in use.
+    pub enabled: bool,
     /// The volume of the port.
     pub gain: f32,
     /// If the port is muted.
@@ -30,12 +33,24 @@ pub struct PortState {
     pub solo: bool,
 }
 
-impl PortState {
-    fn from_shared(v: &shared::PortState) -> Self {
+impl BusLink {
+    #[inline]
+    fn from_shared(shared: &shared::BusLink) -> Self {
         Self {
-            gain: v.gain,
-            mute: v.mute,
-            solo: v.solo,
+            enabled: shared.enabled,
+            gain: shared.gain,
+            mute: shared.mute,
+            solo: shared.solo,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::BusLink {
+        shared::BusLink {
+            enabled: self.enabled,
+            gain: self.gain,
+            mute: self.mute,
+            solo: self.solo,
         }
     }
 }
@@ -51,9 +66,7 @@ pub struct Bus {
     /// Master gain on the bus.
     pub gain: f32,
     /// Links.
-    pub links: BTreeSet<(PortUuid, PortUuid)>,
-    /// Ports.
-    pub ports: BTreeMap<PortUuid, PortState>,
+    pub links: BTreeMap<Link, BusLink>,
 }
 
 impl Bus {
@@ -64,22 +77,22 @@ impl Bus {
             order: bus.order,
             name: bus.name.clone(),
             gain: bus.gain,
-            links: BTreeSet::new(),
-            ports: BTreeMap::new(),
+            links: BTreeMap::new(),
         }
     }
 
     #[inline]
     fn from_config(bus: FileBus) -> Self {
-        let mut ports = BTreeMap::new();
+        let mut links = BTreeMap::new();
 
-        for port in bus.ports {
-            ports.insert(
-                port.input,
-                PortState {
-                    gain: port.gain,
-                    mute: port.mute,
-                    solo: port.solo,
+        for link in bus.links {
+            links.insert(
+                Link::new(link.from, link.to),
+                BusLink {
+                    enabled: link.enabled,
+                    gain: link.gain,
+                    mute: link.mute,
+                    solo: link.solo,
                 },
             );
         }
@@ -89,8 +102,7 @@ impl Bus {
             name: bus.name,
             order: bus.order,
             gain: bus.gain,
-            links: bus.links.into_iter().collect(),
-            ports,
+            links,
         }
     }
 }
@@ -180,14 +192,19 @@ impl Config {
 
                     self.changed = true;
                 }
-                ClientEvent::BusPortUpdated(bus_id, port_id) => {
+                ClientEvent::BusRemoved(bus_id) => {
+                    if self.buses.remove(&bus_id).is_some() {
+                        self.changed = true;
+                    }
+                }
+                ClientEvent::LinkUpdated(bus_id, link) => {
                     let buses = state.shared_buses();
 
                     let Some(b) = buses.get(&bus_id) else {
                         continue;
                     };
 
-                    let Some(state) = b.ports.get(&port_id) else {
+                    let Some(state) = b.links.get(&link) else {
                         continue;
                     };
 
@@ -195,40 +212,27 @@ impl Config {
                         continue;
                     };
 
-                    match bus.ports.entry(port_id) {
+                    match bus.links.entry(link) {
                         Entry::Occupied(mut e) => {
-                            let port = e.get_mut();
-                            port.gain = state.gain;
-                            port.mute = state.mute;
-                            port.solo = state.solo;
+                            let link = e.get_mut();
+                            link.enabled = state.enabled;
+                            link.gain = state.gain;
+                            link.mute = state.mute;
+                            link.solo = state.solo;
                             self.changed = true;
                         }
                         Entry::Vacant(e) => {
-                            e.insert(PortState::from_shared(state));
+                            e.insert(BusLink::from_shared(state));
                             self.changed = true;
                         }
                     }
                 }
-                ClientEvent::BusRemoved(bus_id) => {
-                    if self.buses.remove(&bus_id).is_some() {
-                        self.changed = true;
-                    }
-                }
-                ClientEvent::LinkAdded(bus_id, from, to) => {
+                ClientEvent::LinkRemoved(bus_id, link) => {
                     let Some(bus) = self.buses.get_mut(&bus_id) else {
                         continue;
                     };
 
-                    if bus.links.insert((from, to)) {
-                        self.changed = true;
-                    }
-                }
-                ClientEvent::LinkRemoved(bus_id, from, to) => {
-                    let Some(bus) = self.buses.get_mut(&bus_id) else {
-                        continue;
-                    };
-
-                    if bus.links.remove(&(from, to)) {
+                    if bus.links.remove(&link).is_some() {
                         self.changed = true;
                     }
                 }
@@ -273,17 +277,22 @@ impl Config {
                 name: b.name.clone(),
                 order: b.order,
                 gain: b.gain,
-                links: b.links.clone(),
-                ports: Vec::new(),
+                links: Vec::new(),
             };
 
-            for (port_id, port) in &b.ports {
-                bus.ports.push(FilePortState {
-                    input: *port_id,
-                    gain: port.gain,
-                    mute: port.mute,
-                    solo: port.solo,
-                });
+            for (link, data) in &b.links {
+                let data = FileBusLink {
+                    from: link.from,
+                    to: link.to,
+                    enabled: data.enabled,
+                    gain: data.gain,
+                    mute: data.mute,
+                    solo: data.solo,
+                };
+
+                if !data.is_default() {
+                    bus.links.push(data);
+                }
             }
 
             config.buses.push(bus);
@@ -349,8 +358,7 @@ pub fn from_config() -> Result<Config> {
                     name: String::from("main"),
                     order: 0,
                     gain: 1.0,
-                    links: BTreeSet::new(),
-                    ports: BTreeMap::new(),
+                    links: BTreeMap::new(),
                 },
             );
 
@@ -401,6 +409,25 @@ pub struct Port {
     pub solo: bool,
 }
 
+impl Port {
+    pub(crate) fn to_shared(&self) -> shared::Port {
+        shared::Port {
+            order: self.order,
+            id: self.id,
+            name: self.name.clone(),
+            channel: self.channel,
+            gain: self.gain,
+            mute: self.mute,
+            solo: self.solo,
+        }
+    }
+}
+
+#[inline]
+fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
+
 #[inline]
 fn is_default<T>(value: &T) -> bool
 where
@@ -414,24 +441,34 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Debug, Clone, Encode, Decode)]
-pub struct Link {
-    /// The input port.
-    pub from: PortUuid,
-    /// The output port.
-    pub to: PortUuid,
-}
-
+/// File representation of a link.
 #[derive(Default, Clone, Debug, Encode, Decode)]
-pub struct FilePortState {
-    /// The input port the state belongs to.
-    pub input: PortUuid,
+pub struct FileBusLink {
+    /// The input port the links is connected to.
+    pub from: PortUuid,
+    /// The output port the links is connected to.
+    pub to: PortUuid,
+    /// Whether the link is enabled or not.
+    #[musli(default, skip_encoding_if = is_false)]
+    pub enabled: bool,
     /// The volume of the port.
+    #[musli(default, skip_encoding_if = is_one)]
     pub gain: f32,
     /// If the port is muted.
+    #[musli(default, skip_encoding_if = is_false)]
     pub mute: bool,
     /// If the port is soloed.
+    #[musli(default, skip_encoding_if = is_false)]
     pub solo: bool,
+}
+
+impl FileBusLink {
+    /// Helper to test if the link has a default value. If so, we don't need to
+    /// serialize it.
+    #[inline]
+    fn is_default(&self) -> bool {
+        !self.enabled && self.gain == 1.0 && !self.mute && !self.solo
+    }
 }
 
 #[derive(Default, Clone, Debug, Encode, Decode)]
@@ -444,12 +481,9 @@ pub struct FileBus {
     pub order: u32,
     /// Master gain on the bus.
     pub gain: f32,
-    /// Links.
-    #[musli(default, skip_encoding_if = BTreeSet::is_empty)]
-    pub links: BTreeSet<(PortUuid, PortUuid)>,
     /// Ports.
     #[musli(default, skip_encoding_if = Vec::is_empty)]
-    pub ports: Vec<FilePortState>,
+    pub links: Vec<FileBusLink>,
 }
 
 #[derive(Default, Debug, Encode, Decode)]

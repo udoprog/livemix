@@ -16,11 +16,11 @@ pub(crate) enum Msg {
     AddPort(Direction, AddedPort),
     OnAddPort(ws::Packet<api::AddPort>),
     SavePort(Direction, PortUuid, AddedPort),
-    ToggleEditPort(PortUuid, bool),
+    ToggleUpdatePort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
     OnRemovePort(ws::Packet<api::RemovePort>),
-    OnRenamePort(ws::Packet<api::EditPort>),
+    OnRenamePort(ws::Packet<api::UpdatePort>),
     OnReorderPort(ws::Packet<api::ReorderPort>),
 }
 
@@ -43,7 +43,7 @@ pub(crate) struct Ports {
     edited: HashSet<PortUuid>,
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
-    rename_port: ws::Request<api::EditPort>,
+    rename_port: ws::Request<api::UpdatePort>,
     remove_port: ws::Request<api::RemovePort>,
     reorder_port: ws::Request<api::ReorderPort>,
 }
@@ -101,7 +101,7 @@ impl Component for Ports {
             Msg::SavePort(direction, port_id, port) => {
                 self.rename_port = ctx.props().ws.request(
                     ctx,
-                    api::EditPortRequest {
+                    api::UpdatePortRequest {
                         direction,
                         port_id,
                         name: &port.name,
@@ -113,7 +113,7 @@ impl Component for Ports {
                 self.edited.remove(&port_id);
                 true
             }
-            Msg::ToggleEditPort(port_id, edit) => {
+            Msg::ToggleUpdatePort(port_id, edit) => {
                 if edit {
                     self.edited.insert(port_id);
                 } else {
@@ -195,10 +195,10 @@ impl Component for Ports {
                             });
 
                             let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
-                            let oncancel = ctx.link().callback(move |_| Msg::ToggleEditPort(port_id, false));
+                            let oncancel = ctx.link().callback(move |_| Msg::ToggleUpdatePort(port_id, false));
 
                             html! {
-                                <EditPort
+                                <UpdatePort
                                     {onsave}
                                     name={port.name.clone()}
                                     {index}
@@ -216,7 +216,7 @@ impl Component for Ports {
                                 Msg::RemovePort(direction, port_id)
                             });
 
-                            let onedit = ctx.link().callback(move |()| Msg::ToggleEditPort(port_id, true));
+                            let onedit = ctx.link().callback(move |()| Msg::ToggleUpdatePort(port_id, true));
                             let onedit2 = onedit.reform(|_: MouseEvent| ());
 
                             right = Some(html! {
@@ -319,7 +319,7 @@ fn PortButtons(props: &PortButtonProps) -> Html {
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct EditPortProps {
+pub(crate) struct UpdatePortProps {
     pub(crate) name: String,
     pub(crate) direction: Direction,
     pub(crate) channel: Channel,
@@ -334,7 +334,7 @@ pub(crate) struct EditPortProps {
 }
 
 #[function_component]
-pub(crate) fn EditPort(props: &EditPortProps) -> Html {
+pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
     let value = use_mut_ref(|| AddedPort {
         name: props.name.clone(),
         channel: props.channel.clone(),
@@ -498,7 +498,7 @@ pub(crate) fn AddPort(props: &AddPortProps) -> Html {
         let length = props.length;
 
         html! {
-            <EditPort
+            <UpdatePort
                 name={format!("{base}_{length}")}
                 direction={props.direction}
                 channel={Channel::Mono}

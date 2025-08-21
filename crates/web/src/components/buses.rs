@@ -15,11 +15,11 @@ pub(crate) enum Msg {
     AddBus(AddedBus),
     OnAddBus(ws::Packet<api::AddBus>),
     SaveBus(BusUuid, AddedBus),
-    ToggleEditBus(BusUuid, bool),
+    ToggleUpdateBus(BusUuid, bool),
     RemoveBus(BusUuid),
     ReorderBus(BusUuid, i32),
     OnRemoveBus(ws::Packet<api::RemoveBus>),
-    OnRenameBus(ws::Packet<api::EditBus>),
+    OnRenameBus(ws::Packet<api::UpdateBus>),
     OnReorderBus(ws::Packet<api::ReorderBus>),
 }
 
@@ -42,7 +42,7 @@ pub(crate) struct Buses {
     edited: HashSet<BusUuid>,
     _state_handle: ContextHandle<Global>,
     add_bus: ws::Request<api::AddBus>,
-    edit_bus: ws::Request<api::EditBus>,
+    edit_bus: ws::Request<api::UpdateBus>,
     remove_bus: ws::Request<api::RemoveBus>,
     reorder_bus: ws::Request<api::ReorderBus>,
 }
@@ -96,7 +96,7 @@ impl Component for Buses {
             Msg::SaveBus(bus_id, bus) => {
                 self.edit_bus = ctx.props().ws.request(
                     ctx,
-                    api::EditBusRequest {
+                    api::UpdateBusRequest {
                         bus_id,
                         name: &bus.name,
                     },
@@ -106,7 +106,7 @@ impl Component for Buses {
                 self.edited.remove(&bus_id);
                 true
             }
-            Msg::ToggleEditBus(bus_id, edit) => {
+            Msg::ToggleUpdateBus(bus_id, edit) => {
                 if edit {
                     self.edited.insert(bus_id);
                 } else {
@@ -175,10 +175,10 @@ impl Component for Buses {
                         });
 
                         let onreorder = ctx.link().callback(move |delta| Msg::ReorderBus(bus_id, delta));
-                        let oncancel = ctx.link().callback(move |_| Msg::ToggleEditBus(bus_id, false));
+                        let oncancel = ctx.link().callback(move |_| Msg::ToggleUpdateBus(bus_id, false));
 
                         html! {
-                            <EditBus
+                            <UpdateBus
                                 {onsave}
                                 name={bus.name.clone()}
                                 {index}
@@ -194,7 +194,7 @@ impl Component for Buses {
                             Msg::RemoveBus(bus_id)
                         });
 
-                        let onedit = ctx.link().callback(move |()| Msg::ToggleEditBus(bus_id, true));
+                        let onedit = ctx.link().callback(move |()| Msg::ToggleUpdateBus(bus_id, true));
                         let onedit2 = onedit.reform(|_: MouseEvent| ());
 
                         right = Some(html! {
@@ -286,7 +286,7 @@ fn BusButtons(props: &BusButtonProps) -> Html {
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct EditBusProps {
+pub(crate) struct UpdateBusProps {
     pub(crate) name: String,
     pub(crate) length: usize,
     pub(crate) edited: bool,
@@ -299,7 +299,7 @@ pub(crate) struct EditBusProps {
 }
 
 #[function_component]
-pub(crate) fn EditBus(props: &EditBusProps) -> Html {
+pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
     let value = use_mut_ref(|| AddedBus {
         name: props.name.clone(),
         edited: props.edited,
@@ -437,7 +437,7 @@ pub(crate) fn AddBus(props: &AddBusProps) -> Html {
         let length = props.length;
 
         html! {
-            <EditBus
+            <UpdateBus
                 name={format!("bus{length}")}
                 edited={false}
                 {length}

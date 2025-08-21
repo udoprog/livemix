@@ -1,10 +1,10 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Deref;
 use std::rc::Rc;
 
-use api::{BusUuid, Channel, Direction, PortUuid};
+use api::{BusUuid, Channel, Direction, Link, PortUuid};
 
 #[derive(Debug)]
 pub(crate) struct Bus {
@@ -12,8 +12,7 @@ pub(crate) struct Bus {
     pub(crate) order: u32,
     pub(crate) name: String,
     pub(crate) gain: f32,
-    pub(crate) links: BTreeSet<(PortUuid, PortUuid)>,
-    pub(crate) ports: HashMap<PortUuid, Knob>,
+    pub(crate) links: HashMap<Link, BusLink>,
 }
 
 #[derive(Debug)]
@@ -27,11 +26,12 @@ pub(crate) struct Port {
     /// The channel of the port.
     pub(crate) channel: Channel,
     /// The knob associated with the port.
-    pub(crate) slider: Knob,
+    pub(crate) slider: BusLink,
 }
 
-#[derive(Debug)]
-pub(crate) struct Knob {
+#[derive(Debug, Default)]
+pub(crate) struct BusLink {
+    pub(crate) enabled: bool,
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
@@ -68,7 +68,7 @@ impl Samples {
 
 #[derive(Debug)]
 pub(crate) struct BusSamples {
-    data: HashMap<(BusUuid, PortUuid), f32>,
+    data: HashMap<(BusUuid, Link), f32>,
 }
 
 impl BusSamples {
@@ -79,15 +79,15 @@ impl BusSamples {
     }
 
     #[inline]
-    pub(crate) fn replace(&mut self, samples: &[((BusUuid, PortUuid), f32)]) {
+    pub(crate) fn replace(&mut self, samples: &[((BusUuid, Link), f32)]) {
         for (id, value) in samples {
             self.data.insert(*id, *value);
         }
     }
 
     #[inline]
-    pub(crate) fn get(&self, bus_id: BusUuid, port_id: PortUuid) -> f32 {
-        let Some(s) = self.data.get(&(bus_id, port_id)) else {
+    pub(crate) fn get(&self, bus_id: BusUuid, link: Link) -> f32 {
+        let Some(s) = self.data.get(&(bus_id, link)) else {
             return 0.0;
         };
 

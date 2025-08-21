@@ -1,4 +1,4 @@
-use api::{BusUuid, Direction, PortUuid};
+use api::{BusUuid, Direction, Link, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -9,10 +9,8 @@ use crate::{Global, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
-    AddLink(BusUuid, PortUuid, PortUuid),
-    RemoveLink(BusUuid, PortUuid, PortUuid),
-    OnAddLink(ws::Packet<api::AddLink>),
-    OnRemoveLink(ws::Packet<api::RemoveLink>),
+    EnableLink(BusUuid, Link, bool),
+    OnEnableLink(ws::Packet<api::EnableLink>),
     SetGlobal(Global),
 }
 
@@ -39,8 +37,7 @@ pub(crate) struct Props {
 pub(crate) struct Routing {
     global: Global,
     _state_handle: ContextHandle<Global>,
-    add_link: ws::Request<api::AddLink>,
-    remove_link: ws::Request<api::RemoveLink>,
+    enable_link: ws::Request<api::EnableLink>,
 }
 
 impl Component for Routing {
@@ -56,8 +53,7 @@ impl Component for Routing {
         Self {
             global,
             _state_handle,
-            add_link: ws::Request::default(),
-            remove_link: ws::Request::default(),
+            enable_link: ws::Request::default(),
         }
     }
 
@@ -67,30 +63,19 @@ impl Component for Routing {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::AddLink(bus_id, from, to) => {
-                self.add_link = ctx.props().ws.request(
+            Msg::EnableLink(bus_id, link, enabled) => {
+                self.enable_link = ctx.props().ws.request(
                     ctx,
-                    api::AddLinkRequest { bus_id, from, to },
-                    Msg::OnAddLink,
+                    api::EnableLinkRequest {
+                        bus_id,
+                        link,
+                        enabled,
+                    },
+                    Msg::OnEnableLink,
                 );
                 true
             }
-            Msg::RemoveLink(bus_id, from, to) => {
-                self.remove_link = ctx.props().ws.request(
-                    ctx,
-                    api::RemoveLinkRequest { bus_id, from, to },
-                    Msg::OnRemoveLink,
-                );
-                true
-            }
-            Msg::OnAddLink(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                false
-            }
-            Msg::OnRemoveLink(packet) => {
+            Msg::OnEnableLink(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
@@ -190,17 +175,14 @@ impl Component for Routing {
 
                                         let to_id = to.id;
 
+                                        let link = Link::new(from_id, to_id);
+
                                         let onchange = ctx.link().callback(move |e: Event| {
                                             let input: HtmlInputElement = e.target_unchecked_into();
-
-                                            if input.checked() {
-                                                Msg::AddLink(bus_id, from_id, to_id)
-                                            } else {
-                                                Msg::RemoveLink(bus_id, from_id, to_id)
-                                            }
+                                            Msg::EnableLink(bus_id, link, input.checked())
                                         });
 
-                                        let checked = bus.links.contains(&(from_id, to_id));
+                                        let checked = bus.links.get(&link).map(|l| l.enabled).unwrap_or_default();
 
                                         Some(html! {
                                             <section class="table-cell middle route">

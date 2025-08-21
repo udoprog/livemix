@@ -73,23 +73,6 @@ async fn handler(
                         solo: p.solo,
                     }));
                 }
-                ClientEvent::BusPortUpdated(bus_id, port_id) => {
-                    let ports = shared.shared_buses();
-
-                    let Some(p) = ports.get(&bus_id).and_then(|b| b.ports.get(&port_id)) else {
-                        continue;
-                    };
-
-                    events.push(api::Event::BusPortStateUpdated(
-                        api::BusPortStateUpdatedEvent {
-                            bus_id,
-                            port_id,
-                            gain: p.gain,
-                            mute: p.mute,
-                            solo: p.solo,
-                        },
-                    ));
-                }
                 ClientEvent::PortRemoved(direction, port_id) => {
                     events.push(api::Event::PortRemoved(api::PortRemovedEvent {
                         direction,
@@ -113,18 +96,26 @@ async fn handler(
                 ClientEvent::BusRemoved(bus_id) => {
                     events.push(api::Event::BusRemoved(api::BusRemovedEvent { bus_id }));
                 }
-                ClientEvent::LinkAdded(bus_id, from, to) => {
-                    events.push(api::Event::LinkAdded(api::LinkAddedEvent {
+                ClientEvent::LinkUpdated(bus_id, link) => {
+                    let ports = shared.shared_buses();
+
+                    let Some(p) = ports.get(&bus_id).and_then(|b| b.links.get(&link)) else {
+                        continue;
+                    };
+
+                    events.push(api::Event::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id,
-                        from,
-                        to,
+                        link,
+                        enabled: p.enabled,
+                        gain: p.gain,
+                        mute: p.mute,
+                        solo: p.solo,
                     }));
                 }
-                ClientEvent::LinkRemoved(bus_id, from, to) => {
+                ClientEvent::LinkRemoved(bus_id, link) => {
                     events.push(api::Event::LinkRemoved(api::LinkRemovedEvent {
                         bus_id,
-                        from,
-                        to,
+                        link,
                     }));
                 }
                 ClientEvent::PortsReordered(direction) => {
@@ -249,8 +240,8 @@ impl ws::Handler for MyHandler {
                     .add_port(request.direction, request.name, request.channel);
                 outgoing.write(api::Empty);
             }
-            api::EditPort::KIND => {
-                let Some(request) = incoming.read::<api::EditPortRequest>() else {
+            api::UpdatePort::KIND => {
+                let Some(request) = incoming.read::<api::UpdatePortRequest>() else {
                     return Ok(());
                 };
 
@@ -288,8 +279,8 @@ impl ws::Handler for MyHandler {
                 self.client.add_bus(request.name);
                 outgoing.write(api::Empty);
             }
-            api::EditBus::KIND => {
-                let Some(request) = incoming.read::<api::EditBusRequest>() else {
+            api::UpdateBus::KIND => {
+                let Some(request) = incoming.read::<api::UpdateBusRequest>() else {
                     return Ok(());
                 };
 
@@ -312,13 +303,13 @@ impl ws::Handler for MyHandler {
                 self.client.reorder_bus(request.bus_id, request.delta);
                 outgoing.write(api::Empty);
             }
-            api::SetPortState::KIND => {
-                let Some(request) = incoming.read::<api::SetPortStateRequest>() else {
+            api::UpdatePortState::KIND => {
+                let Some(request) = incoming.read::<api::UpdatePortStateRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .edit_port_state(request.direction, request.port_id, move |p| {
+                    .update_port_state(request.direction, request.port_id, move |p| {
                         p.gain = request.gain;
                         p.mute = request.mute;
                         p.solo = request.solo;
@@ -326,13 +317,13 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::SetBusPortState::KIND => {
-                let Some(request) = incoming.read::<api::SetBusPortStateRequest>() else {
+            api::UpdateLink::KIND => {
+                let Some(request) = incoming.read::<api::UpdateLinkRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .edit_bus_port_state(request.bus_id, request.port_id, move |p| {
+                    .update_link(request.bus_id, request.link, move |p| {
                         p.gain = request.gain;
                         p.mute = request.mute;
                         p.solo = request.solo;
@@ -340,22 +331,16 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::AddLink::KIND => {
-                let Some(request) = incoming.read::<api::AddLinkRequest>() else {
+            api::EnableLink::KIND => {
+                let Some(request) = incoming.read::<api::EnableLinkRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .add_link(request.bus_id, request.from, request.to);
-                outgoing.write(api::Empty);
-            }
-            api::RemoveLink::KIND => {
-                let Some(request) = incoming.read::<api::RemoveLinkRequest>() else {
-                    return Ok(());
-                };
+                    .update_link(request.bus_id, request.link, move |p| {
+                        p.enabled = request.enabled;
+                    });
 
-                self.client
-                    .remove_link(request.bus_id, request.from, request.to);
                 outgoing.write(api::Empty);
             }
             _ => {}

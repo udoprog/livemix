@@ -5,7 +5,7 @@ use std::slice;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
-use api::{BusUuid, PortUuid};
+use api::{BusUuid, Link, PortUuid};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
@@ -203,12 +203,12 @@ where
                             }));
 
                         let iter = self.inner.bus_data.iter().flat_map(|b| {
-                            b.ports.iter().flat_map(|p| {
-                                if p.id.is_empty() {
-                                    return None;
+                            b.links.iter().flat_map(|d| {
+                                if d.destroyed {
+                                    None
+                                } else {
+                                    Some(((b.id, Link::new(d.from, d.to)), d.sample))
                                 }
-
-                                Some(((b.id, p.id), p.sample))
                             })
                         });
 
@@ -388,28 +388,165 @@ impl BusId {
     }
 }
 
-const BITSET_WIDTH: usize = u64::BITS as usize;
-
 #[derive(Clone, Copy)]
-struct PortState {
-    id: PortUuid,
+struct BusLink {
+    from: PortUuid,
+    to: PortUuid,
     gain: f32,
     mute: bool,
     solo: bool,
     sample: f32,
+    destroyed: bool,
+}
+
+impl Default for BusLink {
+    fn default() -> Self {
+        Self {
+            from: PortUuid::EMPTY,
+            to: PortUuid::EMPTY,
+            gain: 1.0,
+            mute: false,
+            solo: false,
+            sample: 0.0,
+            destroyed: true,
+        }
+    }
+}
+
+struct Matrix<T> {
+    data: Vec<Vec<T>>,
+}
+
+impl<T> Matrix<T> {
+    fn new() -> Self {
+        let mut data = Vec::with_capacity(64);
+
+        for _ in 0..64 {
+            data.push(Vec::with_capacity(64));
+        }
+
+        Self { data }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.data.clear();
+    }
+
+    #[inline]
+    fn reserve(&mut self, x: usize, y: usize, default: T)
+    where
+        T: Clone,
+    {
+        let needed_x = x.saturating_add(1);
+
+        if needed_x >= self.data.len() {
+            self.data.resize(needed_x, Vec::new());
+        }
+
+        let Some(line) = self.data.get_mut(x) else {
+            return;
+        };
+
+        let needed_y = y.saturating_add(1);
+
+        if needed_y >= line.len() {
+            line.resize(needed_y, default);
+        }
+    }
+
+    #[inline]
+    fn get_mut(&mut self, x: usize, y: usize) -> Option<&mut T> {
+        self.data.get_mut(x)?.get_mut(y)
+    }
+
+    #[inline]
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.data.iter().flat_map(|row| row.iter())
+    }
+}
+
+impl<T> Matrix<T>
+where
+    [T]: Bits,
+{
+    #[inline]
+    fn iter_ones(&self, x: usize) -> impl Iterator<Item = u32> + '_ {
+        self.data
+            .get(x)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter_ones()
+    }
+}
+
+impl<T> Matrix<T>
+where
+    [T]: BitsMut,
+{
+    #[inline]
+    fn set_bit(&mut self, x: u32, y: u32)
+    where
+        T: Default + Copy,
+    {
+        let needed_x = (x as usize).saturating_add(1);
+
+        if needed_x >= self.data.len() {
+            self.data.resize(needed_x, Vec::new());
+        }
+
+        let Some(line) = self.data.get_mut(x as usize) else {
+            return;
+        };
+
+        let needed_y = ((y as usize) / (mem::size_of::<T>() * 8)).saturating_add(1);
+
+        if needed_y >= line.len() {
+            line.resize(needed_y, T::default());
+        }
+
+        line.set_bit(y);
+    }
+
+    #[inline]
+    fn clear_bit(&mut self, x: u32, y: u32) {
+        if let Some(line) = self.data.get_mut(x as usize) {
+            if line.is_empty() {
+                return;
+            }
+
+            line.clear_bit(y);
+        }
+    }
+
+    #[inline]
+    fn clear_row_bit(&mut self, index: u32) {
+        if let Some(line) = self.data.get_mut(index as usize) {
+            line.clear_bits();
+        }
+    }
+
+    #[inline]
+    fn clear_column_bit(&mut self, index: u32) {
+        for line in &mut self.data[..] {
+            if !line.is_empty() {
+                line.clear_bit(index);
+            }
+        }
+    }
 }
 
 struct BusData {
     /// The associated bus identifier.
     id: BusUuid,
     // The routes of the bus.
-    routes: Vec<Vec<u64>>,
+    routes: Matrix<u64>,
     // If the bus is destroyed (and can be re-used).
     destroyed: bool,
     // Master gain on the bus.
     gain: f32,
     // The state of input ports associated with the bus.
-    ports: Vec<PortState>,
+    links: Matrix<BusLink>,
 }
 
 struct Processor {
@@ -496,36 +633,32 @@ impl Processor {
                     continue;
                 }
 
-                let line = bus
-                    .routes
-                    .get(port.id.index())
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
+                let iter = bus.routes.iter_ones(port.id.index());
 
-                let (bus_gain, sample) = match bus.ports.get_mut(port.id.index()) {
-                    Some(d) if d.mute => (0.0, Some(&mut d.sample)),
-                    Some(d) => (d.gain, Some(&mut d.sample)),
-                    // Since we don't want to blow people's eardrums off, IF
-                    // we don't have a port setting, we assume that the
-                    // channel is quiet.
-                    None => (0.0, None),
-                };
+                for id in iter {
+                    let (bus_gain, sample) = match bus.links.get_mut(port.id.index(), id as usize) {
+                        Some(d) if d.mute => (0.0, Some(&mut d.sample)),
+                        Some(d) => (d.gain, Some(&mut d.sample)),
+                        // Since we don't want to blow people's eardrums off, IF
+                        // we don't have a port setting, we assume that the
+                        // channel is quiet.
+                        None => (0.0, None),
+                    };
 
-                if let Some(s) = sample {
-                    let mut v = 0.0;
+                    if let Some(s) = sample {
+                        let mut v = 0.0;
 
-                    for mut s in self.input_mix.iter().copied() {
-                        s *= input_gain * bus_gain;
+                        for mut s in self.input_mix.iter().copied() {
+                            s *= input_gain * bus_gain;
 
-                        if s > v {
-                            v = s;
+                            if s > v {
+                                v = s;
+                            }
                         }
+
+                        *s = v;
                     }
 
-                    *s = v;
-                }
-
-                for id in line.iter_ones() {
                     let Some(output) = outputs.get_mut(id as usize) else {
                         continue;
                     };
@@ -890,18 +1023,10 @@ impl Processor {
                     for bus in &mut self.bus_data {
                         match direction {
                             api::Direction::Input => {
-                                if let Some(line) = bus.routes.get_mut(local_id.index()) {
-                                    for w in line {
-                                        *w = 0;
-                                    }
-                                }
+                                bus.routes.clear_row_bit(local_id.index() as u32);
                             }
                             api::Direction::Output => {
-                                for line in &mut bus.routes[..] {
-                                    if !line.is_empty() {
-                                        line.clear_bit(local_id.index() as u32);
-                                    }
-                                }
+                                bus.routes.clear_column_bit(local_id.index() as u32);
                             }
                         }
                     }
@@ -942,61 +1067,16 @@ impl Processor {
 
                         self.bus_data.push(BusData {
                             id: bus_id,
-                            routes: Vec::new(),
+                            routes: Matrix::new(),
                             destroyed: false,
                             gain,
-                            ports: Vec::new(),
+                            links: Matrix::new(),
                         });
 
                         at
                     };
 
                     self.to_bus.insert(bus_id, BusId(at));
-                }
-                ClientEvent::BusPortUpdated(bus_uuid, port_uuid) => {
-                    let shared = client.shared();
-                    let buses = shared.shared_buses();
-
-                    let Some(b) = buses.get(&bus_uuid) else {
-                        continue;
-                    };
-
-                    let Some(p) = b.ports.get(&port_uuid) else {
-                        continue;
-                    };
-
-                    let (Some(bus_id), Some(port_id)) = (
-                        self.to_bus.get(&bus_uuid),
-                        self.to_port.get(&(api::Direction::Input, port_uuid)),
-                    ) else {
-                        continue;
-                    };
-
-                    let Some(bus) = self.bus_data.get_mut(bus_id.index()) else {
-                        continue;
-                    };
-
-                    let needed = port_id.index().saturating_add(1);
-
-                    if bus.ports.len() < needed {
-                        bus.ports.resize(
-                            needed,
-                            PortState {
-                                id: PortUuid::EMPTY,
-                                gain: 0.0,
-                                mute: false,
-                                solo: false,
-                                sample: 0.0,
-                            },
-                        );
-                    }
-
-                    if let Some(state) = bus.ports.get_mut(port_id.index()) {
-                        state.id = port_uuid;
-                        state.gain = p.gain;
-                        state.mute = p.mute;
-                        state.solo = p.solo;
-                    }
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     let Some(bus_id) = self.to_bus.remove(&bus_id) else {
@@ -1009,16 +1089,23 @@ impl Processor {
                         bus.routes.clear();
                     }
                 }
-                ClientEvent::LinkAdded(bus_id, from, to) => {
-                    let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
+                ClientEvent::LinkUpdated(bus_uuid, link) => {
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
+
+                    let Some(from) = self.to_port.get(&(api::Direction::Input, link.from)) else {
                         continue;
                     };
 
-                    let Some(to) = self.to_port.get(&(api::Direction::Output, to)) else {
+                    let Some(to) = self.to_port.get(&(api::Direction::Output, link.to)) else {
                         continue;
                     };
 
-                    let Some(bus_id) = self.to_bus.get(&bus_id) else {
+                    let Some(bus_id) = self.to_bus.get(&bus_uuid) else {
+                        continue;
+                    };
+
+                    let Some(b) = buses.get(&bus_uuid) else {
                         continue;
                     };
 
@@ -1026,29 +1113,36 @@ impl Processor {
                         continue;
                     };
 
-                    let needed = from.index().saturating_add(1);
+                    bus.links
+                        .reserve(from.index(), to.index(), BusLink::default());
 
-                    if bus.routes.len() < needed {
-                        bus.routes.resize(needed, Vec::new());
-                    }
+                    let enabled = if let (Some(data), Some(d)) = (
+                        bus.links.get_mut(from.index(), to.index()),
+                        b.links.get(&link),
+                    ) {
+                        data.from = link.from;
+                        data.to = link.to;
+                        data.gain = d.gain;
+                        data.mute = d.mute;
+                        data.solo = d.solo;
+                        data.destroyed = false;
+                        d.enabled
+                    } else {
+                        false
+                    };
 
-                    if let Some(line) = bus.routes.get_mut(from.index()) {
-                        let needed = (to.index() / BITSET_WIDTH).saturating_add(1);
-
-                        if line.len() < needed {
-                            line.resize(needed, 0);
-                        }
-
-                        // We don't need to check if the line is empty since we just resized it if necessary.
-                        line.set_bit(to.index() as u32);
+                    if enabled {
+                        bus.routes.set_bit(from.index() as u32, to.index() as u32);
+                    } else {
+                        bus.routes.clear_bit(from.index() as u32, to.index() as u32);
                     }
                 }
-                ClientEvent::LinkRemoved(bus_id, from, to) => {
-                    let Some(from) = self.to_port.get(&(api::Direction::Input, from)) else {
+                ClientEvent::LinkRemoved(bus_id, link) => {
+                    let Some(from) = self.to_port.get(&(api::Direction::Input, link.from)) else {
                         continue;
                     };
 
-                    let Some(to) = self.to_port.get(&(api::Direction::Output, to)) else {
+                    let Some(to) = self.to_port.get(&(api::Direction::Output, link.to)) else {
                         continue;
                     };
 
@@ -1060,10 +1154,16 @@ impl Processor {
                         continue;
                     };
 
-                    if let Some(line) = bus.routes.get_mut(from.index()) {
-                        if !line.is_empty() {
-                            line.clear_bit(to.index() as u32);
-                        }
+                    bus.routes.clear_bit(from.index() as u32, to.index() as u32);
+
+                    if let Some(data) = bus.links.get_mut(from.index(), to.index()) {
+                        data.from = PortUuid::EMPTY;
+                        data.to = PortUuid::EMPTY;
+                        data.gain = 0.0;
+                        data.mute = false;
+                        data.solo = false;
+                        data.sample = 0.0;
+                        data.destroyed = true;
                     }
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested in re-ordering events */ }

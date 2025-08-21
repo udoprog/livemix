@@ -10,13 +10,8 @@ use yew::html::IntoPropValue;
 use yew::virtual_dom::{Key, VNode};
 
 api::define! {
-    endpoint SetPortState {
-        request = SetPortStateRequest;
-        response<'de> = Empty;
-    }
-
-    endpoint SetBusPortState {
-        request = SetBusPortStateRequest;
+    endpoint UpdateLink {
+        request = UpdateLinkRequest;
         response<'de> = Empty;
     }
 
@@ -25,8 +20,13 @@ api::define! {
         response<'de> = Empty;
     }
 
-    endpoint EditPort {
-        request<'de> = EditPortRequest<'de>;
+    endpoint UpdatePort {
+        request<'de> = UpdatePortRequest<'de>;
+        response<'de> = Empty;
+    }
+
+    endpoint UpdatePortState {
+        request = UpdatePortStateRequest;
         response<'de> = Empty;
     }
 
@@ -45,8 +45,8 @@ api::define! {
         response<'de> = Empty;
     }
 
-    endpoint EditBus {
-        request<'de> = EditBusRequest<'de>;
+    endpoint UpdateBus {
+        request<'de> = UpdateBusRequest<'de>;
         response<'de> = Empty;
     }
 
@@ -60,13 +60,8 @@ api::define! {
         response<'de> = Empty;
     }
 
-    endpoint AddLink {
-        request<'de> = AddLinkRequest;
-        response<'de> = Empty;
-    }
-
-    endpoint RemoveLink {
-        request<'de> = RemoveLinkRequest;
+    endpoint EnableLink {
+        request<'de> = EnableLinkRequest;
         response<'de> = Empty;
     }
 
@@ -147,6 +142,24 @@ uuid! {
     pub struct PortUuid;
     /// The global identifier of a bus.
     pub struct BusUuid;
+}
+
+/// A link.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(packed)]
+pub struct Link {
+    /// The input port the link is from.
+    pub from: PortUuid,
+    /// The output port the link is to.
+    pub to: PortUuid,
+}
+
+impl Link {
+    /// Construct a new link.
+    #[inline]
+    pub fn new(from: PortUuid, to: PortUuid) -> Self {
+        Self { from, to }
+    }
 }
 
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -546,7 +559,7 @@ pub struct Empty;
 
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
-pub struct SetPortStateRequest {
+pub struct UpdatePortStateRequest {
     /// The direction of the port who's volume was modified.
     pub direction: Direction,
     /// The port to set the volume for.
@@ -561,17 +574,31 @@ pub struct SetPortStateRequest {
 
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
-pub struct SetBusPortStateRequest {
+pub struct UpdateLinkRequest {
     /// The bus the port is associated with..
     pub bus_id: BusUuid,
     /// The port to set the volume for.
-    pub port_id: PortUuid,
+    pub link: Link,
     /// The gain to set.
     pub gain: f32,
     /// The mute state to set.
     pub mute: bool,
     /// The solo state to set.
     pub solo: bool,
+}
+
+impl UpdateLinkRequest {
+    /// Create an empty update link request.
+    #[inline]
+    pub fn empty(bus_id: BusUuid, link: Link) -> Self {
+        Self {
+            bus_id,
+            link,
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        }
+    }
 }
 
 /// Empty response after a volume change has been processed.
@@ -601,11 +628,13 @@ pub struct PortUpdatedEvent {
 
 /// Bus port state update.
 #[derive(Debug, Encode, Decode)]
-pub struct BusPortStateUpdatedEvent {
+pub struct LinkUpdatedEvent {
     /// The bus the port is associated with.
     pub bus_id: BusUuid,
-    /// The port to set the volume for.
-    pub port_id: PortUuid,
+    /// The link that is being modified.
+    pub link: Link,
+    /// Whether the link is enabled in the browser.
+    pub enabled: bool,
     /// The gain to set.
     pub gain: f32,
     /// Whether the port is muted.
@@ -681,7 +710,7 @@ pub struct RemovePortRequest {
 
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
-pub struct EditPortRequest<'de> {
+pub struct UpdatePortRequest<'de> {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The port to rename.
@@ -719,7 +748,7 @@ pub struct RemoveBusRequest {
 
 /// Rename a bus.
 #[derive(Debug, Encode, Decode)]
-pub struct EditBusRequest<'de> {
+pub struct UpdateBusRequest<'de> {
     /// The bus to rename.
     pub bus_id: BusUuid,
     /// Name to set.
@@ -735,36 +764,22 @@ pub struct ReorderBusRequest {
     pub delta: i32,
 }
 
-/// Add a new link.
-#[derive(Debug, Encode, Decode)]
-pub struct AddLinkRequest {
-    pub bus_id: BusUuid,
-    pub from: PortUuid,
-    pub to: PortUuid,
-}
-
 /// Remove a link.
 #[derive(Debug, Encode, Decode)]
-pub struct RemoveLinkRequest {
+pub struct EnableLinkRequest {
+    /// The bus the link belongs to.
     pub bus_id: BusUuid,
-    pub from: PortUuid,
-    pub to: PortUuid,
-}
-
-/// A link has been added.
-#[derive(Debug, Encode, Decode)]
-pub struct LinkAddedEvent {
-    pub bus_id: BusUuid,
-    pub from: PortUuid,
-    pub to: PortUuid,
+    /// The link to enable or disable.
+    pub link: Link,
+    /// Whether the link is enabled or not.
+    pub enabled: bool,
 }
 
 /// A link has been removed.
 #[derive(Debug, Encode, Decode)]
 pub struct LinkRemovedEvent {
     pub bus_id: BusUuid,
-    pub from: PortUuid,
-    pub to: PortUuid,
+    pub link: Link,
 }
 
 /// Message sent when initialy connecting to the server, sending over the state
@@ -781,12 +796,10 @@ pub enum Event {
     PortRemoved(PortRemovedEvent),
     /// A bus has been updated.
     BusUpdated(BusUpdatedEvent),
-    /// A streamed bus port state update.
-    BusPortStateUpdated(BusPortStateUpdatedEvent),
     /// A bus has been removed.
     BusRemoved(BusRemovedEvent),
-    /// A link has been added.
-    LinkAdded(LinkAddedEvent),
+    /// A streamed bus port state update.
+    LinkUpdated(LinkUpdatedEvent),
     /// A link has been removed.
     LinkRemoved(LinkRemovedEvent),
     /// Update ports order.
@@ -803,5 +816,5 @@ pub struct SamplesBody {
     /// Output samples collected.
     pub output_samples: Vec<(PortUuid, f32)>,
     /// Bus samples collected.
-    pub buses_samples: Vec<((BusUuid, PortUuid), f32)>,
+    pub buses_samples: Vec<((BusUuid, Link), f32)>,
 }

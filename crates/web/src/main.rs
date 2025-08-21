@@ -2,10 +2,10 @@ mod components;
 mod gain;
 mod state;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt::Write;
 
-use api::{BusUuid, Direction, PortUuid};
+use api::{BusUuid, Direction, Link, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -16,7 +16,7 @@ use yew_router::prelude::*;
 use crate::state::Entry;
 
 use self::components::{Buses, Mix, MixPortState, NavExtra, NavLink, Ports, Routing};
-pub(crate) use self::state::{Global, Knob, Port};
+pub(crate) use self::state::{BusLink, Global, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -46,10 +46,10 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
     OutputSamples(ws::Packet<api::Samples>),
-    SetPortState(Direction, PortUuid, MixPortState),
-    OnSetPortState(ws::Packet<api::SetPortState>),
-    SetBusPortState(BusUuid, PortUuid, MixPortState),
-    OnSetBusPortState(ws::Packet<api::SetBusPortState>),
+    UpdatePortState(Direction, PortUuid, MixPortState),
+    OnUpdatePortState(ws::Packet<api::UpdatePortState>),
+    UpdateLink(BusUuid, Link, MixPortState),
+    OnUpdateLink(ws::Packet<api::UpdateLink>),
     ClearError,
 }
 
@@ -77,8 +77,8 @@ struct App {
     ready: bool,
     error: String,
     global: Global,
-    port_state: ws::Request<api::SetPortState>,
-    bus_port_state: ws::Request<api::SetBusPortState>,
+    port_state: ws::Request<api::UpdatePortState>,
+    bus_port_state: ws::Request<api::UpdateLink>,
 }
 
 impl Component for App {
@@ -129,8 +129,8 @@ impl Component for App {
 
                 true
             }
-            Msg::SetPortState(direction, port_id, state) => {
-                let req = api::SetPortStateRequest {
+            Msg::UpdatePortState(direction, port_id, state) => {
+                let req = api::UpdatePortStateRequest {
                     direction,
                     port_id,
                     gain: state.gain,
@@ -138,29 +138,29 @@ impl Component for App {
                     solo: state.solo,
                 };
 
-                self.port_state = self.ws.request(ctx, req, Msg::OnSetPortState);
+                self.port_state = self.ws.request(ctx, req, Msg::OnUpdatePortState);
                 true
             }
-            Msg::OnSetPortState(packet) => {
+            Msg::OnUpdatePortState(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
                 true
             }
-            Msg::SetBusPortState(bus_id, port_id, state) => {
-                let req = api::SetBusPortStateRequest {
+            Msg::UpdateLink(bus_id, link, state) => {
+                let req = api::UpdateLinkRequest {
                     bus_id,
-                    port_id,
+                    link,
                     gain: state.gain,
                     mute: state.mute,
                     solo: state.solo,
                 };
 
-                self.bus_port_state = self.ws.request(ctx, req, Msg::OnSetBusPortState);
+                self.bus_port_state = self.ws.request(ctx, req, Msg::OnUpdateLink);
                 true
             }
-            Msg::OnSetBusPortState(packet) => {
+            Msg::OnUpdateLink(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
@@ -216,7 +216,12 @@ impl Component for App {
                                 order,
                                 name: name.to_owned(),
                                 channel,
-                                slider: Knob { gain, mute, solo },
+                                slider: BusLink {
+                                    enabled: true,
+                                    gain,
+                                    mute,
+                                    solo,
+                                },
                             });
                         }
                     },
@@ -242,15 +247,19 @@ impl Component for App {
                                 id: bus_id,
                                 order,
                                 name: name.clone(),
-                                links: BTreeSet::new(),
                                 gain,
-                                ports: HashMap::new(),
+                                links: HashMap::new(),
                             });
                         }
                     },
-                    api::Event::BusPortStateUpdated(api::BusPortStateUpdatedEvent {
+                    api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
+                        let mut buses = self.global.buses.borrow_mut();
+                        _ = buses.remove(&bus_id).is_some();
+                    }
+                    api::Event::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id,
-                        port_id,
+                        link,
+                        enabled,
                         gain,
                         mute,
                         solo,
@@ -258,38 +267,22 @@ impl Component for App {
                         let mut buses = self.global.buses.borrow_mut();
 
                         if let Some(bus) = buses.get_mut(&bus_id) {
-                            let port = bus.ports.entry(port_id).or_insert_with(|| Knob {
-                                gain: 1.0,
-                                mute: false,
-                                solo: false,
-                            });
+                            let link = bus.links.entry(link).or_insert_with(BusLink::default);
 
-                            port.gain = gain;
-                            port.mute = mute;
-                            port.solo = solo;
+                            link.enabled = enabled;
+                            link.gain = gain;
+                            link.mute = mute;
+                            link.solo = solo;
                         }
                     }
-                    api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
-                        let mut buses = self.global.buses.borrow_mut();
-                        _ = buses.remove(&bus_id).is_some();
-                    }
-                    api::Event::LinkAdded(api::LinkAddedEvent { bus_id, from, to }) => {
+                    api::Event::LinkRemoved(api::LinkRemovedEvent { bus_id, link }) => {
                         let mut buses = self.global.buses.borrow_mut();
 
                         let Some(bus) = buses.get_mut(&bus_id) else {
                             return false;
                         };
 
-                        bus.links.insert((from, to));
-                    }
-                    api::Event::LinkRemoved(api::LinkRemovedEvent { bus_id, from, to }) => {
-                        let mut buses = self.global.buses.borrow_mut();
-
-                        let Some(bus) = buses.get_mut(&bus_id) else {
-                            return false;
-                        };
-
-                        bus.links.remove(&(from, to));
+                        bus.links.remove(&link);
                     }
                     api::Event::PortsOrdered(api::PortsOrderedEvent { direction, orders }) => {
                         let mut ports = self.global.ports(direction).borrow_mut();
@@ -338,6 +331,8 @@ impl Component for App {
                     .output_samples
                     .borrow_mut()
                     .replace(&output_samples);
+
+                tracing::warn!(?buses_samples);
 
                 self.global.bus_samples.borrow_mut().replace(&buses_samples);
 
@@ -407,8 +402,8 @@ impl Component for App {
 
             match route {
                 Route::Mix => {
-                    let onportstate = link.callback(|(a, b, c)| Msg::SetPortState(a, b, c));
-                    let onbusportstate = link.callback(|(a, b, c)| Msg::SetBusPortState(a, b, c));
+                    let onportstate = link.callback(|(a, b, c)| Msg::UpdatePortState(a, b, c));
+                    let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
 
                     html! {
                         <Mix {ready} ws={ws.clone()} {onportstate} {onbusportstate} />

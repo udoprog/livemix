@@ -1,9 +1,10 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::future;
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::{BusUuid, Channel, Direction, PortUuid};
+use api::{BusUuid, Channel, Direction, Link, PortUuid};
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 use system::EventFd;
@@ -23,7 +24,7 @@ pod::macros::flags! {
     }
 }
 
-use crate::config::{self, Config};
+use crate::config::Config;
 
 enum ClientNotify {
     /// Asynchronous notification.
@@ -59,21 +60,19 @@ pub enum ClientEvent {
     BusUpdated(BusUuid),
     /// A bus has been removed.
     BusRemoved(BusUuid),
-    /// A bus port has been added.
-    BusPortUpdated(BusUuid, PortUuid),
     /// Buses have been reordered.
     BusesReordered,
     /// A link was added.
-    LinkAdded(BusUuid, PortUuid, PortUuid),
+    LinkUpdated(BusUuid, Link),
     /// A link was removed.
-    LinkRemoved(BusUuid, PortUuid, PortUuid),
+    LinkRemoved(BusUuid, Link),
 }
 
 #[derive(Default)]
 pub(crate) struct ClientSampling {
     inputs: Vec<(PortUuid, f32)>,
     outputs: Vec<(PortUuid, f32)>,
-    buses: Vec<((BusUuid, PortUuid), f32)>,
+    buses: Vec<((BusUuid, Link), f32)>,
 }
 
 struct ClientInner {
@@ -97,7 +96,7 @@ impl ClientInner {
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
         outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        buses: impl IntoIterator<Item = (&'a (BusUuid, PortUuid), &'a f32)>,
+        buses: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
     ) {
         let mut sampling = self.sampling.lock();
 
@@ -165,7 +164,7 @@ impl SharedState<'_> {
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
         outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
-        buses: impl IntoIterator<Item = (&'a (BusUuid, PortUuid), &'a f32)> + Copy,
+        buses: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)> + Copy,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
@@ -259,7 +258,7 @@ impl SharedClient {
         &self,
         inputs: &mut Vec<(PortUuid, f32)>,
         outputs: &mut Vec<(PortUuid, f32)>,
-        buses: &mut Vec<((BusUuid, PortUuid), f32)>,
+        buses: &mut Vec<((BusUuid, Link), f32)>,
     ) {
         let mut sampling = self.inner.sampling.lock();
         inputs.extend(sampling.inputs.drain(..));
@@ -273,7 +272,7 @@ impl SharedClient {
         &self,
         inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
         outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        buses: impl IntoIterator<Item = (&'a (BusUuid, PortUuid), &'a f32)>,
+        buses: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
     ) {
         self.inner.update_samples(inputs, outputs, buses);
     }
@@ -296,9 +295,8 @@ impl SharedClient {
         for bus in shared.inner.buses.lock().values() {
             queue.push_back(ClientEvent::BusUpdated(bus.id));
 
-            for &(from, to) in bus.links.iter() {
-                queue.push_back(ClientEvent::LinkAdded(bus.id, from, to));
-                queue.push_back(ClientEvent::BusPortUpdated(bus.id, from));
+            for &link in bus.links.keys() {
+                queue.push_back(ClientEvent::LinkUpdated(bus.id, link));
             }
         }
     }
@@ -323,7 +321,7 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn edit_port_state(
+    pub fn update_port_state(
         &self,
         direction: Direction,
         port_id: PortUuid,
@@ -341,31 +339,6 @@ impl SharedClient {
         self.inner
             .shared
             .notify(ClientEvent::PortUpdated(direction, port_id));
-    }
-
-    /// Set the volume for a port.
-    pub fn edit_bus_port_state(
-        &self,
-        bus_id: BusUuid,
-        port_id: PortUuid,
-        f: impl FnOnce(&mut PortState),
-    ) {
-        let shared = self.shared();
-        let mut buses = shared.buses().lock();
-
-        let Some(entry) = buses.get_mut(&bus_id) else {
-            return;
-        };
-
-        let Some(port) = entry.ports.get_mut(&port_id) else {
-            return;
-        };
-
-        f(port);
-
-        self.inner
-            .shared
-            .notify(ClientEvent::BusPortUpdated(bus_id, port_id));
     }
 
     /// Set the volume for a port.
@@ -561,49 +534,25 @@ impl SharedClient {
         }
     }
 
-    /// Add a link.
-    pub fn add_link(&self, bus_id: BusUuid, from: PortUuid, to: PortUuid) {
-        let mut buses = self.inner.shared.buses.lock();
+    /// Set the volume for a port.
+    pub fn update_link(&self, bus_id: BusUuid, link: Link, f: impl FnOnce(&mut BusLink)) {
+        let shared = self.shared();
+        let mut buses = shared.buses().lock();
 
-        let Some(bus) = buses.get_mut(&bus_id) else {
+        let Some(entry) = buses.get_mut(&bus_id) else {
             return;
         };
 
-        if !bus.links.insert((from, to)) {
-            return;
-        }
-
-        // Initialize port state.
-        bus.ports.insert(from, PortState::empty());
-
-        // NB: We include ourselves in the update, since we expect the add port
-        // event to be triggered with the chosen name.
-        self.inner
-            .shared
-            .notify(ClientEvent::LinkAdded(bus.id, from, to));
-
-        self.inner
-            .shared
-            .notify(ClientEvent::BusPortUpdated(bus_id, from));
-    }
-
-    /// Remove a link.
-    pub fn remove_link(&self, bus_id: BusUuid, from: PortUuid, to: PortUuid) {
-        let mut buses = self.inner.shared.buses.lock();
-
-        let Some(bus) = buses.get_mut(&bus_id) else {
-            return;
+        let data = match entry.links.entry(link) {
+            Entry::Vacant(e) => e.insert(BusLink::default()),
+            Entry::Occupied(e) => e.into_mut(),
         };
 
-        if !bus.links.remove(&(from, to)) {
-            return;
-        }
+        f(data);
 
-        // NB: We include ourselves in the update, since we expect the add port
-        // event to be triggered with the chosen name.
         self.inner
             .shared
-            .notify(ClientEvent::LinkRemoved(bus.id, from, to));
+            .notify(ClientEvent::LinkUpdated(bus_id, link));
     }
 
     /// Return a future that can be awaited for notification.
@@ -620,7 +569,9 @@ impl SharedClient {
 
 /// The settings for a bus port.
 #[derive(Debug, Clone, Copy)]
-pub struct PortState {
+pub struct BusLink {
+    /// If the link is enabled.
+    pub(crate) enabled: bool,
     /// The volume set on the port.
     pub(crate) gain: f32,
     /// If the port is muted.
@@ -629,10 +580,11 @@ pub struct PortState {
     pub(crate) solo: bool,
 }
 
-impl PortState {
+impl Default for BusLink {
     #[inline]
-    fn empty() -> Self {
+    fn default() -> Self {
         Self {
+            enabled: false,
             gain: 1.0,
             mute: false,
             solo: false,
@@ -650,10 +602,8 @@ pub struct Bus {
     pub(crate) name: String,
     /// Master gain set on the bus.
     pub(crate) gain: f32,
-    /// The links of the bus.
-    pub(crate) links: HashSet<(PortUuid, PortUuid)>,
     /// Bus port settings.
-    pub(crate) ports: HashMap<PortUuid, PortState>,
+    pub(crate) links: HashMap<Link, BusLink>,
 }
 
 impl Bus {
@@ -664,8 +614,7 @@ impl Bus {
             order,
             name,
             gain: 1.0,
-            links: HashSet::new(),
-            ports: HashMap::new(),
+            links: HashMap::new(),
         }
     }
 }
@@ -707,7 +656,7 @@ impl Port {
 pub struct Sampling {
     pub(crate) inputs: Vec<(PortUuid, f32)>,
     pub(crate) outputs: Vec<(PortUuid, f32)>,
-    pub(crate) buses: Vec<((BusUuid, PortUuid), f32)>,
+    pub(crate) buses: Vec<((BusUuid, Link), f32)>,
 }
 
 struct SharedInner {
@@ -743,38 +692,18 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub fn from_config(config: &Config) -> Result<Self> {
-        fn to_shared(port: &config::Port) -> Port {
-            Port {
-                order: port.order,
-                id: port.id,
-                name: port.name.clone(),
-                channel: port.channel,
-                gain: port.gain,
-                mute: port.mute,
-                solo: port.solo,
-            }
-        }
-
-        fn port_state_to_shared(state: &config::PortState) -> PortState {
-            PortState {
-                gain: state.gain,
-                mute: state.mute,
-                solo: state.solo,
-            }
-        }
-
         let input_ports = config
             .ports
             .iter()
             .filter(|p| p.direction == Direction::Input)
-            .map(|p| (p.id, to_shared(p)))
+            .map(|p| (p.id, p.to_shared()))
             .collect::<HashMap<_, _>>();
 
         let output_ports = config
             .ports
             .iter()
             .filter(|p| p.direction == Direction::Output)
-            .map(|p| (p.id, to_shared(p)))
+            .map(|p| (p.id, p.to_shared()))
             .collect::<HashMap<_, _>>();
 
         let mut buses = HashMap::new();
@@ -785,18 +714,11 @@ impl Shared {
                 order: b.order,
                 name: b.name.clone(),
                 gain: b.gain,
-                links: b.links.iter().cloned().collect(),
-                ports: HashMap::new(),
+                links: HashMap::new(),
             };
 
-            for (id, port) in &b.ports {
-                bus.ports.insert(id.clone(), port_state_to_shared(port));
-            }
-
-            for (from, _) in &b.links {
-                if !bus.ports.contains_key(from) {
-                    bus.ports.insert(from.clone(), PortState::empty());
-                }
+            for (&link, data) in &b.links {
+                bus.links.insert(link, data.to_shared());
             }
 
             buses.insert(bus.id, bus);

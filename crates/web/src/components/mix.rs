@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{BusUuid, Direction, PortUuid};
+use api::{BusUuid, Direction, Link, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -32,7 +32,7 @@ pub(crate) struct Props {
     pub(crate) ready: bool,
     pub(crate) ws: ws::Handle,
     pub(crate) onportstate: Callback<(Direction, PortUuid, MixPortState)>,
-    pub(crate) onbusportstate: Callback<(BusUuid, PortUuid, MixPortState)>,
+    pub(crate) onbusportstate: Callback<(BusUuid, Link, MixPortState)>,
 }
 
 pub(crate) struct Mix {
@@ -158,28 +158,30 @@ impl Component for Mix {
 
             let mut links = Vec::new();
 
-            for (from_port_id, to_port_id) in bus.links.iter() {
-                if let (Some(from), Some(to)) = (
-                    input_ports.get(&from_port_id),
-                    output_ports.get(&to_port_id),
-                ) {
-                    links.push((from, to));
+            for (link, data) in bus.links.iter() {
+                if !data.enabled {
+                    continue;
+                }
+
+                if let (Some(from), Some(to)) =
+                    (input_ports.get(&link.from), output_ports.get(&link.to))
+                {
+                    links.push((*link, from, to));
                 }
             }
 
-            links.sort_by_key(|(from, to)| (from.order, from.id, to.order, to.id));
+            links.sort_by_key(|(_, from, to)| (from.order, from.id, to.order, to.id));
 
             inner.push(html! {
                 <div class="rows">
                     <h4 class="mix-title">{bus.name.clone()}</h4>
 
                     <div class="columns slider-gap">
-                        {for links.into_iter().flat_map(|(from, to)| {
+                        {for links.into_iter().flat_map(|(link, from, to)| {
                             let bus_id = bus.id;
-                            let from_port_id = from.id;
 
-                            let state = bus.ports.get(&from_port_id)?;
-                            let sample = samples.get(bus.id, from.id);
+                            let state = bus.links.get(&link)?;
+                            let sample = samples.get(bus.id, link);
 
                             let base = MixPortState {
                                 gain: state.gain,
@@ -187,9 +189,9 @@ impl Component for Mix {
                                 solo: state.solo,
                             };
 
-                            let ongain = ctx.props().onbusportstate.reform(move |gain| (bus_id, from_port_id, MixPortState { gain, ..base }));
-                            let onmute = ctx.props().onbusportstate.reform(move |mute| (bus_id, from_port_id, MixPortState { mute, ..base }));
-                            let onsolo = ctx.props().onbusportstate.reform(move |solo| (bus_id, from_port_id, MixPortState { solo, ..base }));
+                            let ongain = ctx.props().onbusportstate.reform(move |gain| (bus_id, link, MixPortState { gain, ..base }));
+                            let onmute = ctx.props().onbusportstate.reform(move |mute| (bus_id, link, MixPortState { mute, ..base }));
+                            let onsolo = ctx.props().onbusportstate.reform(move |solo| (bus_id, link, MixPortState { solo, ..base }));
 
                             Some(html! {
                                 <Slider

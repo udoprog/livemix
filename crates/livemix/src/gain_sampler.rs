@@ -1,4 +1,4 @@
-use api::{BusUuid, PortUuid};
+use api::{BusUuid, Link, PortUuid};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ struct Entry {
     timeout: Instant,
     inputs: BTreeMap<PortUuid, f32>,
     outputs: BTreeMap<PortUuid, f32>,
-    buses: BTreeMap<(BusUuid, PortUuid), f32>,
+    buses: BTreeMap<(BusUuid, Link), f32>,
 }
 
 impl Entry {
@@ -43,7 +43,7 @@ pub struct GainSampler {
     queue: VecDeque<Entry>,
     input_samples: BTreeMap<PortUuid, f32>,
     output_samples: BTreeMap<PortUuid, f32>,
-    buses_samples: BTreeMap<(BusUuid, PortUuid), f32>,
+    buses_samples: BTreeMap<(BusUuid, Link), f32>,
     sampling_receive: Receiver<Sampling>,
     sampling_return: Sender<Sampling>,
 }
