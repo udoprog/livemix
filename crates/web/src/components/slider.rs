@@ -1,4 +1,4 @@
-use api::Channel;
+use api::{Channel, Color};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -21,9 +21,13 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) disabled: bool,
     #[prop_or_default]
-    pub(crate) from: String,
+    pub(crate) from: Option<String>,
+    #[prop_or_default]
+    pub(crate) from_color: Color,
     #[prop_or_default]
     pub(crate) to: Option<String>,
+    #[prop_or_default]
+    pub(crate) to_color: Color,
     #[prop_or_default]
     pub(crate) channel: Channel,
     #[prop_or_default]
@@ -158,22 +162,38 @@ impl Component for Slider {
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
 
-        let to = ctx
-            .props()
-            .to
-            .as_ref()
-            .map(String::as_str)
-            .unwrap_or("none");
+        let from = ctx.props().from.as_ref().map(|name| {
+            let from_style = ctx.props().from_color.border_style();
 
-        let connect_class = classes!("connect", ctx.props().to.is_none().then_some("invisible"));
-        let to_class = classes!(ctx.props().to.is_none().then_some("invisible"));
+            html! {
+                <span class="port-color from" style={from_style}>{name.clone()}</span>
+            }
+        });
+
+        let to = ctx.props().to.as_ref().map(|name| {
+            let to_style = ctx.props().to_color.border_style();
+
+            html! {
+                <span class="port-color to" style={to_style}>{name.clone()}</span>
+            }
+        });
+
+        let from = match from {
+            Some(from) => from,
+            None => html!(<span class="port-color from">{"IN"}</span>),
+        };
+
+        let to = match to {
+            Some(to) => to,
+            None => html!(<span class="port-color to">{"OUT"}</span>),
+        };
 
         html! {
             <div class="slider slider-gap rows center">
                 <section class="rows rows-center gap-m slider-ports">
-                    <span>{ctx.props().from.clone()}</span>
-                    <span class={connect_class}>{"🡇"}</span>
-                    <span class={to_class}>{to}</span>
+                    {from}
+                    <span class="connect">{"🡇"}</span>
+                    {to}
                 </section>
 
                 <span class="slider-channel">{ctx.props().channel.as_repr()}</span>

@@ -553,6 +553,262 @@ channels! {
     }
 }
 
+#[derive(Debug)]
+pub struct ParseColorError;
+
+impl fmt::Display for ParseColorError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Failed to parse color")
+    }
+}
+
+impl core::error::Error for ParseColorError {}
+
+/// A RGBA color.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Color(u32);
+
+impl Color {
+    const BLACK: Color = Color::new(0, 0, 0, 255);
+
+    #[inline]
+    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self((r as u32) | (g as u32) << 8 | (b as u32) << 16 | (a as u32) << 24)
+    }
+
+    /// Returns the red component of the color.
+    pub fn red(&self) -> u8 {
+        (self.0 >> 0) as u8
+    }
+
+    /// Returns the green component of the color.
+    pub fn green(&self) -> u8 {
+        (self.0 >> 8) as u8
+    }
+
+    /// Returns the blue component of the color.
+    pub fn blue(&self) -> u8 {
+        (self.0 >> 16) as u8
+    }
+
+    /// Returns the alpha component of the color.
+    pub fn alpha(&self) -> u8 {
+        (self.0 >> 24) as u8
+    }
+
+    /// Coerce into a border style.
+    pub fn border_style(&self) -> String {
+        if *self != Self::BLACK {
+            format!("border-color: {};", self)
+        } else {
+            format!("border-color: #00000000;")
+        }
+    }
+
+    /// Get the luminance of the color.
+    pub fn luminance(&self) -> u8 {
+        let mut v = (0.2126f32 * (self.red() as f32)
+            + 0.7152f32 * (self.green() as f32)
+            + 0.0722f32 * (self.blue() as f32))
+            .round();
+
+        if v < 0.0 {
+            v = 0.0;
+        }
+
+        if v > 255.0 {
+            v = 255.0;
+        }
+
+        v as u8
+    }
+}
+
+impl Default for Color {
+    #[inline]
+    fn default() -> Self {
+        Self((0xff as u32) << 24)
+    }
+}
+
+impl FromStr for Color {
+    type Err = ParseColorError;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let Some(rest) = s.strip_prefix('#') else {
+            return Err(ParseColorError);
+        };
+
+        // Parse hex color codes like rgb, rrggbb, rrggbbaa that is compatible with css and pack them into a u32.
+
+        let r;
+        let g;
+        let b;
+        let a;
+
+        'ok: {
+            if rest.len() == 6 {
+                r = &rest[0..2];
+                g = &rest[2..4];
+                b = &rest[4..6];
+                a = "ff";
+                break 'ok;
+            }
+
+            if rest.len() == 8 {
+                r = &rest[0..2];
+                g = &rest[2..4];
+                b = &rest[4..6];
+                a = &rest[6..8];
+                break 'ok;
+            }
+
+            return Err(ParseColorError);
+        };
+
+        let Ok(r) = u8::from_str_radix(r, 16) else {
+            return Err(ParseColorError);
+        };
+
+        let Ok(g) = u8::from_str_radix(g, 16) else {
+            return Err(ParseColorError);
+        };
+
+        let Ok(b) = u8::from_str_radix(b, 16) else {
+            return Err(ParseColorError);
+        };
+
+        let Ok(a) = u8::from_str_radix(a, 16) else {
+            return Err(ParseColorError);
+        };
+
+        Ok(Self(
+            (r as u32) | (g as u32) << 8 | (b as u32) << 16 | (a as u32) << 24,
+        ))
+    }
+}
+
+impl IntoPropValue<VNode> for Color {
+    #[inline]
+    fn into_prop_value(self) -> VNode {
+        self.0.to_string().into()
+    }
+}
+
+struct HexColor(Color);
+
+impl fmt::Display for HexColor {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let r = self.0.red();
+        let g = self.0.green();
+        let b = self.0.blue();
+        let a = self.0.alpha();
+
+        if a != 0xff {
+            write!(f, "#{r:02x}{g:02x}{b:02x}{a:02x}")
+        } else {
+            write!(f, "#{r:02x}{g:02x}{b:02x}")
+        }
+    }
+}
+
+impl fmt::Debug for HexColor {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl fmt::Display for Color {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        HexColor(*self).fmt(f)
+    }
+}
+
+impl fmt::Debug for Color {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Color").field(&HexColor(*self)).finish()
+    }
+}
+
+impl Encode<Binary> for Color {
+    type Encode = Self;
+
+    const IS_BITWISE_ENCODE: bool = true;
+
+    #[inline]
+    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
+    where
+        E: Encoder<Mode = Binary>,
+    {
+        self.0.encode(encoder)
+    }
+
+    #[inline]
+    fn as_encode(&self) -> &Self::Encode {
+        self
+    }
+}
+
+impl Encode<Text> for Color {
+    type Encode = Self;
+
+    const IS_BITWISE_ENCODE: bool = false;
+
+    #[inline]
+    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
+    where
+        E: Encoder<Mode = Text>,
+    {
+        encoder.collect_string(self)
+    }
+
+    #[inline]
+    fn as_encode(&self) -> &Self::Encode {
+        self
+    }
+}
+
+impl<'de, A> Decode<'de, Binary, A> for Color
+where
+    A: Allocator,
+{
+    const IS_BITWISE_DECODE: bool = false;
+
+    #[inline]
+    fn decode<D>(decoder: D) -> Result<Self, D::Error>
+    where
+        D: Decoder<'de>,
+    {
+        Ok(Color(u32::decode(decoder)?))
+    }
+}
+
+impl<'de, A> Decode<'de, Text, A> for Color
+where
+    A: Allocator,
+{
+    const IS_BITWISE_DECODE: bool = false;
+
+    #[inline]
+    fn decode<D>(decoder: D) -> Result<Self, D::Error>
+    where
+        D: Decoder<'de>,
+    {
+        let cx = decoder.cx();
+
+        decoder.decode_unsized(|string: &str| {
+            let color = string.parse().map_err(|error| cx.custom(error))?;
+            Ok(color)
+        })
+    }
+}
+
 /// Empty response after a volume change has been processed.
 #[derive(Debug, Encode, Decode)]
 pub struct Empty;
@@ -618,6 +874,8 @@ pub struct PortUpdatedEvent {
     pub name: String,
     /// The channel the port belongs to.
     pub channel: Channel,
+    /// The color the port has.
+    pub color: Color,
     /// The gain to set.
     pub gain: f32,
     /// Whether the port is muted.
@@ -697,6 +955,8 @@ pub struct AddPortRequest<'de> {
     pub name: &'de str,
     /// Channel to add port to.
     pub channel: Channel,
+    /// Color to add port with.
+    pub color: Color,
 }
 
 /// Remove a port.
@@ -719,6 +979,8 @@ pub struct UpdatePortRequest<'de> {
     pub name: &'de str,
     /// Channel to set.
     pub channel: Channel,
+    /// Color to update port with.
+    pub color: Color,
 }
 
 /// Remove a port.

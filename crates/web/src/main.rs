@@ -199,6 +199,7 @@ impl Component for App {
                         order,
                         name,
                         channel,
+                        color,
                         gain,
                         mute,
                         solo,
@@ -208,6 +209,7 @@ impl Component for App {
                             port.order = order;
                             port.name = name.to_owned();
                             port.channel = channel;
+                            port.color = color;
                             port.slider.gain = gain;
                             port.slider.mute = mute;
                             port.slider.solo = solo;
@@ -218,6 +220,7 @@ impl Component for App {
                                 order,
                                 name: name.to_owned(),
                                 channel,
+                                color,
                                 slider: BusLink {
                                     enabled: true,
                                     gain,
@@ -334,10 +337,7 @@ impl Component for App {
                     .borrow_mut()
                     .replace(&output_samples);
 
-                tracing::warn!(?buses_samples);
-
                 self.global.bus_samples.borrow_mut().replace(&buses_samples);
-
                 self.global.bump();
                 true
             }

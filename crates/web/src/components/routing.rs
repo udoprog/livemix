@@ -130,8 +130,10 @@ impl Component for Routing {
                                         <section class="rows gap-xs">
                                             <TextLink
                                                 to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                                class="port-color"
+                                                style={to.color.border_style()}
                                                 title={format!("Only show all routes related to `{}`", to.name)}>
-                                                    {&to.name}
+                                                {&to.name}
                                             </TextLink>
 
                                             <LineLevels class="vertical-adjust" {sample} />
@@ -158,6 +160,8 @@ impl Component for Routing {
                                         <section class="rows gap-xs">
                                             <TextLink
                                                 to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
+                                                class="port-color"
+                                                style={from.color.border_style()}
                                                 title={format!("Only show all routes related to `{}`", from.name)}>
                                                 {&from.name}
                                             </TextLink>

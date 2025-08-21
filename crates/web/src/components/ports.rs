@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{AuxPort, Channel, Direction, PortUuid};
+use api::{AuxPort, Channel, Color, Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -13,9 +13,9 @@ use crate::{Global, Route};
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
     SetGlobal(Global),
-    AddPort(Direction, AddedPort),
+    AddPort(Direction, SavePort),
     OnAddPort(ws::Packet<api::AddPort>),
-    SavePort(Direction, PortUuid, AddedPort),
+    UpdatePort(Direction, PortUuid, SavePort),
     ToggleUpdatePort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
@@ -43,7 +43,7 @@ pub(crate) struct Ports {
     edited: HashSet<PortUuid>,
     _state_handle: ContextHandle<Global>,
     add_port: ws::Request<api::AddPort>,
-    rename_port: ws::Request<api::UpdatePort>,
+    update_port: ws::Request<api::UpdatePort>,
     remove_port: ws::Request<api::RemovePort>,
     reorder_port: ws::Request<api::ReorderPort>,
 }
@@ -63,8 +63,8 @@ impl Component for Ports {
             edited: HashSet::new(),
             _state_handle,
             add_port: ws::Request::empty(),
+            update_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
-            rename_port: ws::Request::empty(),
             reorder_port: ws::Request::empty(),
         }
     }
@@ -86,6 +86,7 @@ impl Component for Ports {
                         direction,
                         name: &port.name,
                         channel: port.channel,
+                        color: port.color,
                     },
                     Msg::OnAddPort,
                 );
@@ -98,14 +99,15 @@ impl Component for Ports {
 
                 true
             }
-            Msg::SavePort(direction, port_id, port) => {
-                self.rename_port = ctx.props().ws.request(
+            Msg::UpdatePort(direction, port_id, port) => {
+                self.update_port = ctx.props().ws.request(
                     ctx,
                     api::UpdatePortRequest {
                         direction,
                         port_id,
                         name: &port.name,
                         channel: port.channel,
+                        color: port.color,
                     },
                     Msg::OnRenamePort,
                 );
@@ -175,7 +177,7 @@ impl Component for Ports {
             let samples = self.global.samples(direction).borrow();
             let onaddport = ctx
                 .link()
-                .callback(move |port: AddedPort| Msg::AddPort(direction, port));
+                .callback(move |port: SavePort| Msg::AddPort(direction, port));
             let length = ports.len();
 
             inner.push(html! {
@@ -187,28 +189,30 @@ impl Component for Ports {
                         let port_id = port.id;
                         let edit = self.edited.contains(&port_id);
 
+                        let left;
                         let mut right = None;
 
-                        let left = if edit {
+                        if edit {
                             let onsave = ctx.link().callback(move |port| {
-                                Msg::SavePort(direction, port_id, port)
+                                Msg::UpdatePort(direction, port_id, port)
                             });
 
                             let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
                             let oncancel = ctx.link().callback(move |_| Msg::ToggleUpdatePort(port_id, false));
 
-                            html! {
+                            left = html! {
                                 <UpdatePort
                                     {onsave}
                                     name={port.name.clone()}
-                                    {index}
-                                    {length}
                                     {direction}
                                     channel={port.channel}
-                                    {onreorder}
+                                    color={port.color}
+                                    {index}
+                                    {length}
                                     edited={true}
+                                    {onreorder}
                                     {oncancel} />
-                            }
+                            };
                         } else {
                             let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));
 
@@ -218,6 +222,12 @@ impl Component for Ports {
 
                             let onedit = ctx.link().callback(move |()| Msg::ToggleUpdatePort(port_id, true));
                             let onedit2 = onedit.reform(|_: MouseEvent| ());
+
+                            left = html! {
+                                <section class="rows gap-sm">
+                                    <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
+                                </section>
+                            };
 
                             right = Some(html! {
                                 <>
@@ -232,12 +242,6 @@ impl Component for Ports {
                                     </section>
                                 </>
                             });
-
-                            html! {
-                                <section class="rows gap-sm">
-                                    <span class="link text-block text-block-sm" title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
-                                </section>
-                            }
                         };
 
                         html! {
@@ -323,9 +327,11 @@ pub(crate) struct UpdatePortProps {
     pub(crate) name: String,
     pub(crate) direction: Direction,
     pub(crate) channel: Channel,
-    pub(crate) length: usize,
+    #[prop_or_default]
+    pub(crate) color: Color,
     pub(crate) edited: bool,
-    pub(crate) onsave: Callback<AddedPort>,
+    pub(crate) length: usize,
+    pub(crate) onsave: Callback<SavePort>,
     pub(crate) oncancel: Callback<()>,
     #[prop_or_default]
     pub(crate) index: Option<usize>,
@@ -335,9 +341,10 @@ pub(crate) struct UpdatePortProps {
 
 #[function_component]
 pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
-    let value = use_mut_ref(|| AddedPort {
+    let value = use_mut_ref(|| SavePort {
         name: props.name.clone(),
         channel: props.channel.clone(),
+        color: props.color,
         edited: props.edited,
     });
 
@@ -397,6 +404,20 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
 
     let oncancel = props.oncancel.reform(|_| ());
 
+    let onchangecolor = Callback::from({
+        let value = value.clone();
+
+        move |e: Event| {
+            let mut v = value.borrow_mut();
+            let input = e.target_unchecked_into::<HtmlInputElement>();
+
+            if let Ok(color) = str::parse(&input.value()) {
+                v.color = color;
+                v.edited = true;
+            }
+        }
+    });
+
     let value = value.borrow();
 
     html!(
@@ -410,7 +431,12 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
             {onreorder}
             </section>
             <section class="inline-form">
+                <span class="btn btn-xs btn-input disabled inline-label">{"Channel:"}</span>
                 <ChannelSelect class="btn btn-xs btn-channel" value={value.channel} onchange={onchangechannel} />
+            </section>
+            <section class="inline-form">
+                <span class="btn btn-xs btn-input disabled inline-label">{"Color:"}</span>
+                <input class="input input-xs" type="color" onchange={onchangecolor} value={value.color.to_string()} />
             </section>
         </section>
     )
@@ -459,15 +485,16 @@ pub(crate) fn ReorderPort(props: &ReorderPortProps) -> Html {
 }
 
 #[derive(PartialEq, Eq, Debug, Clone)]
-pub(crate) struct AddedPort {
+pub(crate) struct SavePort {
     pub(crate) name: String,
     pub(crate) channel: Channel,
+    pub(crate) color: Color,
     pub(crate) edited: bool,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct AddPortProps {
-    pub(crate) onaddport: Callback<AddedPort>,
+    pub(crate) onaddport: Callback<SavePort>,
     pub(crate) direction: Direction,
     pub(crate) length: usize,
     #[prop_or_default]

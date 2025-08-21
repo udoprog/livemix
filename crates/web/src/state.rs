@@ -4,7 +4,7 @@ use std::hash::Hash;
 use std::ops::Deref;
 use std::rc::Rc;
 
-use api::{BusUuid, Channel, Direction, Link, PortUuid};
+use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
 
 #[derive(Debug)]
 pub(crate) struct Bus {
@@ -25,6 +25,8 @@ pub(crate) struct Port {
     pub(crate) name: String,
     /// The channel of the port.
     pub(crate) channel: Channel,
+    /// The color of the port.
+    pub(crate) color: Color,
     /// The knob associated with the port.
     pub(crate) slider: BusLink,
 }

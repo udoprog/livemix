@@ -68,6 +68,7 @@ async fn handler(
                         order: p.order,
                         name: p.name.clone(),
                         channel: p.channel,
+                        color: p.color,
                         gain: p.gain,
                         mute: p.mute,
                         solo: p.solo,
@@ -236,8 +237,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .add_port(request.direction, request.name, request.channel);
+                self.client.add_port(
+                    request.direction,
+                    request.name,
+                    request.channel,
+                    request.color,
+                );
                 outgoing.write(api::Empty);
             }
             api::UpdatePort::KIND => {
@@ -245,12 +250,27 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.edit_port(
-                    request.direction,
-                    request.port_id,
-                    request.name,
-                    request.channel,
-                );
+                self.client
+                    .update_port(request.direction, request.port_id, |port| {
+                        let mut changed = false;
+
+                        if port.name != request.name {
+                            port.name = request.name.to_owned();
+                            changed = true;
+                        }
+
+                        if port.channel != request.channel {
+                            port.channel = request.channel;
+                            changed = true;
+                        }
+
+                        if port.color != request.color {
+                            port.color = request.color;
+                            changed = true;
+                        }
+
+                        changed
+                    });
 
                 outgoing.write(api::Empty);
             }

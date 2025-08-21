@@ -17,6 +17,8 @@ $link-color: #9cc4c7;
 $link-hover-color: color.scale($link-color, $lightness: 40%);
 
 $text-color: #d9d9d9;
+$light-text-color: #fafafa;
+$dark-text-color: #101010;
 $heading-color: #d9d9d9;
 
 $button-color: #d9d9d9;
@@ -27,6 +29,7 @@ $success-color: #87e475;
 $mute-color: #c97d7d;
 $solo-color: #c9c88f;
 $nav-color: $primary-color;
+$ports-color: #666666;
 $alternate-color: #2b2b2b;
 
 $table-border: #3a3a3a;
@@ -40,9 +43,9 @@ $border-radius: 5px;
 $levels-size: 100px;
 $input-height: 34px;
 
-$mobile-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 54px);
-$desktop-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 54px);
-$desktop-wide-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 54px);
+$mobile-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
+$desktop-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
+$desktop-wide-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
 
 :root {
     --background-color: #2a2a2a;
@@ -325,6 +328,12 @@ input {
         border-width: 0;
     }
 
+    .inline-label {
+        min-width: 8em;
+        text-align: left;
+        font-weight: bold;
+    }
+
     .fill {
         flex: 1;
     }
@@ -343,6 +352,11 @@ input {
         }
     }
 
+    & > input[type=color] {
+        border-width: 0;
+        padding: 0;
+    }
+
     .input {
         min-width: 10em;
 
@@ -351,8 +365,6 @@ input {
             width: 2em;
         }
 
-        padding-left: $input-padding;
-        padding-right: $input-padding;
         padding-top: 0;
         padding-bottom: 0;
 
@@ -426,9 +438,13 @@ input {
 
 .text-block {
     display: block;
+
     @include color-variants();
     @include sizes(line-height, $input-height, $height-scale);
     @include font-sizes();
+
+    padding-left: $input-padding;
+    padding-right: $input-padding;
 }
 
 .text {
@@ -540,24 +556,32 @@ input {
     }
 
     &-ports {
-        height: $slider-width;
-        font-size: calc($font-size * 0.75);
         border-radius: $border-radius;
-        padding-top: $border-radius;
-        padding-bottom: $border-radius;
+        font-size: calc($font-size * 0.75);
 
         .connect {
             font-size: $font-size;
-            margin-top: calc($border-radius / 2);
-            margin-bottom: calc($border-radius / 2);
+            padding-top: calc($slider-gap / 2);
+            padding-bottom: calc($slider-gap / 2);
+        }
+
+        .port-color {
+            padding-top: calc($slider-gap / 2);
+            padding-bottom: calc($slider-gap / 2);
         }
     }
 
-    &-channel, &-mute, &-solo {
+    &-channel {
         font-size: $font-size;
         border-radius: $border-radius;
         padding-top: $border-radius;
         padding-bottom: $border-radius;
+    }
+
+    &-mute, &-solo {
+        font-size: $font-size;
+        border-radius: $border-radius;
+        height: $slider-width;
     }
 }
 
@@ -579,10 +603,25 @@ input {
     }
 }
 
+.port-color {
+    &:not(.to) {
+        border-bottom-width: 6px;
+        border-bottom-style: solid;
+        border-bottom-color: #00000000;
+    }
+
+    &.to {
+        border-top-width: 6px;
+        border-top-style: solid;
+        border-top-color: #00000000;
+    }
+}
+
 .slider {
     &-ports {
-        @include block-variant($button-color, slider-ports);
+        @include block-variant($ports-color, ports);
 
+        color: $light-text-color;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -591,6 +630,11 @@ input {
 
         .invisible {
             opacity: 0;
+        }
+
+        .port-color {
+            text-align: center;
+            width: 100%;
         }
     }
 

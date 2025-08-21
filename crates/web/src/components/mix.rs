@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{BusUuid, Direction, Link, PortUuid};
+use api::{BusUuid, Color, Direction, Link, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -121,12 +121,35 @@ impl Component for Mix {
                             let onmute = ctx.props().onportstate.reform(move |mute| (direction, port_id, MixPortState { mute, ..base }));
                             let onsolo = ctx.props().onportstate.reform(move |solo| (direction, port_id, MixPortState { solo, ..base }));
 
+                            let from;
+                            let from_color;
+                            let to;
+                            let to_color;
+
+                            match direction {
+                                Direction::Input => {
+                                    from = None;
+                                    from_color = Color::default();
+                                    to = Some(p.name.clone());
+                                    to_color = p.color;
+                                }
+                                Direction::Output => {
+                                    from = Some(p.name.clone());
+                                    from_color = p.color;
+                                    to = None;
+                                    to_color = Color::default();
+                                }
+                            }
+
                             Some(html! {
                                 <Slider
                                     {ongain}
                                     gain={p.slider.gain}
                                     disabled={!ctx.props().ready}
-                                    from={p.name.clone()}
+                                    from={from}
+                                    from_color={from_color}
+                                    to={to}
+                                    to_color={to_color}
                                     channel={p.channel}
                                     {sample}
                                     {onmute}
@@ -206,7 +229,9 @@ impl Component for Mix {
                                     gain={state.gain}
                                     disabled={!ctx.props().ready}
                                     from={from.name.clone()}
+                                    from_color={from.color}
                                     to={to.name.clone()}
+                                    to_color={to.color}
                                     channel={to.channel}
                                     {sample}
                                     {onmute}

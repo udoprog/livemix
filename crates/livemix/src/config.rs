@@ -5,8 +5,7 @@ use std::io;
 use std::mem;
 
 use anyhow::Result;
-use api::{BusUuid, Link};
-use api::{Channel, Direction, PortUuid};
+use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
 use musli::{Decode, Encode};
 use rand::Rng;
 use tempfile::NamedTempFile;
@@ -151,6 +150,7 @@ impl Config {
                     {
                         port.order = p.order;
                         port.channel = p.channel;
+                        port.color = p.color;
                         port.name = p.name.clone();
                         port.gain = p.gain;
                         port.mute = p.mute;
@@ -160,6 +160,7 @@ impl Config {
                             direction,
                             id: port_uuid,
                             channel: p.channel,
+                            color: p.color,
                             order: p.order,
                             name: p.name.clone(),
                             gain: p.gain,
@@ -396,6 +397,9 @@ pub struct Port {
     /// The channel the port is assigned to.
     #[musli(default, skip_encoding_if = is_default)]
     pub channel: Channel,
+    /// The color of the port.
+    #[musli(default, skip_encoding_if = is_default)]
+    pub color: Color,
     /// The name of the output port.
     pub name: String,
     /// The volume of the port.
@@ -416,6 +420,7 @@ impl Port {
             id: self.id,
             name: self.name.clone(),
             channel: self.channel,
+            color: self.color,
             gain: self.gain,
             mute: self.mute,
             solo: self.solo,

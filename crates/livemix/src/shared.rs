@@ -4,7 +4,7 @@ use std::future;
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::{BusUuid, Channel, Direction, Link, PortUuid};
+use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 use system::EventFd;
@@ -342,7 +342,7 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn add_port(&self, direction: api::Direction, name: &str, channel: Channel) {
+    pub fn add_port(&self, direction: api::Direction, name: &str, channel: Channel, color: Color) {
         let mut ports = match direction {
             api::Direction::Input => self.inner.shared.input_ports.lock(),
             api::Direction::Output => self.inner.shared.output_ports.lock(),
@@ -350,7 +350,10 @@ impl SharedClient {
 
         let port_id = PortUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
         let order = ports.len() as u32;
-        ports.insert(port_id, Port::new(port_id, order, name.to_owned(), channel));
+        ports.insert(
+            port_id,
+            Port::new(port_id, order, name.to_owned(), channel, color),
+        );
 
         self.inner
             .shared
@@ -372,12 +375,11 @@ impl SharedClient {
     }
 
     /// Remove the given port.
-    pub fn edit_port(
+    pub fn update_port(
         &self,
         direction: api::Direction,
         port_id: PortUuid,
-        name: &str,
-        channel: Channel,
+        edit: impl FnOnce(&mut Port) -> bool,
     ) {
         let mut ports = match direction {
             api::Direction::Input => self.inner.shared.input_ports.lock(),
@@ -388,19 +390,7 @@ impl SharedClient {
             return;
         };
 
-        let mut changed = false;
-
-        if port.name != name {
-            port.name = name.to_owned();
-            changed = true;
-        }
-
-        if port.channel != channel {
-            port.channel = channel;
-            changed = true;
-        }
-
-        if changed {
+        if edit(port) {
             self.inner
                 .shared
                 .notify(ClientEvent::PortUpdated(direction, port_id));
@@ -629,6 +619,8 @@ pub struct Port {
     pub name: String,
     /// The channel the port is assigned to.
     pub channel: Channel,
+    /// The color of the port.
+    pub color: Color,
     /// The volume set on the port.
     pub gain: f32,
     /// If the port is muted.
@@ -639,12 +631,13 @@ pub struct Port {
 
 impl Port {
     #[inline]
-    fn new(id: PortUuid, order: u32, name: String, channel: Channel) -> Self {
+    fn new(id: PortUuid, order: u32, name: String, channel: Channel, color: Color) -> Self {
         Self {
             id,
             order,
             name,
             channel,
+            color,
             gain: 0.0,
             mute: false,
             solo: false,

@@ -74,6 +74,10 @@ pub(crate) struct TextLinkProps {
     pub(crate) children: Html,
     #[prop_or_default]
     pub(crate) title: Option<String>,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) style: Option<String>,
 }
 
 #[function_component(TextLink)]
@@ -91,7 +95,12 @@ pub(crate) fn text_link(props: &TextLinkProps) -> Html {
         }
     });
 
+    let mut class = props.class.clone();
+    class.push("link");
+
+    let style = props.style.clone();
+
     html! {
-        <span {onclick} class="link" title={props.title.clone()}>{children}</span>
+        <span {onclick} {class} {style} title={props.title.clone()}>{children}</span>
     }
 }
