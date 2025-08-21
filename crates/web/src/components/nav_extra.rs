@@ -20,7 +20,7 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
             html!()
         }
         Route::PortRouting { direction, port_id } => {
-            let text = if let Some(p) = global.ports(direction).borrow().get(&port_id) {
+            let text = if let Some(p) = global.ports().borrow().get(&port_id) {
                 format!("Routing for {} port: {}", direction.port_name(), p.name)
             } else {
                 format!(

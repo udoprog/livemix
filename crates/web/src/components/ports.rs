@@ -15,7 +15,7 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     AddPort(Direction, SavePort),
     OnAddPort(ws::Packet<api::AddPort>),
-    UpdatePort(Direction, PortUuid, SavePort),
+    UpdatePort(PortUuid, SavePort),
     ToggleUpdatePort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
@@ -99,11 +99,10 @@ impl Component for Ports {
 
                 true
             }
-            Msg::UpdatePort(direction, port_id, port) => {
+            Msg::UpdatePort(port_id, port) => {
                 self.update_port = ctx.props().ws.request(
                     ctx,
                     api::UpdatePortRequest {
-                        direction,
                         port_id,
                         name: &port.name,
                         channel: port.channel,
@@ -172,9 +171,10 @@ impl Component for Ports {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let mut inner = VList::new();
 
+        let ports = self.global.ports().borrow();
+        let samples = self.global.samples().borrow();
+
         for direction in [Direction::Input, Direction::Output] {
-            let ports = self.global.ports(direction).borrow();
-            let samples = self.global.samples(direction).borrow();
             let onaddport = ctx
                 .link()
                 .callback(move |port: SavePort| Msg::AddPort(direction, port));
@@ -184,7 +184,9 @@ impl Component for Ports {
                 <div class="rows fill gap-sm">
                     <h4>{direction.long()}</h4>
 
-                    {for ports.values().enumerate().map(move |(index, port)| {
+                    {for ports.values().filter(|p| p.direction == direction).enumerate().map(|(index, port)| {
+                        tracing::warn!("iterate over all the values");
+
                         let sample = samples.get(port.id);
                         let port_id = port.id;
                         let edit = self.edited.contains(&port_id);
@@ -194,7 +196,7 @@ impl Component for Ports {
 
                         if edit {
                             let onsave = ctx.link().callback(move |port| {
-                                Msg::UpdatePort(direction, port_id, port)
+                                Msg::UpdatePort(port_id, port)
                             });
 
                             let onreorder = ctx.link().callback(move |delta| Msg::ReorderPort(direction, port_id, delta));

@@ -3,7 +3,6 @@ use core::{fmt, str::FromStr};
 use protocol::consts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[non_exhaustive]
 pub enum Direction {
     /// The input direction.
     Input,

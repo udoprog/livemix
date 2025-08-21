@@ -55,15 +55,15 @@ async fn handler(
 
         while let Some(ev) = client.next() {
             match ev {
-                ClientEvent::PortUpdated(direction, port_id) => {
+                ClientEvent::PortUpdated(port_id) => {
                     let ports = shared.shared_ports();
 
-                    let Some(p) = ports.get(direction, port_id) else {
+                    let Some(p) = ports.get(port_id) else {
                         continue;
                     };
 
                     events.push(api::Event::PortUpdated(api::PortUpdatedEvent {
-                        direction,
+                        direction: p.direction,
                         port_id,
                         order: p.order,
                         name: p.name.clone(),
@@ -74,11 +74,8 @@ async fn handler(
                         solo: p.solo,
                     }));
                 }
-                ClientEvent::PortRemoved(direction, port_id) => {
-                    events.push(api::Event::PortRemoved(api::PortRemovedEvent {
-                        direction,
-                        port_id,
-                    }));
+                ClientEvent::PortRemoved(port_id) => {
+                    events.push(api::Event::PortRemoved(api::PortRemovedEvent { port_id }));
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let buses = shared.shared_buses();
@@ -119,16 +116,11 @@ async fn handler(
                         link,
                     }));
                 }
-                ClientEvent::PortsReordered(direction) => {
-                    let ports = shared.shared_ports();
+                ClientEvent::PortsReordered => {
+                    let ports = shared.ports().lock();
 
                     events.push(api::Event::PortsOrdered(api::PortsOrderedEvent {
-                        direction,
-                        orders: ports
-                            .direction(direction)
-                            .values()
-                            .map(|p| (p.id, p.order))
-                            .collect(),
+                        orders: ports.values().map(|p| (p.id, p.order)).collect(),
                     }));
                 }
                 ClientEvent::BusesReordered => {
@@ -161,9 +153,8 @@ async fn handler(
         server_updates(server.as_mut(), &client).await?;
         server.as_mut().broadcast(api::Event::Started).await?;
 
-        let mut input_samples = Vec::new();
-        let mut output_samples = Vec::new();
-        let mut buses_samples = Vec::new();
+        let mut port_samples = Vec::new();
+        let mut bus_samples = Vec::new();
 
         loop {
             tokio::select! {
@@ -171,16 +162,14 @@ async fn handler(
                     server_updates(server.as_mut(), &client).await?;
                 }
                 _ = client.samples_notified() => {
-                    input_samples.clear();
-                    output_samples.clear();
-                    buses_samples.clear();
+                    port_samples.clear();
+                    bus_samples.clear();
 
-                    client.take_samples(&mut input_samples, &mut output_samples, &mut buses_samples);
+                    client.take_samples(&mut port_samples, &mut bus_samples);
 
                     server.as_mut().broadcast(api::SamplesBody {
-                        input_samples: input_samples.clone(),
-                        output_samples: output_samples.clone(),
-                        buses_samples: buses_samples.clone(),
+                        port_samples: port_samples.clone(),
+                        bus_samples: bus_samples.clone(),
                     }).await?;
                 }
                 result = server.as_mut().run() => {
@@ -250,27 +239,26 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .update_port(request.direction, request.port_id, |port| {
-                        let mut changed = false;
+                self.client.update_port(request.port_id, |port| {
+                    let mut changed = false;
 
-                        if port.name != request.name {
-                            port.name = request.name.to_owned();
-                            changed = true;
-                        }
+                    if port.name != request.name {
+                        port.name = request.name.to_owned();
+                        changed = true;
+                    }
 
-                        if port.channel != request.channel {
-                            port.channel = request.channel;
-                            changed = true;
-                        }
+                    if port.channel != request.channel {
+                        port.channel = request.channel;
+                        changed = true;
+                    }
 
-                        if port.color != request.color {
-                            port.color = request.color;
-                            changed = true;
-                        }
+                    if port.color != request.color {
+                        port.color = request.color;
+                        changed = true;
+                    }
 
-                        changed
-                    });
+                    changed
+                });
 
                 outgoing.write(api::Empty);
             }
@@ -279,7 +267,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.remove_port(request.direction, request.port_id);
+                self.client.remove_port(request.port_id);
                 outgoing.write(api::Empty);
             }
             api::ReorderPort::KIND => {
@@ -287,8 +275,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .reorder_port(request.direction, request.port_id, request.delta);
+                self.client.reorder_port(request.port_id, request.delta);
                 outgoing.write(api::Empty);
             }
             api::AddBus::KIND => {
@@ -328,12 +315,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .update_port_state(request.direction, request.port_id, move |p| {
-                        p.gain = request.gain;
-                        p.mute = request.mute;
-                        p.solo = request.solo;
-                    });
+                self.client.update_port_state(request.port_id, move |p| {
+                    p.gain = request.gain;
+                    p.mute = request.mute;
+                    p.solo = request.solo;
+                });
 
                 outgoing.write(api::Empty);
             }

@@ -41,9 +41,8 @@ pub struct GainSampler {
     deadline: Instant,
     shared: Shared,
     queue: VecDeque<Entry>,
-    input_samples: BTreeMap<PortUuid, f32>,
-    output_samples: BTreeMap<PortUuid, f32>,
-    buses_samples: BTreeMap<(BusUuid, Link), f32>,
+    port_samples: BTreeMap<PortUuid, f32>,
+    bus_samples: BTreeMap<(BusUuid, Link), f32>,
     sampling_receive: Receiver<Sampling>,
     sampling_return: Sender<Sampling>,
 }
@@ -69,9 +68,8 @@ impl GainSampler {
             deadline: now + SIGNAL_TIMEOUT,
             shared,
             queue: VecDeque::new(),
-            input_samples: BTreeMap::new(),
-            output_samples: BTreeMap::new(),
-            buses_samples: BTreeMap::new(),
+            port_samples: BTreeMap::new(),
+            bus_samples: BTreeMap::new(),
             sampling_receive,
             sampling_return,
         }
@@ -109,9 +107,8 @@ impl GainSampler {
 
         _ = self.sampling_return.send(sampling);
 
-        self.input_samples.clear();
-        self.output_samples.clear();
-        self.buses_samples.clear();
+        self.port_samples.clear();
+        self.bus_samples.clear();
 
         self.queue.push_front(entry);
 
@@ -122,26 +119,19 @@ impl GainSampler {
                 }
 
                 for (&id, &s) in entry.inputs.iter() {
-                    let v = self.input_samples.entry(id).or_default();
-                    *v = v.max(s * bias);
-                }
-
-                for (&id, &s) in entry.outputs.iter() {
-                    let v = self.output_samples.entry(id).or_default();
+                    let v = self.port_samples.entry(id).or_default();
                     *v = v.max(s * bias);
                 }
 
                 for (&key, &s) in entry.buses.iter() {
-                    let v = self.buses_samples.entry(key).or_default();
+                    let v = self.bus_samples.entry(key).or_default();
                     *v = v.max(s * bias);
                 }
             }
 
-            self.shared.shared().update_client_samples(
-                &self.input_samples,
-                &self.output_samples,
-                &self.buses_samples,
-            );
+            self.shared
+                .shared()
+                .update_client_samples(&self.port_samples, &self.bus_samples);
 
             self.deadline = now + SIGNAL_TIMEOUT;
         }

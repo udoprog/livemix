@@ -48,7 +48,7 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
     OutputSamples(ws::Packet<api::Samples>),
-    UpdatePortState(Direction, PortUuid, MixPortState),
+    UpdatePortState(PortUuid, MixPortState),
     OnUpdatePortState(ws::Packet<api::UpdatePortState>),
     UpdateLink(BusUuid, Link, MixPortState),
     OnUpdateLink(ws::Packet<api::UpdateLink>),
@@ -133,9 +133,8 @@ impl Component for App {
 
                 true
             }
-            Msg::UpdatePortState(direction, port_id, state) => {
+            Msg::UpdatePortState(port_id, state) => {
                 let req = api::UpdatePortStateRequest {
-                    direction,
                     port_id,
                     gain: state.gain,
                     mute: state.mute,
@@ -178,8 +177,7 @@ impl Component for App {
 
                 match state {
                     api::Event::Connected => {
-                        self.global.input_ports.borrow_mut().clear();
-                        self.global.output_ports.borrow_mut().clear();
+                        self.global.ports.borrow_mut().clear();
                         self.ready = false;
                     }
                     api::Event::Started => {
@@ -189,15 +187,8 @@ impl Component for App {
                             self.global.bump();
                         }
                     }
-                    api::Event::PortRemoved(api::PortRemovedEvent { direction, port_id }) => {
-                        match direction {
-                            api::Direction::Input => {
-                                self.global.input_ports.borrow_mut().remove(&port_id);
-                            }
-                            api::Direction::Output => {
-                                self.global.output_ports.borrow_mut().remove(&port_id);
-                            }
-                        }
+                    api::Event::PortRemoved(api::PortRemovedEvent { port_id }) => {
+                        self.global.ports.borrow_mut().remove(&port_id);
                     }
                     api::Event::PortUpdated(api::PortUpdatedEvent {
                         direction,
@@ -209,9 +200,10 @@ impl Component for App {
                         gain,
                         mute,
                         solo,
-                    }) => match self.global.ports(direction).borrow_mut().entry(port_id) {
+                    }) => match self.global.ports().borrow_mut().entry(port_id) {
                         Entry::Occupied(e) => {
                             let port = e.into_mut();
+                            port.direction = direction;
                             port.order = order;
                             port.name = name.to_owned();
                             port.channel = channel;
@@ -222,6 +214,7 @@ impl Component for App {
                         }
                         Entry::Vacant(e) => {
                             e.insert(Port {
+                                direction,
                                 id: port_id,
                                 order,
                                 name: name.to_owned(),
@@ -295,8 +288,8 @@ impl Component for App {
 
                         bus.links.remove(&link);
                     }
-                    api::Event::PortsOrdered(api::PortsOrderedEvent { direction, orders }) => {
-                        let mut ports = self.global.ports(direction).borrow_mut();
+                    api::Event::PortsOrdered(api::PortsOrderedEvent { orders }) => {
+                        let mut ports = self.global.ports().borrow_mut();
 
                         for (port_id, order) in orders {
                             if let Some(port) = ports.get_mut(&port_id) {
@@ -331,25 +324,16 @@ impl Component for App {
             }
             Msg::OutputSamples(packet) => {
                 let Some(api::SamplesBody {
-                    input_samples,
-                    output_samples,
-                    buses_samples,
+                    port_samples,
+                    bus_samples,
                 }) = packet.decode_broadcast(ctx)
                 else {
                     return false;
                 };
 
-                self.global
-                    .input_samples
-                    .borrow_mut()
-                    .replace(&input_samples);
+                self.global.samples.borrow_mut().replace(&port_samples);
 
-                self.global
-                    .output_samples
-                    .borrow_mut()
-                    .replace(&output_samples);
-
-                self.global.bus_samples.borrow_mut().replace(&buses_samples);
+                self.global.bus_samples.borrow_mut().replace(&bus_samples);
 
                 if self.ready {
                     self.global.bump();
@@ -422,7 +406,7 @@ impl Component for App {
 
             match route {
                 Route::Mix => {
-                    let onportstate = link.callback(|(a, b, c)| Msg::UpdatePortState(a, b, c));
+                    let onportstate = link.callback(|(b, c)| Msg::UpdatePortState(b, c));
                     let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
 
                     html! {
@@ -430,7 +414,7 @@ impl Component for App {
                     }
                 }
                 Route::MixBus { bus_id } => {
-                    let onportstate = link.callback(|(a, b, c)| Msg::UpdatePortState(a, b, c));
+                    let onportstate = link.callback(|(b, c)| Msg::UpdatePortState(b, c));
                     let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
 
                     html! {

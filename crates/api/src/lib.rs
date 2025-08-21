@@ -816,8 +816,6 @@ pub struct Empty;
 /// Set the volume of a port.
 #[derive(Debug, Encode, Decode)]
 pub struct UpdatePortStateRequest {
-    /// The direction of the port who's volume was modified.
-    pub direction: Direction,
     /// The port to set the volume for.
     pub port_id: PortUuid,
     /// The gain to set.
@@ -904,8 +902,6 @@ pub struct LinkUpdatedEvent {
 /// Remove a port.
 #[derive(Debug, Encode, Decode)]
 pub struct PortRemovedEvent {
-    /// The direction of the port to add.
-    pub direction: Direction,
     /// The identifier of the port.
     pub port_id: PortUuid,
 }
@@ -933,8 +929,6 @@ pub struct BusRemovedEvent {
 /// Update the order of a collection of ports.
 #[derive(Debug, Encode, Decode)]
 pub struct PortsOrderedEvent {
-    /// The direction of the port who's volume was modified.
-    pub direction: Direction,
     /// Port orders to update.
     pub orders: Vec<(PortUuid, u32)>,
 }
@@ -971,8 +965,6 @@ pub struct RemovePortRequest {
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
 pub struct UpdatePortRequest<'de> {
-    /// The direction of the port to add.
-    pub direction: Direction,
     /// The port to rename.
     pub port_id: PortUuid,
     /// Name to set.
@@ -1073,10 +1065,8 @@ pub enum Event {
 /// Output samples send.
 #[derive(Debug, Encode, Decode)]
 pub struct SamplesBody {
-    /// Input samples collected.
-    pub input_samples: Vec<(PortUuid, f32)>,
-    /// Output samples collected.
-    pub output_samples: Vec<(PortUuid, f32)>,
+    /// Port samples collected.
+    pub port_samples: Vec<(PortUuid, f32)>,
     /// Bus samples collected.
-    pub buses_samples: Vec<((BusUuid, Link), f32)>,
+    pub bus_samples: Vec<((BusUuid, Link), f32)>,
 }

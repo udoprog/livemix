@@ -136,18 +136,14 @@ impl Config {
 
         while let Some(ev) = client.next() {
             match ev {
-                ClientEvent::PortUpdated(direction, port_uuid) => {
+                ClientEvent::PortUpdated(port_uuid) => {
                     let ports = state.shared_ports();
 
-                    let Some(p) = ports.get(direction, port_uuid) else {
+                    let Some(p) = ports.get(port_uuid) else {
                         continue;
                     };
 
-                    if let Some(port) = self
-                        .ports
-                        .iter_mut()
-                        .find(|p| p.direction == direction && p.id == port_uuid)
-                    {
+                    if let Some(port) = self.ports.iter_mut().find(|p| p.id == port_uuid) {
                         port.order = p.order;
                         port.channel = p.channel;
                         port.color = p.color;
@@ -157,8 +153,8 @@ impl Config {
                         port.solo = p.solo;
                     } else {
                         self.ports.push(Port {
-                            direction,
-                            id: port_uuid,
+                            direction: p.direction,
+                            id: p.id,
                             channel: p.channel,
                             color: p.color,
                             order: p.order,
@@ -171,9 +167,8 @@ impl Config {
 
                     self.changed = true;
                 }
-                ClientEvent::PortRemoved(direction, port_uuid) => {
-                    self.ports
-                        .retain(|p| p.direction != direction || p.id != port_uuid);
+                ClientEvent::PortRemoved(port_uuid) => {
+                    self.ports.retain(|p| p.id != port_uuid);
                     self.changed = true;
                 }
                 ClientEvent::BusUpdated(bus_id) => {
@@ -237,12 +232,11 @@ impl Config {
                         self.changed = true;
                     }
                 }
-                ClientEvent::PortsReordered(direction) => {
+                ClientEvent::PortsReordered => {
                     let ports = state.shared_ports();
-                    let ports = ports.direction(direction);
 
                     for p in &mut self.ports {
-                        if let Some(port) = ports.get(&p.id) {
+                        if let Some(port) = ports.get(p.id) {
                             p.order = port.order;
                         }
                     }
@@ -416,8 +410,9 @@ pub struct Port {
 impl Port {
     pub(crate) fn to_shared(&self) -> shared::Port {
         shared::Port {
-            order: self.order,
+            direction: self.direction,
             id: self.id,
+            order: self.order,
             name: self.name.clone(),
             channel: self.channel,
             color: self.color,

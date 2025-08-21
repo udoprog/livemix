@@ -29,7 +29,7 @@ pub(crate) struct Props {
     pub(crate) ws: ws::Handle,
     #[prop_or_default]
     pub(crate) bus: Option<BusUuid>,
-    pub(crate) onportstate: Callback<(Direction, PortUuid, MixPortState)>,
+    pub(crate) onportstate: Callback<(PortUuid, MixPortState)>,
     pub(crate) onbusportstate: Callback<(BusUuid, Link, MixPortState)>,
 }
 
@@ -95,8 +95,8 @@ impl Component for Mix {
             .collect::<HashSet<PortUuid>>();
 
         let direction_sliders = |direction: Direction, filters: &HashSet<PortUuid>| {
-            let ports = self.global.ports(direction).borrow();
-            let samples = self.global.samples(direction).borrow();
+            let ports = self.global.ports().borrow();
+            let samples = self.global.samples().borrow();
 
             Some(html! {
                 <div class="rows">
@@ -104,6 +104,10 @@ impl Component for Mix {
 
                     <div class="columns slider-gap">
                         {for ports.values().flat_map(|p| {
+                            if p.direction != direction {
+                                return None;
+                            }
+
                             if bus.is_some() && !filters.contains(&p.id) {
                                 return None;
                             }
@@ -117,9 +121,9 @@ impl Component for Mix {
                                 solo: p.slider.solo,
                             };
 
-                            let ongain = ctx.props().onportstate.reform(move |gain| (direction, port_id, MixPortState { gain, ..base }));
-                            let onmute = ctx.props().onportstate.reform(move |mute| (direction, port_id, MixPortState { mute, ..base }));
-                            let onsolo = ctx.props().onportstate.reform(move |solo| (direction, port_id, MixPortState { solo, ..base }));
+                            let ongain = ctx.props().onportstate.reform(move |gain| (port_id, MixPortState { gain, ..base }));
+                            let onmute = ctx.props().onportstate.reform(move |mute| (port_id, MixPortState { mute, ..base }));
+                            let onsolo = ctx.props().onportstate.reform(move |solo| (port_id, MixPortState { solo, ..base }));
 
                             let from;
                             let from_color;
@@ -182,8 +186,7 @@ impl Component for Mix {
         inner.extend(direction_sliders(Direction::Input, &inputs));
 
         if let Some(bus) = bus {
-            let input_ports = self.global.ports(Direction::Input).borrow();
-            let output_ports = self.global.ports(Direction::Output).borrow();
+            let ports = self.global.ports().borrow();
             let samples = self.global.bus_samples().borrow();
 
             let mut links = Vec::new();
@@ -193,9 +196,7 @@ impl Component for Mix {
                     continue;
                 }
 
-                if let (Some(from), Some(to)) =
-                    (input_ports.get(&link.from), output_ports.get(&link.to))
-                {
+                if let (Some(from), Some(to)) = (ports.get(&link.from), ports.get(&link.to)) {
                     links.push((*link, from, to));
                 }
             }

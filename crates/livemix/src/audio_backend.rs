@@ -559,7 +559,7 @@ struct Processor {
     input_data: Vec<PortData>,
     output_data: Vec<PortData>,
     bus_data: Vec<BusData>,
-    to_port: HashMap<(api::Direction, PortUuid), PortId>,
+    to_port: HashMap<PortUuid, (Direction, PortId)>,
     to_bus: HashMap<BusUuid, BusId>,
     input_queue: VecDeque<PortId>,
     output_queue: VecDeque<PortId>,
@@ -943,54 +943,53 @@ impl Processor {
 
         while let Some(ev) = client.next() {
             match ev {
-                ClientEvent::PortUpdated(direction, uuid) => {
+                ClientEvent::PortUpdated(uuid) => {
                     let shared = client.shared();
                     let ports = shared.shared_ports();
                     let node = stream.node_mut(node_id)?;
 
-                    let Some(p) = ports.get(direction, uuid) else {
+                    let Some(p) = ports.get(uuid) else {
                         // Port has already been removed.
                         continue;
                     };
 
-                    let local_id =
-                        if let Some(local_id) = self.to_port.get(&(direction, uuid)).copied() {
-                            let port = node.ports.get_mut(api_direction(direction), local_id)?;
+                    let local_id = if let Some((_, local_id)) = self.to_port.get(&uuid).copied() {
+                        let port = node.ports.get_mut(api_direction(p.direction), local_id)?;
 
-                            if port.props.insert(prop::PORT_NAME, &p.name) {
-                                node_changed = true;
-                            }
-
-                            if port.props.insert(prop::PORT_ALIAS, &p.name) {
-                                node_changed = true;
-                            }
-
-                            if port
-                                .props
-                                .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value())
-                            {
-                                node_changed = true;
-                            }
-
-                            local_id
-                        } else {
+                        if port.props.insert(prop::PORT_NAME, &p.name) {
                             node_changed = true;
+                        }
 
-                            let port = node.ports.insert(api_direction(direction))?;
+                        if port.props.insert(prop::PORT_ALIAS, &p.name) {
+                            node_changed = true;
+                        }
 
-                            port.props.insert(prop::PORT_NAME, &p.name);
-                            port.props.insert(prop::PORT_ALIAS, &p.name);
-                            port.props
-                                .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value());
-                            port.props
-                                .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                            add_port_params(port)?;
+                        if port
+                            .props
+                            .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value())
+                        {
+                            node_changed = true;
+                        }
 
-                            self.to_port.insert((direction, uuid), port.id);
-                            port.id
-                        };
+                        local_id
+                    } else {
+                        node_changed = true;
 
-                    let datas = match direction {
+                        let port = node.ports.insert(api_direction(p.direction))?;
+
+                        port.props.insert(prop::PORT_NAME, &p.name);
+                        port.props.insert(prop::PORT_ALIAS, &p.name);
+                        port.props
+                            .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value());
+                        port.props
+                            .insert(prop::FORMAT_DSP, "32 bit float mono audio");
+                        add_port_params(port)?;
+
+                        self.to_port.insert(uuid, (port.direction, port.id));
+                        port.id
+                    };
+
+                    let datas = match p.direction {
                         api::Direction::Input => &mut self.input_data,
                         api::Direction::Output => &mut self.output_data,
                     };
@@ -1007,7 +1006,7 @@ impl Processor {
                         // If the port is muted, and it's an input buffer, we
                         // need to zero the collected samples in the bus link
                         // since they'll no longer be updating.
-                        if data.muted && matches!(direction, api::Direction::Input) {
+                        if data.muted && matches!(p.direction, api::Direction::Input) {
                             for bus in self.bus_data.iter_mut() {
                                 let has_one =
                                     bus.routes.iter_outputs(local_id.index()).next().is_some();
@@ -1021,17 +1020,17 @@ impl Processor {
                         }
                     }
                 }
-                ClientEvent::PortRemoved(direction, port_id) => {
-                    let Some(local_id) = self.to_port.remove(&(direction, port_id)) else {
+                ClientEvent::PortRemoved(port_id) => {
+                    let Some((direction, local_id)) = self.to_port.remove(&port_id) else {
                         continue;
                     };
 
                     let node = stream.node_mut(node_id)?;
 
-                    if node.ports.remove(api_direction(direction), local_id) {
+                    if node.ports.remove(direction, local_id) {
                         let datas = match direction {
-                            api::Direction::Input => &mut self.input_data,
-                            api::Direction::Output => &mut self.output_data,
+                            Direction::Input => &mut self.input_data,
+                            Direction::Output => &mut self.output_data,
                         };
 
                         node_changed = true;
@@ -1040,10 +1039,10 @@ impl Processor {
 
                     for bus in &mut self.bus_data {
                         match direction {
-                            api::Direction::Input => {
+                            Direction::Input => {
                                 bus.routes.clear_row_bit(local_id.index() as u32);
                             }
-                            api::Direction::Output => {
+                            Direction::Output => {
                                 bus.routes.clear_column_bit(local_id.index() as u32);
                             }
                         }
@@ -1104,11 +1103,11 @@ impl Processor {
                     let shared = client.shared();
                     let buses = shared.shared_buses();
 
-                    let Some(from) = self.to_port.get(&(api::Direction::Input, link.from)) else {
+                    let Some((Direction::Input, from)) = self.to_port.get(&link.from) else {
                         continue;
                     };
 
-                    let Some(to) = self.to_port.get(&(api::Direction::Output, link.to)) else {
+                    let Some((Direction::Output, to)) = self.to_port.get(&link.to) else {
                         continue;
                     };
 
@@ -1148,11 +1147,11 @@ impl Processor {
                     }
                 }
                 ClientEvent::LinkRemoved(bus_id, link) => {
-                    let Some(from) = self.to_port.get(&(api::Direction::Input, link.from)) else {
+                    let Some((Direction::Input, from)) = self.to_port.get(&link.from) else {
                         continue;
                     };
 
-                    let Some(to) = self.to_port.get(&(api::Direction::Output, link.to)) else {
+                    let Some((Direction::Output, to)) = self.to_port.get(&link.to) else {
                         continue;
                     };
 

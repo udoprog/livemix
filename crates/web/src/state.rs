@@ -17,6 +17,8 @@ pub(crate) struct Bus {
 
 #[derive(Debug)]
 pub(crate) struct Port {
+    /// The direction of the port.
+    pub(crate) direction: Direction,
     /// The server-side port id.
     pub(crate) id: PortUuid,
     /// The port order.
@@ -99,11 +101,9 @@ impl BusSamples {
 
 #[derive(Debug)]
 pub(crate) struct State {
-    pub(crate) input_ports: RefCell<ById<PortUuid, Port>>,
-    pub(crate) output_ports: RefCell<ById<PortUuid, Port>>,
+    pub(crate) ports: RefCell<ById<PortUuid, Port>>,
     pub(crate) buses: RefCell<ById<BusUuid, Bus>>,
-    pub(crate) input_samples: RefCell<Samples>,
-    pub(crate) output_samples: RefCell<Samples>,
+    pub(crate) samples: RefCell<Samples>,
     pub(crate) bus_samples: RefCell<BusSamples>,
 }
 
@@ -303,31 +303,23 @@ impl State {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
-            input_ports: RefCell::new(ById::new()),
-            output_ports: RefCell::new(ById::new()),
+            ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
-            input_samples: RefCell::new(Samples::new()),
-            output_samples: RefCell::new(Samples::new()),
+            samples: RefCell::new(Samples::new()),
             bus_samples: RefCell::new(BusSamples::new()),
         }
     }
 
     /// Access ports in the specified direction.
     #[inline]
-    pub(crate) fn ports(&self, direction: Direction) -> &RefCell<ById<PortUuid, Port>> {
-        match direction {
-            Direction::Input => &self.input_ports,
-            Direction::Output => &self.output_ports,
-        }
+    pub(crate) fn ports(&self) -> &RefCell<ById<PortUuid, Port>> {
+        &self.ports
     }
 
     /// Access samples in the given direction.
     #[inline]
-    pub(crate) fn samples(&self, direction: Direction) -> &RefCell<Samples> {
-        match direction {
-            Direction::Input => &self.input_samples,
-            Direction::Output => &self.output_samples,
-        }
+    pub(crate) fn samples(&self) -> &RefCell<Samples> {
+        &self.samples
     }
 
     /// Access bus samples.

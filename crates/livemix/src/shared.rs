@@ -51,11 +51,11 @@ impl ClientNotify {
 #[non_exhaustive]
 pub enum ClientEvent {
     /// A port has been added.
-    PortUpdated(api::Direction, PortUuid),
+    PortUpdated(PortUuid),
     /// A port has been removed.
-    PortRemoved(api::Direction, PortUuid),
+    PortRemoved(PortUuid),
     /// Ports have been reordered.
-    PortsReordered(api::Direction),
+    PortsReordered,
     /// A bus has been added.
     BusUpdated(BusUuid),
     /// A bus has been removed.
@@ -70,9 +70,8 @@ pub enum ClientEvent {
 
 #[derive(Default)]
 pub(crate) struct ClientSampling {
-    inputs: Vec<(PortUuid, f32)>,
-    outputs: Vec<(PortUuid, f32)>,
-    buses: Vec<((BusUuid, Link), f32)>,
+    port_samples: Vec<(PortUuid, f32)>,
+    bus_samples: Vec<((BusUuid, Link), f32)>,
 }
 
 struct ClientInner {
@@ -94,27 +93,21 @@ impl ClientInner {
     #[inline]
     pub fn update_samples<'a>(
         &self,
-        inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        buses: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
+        port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
+        bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
     ) {
         let mut sampling = self.sampling.lock();
 
-        sampling.inputs.clear();
-        sampling.outputs.clear();
-        sampling.buses.clear();
+        sampling.port_samples.clear();
+        sampling.bus_samples.clear();
 
         sampling
-            .inputs
-            .extend(inputs.into_iter().map(|(&id, &s)| (id, s)));
+            .port_samples
+            .extend(port_samples.into_iter().map(|(&id, &s)| (id, s)));
 
         sampling
-            .outputs
-            .extend(outputs.into_iter().map(|(&id, &s)| (id, s)));
-
-        sampling
-            .buses
-            .extend(buses.into_iter().map(|(&key, &s)| (key, s)));
+            .bus_samples
+            .extend(bus_samples.into_iter().map(|(&key, &s)| (key, s)));
 
         self.samples_notify.notify_one();
     }
@@ -135,11 +128,8 @@ pub struct SharedState<'a> {
 
 impl SharedState<'_> {
     /// Get ports.
-    pub fn ports(&self, direction: Direction) -> &Mutex<HashMap<PortUuid, Port>> {
-        match direction {
-            Direction::Input => &self.inner.input_ports,
-            Direction::Output => &self.inner.output_ports,
-        }
+    pub fn ports(&self) -> &Mutex<HashMap<PortUuid, Port>> {
+        &self.inner.ports
     }
 
     /// Get buses.
@@ -149,9 +139,8 @@ impl SharedState<'_> {
 
     /// Lock and return information on input ports.
     pub fn shared_ports(&self) -> SharedPorts<'_> {
-        let inputs = self.inner.input_ports.lock();
-        let outputs = self.inner.output_ports.lock();
-        SharedPorts { inputs, outputs }
+        let ports = self.inner.ports.lock();
+        SharedPorts { ports }
     }
 
     /// Lock and return information on buses.
@@ -162,13 +151,12 @@ impl SharedState<'_> {
 
     pub fn update_client_samples<'a>(
         &self,
-        inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
-        outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
-        buses: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)> + Copy,
+        port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
+        bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)> + Copy,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
-                client.update_samples(inputs, outputs, buses);
+                client.update_samples(port_samples, bus_samples);
             }
         });
     }
@@ -176,33 +164,13 @@ impl SharedState<'_> {
 
 /// Shared access to input and output ports.
 pub struct SharedPorts<'a> {
-    inputs: MutexGuard<'a, HashMap<PortUuid, Port>>,
-    outputs: MutexGuard<'a, HashMap<PortUuid, Port>>,
+    ports: MutexGuard<'a, HashMap<PortUuid, Port>>,
 }
 
 impl SharedPorts<'_> {
     /// Get a reference to a port.
-    pub fn get(&self, direction: Direction, port_id: PortUuid) -> Option<&Port> {
-        self.direction(direction).get(&port_id)
-    }
-
-    /// Get a reference to an input port.
-    pub fn input(&self, port_id: PortUuid) -> Option<&Port> {
-        self.inputs.get(&port_id)
-    }
-
-    /// Get a reference to an output port.
-    pub fn output(&self, port_id: PortUuid) -> Option<&Port> {
-        self.outputs.get(&port_id)
-    }
-
-    /// Get a reference to a port.
-    #[inline]
-    pub fn direction(&self, direction: Direction) -> &HashMap<PortUuid, Port> {
-        match direction {
-            Direction::Input => &self.inputs,
-            Direction::Output => &self.outputs,
-        }
+    pub fn get(&self, port_id: PortUuid) -> Option<&Port> {
+        self.ports.get(&port_id)
     }
 }
 
@@ -256,40 +224,33 @@ impl SharedClient {
     #[inline]
     pub fn take_samples(
         &self,
-        inputs: &mut Vec<(PortUuid, f32)>,
-        outputs: &mut Vec<(PortUuid, f32)>,
-        buses: &mut Vec<((BusUuid, Link), f32)>,
+        port_samples: &mut Vec<(PortUuid, f32)>,
+        bus_samples: &mut Vec<((BusUuid, Link), f32)>,
     ) {
         let mut sampling = self.inner.sampling.lock();
-        inputs.extend(sampling.inputs.drain(..));
-        outputs.extend(sampling.outputs.drain(..));
-        buses.extend(sampling.buses.drain(..));
+        port_samples.extend(sampling.port_samples.drain(..));
+        bus_samples.extend(sampling.bus_samples.drain(..));
     }
 
     /// Update and replace samples.
     #[inline]
     pub fn update_samples<'a>(
         &self,
-        inputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        outputs: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        buses: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
+        port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
+        bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
     ) {
-        self.inner.update_samples(inputs, outputs, buses);
+        self.inner.update_samples(port_samples, bus_samples);
     }
 
     /// Initialize client with events.
     pub fn initialize(&self) {
         let shared = self.shared();
-        let ports = shared.shared_ports();
+        let ports = shared.ports().lock();
 
         let mut queue = self.inner.queue.lock();
 
-        for port in ports.inputs.values() {
-            queue.push_back(ClientEvent::PortUpdated(Direction::Input, port.id));
-        }
-
-        for port in ports.outputs.values() {
-            queue.push_back(ClientEvent::PortUpdated(Direction::Output, port.id));
+        for port in ports.values() {
+            queue.push_back(ClientEvent::PortUpdated(port.id));
         }
 
         for bus in shared.inner.buses.lock().values() {
@@ -321,14 +282,9 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn update_port_state(
-        &self,
-        direction: Direction,
-        port_id: PortUuid,
-        f: impl FnOnce(&mut Port),
-    ) {
+    pub fn update_port_state(&self, port_id: PortUuid, f: impl FnOnce(&mut Port)) {
         let shared = self.shared();
-        let mut ports = shared.ports(direction).lock();
+        let mut ports = shared.ports().lock();
 
         let Some(entry) = ports.get_mut(&port_id) else {
             return;
@@ -336,79 +292,63 @@ impl SharedClient {
 
         f(entry);
 
-        self.inner
-            .shared
-            .notify(ClientEvent::PortUpdated(direction, port_id));
+        self.inner.shared.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Set the volume for a port.
     pub fn add_port(&self, direction: api::Direction, name: &str, channel: Channel, color: Color) {
-        let mut ports = match direction {
-            api::Direction::Input => self.inner.shared.input_ports.lock(),
-            api::Direction::Output => self.inner.shared.output_ports.lock(),
-        };
+        let mut ports = self.inner.shared.ports.lock();
 
         let port_id = PortUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
         let order = ports.len() as u32;
         ports.insert(
             port_id,
-            Port::new(port_id, order, name.to_owned(), channel, color),
+            Port::new(direction, port_id, order, name.to_owned(), channel, color),
         );
 
-        self.inner
-            .shared
-            .notify(ClientEvent::PortUpdated(direction, port_id));
+        self.inner.shared.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Remove the given port.
-    pub fn remove_port(&self, direction: api::Direction, port_id: PortUuid) {
-        let mut ports = match direction {
-            api::Direction::Input => self.inner.shared.input_ports.lock(),
-            api::Direction::Output => self.inner.shared.output_ports.lock(),
-        };
+    pub fn remove_port(&self, port_id: PortUuid) {
+        let mut ports = self.inner.shared.ports.lock();
 
         if ports.remove(&port_id).is_some() {
-            self.inner
-                .shared
-                .notify(ClientEvent::PortRemoved(direction, port_id));
+            self.inner.shared.notify(ClientEvent::PortRemoved(port_id));
         }
     }
 
     /// Remove the given port.
-    pub fn update_port(
-        &self,
-        direction: api::Direction,
-        port_id: PortUuid,
-        edit: impl FnOnce(&mut Port) -> bool,
-    ) {
-        let mut ports = match direction {
-            api::Direction::Input => self.inner.shared.input_ports.lock(),
-            api::Direction::Output => self.inner.shared.output_ports.lock(),
-        };
+    pub fn update_port(&self, port_id: PortUuid, edit: impl FnOnce(&mut Port) -> bool) {
+        let mut ports = self.inner.shared.ports.lock();
 
         let Some(port) = ports.get_mut(&port_id) else {
             return;
         };
 
         if edit(port) {
-            self.inner
-                .shared
-                .notify(ClientEvent::PortUpdated(direction, port_id));
+            self.inner.shared.notify(ClientEvent::PortUpdated(port_id));
         }
     }
 
     /// Reorder the given port.
-    pub fn reorder_port(&self, direction: api::Direction, port_id: PortUuid, delta: i32) {
+    pub fn reorder_port(&self, port_id: PortUuid, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
 
-        let mut ports = match direction {
-            api::Direction::Input => self.inner.shared.input_ports.lock(),
-            api::Direction::Output => self.inner.shared.output_ports.lock(),
+        let mut ports = self.inner.shared.ports.lock();
+
+        let Some(direction) = ports.get(&port_id).map(|p| p.direction) else {
+            return;
         };
 
-        let mut sort = ports.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
+        let mut sort = ports
+            .values()
+            .filter(|p| p.direction == direction)
+            .map(|p| (p.order, p.id))
+            .collect::<Vec<_>>();
+
         sort.sort();
 
         // Get current defacto position and calculate the new position.
@@ -437,9 +377,7 @@ impl SharedClient {
         }
 
         if changed {
-            self.inner
-                .shared
-                .notify(ClientEvent::PortsReordered(direction));
+            self.inner.shared.notify(ClientEvent::PortsReordered);
         }
     }
 
@@ -611,6 +549,8 @@ impl Bus {
 
 #[derive(Debug, Clone)]
 pub struct Port {
+    /// The direction of the port.
+    pub direction: Direction,
     /// The port identifier.
     pub id: PortUuid,
     /// Order specification for the port.
@@ -631,8 +571,16 @@ pub struct Port {
 
 impl Port {
     #[inline]
-    fn new(id: PortUuid, order: u32, name: String, channel: Channel, color: Color) -> Self {
+    fn new(
+        direction: Direction,
+        id: PortUuid,
+        order: u32,
+        name: String,
+        channel: Channel,
+        color: Color,
+    ) -> Self {
         Self {
+            direction,
             id,
             order,
             name,
@@ -655,8 +603,7 @@ pub struct Sampling {
 struct SharedInner {
     /// Unique machine identifier.
     machine_id: [u8; 6],
-    input_ports: Mutex<HashMap<PortUuid, Port>>,
-    output_ports: Mutex<HashMap<PortUuid, Port>>,
+    ports: Mutex<HashMap<PortUuid, Port>>,
     buses: Mutex<HashMap<BusUuid, Bus>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<ClientInner>>>,
@@ -685,17 +632,9 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub fn from_config(config: &Config) -> Result<Self> {
-        let input_ports = config
+        let ports = config
             .ports
             .iter()
-            .filter(|p| p.direction == Direction::Input)
-            .map(|p| (p.id, p.to_shared()))
-            .collect::<HashMap<_, _>>();
-
-        let output_ports = config
-            .ports
-            .iter()
-            .filter(|p| p.direction == Direction::Output)
             .map(|p| (p.id, p.to_shared()))
             .collect::<HashMap<_, _>>();
 
@@ -720,8 +659,7 @@ impl Shared {
         Ok(Self {
             inner: Arc::new(SharedInner {
                 machine_id: config.machine_id(),
-                input_ports: Mutex::new(input_ports),
-                output_ports: Mutex::new(output_ports),
+                ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
                 clients: Mutex::new(Slab::new()),
             }),

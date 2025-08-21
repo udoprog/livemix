@@ -90,10 +90,8 @@ impl Component for Routing {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let inputs = self.global.ports(Direction::Input).borrow();
-        let input_samples = self.global.samples(Direction::Input).borrow();
-        let outputs = self.global.ports(Direction::Output).borrow();
-        let output_samples = self.global.samples(Direction::Output).borrow();
+        let ports = self.global.ports().borrow();
+        let samples = self.global.samples().borrow();
         let buses = self.global.buses.borrow();
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
@@ -116,14 +114,14 @@ impl Component for Routing {
                         <section class="table-row">
                             <section class="table-cell"></section>
 
-                            {for outputs.values().filter_map(|to| {
+                            {for ports.values().filter(|p| p.direction == Direction::Output).filter_map(|to| {
                                 if !filter_to.is_empty() {
                                     if to.id != filter_to {
                                         return None;
                                     }
                                 }
 
-                                let sample = output_samples.get(to.id);
+                                let sample = samples.get(to.id);
 
                                 Some(html! {
                                     <section class="table-cell column-header">
@@ -143,15 +141,12 @@ impl Component for Routing {
                             })}
                         </section>
 
-                        {for inputs.values().filter_map(|from| {
-                            if !filter_from.is_empty() {
-                                if from.id != filter_from {
-                                    return None;
-                                }
+                        {for ports.values().filter(|p| p.direction == Direction::Input).filter_map(|from| {
+                            if !filter_from.is_empty() && from.id != filter_from {
+                                return None;
                             }
 
-                            let sample = input_samples.get(from.id);
-
+                            let sample = samples.get(from.id);
                             let from_id = from.id;
 
                             Some(html! {
@@ -170,7 +165,7 @@ impl Component for Routing {
                                         </section>
                                     </section>
 
-                                    {for outputs.values().filter_map(|to| {
+                                    {for ports.values().filter(|p| p.direction == Direction::Output).filter_map(|to| {
                                         if !filter_to.is_empty() {
                                             if to.id != filter_to {
                                                 return None;
