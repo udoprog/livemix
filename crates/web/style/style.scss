@@ -40,9 +40,9 @@ $border-radius: 5px;
 $levels-size: 100px;
 $input-height: 34px;
 
-$mobile-slider: (font-size: 1.6vw, border-radius: 1vw, slider-gap: 1vw, slider-width: 7.25vw);
-$desktop-slider: (font-size: 0.8vw, border-radius: 0.5vw, slider-gap: 0.5vw, slider-width: 3.625vw);
-$desktop-wide-slider: (font-size: 0.4vw, border-radius: 0.25vw, slider-gap: 0.25vw, slider-width: 1.8125vw);
+$mobile-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 54px);
+$desktop-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 54px);
+$desktop-wide-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 54px);
 
 :root {
     --background-color: #2a2a2a;
@@ -536,23 +536,26 @@ input {
     }
 
     &-gap {
-        gap: $slider-gap !important;
+        gap: $slider-gap;
     }
 
     &-ports {
-        border-radius: $border-radius !important;
-        font-size: calc($font-size * 0.75);
-    }
-
-    &-square {
         height: $slider-width;
-        border-radius: $border-radius !important;
-        font-size: $font-size;
+        font-size: calc($font-size * 0.75);
+        border-radius: $border-radius;
+        padding-top: $border-radius;
+        padding-bottom: $border-radius;
+
+        .connect {
+            font-size: $font-size;
+            margin-top: calc($border-radius / 2);
+            margin-bottom: calc($border-radius / 2);
+        }
     }
 
-    &-channel {
+    &-channel, &-mute, &-solo {
         font-size: $font-size;
-        border-radius: $border-radius !important;
+        border-radius: $border-radius;
         padding-top: $border-radius;
         padding-bottom: $border-radius;
     }
@@ -578,27 +581,21 @@ input {
 
 .slider {
     &-ports {
-        border-radius: 0.5vw !important;
-    }
+        @include block-variant($button-color, slider-ports);
 
-    &-square {
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 0.5vw !important;
         font-weight: bold;
+        user-select: none;
+
+        .invisible {
+            opacity: 0;
+        }
     }
 
     &-channel {
         @include block-variant($button-color, slider-channel);
-
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: bold;
-        border-radius: 0.5vw !important;
-        padding-top: 0.5vw;
-        padding-bottom: 0.5vw;
     }
 
     &-solo {
@@ -609,6 +606,13 @@ input {
     &-mute {
         cursor: pointer;
         @include block-variant($mute-color, slider-mute, $hover: true);
+    }
+
+    &-channel, &-mute, &-solo {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
     }
 
     input[type=range].gain {

@@ -152,41 +152,33 @@ impl Component for Slider {
         let mute = ctx.props().mute;
         let solo = ctx.props().solo;
 
-        let mute_classes = classes!(
-            "slider-mute",
-            "slider-square",
-            "blink-active",
-            mute.then_some("active")
-        );
-        let solo_classes = classes!(
-            "slider-solo",
-            "slider-square",
-            "blink-active",
-            solo.then_some("active")
-        );
+        let mute_classes = classes!("slider-mute", "blink-active", mute.then_some("active"));
+        let solo_classes = classes!("slider-solo", "blink-active", solo.then_some("active"));
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
 
-        let to = ctx.props().to.as_ref().map(|to| {
-            html! {
-                <>
-                    <span>{"🡇"}</span>
-                    <span>{to}</span>
-                </>
-            }
-        });
+        let to = ctx
+            .props()
+            .to
+            .as_ref()
+            .map(String::as_str)
+            .unwrap_or("none");
+
+        let connect_class = classes!("connect", ctx.props().to.is_none().then_some("invisible"));
+        let to_class = classes!(ctx.props().to.is_none().then_some("invisible"));
 
         html! {
             <div class="slider slider-gap rows center">
                 <section class="rows rows-center gap-m slider-ports">
                     <span>{ctx.props().from.clone()}</span>
-                    {to}
+                    <span class={connect_class}>{"🡇"}</span>
+                    <span class={to_class}>{to}</span>
                 </section>
 
+                <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
                 <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
-                <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
 
                 <section class="columns">
                     <Levels class="slider-adjust" sample={ctx.props().sample} />
