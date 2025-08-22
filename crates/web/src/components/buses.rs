@@ -10,8 +10,9 @@ use crate::components::ButtonLink;
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
-    WebSocketError(ws::Error),
+    SetWs(ws::Handle),
     SetGlobal(Global),
+    WebSocketError(ws::Error),
     AddBus(AddedBus),
     OnAddBus(ws::Packet<api::AddBus>),
     SaveBus(BusUuid, AddedBus),
@@ -32,15 +33,16 @@ impl From<ws::Error> for Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    pub(crate) ws: ws::Handle,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
     pub(crate) ready: bool,
 }
 
 pub(crate) struct Buses {
+    ws: ws::Handle,
+    _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
+    _global_handle: ContextHandle<Global>,
     edited: HashSet<BusUuid>,
-    _state_handle: ContextHandle<Global>,
     add_bus: ws::Request<api::AddBus>,
     edit_bus: ws::Request<api::UpdateBus>,
     remove_bus: ws::Request<api::RemoveBus>,
@@ -52,15 +54,22 @@ impl Component for Buses {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _state_handle) = ctx
+        let (ws, _ws_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetWs))
+            .expect_throw("missing ws");
+
+        let (global, _global_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
         Self {
+            ws,
+            _ws_handle,
             global,
+            _global_handle,
             edited: HashSet::new(),
-            _state_handle,
             add_bus: ws::Request::empty(),
             remove_bus: ws::Request::empty(),
             edit_bus: ws::Request::empty(),
@@ -70,20 +79,22 @@ impl Component for Buses {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::WebSocketError(error) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
+            Msg::SetWs(ws) => {
+                self.ws = ws;
+                true
             }
             Msg::SetGlobal(global) => {
                 self.global = global;
                 true
             }
+            Msg::WebSocketError(error) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
             Msg::AddBus(bus) => {
-                self.add_bus = ctx.props().ws.request(
-                    ctx,
-                    api::AddBusRequest { name: &bus.name },
-                    Msg::OnAddBus,
-                );
+                self.add_bus =
+                    self.ws
+                        .request(ctx, api::AddBusRequest { name: &bus.name }, Msg::OnAddBus);
                 true
             }
             Msg::OnAddBus(packet) => {
@@ -94,7 +105,7 @@ impl Component for Buses {
                 true
             }
             Msg::SaveBus(bus_id, bus) => {
-                self.edit_bus = ctx.props().ws.request(
+                self.edit_bus = self.ws.request(
                     ctx,
                     api::UpdateBusRequest {
                         bus_id,
@@ -117,13 +128,12 @@ impl Component for Buses {
             }
             Msg::RemoveBus(bus_id) => {
                 self.remove_bus =
-                    ctx.props()
-                        .ws
+                    self.ws
                         .request(ctx, api::RemoveBusRequest { bus_id }, Msg::OnRemoveBus);
                 true
             }
             Msg::ReorderBus(bus_id, delta) => {
-                self.reorder_bus = ctx.props().ws.request(
+                self.reorder_bus = self.ws.request(
                     ctx,
                     api::ReorderBusRequest { bus_id, delta },
                     Msg::OnReorderBus,

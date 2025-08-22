@@ -400,8 +400,6 @@ impl Component for App {
         };
 
         let ready = self.ready;
-        let ws = self.ws.clone();
-
         let link = ctx.link().clone();
 
         let onwebsocketerror = link.callback(|error| Msg::WebSocketError(error));
@@ -415,7 +413,7 @@ impl Component for App {
                     let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
 
                     html! {
-                        <Mix {ready} ws={ws.clone()} {onportstate} {onbusportstate} />
+                        <Mix {ready} {onportstate} {onbusportstate} />
                     }
                 }
                 Route::MixBus { bus_id } => {
@@ -423,22 +421,22 @@ impl Component for App {
                     let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
 
                     html! {
-                        <Mix {ready} ws={ws.clone()} bus={bus_id} {onportstate} {onbusportstate} />
+                        <Mix {ready} bus={bus_id} {onportstate} {onbusportstate} />
                     }
                 }
                 Route::Ports => html! {
                     <section class="rows gap fill pad-sm">
-                        <Ports {ready} ws={ws.clone()} {onwebsocketerror} />
+                        <Ports {ready} {onwebsocketerror} />
                     </section>
                 },
                 Route::Buses => html! {
                     <section class="rows gap fill pad-sm">
-                        <Buses {ready} ws={ws.clone()} {onwebsocketerror} />
+                        <Buses {ready} {onwebsocketerror} />
                     </section>
                 },
                 Route::Routing => html! {
                     <section class="rows gap fill pad-sm">
-                        <Routing {ready} ws={ws.clone()} {onwebsocketerror} />
+                        <Routing {ready} {onwebsocketerror} />
                     </section>
                 },
                 Route::PortRouting { direction, port_id } => {
@@ -449,14 +447,14 @@ impl Component for App {
 
                     html! {
                         <section class="rows gap fill pad-sm">
-                        <Routing {ready} ws={ws.clone()} {onwebsocketerror} {filter_from} {filter_to} />
+                        <Routing {ready} {onwebsocketerror} {filter_from} {filter_to} />
                         </section>
                     }
                 }
                 Route::BusRouting { bus_id } => {
                     html! {
                         <section class="rows gap fill pad-sm">
-                            <Routing {ready} ws={ws.clone()} {onwebsocketerror} filter_bus={bus_id} />
+                            <Routing {ready} {onwebsocketerror} filter_bus={bus_id} />
                         </section>
                     }
                 }
@@ -473,23 +471,25 @@ impl Component for App {
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
-                    <BrowserRouter>
-                        <section class="container rows">
-                            <nav>
-                                <section class="nav-items">
-                                    <NavLink to={Route::Mix}>{"Mix"}</NavLink>
-                                    <NavLink to={Route::Ports}>{"Ports"}</NavLink>
-                                    <NavLink to={Route::Buses}>{"Buses"}</NavLink>
-                                    <NavLink to={Route::Routing}>{"Routing"}</NavLink>
-                                    <NavExtra />
-                                </section>
-                            </nav>
+                    <ContextProvider<ws::Handle> context={self.ws.clone()}>
+                        <BrowserRouter>
+                            <section class="container rows">
+                                <nav>
+                                    <section class="nav-items">
+                                        <NavLink to={Route::Mix}>{"Mix"}</NavLink>
+                                        <NavLink to={Route::Ports}>{"Ports"}</NavLink>
+                                        <NavLink to={Route::Buses}>{"Buses"}</NavLink>
+                                        <NavLink to={Route::Routing}>{"Routing"}</NavLink>
+                                        <NavExtra />
+                                    </section>
+                                </nav>
 
-                            {status}
+                                {status}
 
-                            <Switch<Route> render={switch} />
-                        </section>
-                    </BrowserRouter>
+                                <Switch<Route> render={switch} />
+                            </section>
+                        </BrowserRouter>
+                    </ContextProvider<ws::Handle>>
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
         }

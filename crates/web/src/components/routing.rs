@@ -5,14 +5,14 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{LineLevels, TextLink};
-use crate::{Global, GlobalSamples, Route};
+use crate::{Global, Route};
 
 pub(crate) enum Msg {
+    SetWs(ws::Handle),
+    SetGlobal(Global),
     WebSocketError(ws::Error),
     EnableLink(BusUuid, Link, bool),
     OnEnableLink(ws::Packet<api::EnableLink>),
-    SetGlobal(Global),
-    SetGlobalSamples(GlobalSamples),
 }
 
 impl From<ws::Error> for Msg {
@@ -24,7 +24,6 @@ impl From<ws::Error> for Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    pub(crate) ws: ws::Handle,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
     pub(crate) ready: bool,
     #[prop_or_default]
@@ -36,10 +35,10 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Routing {
+    ws: ws::Handle,
+    _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
-    samples: GlobalSamples,
-    _state_handle: ContextHandle<Global>,
-    _samples_handle: ContextHandle<GlobalSamples>,
+    _global_handle: ContextHandle<Global>,
     enable_link: ws::Request<api::EnableLink>,
 }
 
@@ -48,33 +47,41 @@ impl Component for Routing {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _state_handle) = ctx
+        let (ws, _ws_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetWs))
+            .expect_throw("missing ws");
+
+        let (global, _global_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetGlobalSamples))
-            .expect_throw("missing global samples");
-
         Self {
+            ws,
+            _ws_handle,
             global,
-            samples,
-            _state_handle,
-            _samples_handle,
+            _global_handle,
             enable_link: ws::Request::default(),
         }
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
+            Msg::SetWs(ws) => {
+                self.ws = ws;
+                true
+            }
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                true
+            }
             Msg::WebSocketError(error) => {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
             Msg::EnableLink(bus_id, link, enabled) => {
-                self.enable_link = ctx.props().ws.request(
+                self.enable_link = self.ws.request(
                     ctx,
                     api::EnableLinkRequest {
                         bus_id,
@@ -92,21 +99,12 @@ impl Component for Routing {
 
                 false
             }
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
-            Msg::SetGlobalSamples(samples) => {
-                self.samples = samples;
-                true
-            }
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ports = self.global.ports().borrow();
         let buses = self.global.buses().borrow();
-        let samples = self.samples.samples().borrow();
         let filter_from = ctx.props().filter_from;
         let filter_to = ctx.props().filter_to;
         let filter_bus = ctx.props().filter_bus;
@@ -135,8 +133,6 @@ impl Component for Routing {
                                     }
                                 }
 
-                                let sample = samples.get(to.id);
-
                                 Some(html! {
                                     <section class="table-cell column-header">
                                         <section class="rows gap-xs">
@@ -148,7 +144,7 @@ impl Component for Routing {
                                                 {&to.name}
                                             </TextLink>
 
-                                            <LineLevels class="vertical-adjust" {sample} />
+                                            <LineLevels class="vertical-adjust" port_id={to.id} />
                                         </section>
                                     </section>
                                 })
@@ -160,7 +156,6 @@ impl Component for Routing {
                                 return None;
                             }
 
-                            let sample = samples.get(from.id);
                             let from_id = from.id;
 
                             Some(html! {
@@ -175,7 +170,7 @@ impl Component for Routing {
                                                 {&from.name}
                                             </TextLink>
 
-                                            <LineLevels {sample} />
+                                            <LineLevels port_id={from_id} />
                                         </section>
                                     </section>
 

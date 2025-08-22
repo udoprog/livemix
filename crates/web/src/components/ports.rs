@@ -8,12 +8,12 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::components::{ButtonLink, LineLevels};
-use crate::{Global, GlobalSamples, Route};
+use crate::{Global, Route};
 
 pub(crate) enum Msg {
     WebSocketError(ws::Error),
+    SetWs(ws::Handle),
     SetGlobal(Global),
-    SetGlobalSamples(GlobalSamples),
     AddPort(Direction, SavePort),
     OnAddPort(ws::Packet<api::AddPort>),
     UpdatePort(PortUuid, SavePort),
@@ -34,17 +34,16 @@ impl From<ws::Error> for Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    pub(crate) ws: ws::Handle,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
     pub(crate) ready: bool,
 }
 
 pub(crate) struct Ports {
-    global: Global,
-    samples: GlobalSamples,
     edited: HashSet<PortUuid>,
+    ws: ws::Handle,
+    _ws_handle: ContextHandle<ws::Handle>,
+    global: Global,
     _global_handle: ContextHandle<Global>,
-    _samples_handle: ContextHandle<GlobalSamples>,
     add_port: ws::Request<api::AddPort>,
     update_port: ws::Request<api::UpdatePort>,
     remove_port: ws::Request<api::RemovePort>,
@@ -55,23 +54,24 @@ impl Component for Ports {
     type Message = Msg;
     type Properties = Props;
 
+    #[inline]
     fn create(ctx: &Context<Self>) -> Self {
+        let (ws, _ws_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetWs))
+            .expect_throw("missing ws");
+
         let (global, _state_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetGlobalSamples))
-            .expect_throw("missing global samples");
-
         Self {
-            global,
-            samples,
             edited: HashSet::new(),
+            ws,
+            _ws_handle: _ws_handle,
+            global,
             _global_handle: _state_handle,
-            _samples_handle,
             add_port: ws::Request::empty(),
             update_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
@@ -79,6 +79,12 @@ impl Component for Ports {
         }
     }
 
+    #[inline]
+    fn changed(&mut self, ctx: &Context<Self>, old_props: &Self::Properties) -> bool {
+        ctx.props().ready != old_props.ready
+    }
+
+    #[inline]
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
@@ -89,12 +95,12 @@ impl Component for Ports {
                 self.global = global;
                 true
             }
-            Msg::SetGlobalSamples(samples) => {
-                self.samples = samples;
-                true
+            Msg::SetWs(ws) => {
+                self.ws = ws;
+                false
             }
             Msg::AddPort(direction, port) => {
-                self.add_port = ctx.props().ws.request(
+                self.add_port = self.ws.request(
                     ctx,
                     api::AddPortRequest {
                         direction,
@@ -114,7 +120,7 @@ impl Component for Ports {
                 true
             }
             Msg::UpdatePort(port_id, port) => {
-                self.update_port = ctx.props().ws.request(
+                self.update_port = self.ws.request(
                     ctx,
                     api::UpdatePortRequest {
                         port_id,
@@ -138,7 +144,7 @@ impl Component for Ports {
                 true
             }
             Msg::RemovePort(direction, port_id) => {
-                self.remove_port = ctx.props().ws.request(
+                self.remove_port = self.ws.request(
                     ctx,
                     api::RemovePortRequest { direction, port_id },
                     Msg::OnRemovePort,
@@ -146,7 +152,7 @@ impl Component for Ports {
                 true
             }
             Msg::ReorderPort(direction, port_id, delta) => {
-                self.reorder_port = ctx.props().ws.request(
+                self.reorder_port = self.ws.request(
                     ctx,
                     api::ReorderPortRequest {
                         direction,
@@ -182,11 +188,11 @@ impl Component for Ports {
         }
     }
 
+    #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
         let mut inner = VList::new();
 
         let ports = self.global.ports().borrow();
-        let samples = self.samples.samples().borrow();
 
         for direction in [Direction::Input, Direction::Output] {
             let onaddport = ctx
@@ -199,9 +205,6 @@ impl Component for Ports {
                     <h4>{direction.long()}</h4>
 
                     {for ports.values().filter(|p| p.direction == direction).enumerate().map(|(index, port)| {
-                        tracing::warn!("iterate over all the values");
-
-                        let sample = samples.get(port.id);
                         let port_id = port.id;
                         let edit = self.edited.contains(&port_id);
 
@@ -269,7 +272,7 @@ impl Component for Ports {
                                     {right}
                                 </div>
 
-                                <LineLevels {sample} />
+                                <LineLevels {port_id} />
                             </>
                         }
                     })}

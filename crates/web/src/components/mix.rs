@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use api::{BusUuid, Color, Direction, Link, PortUuid};
-use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -27,7 +26,6 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
-    pub(crate) ws: ws::Handle,
     #[prop_or_default]
     pub(crate) bus: Option<BusUuid>,
     pub(crate) onportstate: Callback<(PortUuid, MixPortState)>,
@@ -36,10 +34,10 @@ pub(crate) struct Props {
 
 pub(crate) struct Mix {
     global: Global,
-    samples: GlobalSamples,
-    navigator: Navigator,
     _global_handle: ContextHandle<Global>,
+    samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
+    navigator: Navigator,
 }
 
 impl Component for Mix {
@@ -61,10 +59,10 @@ impl Component for Mix {
 
         Self {
             global,
-            samples,
-            navigator,
             _global_handle,
+            samples,
             _samples_handle,
+            navigator,
         }
     }
 
