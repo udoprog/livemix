@@ -7,7 +7,8 @@ use tokio::sync::mpsc::Receiver;
 use crate::Shared;
 use crate::shared::Sampling;
 
-// Linear bias.
+// Exponential decay bias, this also limits the number of samples we can take to
+// 10.
 const BIAS: [f32; 10] = [
     1.0, 0.75, 0.5625, 0.4219, 0.3164, 0.2373, 0.1779, 0.1335, 0.1, 0.075,
 ];
