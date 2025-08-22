@@ -238,7 +238,7 @@ impl ClientNode {
     }
 
     /// End processing for this node.
-    pub fn end_process(&self, stats: &mut Stats) -> Result<()> {
+    pub fn end_process(&self, stats: &mut Stats) -> Result<Option<u64>> {
         let Some(na) = &self.activation else {
             bail!("Missing activation area for node {}", self.id);
         };
@@ -266,17 +266,21 @@ impl ClientNode {
                 }
             }
 
-            if let Some(then) = self.then.get() {
-                stats.timing_sum += now.saturating_sub(then.get());
-                stats.timing_count += 1;
-            }
+            let delta = if let Some(then) = self.then.get() {
+                let delta = now.saturating_sub(then.get());
+                stats.timing_sum = stats.timing_sum.saturating_add(delta);
+                stats.timing_count = stats.timing_count.saturating_add(1);
+                Some(delta)
+            } else {
+                None
+            };
 
             let prev_finish_time = volatile!(na, finish_time)
                 .replace(self.then.get().map(NonZeroU64::get).unwrap_or_default());
             volatile!(na, prev_finish_time).write(prev_finish_time);
-        }
 
-        Ok(())
+            Ok(delta)
+        }
     }
 
     /// Replace the activation area for this node.

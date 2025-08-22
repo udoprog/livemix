@@ -13,7 +13,7 @@ use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use crate::state::Entry;
+use crate::state::{Entry, GlobalTimings};
 
 use self::components::{Buses, Mix, MixPortState, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
@@ -313,6 +313,19 @@ impl Component for App {
 
                         buses.sort();
                     }
+                    api::Event::TimingsUpdated(api::TimingsEvent {
+                        sum,
+                        count,
+                        min,
+                        max,
+                    }) => {
+                        *self.global.timings().borrow_mut() = GlobalTimings {
+                            sum,
+                            count,
+                            min,
+                            max,
+                        };
+                    }
                 }
 
                 // Indicates that interior state has been changed.
@@ -372,32 +385,47 @@ impl Component for App {
 
         let connection = if self.open {
             html! {
-                <span class="text text-xs text-success">{format!("Connected")}</span>
+                <span class="text-success">{format!("Connected")}</span>
             }
         } else {
             html! {
-                <span class="text text-xs text-danger">{format!("Disconnected")}</span>
+                <span class="text-danger">{format!("Disconnected")}</span>
             }
         };
 
         let started = if self.ready {
             html! {
-                <span class="text text-xs text-success">{"Ready"}</span>
+                <span class="text-success">{"Ready"}</span>
             }
         } else {
             html! {
-                <span class="text text-xs text-warning">{"Not ready"}</span>
+                <span class="text-warning">{"Not ready"}</span>
             }
         };
 
         let status = html! {
-            <div id="status" class="columns gap-xs pad-xs">
+            <div id="collection" class="columns gap-xs">
                 {connection}
-                <span class="text text-xs">{"/"}</span>
+                <span>{"/"}</span>
                 {started}
                 {error}
             </div>
         };
+
+        let timings = self.global.timings().borrow();
+
+        let timings = self.ready.then(|| {
+            html! {
+                <div id="timings" class="columns gap-xs">
+                    <span>{"DSP:"}</span>
+                    <span>{format!("min: {}", timing(timings.min))}</span>
+                    <span>{"-"}</span>
+                    <span>{format!("avg: {}", timing(timings.average()))}</span>
+                    <span>{"-"}</span>
+                    <span>{format!("max: {}", timing(timings.max))}</span>
+                </div>
+            }
+        });
 
         let ready = self.ready;
         let link = ctx.link().clone();
@@ -484,7 +512,10 @@ impl Component for App {
                                     </section>
                                 </nav>
 
-                                {status}
+                                <div id="status" class="columns gap-sm pad-xs text text-xs">
+                                    {status}
+                                    {timings}
+                                </div>
 
                                 <Switch<Route> render={switch} />
                             </section>
@@ -510,4 +541,19 @@ fn main() {
 
     tracing::info!("Started up");
     yew::Renderer::<App>::new().render();
+}
+
+fn timing(nanos: u64) -> String {
+    if nanos < 1_000 {
+        format!("{}ns", nanos)
+    } else if nanos < 1_000_000 {
+        let rem = nanos % 1_000;
+        format!("{}.{rem:03}μs", nanos / 1_000)
+    } else if nanos < 1_000_000_000 {
+        let rem = (nanos % 1_000_000) / 1_000;
+        format!("{}.{rem:03}ms", nanos / 1_000_000)
+    } else {
+        let rem = (nanos % 1_000_000_000) / 1_000_000;
+        format!("{}.{rem:03}s", nanos / 1_000_000_000)
+    }
 }

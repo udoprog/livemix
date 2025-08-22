@@ -38,3 +38,4 @@ rust-embed = { version = "8.7.2", default-features = false }
 mime_guess = { version = "2.0.5", default-features = false }
 tower-http = { version = "0.6.6", default-features = false, features = ["cors"] }
 clap = { version = "4.5.45", features = ["derive"] }
+bumpalo = { version = "3.19.0", features = ["collections"] }

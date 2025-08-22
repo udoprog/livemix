@@ -22,10 +22,11 @@ use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc::Sender;
 
 use crate::SharedClient;
-use crate::shared::{ClientEvent, Sampling};
+use crate::shared::{ClientEvent, Sampling, Timings};
 
-const BUFFER_SAMPLES: u32 = 128;
-const DEFAULT_RATE: u32 = 48000;
+const TIMING_SAMPLES: usize = 128;
+const WANTED_BUFFER_SAMPLES: u32 = 128;
+const WANTED_DEFAULT_RATE: u32 = 48000;
 
 struct Output<'a> {
     port_id: PortId,
@@ -126,6 +127,7 @@ where
                 input_queue: VecDeque::new(),
                 output_queue: VecDeque::new(),
                 input_mix: Vec::new(),
+                timings: VecDeque::new(),
             },
             shutdown_token,
             notify_token,
@@ -143,7 +145,7 @@ where
         })
     }
 
-    fn run_stream(&mut self) -> Result<()> {
+    fn run_stream(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
         while let Some(ev) = self.stream.run(self.poll.as_poll(), &mut self.recv)? {
             match ev {
                 StreamEvent::Started => {
@@ -177,7 +179,27 @@ where
                 },
                 StreamEvent::Process(node) => {
                     let node = self.stream.node(node)?;
-                    self.inner.process(node).context("Processing node")?;
+                    alloc.reset();
+                    self.inner.process(alloc, node).context("Processing node")?;
+
+                    let timings = &self.inner.timings;
+
+                    if !timings.is_empty() {
+                        let mut update = Timings {
+                            sum: 0,
+                            count: timings.len() as u64,
+                            min: u64::MAX,
+                            max: u64::MIN,
+                        };
+
+                        for &s in timings {
+                            update.sum = update.sum.saturating_add(s);
+                            update.min = update.min.min(s);
+                            update.max = update.max.max(s);
+                        }
+
+                        self.client.shared().update_timings(update);
+                    }
 
                     if let Ok(mut sampling) = self.sampling_return.try_recv() {
                         sampling.port_samples.clear();
@@ -321,8 +343,10 @@ impl<'a> AudioBackend<'a, Poll> {
 
     /// Run the audio backend synchronously.
     pub fn run(&mut self) -> Result<()> {
+        let mut alloc = bumpalo::Bump::new();
+
         loop {
-            self.run_stream()?;
+            self.run_stream(&mut alloc)?;
             self.n = self.poll.poll(&mut self.events)?;
 
             if self.stream_drive()? {
@@ -357,8 +381,10 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
 
     /// Run the audio backend asynchronously.
     pub async fn run_async(&mut self) -> Result<()> {
+        let mut alloc = bumpalo::Bump::new();
+
         loop {
-            self.run_stream()?;
+            self.run_stream(&mut alloc)?;
 
             let mut guard = self.poll.readable().await?;
             self.n = guard.get_ref().get_ref().poll(&mut self.events)?;
@@ -561,10 +587,14 @@ struct Processor {
     bus_data: Vec<BusData>,
     to_port: HashMap<PortUuid, (Direction, PortId)>,
     to_bus: HashMap<BusUuid, BusId>,
+    // Input queue being processed.
     input_queue: VecDeque<PortId>,
+    // Output queue being processed.
     output_queue: VecDeque<PortId>,
     // Buffer used to sum all input channels when mixing.
     input_mix: Vec<f32>,
+    // Collected timings.
+    timings: VecDeque<u64>,
 }
 
 impl Processor {
@@ -784,9 +814,11 @@ impl Processor {
     }
 
     #[tracing::instrument(skip(self, node))]
-    fn process(&mut self, node: &ClientNode) -> Result<()> {
-        let mut outputs =
-            Vec::with_capacity(node.ports.output_ports().size_hint().1.unwrap_or_default());
+    fn process(&mut self, alloc: &bumpalo::Bump, node: &ClientNode) -> Result<()> {
+        let mut outputs = bumpalo::collections::Vec::with_capacity_in(
+            node.ports.output_ports().size_hint().1.unwrap_or_default(),
+            alloc,
+        );
 
         self.tick = self.tick.wrapping_add(1);
         node.start_process(&mut self.stats)?;
@@ -918,7 +950,14 @@ impl Processor {
             }
         }
 
-        node.end_process(&mut self.stats)?;
+        if let Some(timing) = node.end_process(&mut self.stats)? {
+            self.timings.push_back(timing);
+
+            if self.timings.len() > TIMING_SAMPLES {
+                self.timings.pop_front();
+            }
+        }
+
         Ok(())
     }
 
@@ -1215,7 +1254,7 @@ fn add_port_params(port: &mut Port) -> Result<()> {
             obj.property(id::Format::AUDIO_RATE).write_choice(
                 ChoiceType::RANGE,
                 Type::INT,
-                |c| c.write((DEFAULT_RATE, 44100, 48000)),
+                |c| c.write((WANTED_DEFAULT_RATE, 44100, 48000)),
             )?;
             Ok(())
         },
@@ -1258,7 +1297,7 @@ fn add_port_params(port: &mut Port) -> Result<()> {
                 Type::INT,
                 |choice| {
                     choice.write((
-                        BUFFER_SAMPLES * mem::size_of::<f32>() as u32,
+                        WANTED_BUFFER_SAMPLES * mem::size_of::<f32>() as u32,
                         8192,
                         i32::MAX,
                     ))

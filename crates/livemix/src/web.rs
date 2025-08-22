@@ -11,6 +11,7 @@ use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
 use tokio::net::TcpListener;
+use tokio::time::{self, Duration};
 use tower_http::cors::{AllowMethods, AllowOrigin, CorsLayer};
 use tracing::Instrument;
 
@@ -155,11 +156,22 @@ async fn handler(
 
         let mut port_samples = Vec::new();
         let mut bus_samples = Vec::new();
+        let mut timings = time::interval(Duration::from_secs(1));
 
         loop {
             tokio::select! {
                 () = client.notified() => {
                     server_updates(server.as_mut(), &client).await?;
+                }
+                _ = timings.tick() => {
+                    let t = client.shared().get_timings();
+
+                    server.as_mut().broadcast(api::Event::TimingsUpdated(api::TimingsEvent {
+                        sum: t.sum,
+                        count: t.count,
+                        min: t.min,
+                        max: t.max,
+                    })).await?;
                 }
                 _ = client.samples_notified() => {
                     port_samples.clear();

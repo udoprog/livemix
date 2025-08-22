@@ -940,6 +940,20 @@ pub struct BusesOrderedEvent {
     pub orders: Vec<(BusUuid, u32)>,
 }
 
+/// An event emitted to provide diagnostics to the connected client about the
+/// state of the DSP by how long it takes to process audio samples.
+#[derive(Debug, Encode, Decode)]
+pub struct TimingsEvent {
+    /// The sum of samples.
+    pub sum: u64,
+    /// The number of samples.
+    pub count: u64,
+    /// The minimum timing.
+    pub min: u64,
+    /// The maximum timing.
+    pub max: u64,
+}
+
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
 pub struct AddPortRequest<'de> {
@@ -1060,6 +1074,8 @@ pub enum Event {
     PortsOrdered(PortsOrderedEvent),
     /// Update buses order.
     BusesOrdered(BusesOrderedEvent),
+    /// Received DSP timings.
+    TimingsUpdated(TimingsEvent),
 }
 
 /// Output samples send.

@@ -128,27 +128,32 @@ pub struct SharedState<'a> {
 
 impl SharedState<'_> {
     /// Get ports.
+    #[inline]
     pub fn ports(&self) -> &Mutex<HashMap<PortUuid, Port>> {
         &self.inner.ports
     }
 
     /// Get buses.
+    #[inline]
     pub fn buses(&self) -> &Mutex<HashMap<BusUuid, Bus>> {
         &self.inner.buses
     }
 
     /// Lock and return information on input ports.
+    #[inline]
     pub fn shared_ports(&self) -> SharedPorts<'_> {
         let ports = self.inner.ports.lock();
         SharedPorts { ports }
     }
 
     /// Lock and return information on buses.
+    #[inline]
     pub fn shared_buses(&self) -> SharedBuses<'_> {
         let buses = self.inner.buses.lock();
         SharedBuses { buses }
     }
 
+    #[inline]
     pub fn update_client_samples<'a>(
         &self,
         port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
@@ -159,6 +164,19 @@ impl SharedState<'_> {
                 client.update_samples(port_samples, bus_samples);
             }
         });
+    }
+
+    #[inline]
+    pub(crate) fn update_timings(&self, update: Timings) {
+        if let Some(mut timings) = self.inner.timings.try_lock() {
+            *timings = update;
+        }
+    }
+
+    /// Try to get timings.
+    #[inline]
+    pub(crate) fn get_timings(&self) -> Timings {
+        *self.inner.timings.lock()
     }
 }
 
@@ -599,9 +617,18 @@ pub struct Sampling {
     pub(crate) bus_samples: Vec<((BusUuid, Link), f32)>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Timings {
+    pub(crate) sum: u64,
+    pub(crate) count: u64,
+    pub(crate) min: u64,
+    pub(crate) max: u64,
+}
+
 struct SharedInner {
     /// Unique machine identifier.
     machine_id: [u8; 6],
+    timings: Mutex<Timings>,
     ports: Mutex<HashMap<PortUuid, Port>>,
     buses: Mutex<HashMap<BusUuid, Bus>>,
     // Connected clients to update.
@@ -658,6 +685,12 @@ impl Shared {
         Ok(Self {
             inner: Arc::new(SharedInner {
                 machine_id: config.machine_id(),
+                timings: Mutex::new(Timings {
+                    sum: 0,
+                    count: 0,
+                    min: 0,
+                    max: 0,
+                }),
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
                 clients: Mutex::new(Slab::new()),

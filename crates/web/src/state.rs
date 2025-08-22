@@ -307,10 +307,30 @@ impl PartialEq<GlobalSamples> for GlobalSamples {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct GlobalTimings {
+    pub(crate) sum: u64,
+    pub(crate) count: u64,
+    pub(crate) min: u64,
+    pub(crate) max: u64,
+}
+
+impl GlobalTimings {
+    /// Get average timing.
+    pub(crate) fn average(&self) -> u64 {
+        if self.count == 0 {
+            0
+        } else {
+            self.sum / self.count
+        }
+    }
+}
+
 #[derive(Debug)]
 struct GlobalState {
     ports: RefCell<ById<PortUuid, Port>>,
     buses: RefCell<ById<BusUuid, Bus>>,
+    timings: RefCell<GlobalTimings>,
 }
 
 impl GlobalState {
@@ -319,6 +339,7 @@ impl GlobalState {
         Self {
             ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
+            timings: RefCell::new(GlobalTimings::default()),
         }
     }
 }
@@ -354,6 +375,12 @@ impl Global {
     #[inline]
     pub(crate) fn buses(&self) -> &RefCell<ById<BusUuid, Bus>> {
         &self.state.buses
+    }
+
+    /// Access timings.
+    #[inline]
+    pub(crate) fn timings(&self) -> &RefCell<GlobalTimings> {
+        &self.state.timings
     }
 }
 
