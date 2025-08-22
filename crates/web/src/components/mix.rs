@@ -6,8 +6,8 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 use yew_router::prelude::*;
 
-use crate::components::Slider;
-use crate::{Global, GlobalSamples, Route};
+use crate::components::{SampleSource, Slider};
+use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
@@ -18,7 +18,6 @@ pub(crate) struct MixPortState {
 
 pub(crate) enum Msg {
     SetGlobal(Global),
-    SetGlobalSamples(GlobalSamples),
     SelectBus(BusUuid),
     SelectIO,
 }
@@ -35,8 +34,6 @@ pub(crate) struct Props {
 pub(crate) struct Mix {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    samples: GlobalSamples,
-    _samples_handle: ContextHandle<GlobalSamples>,
     navigator: Navigator,
 }
 
@@ -44,36 +41,32 @@ impl Component for Mix {
     type Message = Msg;
     type Properties = Props;
 
+    #[inline]
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetGlobalSamples))
-            .expect_throw("missing global samples");
-
         let navigator = ctx.link().navigator().expect("missing navigator");
 
         Self {
             global,
             _global_handle,
-            samples,
-            _samples_handle,
             navigator,
         }
     }
 
+    #[inline]
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        ctx.props().ready != old.ready || ctx.props().bus != old.bus
+    }
+
+    #[inline]
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetGlobal(global) => {
                 self.global = global;
-                true
-            }
-            Msg::SetGlobalSamples(samples) => {
-                self.samples = samples;
                 true
             }
             Msg::SelectBus(bus_id) => {
@@ -108,7 +101,6 @@ impl Component for Mix {
 
         let direction_sliders = |direction: Direction, filters: &HashSet<PortUuid>| {
             let ports = self.global.ports().borrow();
-            let samples = self.samples.samples().borrow();
 
             Some(html! {
                 <div class="rows">
@@ -125,7 +117,6 @@ impl Component for Mix {
                             }
 
                             let port_id = p.id;
-                            let sample = samples.get(p.id);
 
                             let base = MixPortState {
                                 gain: p.slider.gain,
@@ -167,7 +158,7 @@ impl Component for Mix {
                                     to={to}
                                     to_color={to_color}
                                     channel={p.channel}
-                                    {sample}
+                                    sample_source={SampleSource::Port(port_id)}
                                     {onmute}
                                     mute={p.slider.mute}
                                     {onsolo}
@@ -199,7 +190,6 @@ impl Component for Mix {
 
         if let Some(bus) = bus {
             let ports = self.global.ports().borrow();
-            let samples = self.samples.bus_samples().borrow();
 
             let mut links = Vec::new();
 
@@ -224,7 +214,6 @@ impl Component for Mix {
                             let bus_id = bus.id;
 
                             let state = bus.links.get(&link)?;
-                            let sample = samples.get(bus.id, link);
 
                             let base = MixPortState {
                                 gain: state.gain,
@@ -246,7 +235,7 @@ impl Component for Mix {
                                     to={to.name.clone()}
                                     to_color={to.color}
                                     channel={to.channel}
-                                    {sample}
+                                    sample_source={SampleSource::Bus(bus_id, link)}
                                     {onmute}
                                     mute={state.mute}
                                     {onsolo}

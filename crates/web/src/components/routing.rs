@@ -24,7 +24,6 @@ impl From<ws::Error> for Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    pub(crate) onwebsocketerror: Callback<ws::Error>,
     pub(crate) ready: bool,
     #[prop_or_default]
     pub(crate) filter_from: PortUuid,
@@ -32,6 +31,7 @@ pub(crate) struct Props {
     pub(crate) filter_to: PortUuid,
     #[prop_or_default]
     pub(crate) filter_bus: Option<BusUuid>,
+    pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
 pub(crate) struct Routing {
@@ -46,6 +46,7 @@ impl Component for Routing {
     type Message = Msg;
     type Properties = Props;
 
+    #[inline]
     fn create(ctx: &Context<Self>) -> Self {
         let (ws, _ws_handle) = ctx
             .link()
@@ -66,6 +67,15 @@ impl Component for Routing {
         }
     }
 
+    #[inline]
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        ctx.props().ready != old.ready
+            || ctx.props().filter_from != old.filter_from
+            || ctx.props().filter_to != old.filter_to
+            || ctx.props().filter_bus != old.filter_bus
+    }
+
+    #[inline]
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetWs(ws) => {
@@ -102,6 +112,7 @@ impl Component for Routing {
         }
     }
 
+    #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ports = self.global.ports().borrow();
         let buses = self.global.buses().borrow();

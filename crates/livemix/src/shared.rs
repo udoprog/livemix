@@ -595,9 +595,8 @@ impl Port {
 
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) inputs: Vec<(PortUuid, f32)>,
-    pub(crate) outputs: Vec<(PortUuid, f32)>,
-    pub(crate) buses: Vec<((BusUuid, Link), f32)>,
+    pub(crate) port_samples: Vec<(PortUuid, f32)>,
+    pub(crate) bus_samples: Vec<((BusUuid, Link), f32)>,
 }
 
 struct SharedInner {

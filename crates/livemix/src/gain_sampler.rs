@@ -18,9 +18,8 @@ const MAX_QUEUE: usize = BIAS.len();
 #[derive(Clone)]
 struct Entry {
     timeout: Instant,
-    inputs: BTreeMap<PortUuid, f32>,
-    outputs: BTreeMap<PortUuid, f32>,
-    buses: BTreeMap<(BusUuid, Link), f32>,
+    port_samples: BTreeMap<PortUuid, f32>,
+    bus_samples: BTreeMap<(BusUuid, Link), f32>,
 }
 
 impl Entry {
@@ -28,9 +27,8 @@ impl Entry {
     fn new(deadline: Instant) -> Self {
         Self {
             timeout: deadline,
-            inputs: BTreeMap::new(),
-            outputs: BTreeMap::new(),
-            buses: BTreeMap::new(),
+            port_samples: BTreeMap::new(),
+            bus_samples: BTreeMap::new(),
         }
     }
 }
@@ -56,9 +54,8 @@ impl GainSampler {
         // Seed the channel.
         for _ in 0..4 {
             _ = sampling_return.send(Sampling {
-                inputs: Vec::with_capacity(64),
-                outputs: Vec::with_capacity(64),
-                buses: Vec::with_capacity(64),
+                port_samples: Vec::with_capacity(64),
+                bus_samples: Vec::with_capacity(64),
             });
         }
 
@@ -97,13 +94,11 @@ impl GainSampler {
             None => Entry::new(now + TIMEOUT),
         };
 
-        entry.inputs.clear();
-        entry.outputs.clear();
-        entry.buses.clear();
+        entry.port_samples.clear();
+        entry.bus_samples.clear();
 
-        entry.inputs.extend(sampling.inputs.drain(..));
-        entry.outputs.extend(sampling.outputs.drain(..));
-        entry.buses.extend(sampling.buses.drain(..));
+        entry.port_samples.extend(sampling.port_samples.drain(..));
+        entry.bus_samples.extend(sampling.bus_samples.drain(..));
 
         _ = self.sampling_return.send(sampling);
 
@@ -118,12 +113,12 @@ impl GainSampler {
                     continue;
                 }
 
-                for (&id, &s) in entry.inputs.iter() {
+                for (&id, &s) in entry.port_samples.iter() {
                     let v = self.port_samples.entry(id).or_default();
                     *v = v.max(s * bias);
                 }
 
-                for (&key, &s) in entry.buses.iter() {
+                for (&key, &s) in entry.bus_samples.iter() {
                     let v = self.bus_samples.entry(key).or_default();
                     *v = v.max(s * bias);
                 }

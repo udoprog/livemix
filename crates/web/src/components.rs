@@ -20,4 +20,4 @@ mod nav_extra;
 pub(crate) use self::nav_extra::NavExtra;
 
 mod visuals;
-pub(crate) use self::visuals::{Levels, LineLevels};
+pub(crate) use self::visuals::{Levels, LineLevels, SampleSource};

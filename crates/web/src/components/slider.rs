@@ -2,7 +2,7 @@ use api::{Channel, Color};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::Levels;
+use crate::components::{Levels, SampleSource};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -14,8 +14,6 @@ pub(crate) enum Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    #[prop_or_default]
-    pub(crate) ongain: Callback<f32>,
     #[prop_or_default]
     pub(crate) gain: f32,
     #[prop_or_default]
@@ -31,11 +29,13 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) channel: Channel,
     #[prop_or_default]
-    pub(crate) sample: f32,
+    pub(crate) sample_source: SampleSource,
     #[prop_or_default]
     pub(crate) mute: bool,
     #[prop_or_default]
     pub(crate) solo: bool,
+    #[prop_or_default]
+    pub(crate) ongain: Callback<f32>,
     #[prop_or_default]
     pub(crate) onmute: Callback<bool>,
     #[prop_or_default]
@@ -56,6 +56,7 @@ impl Component for Slider {
         }
     }
 
+    #[inline]
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetInput(input) => {
@@ -67,6 +68,7 @@ impl Component for Slider {
         false
     }
 
+    #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         if old.gain != ctx.props().gain {
             if let Some(input) = self.node.cast::<HtmlInputElement>() {
@@ -76,9 +78,19 @@ impl Component for Slider {
             }
         }
 
-        true
+        ctx.props().gain != old.gain
+            || ctx.props().disabled != old.disabled
+            || ctx.props().from != old.from
+            || ctx.props().from_color != old.from_color
+            || ctx.props().to != old.to
+            || ctx.props().to_color != old.to_color
+            || ctx.props().channel != old.channel
+            || ctx.props().sample_source != old.sample_source
+            || ctx.props().mute != old.mute
+            || ctx.props().solo != old.solo
     }
 
+    #[inline]
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if let Some(input) = self.node.cast::<HtmlInputElement>() {
             let value = gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS);
@@ -87,6 +99,7 @@ impl Component for Slider {
         }
     }
 
+    #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
         let oninput = Callback::from({
             let link = ctx.link().clone();
@@ -226,7 +239,7 @@ impl Component for Slider {
                 <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
 
                 <section class="columns knob">
-                    <Levels class="slider-adjust" sample={ctx.props().sample} />
+                    <Levels class="slider-adjust" sample_source={ctx.props().sample_source} />
 
                     <input
                         ref={&self.node}

@@ -180,9 +180,10 @@ where
                     self.inner.process(node).context("Processing node")?;
 
                     if let Ok(mut sampling) = self.sampling_return.try_recv() {
-                        sampling.inputs.clear();
+                        sampling.port_samples.clear();
+
                         sampling
-                            .inputs
+                            .port_samples
                             .extend(self.inner.input_data.iter().filter_map(|d| {
                                 if d.uuid.is_empty() {
                                     None
@@ -191,9 +192,8 @@ where
                                 }
                             }));
 
-                        sampling.outputs.clear();
                         sampling
-                            .outputs
+                            .port_samples
                             .extend(self.inner.output_data.iter().filter_map(|d| {
                                 if d.uuid.is_empty() {
                                     None
@@ -209,8 +209,8 @@ where
                             })
                         });
 
-                        sampling.buses.clear();
-                        sampling.buses.extend(iter);
+                        sampling.bus_samples.clear();
+                        sampling.bus_samples.extend(iter);
 
                         _ = self.sampling_send.try_send(sampling);
                     }
