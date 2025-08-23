@@ -1,4 +1,6 @@
+use std::future::Pending;
 use std::mem;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -9,23 +11,39 @@ use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
 use tokio::time;
 
-use crate::config;
-use crate::{AudioBackend, GainSampler, Shared};
+use crate::{AudioBackend, Config, GainSampler, Shared};
 
-pub struct Application {
+pub struct Application<F = Pending<()>> {
+    config_path: Option<PathBuf>,
     listener: TcpListener,
     without_audio: bool,
+    shutdown: F,
 }
 
 impl Application {
     /// Construct a new application listening to the given socket.
+    #[inline]
     pub fn new(listener: TcpListener) -> Self {
         Self {
+            config_path: None,
             listener,
             without_audio: false,
+            shutdown: std::future::pending(),
         }
     }
 
+    /// Set a configuration path.
+    #[inline]
+    pub fn with_config_path(mut self, config_path: impl AsRef<Path>) -> Self {
+        self.config_path = Some(config_path.as_ref().to_owned());
+        self
+    }
+}
+
+impl<F> Application<F>
+where
+    F: Future,
+{
     /// Disable audio processing.
     #[inline]
     pub fn without_audio(mut self) -> Self {
@@ -33,11 +51,33 @@ impl Application {
         self
     }
 
+    /// Modify the application with a custom shutdown future.
+    ///
+    /// Once the future is signaled, the application should shut down.
+    ///
+    /// By default, this future never completes.
+    #[inline]
+    pub fn with_shutdown<U>(self, shutdown: U) -> Application<U>
+    where
+        U: Future,
+    {
+        Application {
+            config_path: self.config_path,
+            listener: self.listener,
+            without_audio: self.without_audio,
+            shutdown,
+        }
+    }
+
     pub async fn run(self) -> Result<()> {
         let (sampling_sender_send, sampling_sender_recv) = tokio::sync::mpsc::channel(4);
         let (sampling_return_send, sampling_return_recv) = std::sync::mpsc::channel();
 
-        let mut config = config::from_config().context("loading configuration from file")?;
+        let mut config = match &self.config_path {
+            Some(path) => Config::from_path(path).context("loading configuration from file")?,
+            None => Config::new(),
+        };
+
         let shared = Shared::from_config(&config).context("setting up shared state from config")?;
 
         let mut serve = pin!(crate::web::serve(shared.clone(), self.listener));
@@ -102,8 +142,8 @@ impl Application {
         let client = shared.notify_client();
 
         let mut timer = pin!(Fuse::empty());
-        let mut shutdown = pin!(ctrl_c());
-        let mut audio_is_running = true;
+        let mut ctrl_f = pin!(ctrl_c());
+        let mut shutdown = pin!(self.shutdown);
         let mut saving = pin!(Fuse::empty());
         let mut save_again = false;
 
@@ -112,8 +152,12 @@ impl Application {
 
         loop {
             tokio::select! {
-                _ = shutdown.as_mut() => {
+                _ = ctrl_f.as_mut() => {
                     tracing::info!("Received Ctrl-C, shutting down");
+                    break;
+                }
+                _ = shutdown.as_mut() => {
+                    tracing::info!("Received shutdown signal, shutting down");
                     break;
                 }
                 () = client.notified() => {
@@ -126,12 +170,16 @@ impl Application {
                         continue;
                     }
 
-                    if let Some(file) = config.serialize() {
-                        saving.set(Fuse::new(tokio::task::spawn_blocking(move || {
-                            if let Err(error) = file.save() {
-                                tracing::error!("Failed to save configuration: {error}");
-                            }
-                        })));
+                    if let Some(path) = &self.config_path {
+                        if let Some(file) = config.serialize() {
+                            let path = path.to_owned();
+
+                            saving.set(Fuse::new(tokio::task::spawn_blocking(move || {
+                                if let Err(error) = file.save(path) {
+                                    tracing::error!("Failed to save configuration: {error}");
+                                }
+                            })));
+                        }
                     }
                 }
                 _ = saving.as_mut() => {
@@ -151,21 +199,22 @@ impl Application {
                 result = audio.as_mut() => {
                     tracing::info!("Audio backend shut down");
                     result?;
-                    audio_is_running = false;
                     break;
                 },
             }
         }
 
-        if audio_is_running {
+        if !audio.is_empty() {
             tracing::info!("Waiting for audio backend to finish");
             audio_shutdown.write(1)?;
             audio.await.context("waiting for audio backend to finish")?;
         }
 
-        if let Some(file) = config.serialize() {
-            if let Err(error) = file.save() {
-                tracing::error!("Failed to save configuration: {error}");
+        if let Some(path) = &self.config_path {
+            if let Some(file) = config.serialize() {
+                if let Err(error) = file.save(path) {
+                    tracing::error!("Failed to save configuration: {error}");
+                }
             }
         }
 

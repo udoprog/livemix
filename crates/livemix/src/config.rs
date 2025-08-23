@@ -3,6 +3,7 @@ use std::collections::btree_map::Entry;
 use std::fs;
 use std::io;
 use std::mem;
+use std::path::Path;
 
 use anyhow::Result;
 use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
@@ -14,22 +15,20 @@ use uuid::Uuid;
 use crate::SharedClient;
 use crate::shared::{self, ClientEvent};
 
-const PATH: &str = "livemix.json";
-
 const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
 
 #[derive(Default, Clone, Debug)]
-pub struct BusLink {
+pub(crate) struct BusLink {
     /// Whether the link is enabled or not. Enabled is whether or not it's
     /// checked in the matrix and determines whether the link is in use.
-    pub enabled: bool,
+    pub(crate) enabled: bool,
     /// The volume of the port.
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// If the port is muted.
-    pub mute: bool,
+    pub(crate) mute: bool,
     /// If the port is soloed.
-    pub solo: bool,
+    pub(crate) solo: bool,
 }
 
 impl BusLink {
@@ -55,17 +54,17 @@ impl BusLink {
 }
 
 #[derive(Default, Clone, Debug)]
-pub struct Bus {
+pub(crate) struct Bus {
     /// The unique id of the bus.
-    pub id: BusUuid,
+    pub(crate) id: BusUuid,
     /// The name of the bus.
-    pub name: String,
+    pub(crate) name: String,
     /// Explicit ordering of the bus.
-    pub order: u32,
+    pub(crate) order: u32,
     /// Master gain on the bus.
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// Links.
-    pub links: BTreeMap<Link, BusLink>,
+    pub(crate) links: BTreeMap<Link, BusLink>,
 }
 
 impl Bus {
@@ -107,18 +106,87 @@ impl Bus {
 }
 
 #[derive(Debug)]
-pub struct Config {
+pub(crate) struct Config {
     /// Machine id.
-    pub id: String,
+    pub(crate) id: String,
     /// Ports.
-    pub ports: Vec<Port>,
+    pub(crate) ports: Vec<Port>,
     /// Buses.
-    pub buses: BTreeMap<BusUuid, Bus>,
+    pub(crate) buses: BTreeMap<BusUuid, Bus>,
     /// If the config in-memory has been modified.
-    pub changed: bool,
+    pub(crate) changed: bool,
 }
 
 impl Config {
+    /// Construct a new default config.
+    pub(crate) fn new() -> Self {
+        let mut config = Self {
+            id: random_id(),
+            ports: Vec::new(),
+            buses: BTreeMap::new(),
+            changed: true,
+        };
+
+        let main_bus_id = BusUuid::new(Uuid::now_v6(&config.machine_id()));
+
+        config.buses.insert(
+            main_bus_id,
+            Bus {
+                id: main_bus_id,
+                name: String::from("main"),
+                order: 0,
+                gain: 1.0,
+                links: BTreeMap::new(),
+            },
+        );
+
+        config
+    }
+
+    /// Load a configuration from default paths.
+    pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<Config> {
+        let config = match fs::read_to_string(path) {
+            Ok(data) => {
+                let mut out = String::with_capacity(data.len());
+
+                for line in data.split('\n') {
+                    let line = line.trim();
+
+                    if line.starts_with('#') {
+                        continue;
+                    }
+
+                    out.push_str(line.trim());
+                }
+
+                let file_config: FileConfig = musli::json::from_str(&out)?;
+                let ports = file_config.ports;
+
+                let (id, changed) = match file_config.id {
+                    Some(id) => (id, false),
+                    None => (random_id(), true),
+                };
+
+                let mut buses = BTreeMap::new();
+
+                for bus in file_config.buses {
+                    buses.insert(bus.id, Bus::from_config(bus));
+                }
+
+                Config {
+                    id,
+                    ports,
+                    buses,
+                    changed,
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Config::new(),
+            Err(e) => return Err(anyhow::Error::new(e)),
+        };
+
+        Ok(config)
+    }
+
     /// Derive a machine id from the configured id.
     pub(crate) fn machine_id(&self) -> [u8; 6] {
         let mut base = BASE;
@@ -131,7 +199,7 @@ impl Config {
     }
 
     /// Save the config to a file.
-    pub fn update_from_shared(&mut self, client: &SharedClient) -> Result<()> {
+    pub(crate) fn update_from_shared(&mut self, client: &SharedClient) -> Result<()> {
         let state = client.shared();
 
         while let Some(ev) = client.next() {
@@ -248,7 +316,7 @@ impl Config {
     }
 
     /// Save the configuration to a file.
-    pub fn serialize(&mut self) -> Option<FileConfig> {
+    pub(crate) fn serialize(&mut self) -> Option<FileConfig> {
         if !mem::take(&mut self.changed) {
             return None;
         }
@@ -290,72 +358,6 @@ impl Config {
     }
 }
 
-/// Load a configuration from default paths.
-pub fn from_config() -> Result<Config> {
-    let config = match fs::read_to_string(PATH) {
-        Ok(data) => {
-            let mut out = String::with_capacity(data.len());
-
-            for line in data.split('\n') {
-                let line = line.trim();
-
-                if line.starts_with('#') {
-                    continue;
-                }
-
-                out.push_str(line.trim());
-            }
-
-            let file_config: FileConfig = musli::json::from_str(&out)?;
-            let ports = file_config.ports;
-
-            let (id, changed) = match file_config.id {
-                Some(id) => (id, false),
-                None => (random_id(), true),
-            };
-
-            let mut buses = BTreeMap::new();
-
-            for bus in file_config.buses {
-                buses.insert(bus.id, Bus::from_config(bus));
-            }
-
-            Config {
-                id,
-                ports,
-                buses,
-                changed,
-            }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let mut config = Config {
-                id: random_id(),
-                ports: Vec::new(),
-                buses: BTreeMap::new(),
-                changed: true,
-            };
-
-            let main_bus_id = BusUuid::new(Uuid::now_v6(&config.machine_id()));
-
-            config.buses.insert(
-                main_bus_id,
-                Bus {
-                    id: main_bus_id,
-                    name: String::from("main"),
-                    order: 0,
-                    gain: 1.0,
-                    links: BTreeMap::new(),
-                },
-            );
-
-            config
-        }
-        Err(e) => return Err(anyhow::Error::new(e)),
-    };
-
-    Ok(config)
-}
-
 /// Generate a random identifier.
 pub(crate) fn random_id() -> String {
     let mut rng = rand::rng();
@@ -369,33 +371,33 @@ pub(crate) fn random_id() -> String {
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
-pub struct Port {
+pub(crate) struct Port {
     /// The direction of the port.
-    pub direction: Direction,
+    pub(crate) direction: Direction,
     /// The port identifiers.
-    pub id: PortUuid,
+    pub(crate) id: PortUuid,
     /// Explicit ordering of the port.
     ///
     /// If two order values are equal, the ports are ordered by their id.
     #[musli(default, skip_encoding_if = is_default)]
-    pub order: u32,
+    pub(crate) order: u32,
     /// The channel the port is assigned to.
     #[musli(default, skip_encoding_if = is_default)]
-    pub channel: Channel,
+    pub(crate) channel: Channel,
     /// The color of the port.
     #[musli(default, skip_encoding_if = is_default)]
-    pub color: Color,
+    pub(crate) color: Color,
     /// The name of the output port.
-    pub name: String,
+    pub(crate) name: String,
     /// The volume of the port.
     #[musli(default, skip_encoding_if = is_default)]
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// If the port is muted.
     #[musli(default, skip_encoding_if = is_false)]
-    pub mute: bool,
+    pub(crate) mute: bool,
     /// If the port is soloed.
     #[musli(default, skip_encoding_if = is_false)]
-    pub solo: bool,
+    pub(crate) solo: bool,
 }
 
 impl Port {
@@ -434,23 +436,23 @@ fn is_false(value: &bool) -> bool {
 
 /// File representation of a link.
 #[derive(Default, Clone, Debug, Encode, Decode)]
-pub struct FileBusLink {
+pub(crate) struct FileBusLink {
     /// The input port the links is connected to.
-    pub from: PortUuid,
+    pub(crate) from: PortUuid,
     /// The output port the links is connected to.
-    pub to: PortUuid,
+    pub(crate) to: PortUuid,
     /// Whether the link is enabled or not.
     #[musli(default, skip_encoding_if = is_false)]
-    pub enabled: bool,
+    pub(crate) enabled: bool,
     /// The volume of the port.
     #[musli(default, skip_encoding_if = is_one)]
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// If the port is muted.
     #[musli(default, skip_encoding_if = is_false)]
-    pub mute: bool,
+    pub(crate) mute: bool,
     /// If the port is soloed.
     #[musli(default, skip_encoding_if = is_false)]
-    pub solo: bool,
+    pub(crate) solo: bool,
 }
 
 impl FileBusLink {
@@ -463,22 +465,22 @@ impl FileBusLink {
 }
 
 #[derive(Default, Clone, Debug, Encode, Decode)]
-pub struct FileBus {
+pub(crate) struct FileBus {
     /// The unique id of the bus.
-    pub id: BusUuid,
+    pub(crate) id: BusUuid,
     /// The name of the bus.
-    pub name: String,
+    pub(crate) name: String,
     /// Explicit ordering of the bus.
-    pub order: u32,
+    pub(crate) order: u32,
     /// Master gain on the bus.
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// Ports.
     #[musli(default, skip_encoding_if = Vec::is_empty)]
-    pub links: Vec<FileBusLink>,
+    pub(crate) links: Vec<FileBusLink>,
 }
 
 #[derive(Default, Debug, Encode, Decode)]
-pub struct FileConfig {
+pub(crate) struct FileConfig {
     /// The unique identifier for the instance.
     #[musli(default, skip_encoding_if = Option::is_none)]
     id: Option<String>,
@@ -492,12 +494,13 @@ pub struct FileConfig {
 
 impl FileConfig {
     /// Save the configuration to file.
-    pub fn save(self) -> Result<()> {
-        tracing::info!("Saving configuration to {PATH}");
+    pub(crate) fn save(self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        tracing::info!("Saving configuration to {}", path.display());
 
         let mut f = NamedTempFile::new_in(".")?;
         musli::json::to_writer(&mut f, &self)?;
-        f.persist(PATH)?;
+        f.persist(path)?;
         Ok(())
     }
 }

@@ -14,7 +14,8 @@ pub(crate) mod web;
 mod shared;
 pub(crate) use shared::{Shared, SharedClient};
 
-pub(crate) mod config;
+mod config;
+pub(crate) use config::Config;
 
 mod gain_sampler;
 pub(crate) use gain_sampler::GainSampler;

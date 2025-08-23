@@ -265,7 +265,7 @@ impl Component for Ports {
 
                         html! {
                             <>
-                                <div key={port.id} class="columns gap-sm table">
+                                <div key={port.id} class="port columns gap-sm table">
                                     <section class="table-cell rows">
                                         {left}
                                     </section>

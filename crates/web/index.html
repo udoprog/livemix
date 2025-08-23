@@ -8,4 +8,37 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>LiveMix Web</title>
     </head>
+
+    <script>
+        /* this is a text fixture integrated into the application which allows
+        the fixture to wait for specific events */
+
+        window.queue = [];
+        window.what = null;
+
+        window.notify = function(what) {
+            if (window.what === what) {
+                return;
+            }
+
+            // iterate through window.queue and notify any promises which are waiting for this event and removed it from the list.
+            for (const item of window.queue) {
+                if (item.what === what) {
+                    item.resolve();
+                }
+            }
+
+            window.queue = window.queue.filter(item => item.what !== what);
+            window.what = what;
+        }
+
+        window.wait = function(what, resolve) {
+            if (window.what === what) {
+                resolve();
+                return;
+            }
+
+            window.queue.push({ resolve, what });
+        }
+    </script>
 </html>

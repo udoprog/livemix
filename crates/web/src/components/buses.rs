@@ -223,14 +223,14 @@ impl Component for Buses {
 
                         html! {
                             <section class="rows gap-sm">
-                                <span class="link text-block text-block-sm" title="Click to edit" onclick={onedit2}>{bus.name.clone()}</span>
+                                <span class="bus-name link text-block text-block-sm" title="Click to edit" onclick={onedit2}>{bus.name.clone()}</span>
                             </section>
                         }
                     };
 
                     html! {
                         <>
-                            <div key={bus.id} class="columns gap-sm table">
+                            <div key={bus.id} class="bus columns gap-sm table">
                                 <section class="table-cell rows">
                                     {left}
                                 </section>
@@ -250,6 +250,12 @@ impl Component for Buses {
                     </div>
                 })}
             </div>
+        }
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if ctx.props().ready {
+            crate::test::notify("page-buses");
         }
     }
 }
@@ -355,7 +361,7 @@ pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
     let value = value.borrow();
 
     html!(
-        <section class="rows gap-xs">
+        <section class="bus-update rows gap-xs">
             <section class="columns gap-xs">
             <section class="inline-form fill">
                 <input class="input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />

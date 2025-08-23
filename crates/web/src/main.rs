@@ -1,6 +1,7 @@
 mod components;
 mod gain;
 mod state;
+mod test;
 
 use std::collections::HashMap;
 use std::fmt::Write;

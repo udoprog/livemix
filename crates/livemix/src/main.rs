@@ -21,7 +21,7 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| anyhow!("Binding {bind}"))?;
 
-    let app = Application::new(listener);
+    let app = Application::new(listener).with_config_path("livemix.json");
     app.run().await?;
     Ok(())
 }

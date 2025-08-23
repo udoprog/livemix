@@ -3027,10 +3027,13 @@ dependencies = [
 name = "web"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
  "api",
  "console_error_panic_hook",
+ "futures-util",
  "livemix",
  "musli-web",
+ "serde_json",
  "thirtyfour",
  "tokio",
  "tracing",
