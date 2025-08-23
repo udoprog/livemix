@@ -322,7 +322,8 @@ where
 
 impl<'a> AudioBackend<'a, Poll> {
     /// Construct a new synchronous audio backend.
-    pub fn new(
+    #[allow(unused)]
+    pub(crate) fn new(
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
@@ -342,7 +343,8 @@ impl<'a> AudioBackend<'a, Poll> {
     }
 
     /// Run the audio backend synchronously.
-    pub fn run(&mut self) -> Result<()> {
+    #[allow(unused)]
+    pub(crate) fn run(&mut self) -> Result<()> {
         let mut alloc = bumpalo::Bump::new();
 
         loop {
@@ -358,7 +360,8 @@ impl<'a> AudioBackend<'a, Poll> {
 
 impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
     /// Construct a new asynchronous audio backend.
-    pub fn new_async(
+    #[allow(unused)]
+    pub(crate) fn new_async(
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
@@ -380,7 +383,8 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
     }
 
     /// Run the audio backend asynchronously.
-    pub async fn run_async(&mut self) -> Result<()> {
+    #[allow(unused)]
+    pub(crate) async fn run_async(&mut self) -> Result<()> {
         let mut alloc = bumpalo::Bump::new();
 
         loop {
@@ -1183,34 +1187,6 @@ impl Processor {
                         bus.routes.set_bit(from.index() as u32, to.index() as u32);
                     } else {
                         bus.routes.clear_bit(from.index() as u32, to.index() as u32);
-                    }
-                }
-                ClientEvent::LinkRemoved(bus_id, link) => {
-                    let Some((Direction::Input, from)) = self.to_port.get(&link.from) else {
-                        continue;
-                    };
-
-                    let Some((Direction::Output, to)) = self.to_port.get(&link.to) else {
-                        continue;
-                    };
-
-                    let Some(bus_id) = self.to_bus.get(&bus_id) else {
-                        continue;
-                    };
-
-                    let Some(bus) = self.bus_data.get_mut(bus_id.index()) else {
-                        continue;
-                    };
-
-                    bus.routes.clear_bit(from.index() as u32, to.index() as u32);
-
-                    if let Some(data) = bus.links.get_mut(from.index(), to.index()) {
-                        data.from = PortUuid::EMPTY;
-                        data.to = PortUuid::EMPTY;
-                        data.gain = 0.0;
-                        data.mute = false;
-                        data.solo = false;
-                        data.sample = 0.0;
                     }
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested in re-ordering events */ }

@@ -15,7 +15,7 @@ pod::macros::flags! {
     #[examples = [INPUT_PORTS]]
     #[not_set = []]
     #[module = livemix::shared]
-    pub struct ClientMask(u64) {
+    pub(crate) struct ClientMask(u64) {
         NONE;
         /// Volumes has been modified.
         VOLUMES = 1 << 0;
@@ -64,8 +64,6 @@ pub enum ClientEvent {
     BusesReordered,
     /// A link was added.
     LinkUpdated(BusUuid, Link),
-    /// A link was removed.
-    LinkRemoved(BusUuid, Link),
 }
 
 #[derive(Default)]
@@ -91,7 +89,7 @@ struct ClientInner {
 impl ClientInner {
     /// Update samples.
     #[inline]
-    pub fn update_samples<'a>(
+    pub(crate) fn update_samples<'a>(
         &self,
         port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
         bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
@@ -129,32 +127,32 @@ pub struct SharedState<'a> {
 impl SharedState<'_> {
     /// Get ports.
     #[inline]
-    pub fn ports(&self) -> &Mutex<HashMap<PortUuid, Port>> {
+    pub(crate) fn ports(&self) -> &Mutex<HashMap<PortUuid, Port>> {
         &self.inner.ports
     }
 
     /// Get buses.
     #[inline]
-    pub fn buses(&self) -> &Mutex<HashMap<BusUuid, Bus>> {
+    pub(crate) fn buses(&self) -> &Mutex<HashMap<BusUuid, Bus>> {
         &self.inner.buses
     }
 
     /// Lock and return information on input ports.
     #[inline]
-    pub fn shared_ports(&self) -> SharedPorts<'_> {
+    pub(crate) fn shared_ports(&self) -> SharedPorts<'_> {
         let ports = self.inner.ports.lock();
         SharedPorts { ports }
     }
 
     /// Lock and return information on buses.
     #[inline]
-    pub fn shared_buses(&self) -> SharedBuses<'_> {
+    pub(crate) fn shared_buses(&self) -> SharedBuses<'_> {
         let buses = self.inner.buses.lock();
         SharedBuses { buses }
     }
 
     #[inline]
-    pub fn update_client_samples<'a>(
+    pub(crate) fn update_client_samples<'a>(
         &self,
         port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)> + Copy,
         bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)> + Copy,
@@ -187,7 +185,7 @@ pub struct SharedPorts<'a> {
 
 impl SharedPorts<'_> {
     /// Get a reference to a port.
-    pub fn get(&self, port_id: PortUuid) -> Option<&Port> {
+    pub(crate) fn get(&self, port_id: PortUuid) -> Option<&Port> {
         self.ports.get(&port_id)
     }
 }
@@ -200,13 +198,13 @@ pub struct SharedBuses<'a> {
 impl SharedBuses<'_> {
     /// Get a reference to a bus.
     #[inline]
-    pub fn get(&self, bus_id: &BusUuid) -> Option<&Bus> {
+    pub(crate) fn get(&self, bus_id: &BusUuid) -> Option<&Bus> {
         self.buses.get(bus_id)
     }
 
     /// Iterate over buses.
     #[inline]
-    pub fn values(&self) -> impl Iterator<Item = &Bus> {
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Bus> {
         self.buses.values()
     }
 }
@@ -234,13 +232,13 @@ impl SharedClient {
 
     /// Get a notification for when samples have been updated.
     #[inline]
-    pub async fn samples_notified(&self) {
+    pub(crate) async fn samples_notified(&self) {
         self.inner.samples_notify.notified().await;
     }
 
     /// Collect output samples.
     #[inline]
-    pub fn take_samples(
+    pub(crate) fn take_samples(
         &self,
         port_samples: &mut Vec<(PortUuid, f32)>,
         bus_samples: &mut Vec<((BusUuid, Link), f32)>,
@@ -250,18 +248,8 @@ impl SharedClient {
         bus_samples.extend(sampling.bus_samples.drain(..));
     }
 
-    /// Update and replace samples.
-    #[inline]
-    pub fn update_samples<'a>(
-        &self,
-        port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
-    ) {
-        self.inner.update_samples(port_samples, bus_samples);
-    }
-
     /// Initialize client with events.
-    pub fn initialize(&self) {
+    pub(crate) fn initialize(&self) {
         let shared = self.shared();
         let ports = shared.ports().lock();
 
@@ -282,25 +270,25 @@ impl SharedClient {
 
     /// Get the next event for the client.
     #[inline]
-    pub fn next(&self) -> Option<ClientEvent> {
+    pub(crate) fn next(&self) -> Option<ClientEvent> {
         self.inner.queue.lock().pop_front()
     }
 
     /// Get the full shared state.
     #[inline]
-    pub fn shared(&self) -> SharedState<'_> {
+    pub(crate) fn shared(&self) -> SharedState<'_> {
         SharedState {
             inner: &self.inner.shared,
         }
     }
 
     /// Get the index of the client.
-    pub fn index(&self) -> usize {
+    pub(crate) fn index(&self) -> usize {
         self.inner.index
     }
 
     /// Set the volume for a port.
-    pub fn update_port_state(&self, port_id: PortUuid, f: impl FnOnce(&mut Port)) {
+    pub(crate) fn update_port_state(&self, port_id: PortUuid, f: impl FnOnce(&mut Port)) {
         let shared = self.shared();
         let mut ports = shared.ports().lock();
 
@@ -314,7 +302,13 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn add_port(&self, direction: api::Direction, name: &str, channel: Channel, color: Color) {
+    pub(crate) fn add_port(
+        &self,
+        direction: api::Direction,
+        name: &str,
+        channel: Channel,
+        color: Color,
+    ) {
         let mut ports = self.inner.shared.ports.lock();
 
         let port_id = PortUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
@@ -328,7 +322,7 @@ impl SharedClient {
     }
 
     /// Remove the given port.
-    pub fn remove_port(&self, port_id: PortUuid) {
+    pub(crate) fn remove_port(&self, port_id: PortUuid) {
         let mut ports = self.inner.shared.ports.lock();
 
         if ports.remove(&port_id).is_some() {
@@ -337,7 +331,7 @@ impl SharedClient {
     }
 
     /// Remove the given port.
-    pub fn update_port(&self, port_id: PortUuid, edit: impl FnOnce(&mut Port) -> bool) {
+    pub(crate) fn update_port(&self, port_id: PortUuid, edit: impl FnOnce(&mut Port) -> bool) {
         let mut ports = self.inner.shared.ports.lock();
 
         let Some(port) = ports.get_mut(&port_id) else {
@@ -350,7 +344,7 @@ impl SharedClient {
     }
 
     /// Reorder the given port.
-    pub fn reorder_port(&self, port_id: PortUuid, delta: i32) {
+    pub(crate) fn reorder_port(&self, port_id: PortUuid, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
@@ -400,7 +394,7 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn add_bus(&self, name: &str) {
+    pub(crate) fn add_bus(&self, name: &str) {
         let mut buses = self.inner.shared.buses.lock();
 
         let bus_id = BusUuid::new(Uuid::now_v6(&self.inner.shared.machine_id));
@@ -411,7 +405,7 @@ impl SharedClient {
     }
 
     /// Remove the given bus.
-    pub fn remove_bus(&self, bus_id: BusUuid) {
+    pub(crate) fn remove_bus(&self, bus_id: BusUuid) {
         let mut buses = self.inner.shared.buses.lock();
 
         if buses.remove(&bus_id).is_some() {
@@ -420,7 +414,7 @@ impl SharedClient {
     }
 
     /// Remove the given bus.
-    pub fn edit_bus(&self, bus_id: BusUuid, name: &str) {
+    pub(crate) fn edit_bus(&self, bus_id: BusUuid, name: &str) {
         let mut buses = self.inner.shared.buses.lock();
 
         let Some(bus) = buses.get_mut(&bus_id) else {
@@ -440,7 +434,7 @@ impl SharedClient {
     }
 
     /// Reorder the given bus.
-    pub fn reorder_bus(&self, bus_id: BusUuid, delta: i32) {
+    pub(crate) fn reorder_bus(&self, bus_id: BusUuid, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
@@ -481,7 +475,7 @@ impl SharedClient {
     }
 
     /// Set the volume for a port.
-    pub fn update_link(&self, bus_id: BusUuid, link: Link, f: impl FnOnce(&mut BusLink)) {
+    pub(crate) fn update_link(&self, bus_id: BusUuid, link: Link, f: impl FnOnce(&mut BusLink)) {
         let shared = self.shared();
         let mut buses = shared.buses().lock();
 
@@ -505,7 +499,7 @@ impl SharedClient {
     ///
     /// Note that if this client is not an asynchronous client, this will block
     /// forever.
-    pub async fn notified(&self) {
+    pub(crate) async fn notified(&self) {
         match &self.inner.notify {
             ClientNotify::Notify(notify) => notify.notified().await,
             ClientNotify::EventFd(..) => future::pending().await,
@@ -568,23 +562,23 @@ impl Bus {
 #[derive(Debug, Clone)]
 pub struct Port {
     /// The direction of the port.
-    pub direction: Direction,
+    pub(crate) direction: Direction,
     /// The port identifier.
-    pub id: PortUuid,
+    pub(crate) id: PortUuid,
     /// Order specification for the port.
-    pub order: u32,
+    pub(crate) order: u32,
     /// The name of the input port.
-    pub name: String,
+    pub(crate) name: String,
     /// The channel the port is assigned to.
-    pub channel: Channel,
+    pub(crate) channel: Channel,
     /// The color of the port.
-    pub color: Color,
+    pub(crate) color: Color,
     /// The volume set on the port.
-    pub gain: f32,
+    pub(crate) gain: f32,
     /// If the port is muted.
-    pub mute: bool,
+    pub(crate) mute: bool,
     /// If the port is soloed.
-    pub solo: bool,
+    pub(crate) solo: bool,
 }
 
 impl Port {
@@ -657,7 +651,7 @@ pub struct Shared {
 impl Shared {
     /// Construct new shared.
     #[inline]
-    pub fn from_config(config: &Config) -> Result<Self> {
+    pub(crate) fn from_config(config: &Config) -> Result<Self> {
         let ports = config
             .ports
             .iter()
@@ -700,19 +694,19 @@ impl Shared {
 
     /// Get a reference to the shared state.
     #[inline]
-    pub fn shared(&self) -> SharedState<'_> {
+    pub(crate) fn shared(&self) -> SharedState<'_> {
         SharedState { inner: &self.inner }
     }
 
     /// Set up a new client.
     #[inline]
-    pub fn notify_client(&self) -> SharedClient {
+    pub(crate) fn notify_client(&self) -> SharedClient {
         self.client_inner(ClientNotify::Notify(Notify::new()))
     }
 
     /// Set up a new client.
     #[inline]
-    pub fn event_fd_client(&self, event_fd: Arc<EventFd>) -> SharedClient {
+    pub(crate) fn event_fd_client(&self, event_fd: Arc<EventFd>) -> SharedClient {
         self.client_inner(ClientNotify::EventFd(event_fd))
     }
 

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::Result;
 use axum::Router;
 use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
@@ -23,11 +23,7 @@ pub(crate) fn common_routes(router: Router, shared: Shared) -> Router {
 }
 
 /// Set up the server that interacts with livemix.
-pub async fn serve(shared: Shared, bind: &str) -> Result<()> {
-    let listener = TcpListener::bind(bind)
-        .await
-        .with_context(|| anyhow!("Binding {bind}"))?;
-
+pub async fn serve(shared: Shared, listener: TcpListener) -> Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::any())
         .allow_methods(AllowMethods::any());
@@ -109,12 +105,6 @@ async fn handler(
                         gain: p.gain,
                         mute: p.mute,
                         solo: p.solo,
-                    }));
-                }
-                ClientEvent::LinkRemoved(bus_id, link) => {
-                    events.push(api::Event::LinkRemoved(api::LinkRemovedEvent {
-                        bus_id,
-                        link,
                     }));
                 }
                 ClientEvent::PortsReordered => {

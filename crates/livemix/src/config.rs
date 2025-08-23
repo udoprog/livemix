@@ -223,15 +223,6 @@ impl Config {
                         }
                     }
                 }
-                ClientEvent::LinkRemoved(bus_id, link) => {
-                    let Some(bus) = self.buses.get_mut(&bus_id) else {
-                        continue;
-                    };
-
-                    if bus.links.remove(&link).is_some() {
-                        self.changed = true;
-                    }
-                }
                 ClientEvent::PortsReordered => {
                     let ports = state.shared_ports();
 

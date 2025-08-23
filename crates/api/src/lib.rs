@@ -1068,8 +1068,6 @@ pub enum Event {
     BusRemoved(BusRemovedEvent),
     /// A streamed bus port state update.
     LinkUpdated(LinkUpdatedEvent),
-    /// A link has been removed.
-    LinkRemoved(LinkRemovedEvent),
     /// Update ports order.
     PortsOrdered(PortsOrderedEvent),
     /// Update buses order.

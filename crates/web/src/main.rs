@@ -282,15 +282,6 @@ impl Component for App {
                             link.solo = solo;
                         }
                     }
-                    api::Event::LinkRemoved(api::LinkRemovedEvent { bus_id, link }) => {
-                        let mut buses = self.global.buses().borrow_mut();
-
-                        let Some(bus) = buses.get_mut(&bus_id) else {
-                            return false;
-                        };
-
-                        bus.links.remove(&link);
-                    }
                     api::Event::PortsOrdered(api::PortsOrderedEvent { orders }) => {
                         let mut ports = self.global.ports().borrow_mut();
 

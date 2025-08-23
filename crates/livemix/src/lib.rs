@@ -7,14 +7,17 @@ mod bundle;
 mod bundle;
 
 mod audio_backend;
-pub use audio_backend::AudioBackend;
+pub(crate) use audio_backend::AudioBackend;
 
-pub mod web;
+pub(crate) mod web;
 
 mod shared;
-pub use shared::{Shared, SharedClient};
+pub(crate) use shared::{Shared, SharedClient};
 
-pub mod config;
+pub(crate) mod config;
 
 mod gain_sampler;
-pub use gain_sampler::GainSampler;
+pub(crate) use gain_sampler::GainSampler;
+
+mod application;
+pub use self::application::Application;
