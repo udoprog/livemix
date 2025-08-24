@@ -1,9 +1,9 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::rc::Rc;
 
-use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
+use api::{BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid};
 
 #[derive(Debug)]
 pub(crate) struct Bus {
@@ -38,6 +38,109 @@ pub(crate) struct BusLink {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LocalControlGroup {
+    pub(crate) members: BTreeSet<ControlTarget>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ControlGroups {
+    groups: BTreeMap<ControlGroupUuid, LocalControlGroup>,
+    membership: HashMap<ControlTarget, BTreeSet<ControlGroupUuid>>,
+}
+
+impl ControlGroups {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            groups: BTreeMap::new(),
+            membership: HashMap::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn new_with(&mut self, target: ControlTarget) -> ControlGroupUuid {
+        let id = ControlGroupUuid::new(uuid::Uuid::new_v4());
+
+        self.unassign_all(target);
+
+        let group = LocalControlGroup {
+            members: BTreeSet::from([target]),
+        };
+
+        self.groups.insert(id, group);
+
+        self.membership.entry(target).or_default().insert(id);
+
+        id
+    }
+
+    #[inline]
+    pub(crate) fn assign(&mut self, target: ControlTarget, group_id: ControlGroupUuid) {
+        if let Some(group) = self.groups.get_mut(&group_id) {
+            let inserted = self.membership.entry(target).or_default().insert(group_id);
+
+            if inserted {
+                group.members.insert(target);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn unassign(&mut self, target: ControlTarget, id: ControlGroupUuid) {
+        if let Some(members) = self.membership.get_mut(&target) {
+            members.remove(&id);
+
+            if members.is_empty() {
+                self.membership.remove(&target);
+            }
+        }
+
+        if let Some(group) = self.groups.get_mut(&id) {
+            group.members.remove(&target);
+
+            if group.members.is_empty() {
+                self.groups.remove(&id);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn unassign_all(&mut self, target: ControlTarget) {
+        if let Some(group_ids) = self.membership.remove(&target) {
+            for group_id in group_ids {
+                if let Some(group) = self.groups.get_mut(&group_id) {
+                    group.members.retain(|&t| t != target);
+                    if group.members.is_empty() {
+                        self.groups.remove(&group_id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains(&self, group_id: ControlGroupUuid, target: ControlTarget) -> bool {
+        self.groups_of(target).contains(&group_id)
+    }
+
+    #[inline]
+    pub(crate) fn groups_of(&self, target: ControlTarget) -> &BTreeSet<ControlGroupUuid> {
+        static EMPTY: BTreeSet<ControlGroupUuid> = BTreeSet::new();
+        self.membership.get(&target).map(|v| v).unwrap_or(&EMPTY)
+    }
+
+    #[inline]
+    pub(crate) fn groups(&self) -> &BTreeMap<ControlGroupUuid, LocalControlGroup> {
+        &self.groups
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, group_id: ControlGroupUuid) -> Option<&LocalControlGroup> {
+        self.groups.get(&group_id)
+    }
 }
 
 #[derive(Debug)]
@@ -150,7 +253,6 @@ where
     T: Identifiable<I>,
     I: Copy + Hash + Eq + Ord,
 {
-    /// Insert a new value into the collection.
     pub(crate) fn insert(self, value: T) -> &'a mut T {
         let at = self.collection.data.len();
         self.collection.data.push(value);
@@ -219,13 +321,11 @@ where
         }
     }
 
-    /// Get a value by id.
     #[inline]
     pub(crate) fn get(&self, id: &I) -> Option<&T> {
         self.mapping.get(id).and_then(|&index| self.data.get(index))
     }
 
-    /// Get a value mutably by id.
     #[inline]
     pub(crate) fn get_mut(&mut self, id: &I) -> Option<&mut T> {
         self.mapping
@@ -233,7 +333,6 @@ where
             .and_then(|&index| self.data.get_mut(index))
     }
 
-    /// Sort the current collection.
     #[inline]
     pub(crate) fn sort(&mut self) {
         self.data.sort_by_key(|p| (p.order(), *p.id()));
@@ -244,7 +343,6 @@ where
         }
     }
 
-    /// Remove a value by id.
     #[inline]
     pub(crate) fn remove(&mut self, id: &I) -> Option<T> {
         let index = self.mapping.remove(id)?;
@@ -281,19 +379,16 @@ impl GlobalSamples {
         }
     }
 
-    /// Bump version.
     #[inline]
     pub(crate) fn bump(&mut self) {
         self.version = self.version.wrapping_add(1);
     }
 
-    /// Access samples.
     #[inline]
     pub(crate) fn samples(&self) -> &RefCell<Samples> {
         &self.state.samples
     }
 
-    /// Access bus samples.
     #[inline]
     pub(crate) fn bus_samples(&self) -> &RefCell<BusSamples> {
         &self.state.bus_samples
@@ -316,7 +411,6 @@ pub(crate) struct GlobalTimings {
 }
 
 impl GlobalTimings {
-    /// Get average timing.
     pub(crate) fn average(&self) -> u64 {
         if self.count == 0 {
             0
@@ -331,6 +425,7 @@ struct GlobalState {
     ports: RefCell<ById<PortUuid, Port>>,
     buses: RefCell<ById<BusUuid, Bus>>,
     timings: RefCell<GlobalTimings>,
+    control_groups: RefCell<ControlGroups>,
 }
 
 impl GlobalState {
@@ -340,6 +435,7 @@ impl GlobalState {
             ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
+            control_groups: RefCell::new(ControlGroups::new()),
         }
     }
 }
@@ -359,28 +455,29 @@ impl Global {
         }
     }
 
-    /// Bump version.
     #[inline]
     pub(crate) fn bump(&mut self) {
         self.version = self.version.wrapping_add(1);
     }
 
-    /// Access ports.
     #[inline]
     pub(crate) fn ports(&self) -> &RefCell<ById<PortUuid, Port>> {
         &self.state.ports
     }
 
-    /// Access buses.
     #[inline]
     pub(crate) fn buses(&self) -> &RefCell<ById<BusUuid, Bus>> {
         &self.state.buses
     }
 
-    /// Access timings.
     #[inline]
     pub(crate) fn timings(&self) -> &RefCell<GlobalTimings> {
         &self.state.timings
+    }
+
+    #[inline]
+    pub(crate) fn control_groups(&self) -> &RefCell<ControlGroups> {
+        &self.state.control_groups
     }
 }
 

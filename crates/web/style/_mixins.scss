@@ -23,6 +23,130 @@
     }
 }
 
-$mobile: 768px;
-$desktop: 1024px;
-$desktop-wide: 1440px;
+@mixin sizes($what, $size, $factor: 1.5) {
+    &-lg {
+        #{$what}: round(calc($size * $factor) / 2) * 2;
+    }
+
+    &, &-md {
+        #{$what}: calc(round($size) / 2) * 2;
+    }
+
+    &-sm {
+        #{$what}: round(calc($size / $factor) / 2) * 2;
+    }
+
+    &-xs {
+        #{$what}: round(calc($size / ($factor * $factor) / 2)) * 2;
+    }
+}
+
+@mixin font-sizes($sizes: 18px 14px 12px 10px) {
+    &-lg {
+        font-size: nth($sizes, 1);
+    }
+
+    &, &-md {
+        font-size: nth($sizes, 2);
+    }
+
+    &-sm {
+        font-size: nth($sizes, 3);
+    }
+
+    &-xs {
+        font-size: nth($sizes, 4);
+    }
+}
+
+@mixin input-padding($values: 14px 12px 10px 6px) {
+    &-lg {
+        padding-left: nth($values, 1);
+        padding-right: nth($values, 1);
+    }
+
+    &, &-md {
+        padding-left: nth($values, 2);
+        padding-right: nth($values, 2);
+    }
+
+    &-sm {
+        padding-left: nth($values, 3);
+        padding-right: nth($values, 3);
+    }
+
+    &-xs {
+        padding-left: nth($values, 4);
+        padding-right: nth($values, 4);
+    }
+}
+
+@mixin colorize($color, $hover: false) {
+    color: $color;
+
+    &.active {
+        color: $alternate-color;
+        background-color: color.scale($color, $lightness: 20%);
+    }
+}
+
+@mixin block-variant($color, $base, $hover: false) {
+    @include colorize($color, $hover: $hover);
+
+    @if $hover {
+        &:not(.disabled):not(.active):hover {
+            background-color: color.scale($color, $lightness: -60%) !important;
+        }
+    }
+
+    background-color: color.scale($color, $lightness: -70%);
+    border-width: 0;
+
+    @keyframes #{$base}-blink {
+        to {
+            color: $color;
+            background-color: color.scale($color, $lightness: -70%);
+        }
+    }
+
+    &.active.blink-active {
+        animation: #{$base}-blink 1s steps(2, jump-none) 2;
+        -webkit-animation: #{$base}-blink 1s steps(2, jump-none) 2;
+    }
+}
+
+@mixin block-variants($base, $hover: false) {
+    &-success {
+        @include block-variant($success-color, #{$base}-success, $hover: $hover);
+    }
+
+    &-danger {
+        @include block-variant($danger-color, #{$base}-danger, $hover: $hover);
+    }
+
+    &-warning {
+        @include block-variant($warning-color, #{$base}-warning, $hover: $hover);
+    }
+
+    &-primary {
+        @include block-variant($primary-color, #{$base}-primary, $hover: $hover);
+    }
+}
+
+@mixin color-variants($hover: false) {
+    &-success {
+        @include colorize($success-color, $hover: $hover);
+    }
+
+    &-danger {
+        @include colorize($danger-color, $hover: $hover);
+    }
+
+    &-warning {
+        @include colorize($warning-color, $hover: $hover);
+    }
+
+    &-primary {
+        @include colorize($primary-color, $hover: $hover);
+    }
+}

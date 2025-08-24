@@ -1,0 +1,47 @@
+
+$slider-base-height: 1000px;
+$slider-base-width: 140px;
+
+$thumb-base-height: 400px;
+$thumb-base-width: 200px;
+
+// The thumb knob is 140 / 1000 % the height of the slider.
+$thumb-factor: calc(140 / 1000);
+
+$link-color: #9cc4c7;
+$link-hover-color: color.scale($link-color, $lightness: 40%);
+
+$text-color: #d9d9d9;
+$light-text-color: #fafafa;
+$dark-text-color: #101010;
+$heading-color: #d9d9d9;
+
+$button-color: #d9d9d9;
+$primary-color: #81b1b4;
+$danger-color: #f55b56;
+$warning-color: #d9a300;
+$success-color: #87e475;
+$mute-color: #c97d7d;
+$solo-color: #c9c88f;
+$nav-color: $primary-color;
+$ports-color: #666666;
+$alternate-color: #2b2b2b;
+
+$table-border: #3a3a3a;
+$input-background: #1d1b1b;
+$input-padding: 0.5em;
+$size-default: inherit;
+$padding: 16px;
+$height-scale: 1.2;
+$font-size: 18px;
+$border-radius: 5px;
+$levels-size: 100px;
+$input-height: 34px;
+
+$mobile-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
+$desktop-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
+$desktop-wide-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
+
+$mobile: 768px;
+$desktop: 1024px;
+$desktop-wide: 1440px;

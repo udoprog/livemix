@@ -142,7 +142,7 @@ uuid! {
 }
 
 /// The target of a control group.
-#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum ControlTarget {
     #[musli(Text, name = "port")]

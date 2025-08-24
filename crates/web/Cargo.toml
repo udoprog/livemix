@@ -6,6 +6,7 @@ publish = false
 [dependencies]
 musli-web = { version = "0.0.134", features = ["yew021"] }
 api = { path = "../api" }
+uuid = { version = "1.18.0", features = ["v4", "js"] }
 
 wasm-bindgen = "0.2.100"
 web-sys = "0.3.77"

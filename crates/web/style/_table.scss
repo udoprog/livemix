@@ -1,0 +1,71 @@
+
+.table-row {
+    display: table-row;
+}
+
+td, .table-cell {
+    display: table-cell;
+    text-align: left;
+    vertical-align: top;
+
+    &.middle {
+        vertical-align: middle;
+    }
+
+    &.route {
+        width: 3em;
+        height: 3em;
+    }
+
+    & > * {
+        vertical-align: middle;
+    }
+
+    .input-grid {
+        width: 2em;
+        height: 2em;
+    }
+}
+
+.table-fill {
+    display: table-cell;
+    width: 100%;
+}
+
+.table-routing {
+    margin-top: calc($padding * 4);
+}
+
+.table {
+    display: table;
+
+    &-routing {
+        width: fit-content;
+        border-collapse: collapse;
+
+        .column-header {
+            position: relative;
+            font-weight: bold;
+            // transform: rotate(45deg);
+            vertical-align: bottom;
+            user-select: none;
+            white-space: nowrap;
+
+            & > section {
+                transform: rotate(-45deg);
+                transform-origin: bottom left;
+                width: 0px;
+                margin-left: 20px;
+            }
+        }
+
+        .row-header {
+            font-weight: bold;
+            padding: $border-radius;
+            vertical-align: middle;
+            text-align: right;
+            user-select: none;
+            white-space: nowrap;
+        }
+    }
+}

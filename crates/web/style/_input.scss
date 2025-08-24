@@ -1,0 +1,72 @@
+
+input {
+    &[type=text], &[type=checkbox] {
+        border: 1px solid $table-border;
+    }
+}
+
+.inline-form {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+
+    & > :first-child {
+        border-top-left-radius: $border-radius !important;
+        border-bottom-left-radius: $border-radius !important;
+    }
+
+    & > :last-child {
+        border-top-right-radius: $border-radius !important;
+        border-bottom-right-radius: $border-radius !important;
+    }
+
+    & > .btn, input[type=text] {
+        border-radius: 0;
+        border-width: 0;
+    }
+
+    .inline-label {
+        min-width: 8em;
+        text-align: left;
+        font-weight: bold;
+    }
+
+    .fill {
+        flex: 1;
+    }
+
+    & > input[type=text] {
+        color: $text-color;
+        background-color: $input-background;
+        border: 1 solid $text-color;
+        -moz-box-sizing: content-box;
+        -webkit-box-sizing: content-box;
+        box-sizing: content-box;
+        margin: 0;
+
+        &:focus {
+            outline: none;
+        }
+    }
+
+    & > input[type=color] {
+        border-width: 0;
+        padding: 0;
+    }
+
+    .input {
+        min-width: 10em;
+
+        &-narrow {
+            min-width: 2em;
+            width: 2em;
+        }
+
+        padding-top: 0;
+        padding-bottom: 0;
+
+        @include sizes(height, $input-height, $height-scale);
+        @include font-sizes();
+        @include input-padding();
+    }
+}

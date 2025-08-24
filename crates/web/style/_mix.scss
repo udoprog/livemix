@@ -1,0 +1,268 @@
+
+@mixin slider-knob-style($width) {
+    $height: round(calc(($width * $slider-base-height) / $slider-base-width));
+    $thumb-height: round(calc($height * $thumb-factor));
+    $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
+
+    height: $height;
+    width: $width;
+
+    &::-webkit-slider-thumb {
+        width: $thumb-width;
+        height: $thumb-height;
+    }
+
+    &::-moz-range-thumb {
+        width: $thumb-width;
+        height: $thumb-height;
+    }
+}
+
+@mixin slider-sizes($slider) {
+    $slider-width: map.get($slider, slider-width);
+    $slider-gap: map.get($slider, slider-gap);
+    $font-size: map.get($slider, font-size);
+    $border-radius: map.get($slider, border-radius);
+
+    $slider-knob-width: $slider-width * 0.9;
+    $slider-levels-width: $slider-width - $slider-knob-width;
+
+    width: $slider-width;
+
+    input[type=range].gain {
+        @include slider-knob-style($slider-knob-width);
+    }
+
+    .levels {
+        width: $slider-levels-width;
+    }
+
+    &-pad {
+        padding-left: $slider-gap;
+        padding-right: $slider-gap;
+        padding-bottom: $slider-gap;
+    }
+
+    &-gap {
+        gap: $slider-gap;
+    }
+
+    &-ports {
+        border-radius: $border-radius;
+        font-size: calc($font-size * 0.75);
+
+        .connect {
+            font-size: $font-size;
+            padding-top: calc($slider-gap / 2);
+            padding-bottom: calc($slider-gap / 2);
+        }
+
+        .port-color {
+            padding-top: calc($slider-gap / 2);
+            padding-bottom: calc($slider-gap / 2);
+        }
+    }
+
+    &-channel {
+        font-size: $font-size;
+        border-radius: $border-radius;
+        padding-top: $border-radius;
+        padding-bottom: $border-radius;
+    }
+
+    &-mute, &-solo {
+        font-size: $font-size;
+        border-radius: $border-radius;
+        height: $slider-width;
+        user-select: none;
+    }
+}
+
+@include until($desktop) {
+    .slider {
+        @include slider-sizes($mobile-slider);
+    }
+}
+
+@include from($desktop) {
+    .slider {
+        @include slider-sizes($desktop-slider);
+    }
+}
+
+@include from($desktop-wide) {
+    .slider {
+        @include slider-sizes($desktop-wide-slider);
+    }
+}
+
+.mix {
+    &-title {
+        border-bottom: 1px solid $table-border;
+    }
+}
+
+.map-arrow {
+    margin-top: 0.5em;
+    margin-bottom: 0.5em;
+}
+
+.levels {
+    position: relative;
+    width: 4px;
+    background-color: #00000000;
+    background: url('/assets/levels.svg') no-repeat center center;
+    background-size: auto 100%;
+    overflow: hidden;
+
+    &.slider-adjust {
+        top: 6%;
+        height: 88%;
+    }
+
+    &.vertical-adjust {
+        margin-right: 4px;
+        height: $levels-size;
+        margin-bottom: -40px;
+    }
+
+    &-cover {
+        width: auto;
+        margin-left: -1px;
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 100%;
+        background: rgba(0, 0, 0, 1);
+    }
+}
+
+.line-levels {
+    display: block;
+    position: relative;
+    width: $levels-size;
+    height: 4px;
+    background-color: #00000000;
+    background: url('/assets/line-levels.svg') no-repeat center center;
+    background-size: 100% auto;
+    overflow: hidden;
+
+    &-cover {
+        height: 6px;
+        margin-top: -1px;
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        background: rgba(0, 0, 0, 1);
+    }
+}
+
+.port-color {
+    &:not(.to) {
+        border-bottom-width: 6px;
+        border-bottom-style: solid;
+        border-bottom-color: #00000000;
+    }
+
+    &.to {
+        border-top-width: 6px;
+        border-top-style: solid;
+        border-top-color: #00000000;
+    }
+}
+
+.slider {
+    &-ports {
+        @include block-variant($ports-color, ports);
+
+        color: $light-text-color;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        user-select: none;
+
+        .invisible {
+            opacity: 0;
+        }
+
+        .port-color {
+            text-align: center;
+            width: 100%;
+        }
+    }
+
+    &-channel {
+        @include block-variant($button-color, slider-channel);
+    }
+
+    &-solo {
+        cursor: pointer;
+        @include block-variant($solo-color, slider-solo, $hover: true);
+    }
+
+    &-mute {
+        cursor: pointer;
+        @include block-variant($mute-color, slider-mute, $hover: true);
+    }
+
+    &-channel, &-mute, &-solo {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+    }
+
+    .knob {
+        background-color: $input-background;
+    }
+
+    input[type=range].gain {
+        flex: 1;
+        margin: 0;
+        padding: 0;
+
+        -webkit-appearance: none;
+        appearance: none;
+        writing-mode: vertical-lr;
+        direction: rtl;
+
+        vertical-align: bottom;
+
+        background-color: $input-background;
+        background-image: url('/assets/notches.svg');
+        background-repeat: no-repeat;
+        background-position-x: center;
+        background-position-y: center;
+        background-size: auto 100%;
+
+        &::-webkit-slider-runnable-track {
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        &::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            background: url('/assets/thumb.svg') no-repeat center center;
+            background-size: auto 100%;
+            border: 0;
+            border-radius: $border-radius;
+            cursor: pointer;
+        }
+
+        &::-moz-range-thumb {
+            appearance: none;
+            background: url('/assets/thumb.svg') no-repeat center center;
+            background-size: auto 100%;
+            border: 0;
+            border-radius: $border-radius;
+            cursor: pointer;
+        }
+    }
+}

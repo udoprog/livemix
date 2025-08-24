@@ -1,13 +1,16 @@
 use std::collections::HashSet;
 
-use api::{AuxPort, Channel, Color, Direction, PortUuid};
+use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid};
 use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::{ButtonLink, LineLevels};
+use crate::components::control_groups::GroupSelect;
+use crate::components::{
+    ButtonLink, ControlGroupBadge, ControlGroupButton, ControlGroupMenu, LineLevels,
+};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -23,6 +26,8 @@ pub(crate) enum Msg {
     OnRemovePort(ws::Packet<api::RemovePort>),
     OnRenamePort(ws::Packet<api::UpdatePort>),
     OnReorderPort(ws::Packet<api::ReorderPort>),
+    ToggleControlGroupMenu(PortUuid, bool),
+    AssignToGroup(PortUuid, GroupSelect),
 }
 
 impl From<ws::Error> for Msg {
@@ -40,6 +45,7 @@ pub(crate) struct Props {
 
 pub(crate) struct Ports {
     edited: HashSet<PortUuid>,
+    control_group_menus_open: HashSet<PortUuid>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
@@ -68,6 +74,7 @@ impl Component for Ports {
 
         Self {
             edited: HashSet::new(),
+            control_group_menus_open: HashSet::new(),
             ws,
             _ws_handle: _ws_handle,
             global,
@@ -185,6 +192,42 @@ impl Component for Ports {
 
                 true
             }
+            Msg::ToggleControlGroupMenu(port_id, open) => {
+                if open {
+                    self.control_group_menus_open.insert(port_id);
+                } else {
+                    self.control_group_menus_open.remove(&port_id);
+                }
+
+                true
+            }
+            Msg::AssignToGroup(port_id, group_select) => {
+                let target = ControlTarget::Port { id: port_id };
+
+                {
+                    let mut control_groups = self.global.control_groups().borrow_mut();
+
+                    match group_select {
+                        GroupSelect::New => {
+                            control_groups.new_with(target);
+                        }
+                        GroupSelect::Toggle(group_id) => {
+                            if control_groups.contains(group_id, target) {
+                                control_groups.unassign(target, group_id);
+                            } else {
+                                control_groups.assign(target, group_id);
+                            }
+                        }
+                        GroupSelect::RemoveAll => {
+                            control_groups.unassign_all(target);
+                            self.control_group_menus_open.remove(&port_id);
+                        }
+                    }
+                }
+
+                self.global.bump();
+                true
+            }
         }
     }
 
@@ -245,6 +288,7 @@ impl Component for Ports {
                             left = html! {
                                 <section class="rows gap-sm">
                                     <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
+                                    {render_control_group_ui(ctx, port_id, self.control_group_menus_open.contains(&port_id))}
                                 </section>
                             };
 
@@ -778,4 +822,33 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
     }
 
     html.into()
+}
+
+fn render_control_group_ui(ctx: &Context<Ports>, port_id: PortUuid, open: bool) -> Html {
+    let target = ControlTarget::Port { id: port_id };
+
+    let onclick = ctx
+        .link()
+        .callback(move |_| Msg::ToggleControlGroupMenu(port_id, !open));
+
+    let onclose = ctx
+        .link()
+        .callback(move |_| Msg::ToggleControlGroupMenu(port_id, false));
+
+    let ongroupselect = ctx
+        .link()
+        .callback(move |group_select: GroupSelect| Msg::AssignToGroup(port_id, group_select));
+
+    html! {
+        <div class="control-group-section">
+            <ControlGroupBadge {target} />
+            <ControlGroupButton {target} {onclick} />
+            <ControlGroupMenu
+                {target}
+                {open}
+                {ongroupselect}
+                {onclose}
+            />
+        </div>
+    }
 }
