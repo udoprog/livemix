@@ -295,6 +295,37 @@ impl Component for App {
                             max,
                         };
                     }
+                    api::Event::ControlGroupCreated(api::ControlGroupCreatedEvent {
+                        group_id,
+                        target,
+                    }) => {
+                        self.global
+                            .control_groups()
+                            .borrow_mut()
+                            .create_group(group_id, target);
+                    }
+                    api::Event::ControlGroupUpdated(api::ControlGroupUpdatedEvent {
+                        group_id,
+                        target,
+                        action,
+                    }) => {
+                        let mut control_groups = self.global.control_groups().borrow_mut();
+
+                        match action {
+                            api::ControlGroupAction::Assign => {
+                                control_groups.assign_to_control_group(group_id, target)
+                            }
+                            api::ControlGroupAction::Unassign => {
+                                control_groups.unassign_from_control_group(group_id, target)
+                            }
+                        }
+                    }
+                    api::Event::ControlTargetRemoved(api::ControlTargetRemovedEvent { target }) => {
+                        self.global
+                            .control_groups()
+                            .borrow_mut()
+                            .remove_target_from_all_groups(target);
+                    }
                 }
 
                 // Indicates that interior state has been changed.

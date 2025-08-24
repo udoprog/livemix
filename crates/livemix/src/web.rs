@@ -121,6 +121,29 @@ async fn handler(
                         orders: buses.values().map(|b| (b.id, b.order)).collect(),
                     }));
                 }
+                ClientEvent::ControlTargetAssigned(group_id, target) => {
+                    events.push(api::Event::ControlGroupUpdated(
+                        api::ControlGroupUpdatedEvent {
+                            group_id,
+                            target,
+                            action: api::ControlGroupAction::Assign,
+                        },
+                    ));
+                }
+                ClientEvent::ControlTargetUnassigned(group_id, target) => {
+                    events.push(api::Event::ControlGroupUpdated(
+                        api::ControlGroupUpdatedEvent {
+                            group_id,
+                            target,
+                            action: api::ControlGroupAction::Unassign,
+                        },
+                    ));
+                }
+                ClientEvent::ControlTargetRemoved(target) => {
+                    events.push(api::Event::ControlTargetRemoved(
+                        api::ControlTargetRemovedEvent { target },
+                    ));
+                }
             }
         }
 
@@ -341,6 +364,45 @@ impl ws::Handler for MyHandler {
                     .update_link(request.bus_id, request.link, move |p| {
                         p.enabled = request.enabled;
                     });
+
+                outgoing.write(api::Empty);
+            }
+            api::CreateControlGroup::KIND => {
+                let Some(request) = incoming.read::<api::CreateControlGroupRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().create_control_group(request.target);
+                outgoing.write(api::Empty);
+            }
+            api::UpdateControlGroup::KIND => {
+                let Some(request) = incoming.read::<api::UpdateControlGroupRequest>() else {
+                    return Ok(());
+                };
+
+                match request.action {
+                    api::ControlGroupAction::Assign => {
+                        self.client
+                            .shared()
+                            .assign_to_control_group(request.group_id, request.target);
+                    }
+                    api::ControlGroupAction::Unassign => {
+                        self.client
+                            .shared()
+                            .unassign_from_control_group(request.group_id, request.target);
+                    }
+                }
+
+                outgoing.write(api::Empty);
+            }
+            api::RemoveControlGroup::KIND => {
+                let Some(request) = incoming.read::<api::RemoveControlGroupRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .remove_from_all_control_groups(request.target);
 
                 outgoing.write(api::Empty);
             }

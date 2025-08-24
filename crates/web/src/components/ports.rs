@@ -28,6 +28,9 @@ pub(crate) enum Msg {
     OnReorderPort(ws::Packet<api::ReorderPort>),
     ToggleControlGroupMenu(PortUuid, bool),
     AssignToGroup(PortUuid, GroupSelect),
+    OnCreateControlGroup(ws::Packet<api::CreateControlGroup>),
+    OnUpdateControlGroup(ws::Packet<api::UpdateControlGroup>),
+    OnRemoveControlGroup(ws::Packet<api::RemoveControlGroup>),
 }
 
 impl From<ws::Error> for Msg {
@@ -54,6 +57,9 @@ pub(crate) struct Ports {
     update_port: ws::Request<api::UpdatePort>,
     remove_port: ws::Request<api::RemovePort>,
     reorder_port: ws::Request<api::ReorderPort>,
+    create_control_group: ws::Request<api::CreateControlGroup>,
+    update_control_group: ws::Request<api::UpdateControlGroup>,
+    remove_control_group: ws::Request<api::RemoveControlGroup>,
 }
 
 impl Component for Ports {
@@ -83,6 +89,9 @@ impl Component for Ports {
             update_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
             reorder_port: ws::Request::empty(),
+            create_control_group: ws::Request::empty(),
+            update_control_group: ws::Request::empty(),
+            remove_control_group: ws::Request::empty(),
         }
     }
 
@@ -204,28 +213,67 @@ impl Component for Ports {
             Msg::AssignToGroup(port_id, group_select) => {
                 let target = ControlTarget::Port { id: port_id };
 
-                {
-                    let mut control_groups = self.global.control_groups().borrow_mut();
+                match group_select {
+                    GroupSelect::New => {
+                        self.create_control_group = self.ws.request(
+                            ctx,
+                            api::CreateControlGroupRequest { target },
+                            Msg::OnCreateControlGroup,
+                        );
+                    }
+                    GroupSelect::Toggle(group_id) => {
+                        let target = ControlTarget::Port { id: port_id };
+                        let groups = self.global.control_groups().borrow();
+                        let current_groups = groups.groups_of(target);
+                        let is_assigned = current_groups.contains(&group_id);
 
-                    match group_select {
-                        GroupSelect::New => {
-                            control_groups.new_with(target);
-                        }
-                        GroupSelect::Toggle(group_id) => {
-                            if control_groups.contains(group_id, target) {
-                                control_groups.unassign(target, group_id);
-                            } else {
-                                control_groups.assign(target, group_id);
-                            }
-                        }
-                        GroupSelect::RemoveAll => {
-                            control_groups.unassign_all(target);
-                            self.control_group_menus_open.remove(&port_id);
-                        }
+                        let action = if is_assigned {
+                            api::ControlGroupAction::Unassign
+                        } else {
+                            api::ControlGroupAction::Assign
+                        };
+
+                        self.update_control_group = self.ws.request(
+                            ctx,
+                            api::UpdateControlGroupRequest {
+                                group_id,
+                                target,
+                                action,
+                            },
+                            Msg::OnUpdateControlGroup,
+                        );
+                    }
+                    GroupSelect::RemoveAll => {
+                        self.remove_control_group = self.ws.request(
+                            ctx,
+                            api::RemoveControlGroupRequest { target },
+                            Msg::OnRemoveControlGroup,
+                        );
+                        self.control_group_menus_open.remove(&port_id);
                     }
                 }
 
-                self.global.bump();
+                true
+            }
+            Msg::OnCreateControlGroup(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
+            Msg::OnUpdateControlGroup(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
+            Msg::OnRemoveControlGroup(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
                 true
             }
         }

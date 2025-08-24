@@ -40,9 +40,9 @@ pub(crate) struct BusLink {
     pub(crate) solo: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Default, Debug, Clone)]
 pub(crate) struct LocalControlGroup {
-    pub(crate) members: BTreeSet<ControlTarget>,
+    pub(crate) targets: BTreeSet<ControlTarget>,
 }
 
 #[derive(Debug)]
@@ -61,72 +61,6 @@ impl ControlGroups {
     }
 
     #[inline]
-    pub(crate) fn new_with(&mut self, target: ControlTarget) -> ControlGroupUuid {
-        let id = ControlGroupUuid::new(uuid::Uuid::new_v4());
-
-        self.unassign_all(target);
-
-        let group = LocalControlGroup {
-            members: BTreeSet::from([target]),
-        };
-
-        self.groups.insert(id, group);
-
-        self.membership.entry(target).or_default().insert(id);
-
-        id
-    }
-
-    #[inline]
-    pub(crate) fn assign(&mut self, target: ControlTarget, group_id: ControlGroupUuid) {
-        if let Some(group) = self.groups.get_mut(&group_id) {
-            let inserted = self.membership.entry(target).or_default().insert(group_id);
-
-            if inserted {
-                group.members.insert(target);
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn unassign(&mut self, target: ControlTarget, id: ControlGroupUuid) {
-        if let Some(members) = self.membership.get_mut(&target) {
-            members.remove(&id);
-
-            if members.is_empty() {
-                self.membership.remove(&target);
-            }
-        }
-
-        if let Some(group) = self.groups.get_mut(&id) {
-            group.members.remove(&target);
-
-            if group.members.is_empty() {
-                self.groups.remove(&id);
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn unassign_all(&mut self, target: ControlTarget) {
-        if let Some(group_ids) = self.membership.remove(&target) {
-            for group_id in group_ids {
-                if let Some(group) = self.groups.get_mut(&group_id) {
-                    group.members.retain(|&t| t != target);
-                    if group.members.is_empty() {
-                        self.groups.remove(&group_id);
-                    }
-                }
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn contains(&self, group_id: ControlGroupUuid, target: ControlTarget) -> bool {
-        self.groups_of(target).contains(&group_id)
-    }
-
-    #[inline]
     pub(crate) fn groups_of(&self, target: ControlTarget) -> &BTreeSet<ControlGroupUuid> {
         static EMPTY: BTreeSet<ControlGroupUuid> = BTreeSet::new();
         self.membership.get(&target).map(|v| v).unwrap_or(&EMPTY)
@@ -140,6 +74,70 @@ impl ControlGroups {
     #[inline]
     pub(crate) fn get(&self, group_id: ControlGroupUuid) -> Option<&LocalControlGroup> {
         self.groups.get(&group_id)
+    }
+
+    #[inline]
+    pub(crate) fn create_group(&mut self, group_id: ControlGroupUuid, target: ControlTarget) {
+        let group = LocalControlGroup {
+            targets: std::iter::once(target).collect(),
+        };
+        self.groups.insert(group_id, group);
+        self.membership.entry(target).or_default().insert(group_id);
+    }
+
+    #[inline]
+    pub(crate) fn assign_to_control_group(
+        &mut self,
+        group_id: ControlGroupUuid,
+        target: ControlTarget,
+    ) {
+        let group = self.groups.entry(group_id).or_default();
+        group.targets.insert(target);
+        self.membership.entry(target).or_default().insert(group_id);
+    }
+
+    #[inline]
+    pub(crate) fn unassign_from_control_group(
+        &mut self,
+        group_id: ControlGroupUuid,
+        target: ControlTarget,
+    ) {
+        let Some(group) = self.groups.get_mut(&group_id) else {
+            return;
+        };
+
+        group.targets.remove(&target);
+
+        if group.targets.is_empty() {
+            self.groups.remove(&group_id);
+        }
+
+        if let Some(memberships) = self.membership.get_mut(&target) {
+            memberships.remove(&group_id);
+
+            if memberships.is_empty() {
+                self.membership.remove(&target);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove_target_from_all_groups(&mut self, target: ControlTarget) {
+        let Some(group_ids) = self.membership.remove(&target) else {
+            return;
+        };
+
+        for group_id in group_ids {
+            let Some(group) = self.groups.get_mut(&group_id) else {
+                return;
+            };
+
+            group.targets.remove(&target);
+
+            if group.targets.is_empty() {
+                self.groups.remove(&group_id);
+            }
+        }
     }
 }
 

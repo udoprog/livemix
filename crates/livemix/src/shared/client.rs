@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::future;
 use std::sync::{Arc, Weak};
 
-use api::{BusUuid, Link, PortUuid};
+use api::{BusUuid, ControlGroupUuid, ControlTarget, Link, PortUuid};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -47,6 +47,12 @@ pub enum ClientEvent {
     BusesReordered,
     /// A link was added.
     LinkUpdated(BusUuid, Link),
+    /// A control target was assigned to a group.
+    ControlTargetAssigned(ControlGroupUuid, ControlTarget),
+    /// A control target was unassigned from a group.
+    ControlTargetUnassigned(ControlGroupUuid, ControlTarget),
+    /// A control target was removed from all groups.
+    ControlTargetRemoved(ControlTarget),
 }
 
 #[derive(Default)]
@@ -169,6 +175,12 @@ impl SharedClient {
 
             for &link in bus.links.keys() {
                 queue.push_back(ClientEvent::LinkUpdated(bus.id, link));
+            }
+        }
+
+        for (&group_id, group) in shared.control_groups().read().groups.iter() {
+            for &target in &group.targets {
+                queue.push_back(ClientEvent::ControlTargetAssigned(group_id, target));
             }
         }
     }

@@ -47,7 +47,7 @@ pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
 
     for (group_id, group) in groups.groups().iter() {
         let is_selected = current_group_ids.contains(group_id);
-        let member_tokens = render_member_tokens(&global, &group.members);
+        let member_tokens = render_member_tokens(&global, &group.targets);
 
         let on_toggle = {
             let on_group_select = on_group_select.clone();
@@ -145,7 +145,7 @@ pub fn control_group_badge(props: &ControlGroupBadgeProps) -> Html {
         .take(3)
         .map(|&group_id| {
             let color = group_color(group_id);
-            let count = groups.get(group_id).map(|g| g.members.len()).unwrap_or(0);
+            let count = groups.get(group_id).map(|g| g.targets.len()).unwrap_or(0);
             let title = format!("Control Group ({} members)", count);
 
             html! {

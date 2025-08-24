@@ -1193,6 +1193,12 @@ impl Processor {
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested in re-ordering events */ }
                 ClientEvent::BusesReordered { .. } => { /* not interested in re-ordering events */ }
+                ClientEvent::ControlTargetAssigned(_, _) => { /* not interested in control group events */
+                }
+                ClientEvent::ControlTargetUnassigned(_, _) => { /* not interested in control group events */
+                }
+                ClientEvent::ControlTargetRemoved(_) => { /* not interested in control group events */
+                }
             }
         }
 

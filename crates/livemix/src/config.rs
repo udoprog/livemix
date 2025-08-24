@@ -233,6 +233,51 @@ impl Config {
                         }
                     }
                 }
+                ClientEvent::ControlTargetAssigned(group_id, target) => {
+                    if let Some(group) = self.control_groups.iter_mut().find(|g| g.id == group_id) {
+                        if !group.targets.contains(&target) {
+                            group.targets.push(target);
+                            self.changed = true;
+                        }
+                    } else {
+                        self.control_groups.push(ControlGroup {
+                            id: group_id,
+                            targets: vec![target],
+                        });
+
+                        self.changed = true;
+                    }
+                }
+                ClientEvent::ControlTargetUnassigned(group_id, target) => {
+                    if let Some(group) = self.control_groups.iter_mut().find(|g| g.id == group_id) {
+                        if let Some(pos) = group.targets.iter().position(|&t| t == target) {
+                            group.targets.remove(pos);
+                            self.changed = true;
+
+                            if group.targets.is_empty() {
+                                self.control_groups.retain(|g| g.id != group_id);
+                            }
+                        }
+                    }
+                }
+                ClientEvent::ControlTargetRemoved(target) => {
+                    let mut groups_to_remove = Vec::new();
+
+                    for group in &mut self.control_groups {
+                        if let Some(pos) = group.targets.iter().position(|&t| t == target) {
+                            group.targets.remove(pos);
+                            self.changed = true;
+
+                            if group.targets.is_empty() {
+                                groups_to_remove.push(group.id);
+                            }
+                        }
+                    }
+
+                    for group_id in groups_to_remove {
+                        self.control_groups.retain(|g| g.id != group_id);
+                    }
+                }
             }
         }
 
@@ -440,7 +485,6 @@ impl Bus {
 #[derive(Default, Clone, Debug, Encode, Decode)]
 pub(crate) struct ControlGroup {
     pub(crate) id: ControlGroupUuid,
-    pub(crate) name: String,
     #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub(crate) targets: Vec<ControlTarget>,
 }

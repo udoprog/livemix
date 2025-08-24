@@ -60,6 +60,21 @@ api::define! {
         response<'de> = Empty;
     }
 
+    endpoint CreateControlGroup {
+        request<'de> = CreateControlGroupRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint UpdateControlGroup {
+        request<'de> = UpdateControlGroupRequest;
+        response<'de> = Empty;
+    }
+
+    endpoint RemoveControlGroup {
+        request<'de> = RemoveControlGroupRequest;
+        response<'de> = Empty;
+    }
+
     broadcast State {
         body<'de> = Event;
     }
@@ -1041,6 +1056,68 @@ pub struct LinkRemovedEvent {
     pub link: Link,
 }
 
+/// Create a new control group.
+#[derive(Debug, Encode, Decode)]
+pub struct CreateControlGroupRequest {
+    /// The target to include in the new control group.
+    pub target: ControlTarget,
+}
+
+/// Control group action.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+#[musli(Text)]
+pub enum ControlGroupAction {
+    #[musli(Text, name = "assign")]
+    Assign,
+    #[musli(Text, name = "unassign")]
+    Unassign,
+}
+
+/// Update control group membership.
+#[derive(Debug, Encode, Decode)]
+pub struct UpdateControlGroupRequest {
+    /// The target to modify.
+    pub target: ControlTarget,
+    /// The control group to assign or unassign.
+    pub group_id: ControlGroupUuid,
+    /// The action to perform.
+    pub action: ControlGroupAction,
+}
+
+/// Remove control group or unassign target from all groups.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveControlGroupRequest {
+    /// The target to remove from all control groups.
+    pub target: ControlTarget,
+}
+
+/// Control group created event.
+#[derive(Debug, Encode, Decode)]
+pub struct ControlGroupCreatedEvent {
+    /// The control group ID.
+    pub group_id: ControlGroupUuid,
+    /// The target that created the group.
+    pub target: ControlTarget,
+}
+
+/// Control group updated event.
+#[derive(Debug, Encode, Decode)]
+pub struct ControlGroupUpdatedEvent {
+    /// The control group ID.
+    pub group_id: ControlGroupUuid,
+    /// The target that was assigned or unassigned.
+    pub target: ControlTarget,
+    /// The action that was performed.
+    pub action: ControlGroupAction,
+}
+
+/// Control group removed event.
+#[derive(Debug, Encode, Decode)]
+pub struct ControlTargetRemovedEvent {
+    /// The target that was removed from all groups.
+    pub target: ControlTarget,
+}
+
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
@@ -1063,6 +1140,12 @@ pub enum Event {
     PortsOrdered(PortsOrderedEvent),
     /// Update buses order.
     BusesOrdered(BusesOrderedEvent),
+    /// Control group created.
+    ControlGroupCreated(ControlGroupCreatedEvent),
+    /// Control group updated.
+    ControlGroupUpdated(ControlGroupUpdatedEvent),
+    /// Control group removed.
+    ControlTargetRemoved(ControlTargetRemovedEvent),
     /// Received DSP timings.
     TimingsUpdated(TimingsEvent),
 }

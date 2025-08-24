@@ -1,5 +1,6 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice;
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
@@ -14,37 +15,50 @@ use crate::config::{self, Config};
 
 use super::{ClientEvent, ClientNotify, SharedClient, client};
 
+#[derive(Default)]
 pub(crate) struct ControlGroup {
-    id: ControlGroupUuid,
-    name: String,
-    targets: Vec<ControlTarget>,
+    pub(crate) targets: BTreeSet<ControlTarget>,
 }
 
 #[derive(Default)]
 pub(crate) struct ControlGroups {
-    groups: Vec<ControlGroup>,
-    targets: HashMap<ControlTarget, usize>,
+    pub(crate) groups: BTreeMap<ControlGroupUuid, ControlGroup>,
+    membership: HashMap<ControlTarget, BTreeSet<ControlGroupUuid>>,
+    assignments: HashMap<ControlTarget, Vec<ControlTarget>>,
 }
 
 impl ControlGroups {
-    fn push_config(&mut self, config: &config::ControlGroup) {
-        let index = self.groups.len();
-        let mut targets = Vec::new();
+    fn rebuild_all_assignments(&mut self) {
+        for (&target, targets) in &self.membership {
+            let assignments = self.assignments.entry(target).or_default();
+            assignments.clear();
 
-        for &t in &config.targets {
-            if self.targets.contains_key(&t) {
-                continue;
+            for &group_id in targets {
+                let Some(g) = self.groups.get(&group_id) else {
+                    return;
+                };
+
+                for &target in &g.targets {
+                    assignments.push(target);
+                }
             }
 
-            self.targets.insert(t, index);
-            targets.push(t);
+            assignments.sort();
+            assignments.dedup();
+        }
+    }
+
+    fn push_config(&mut self, config: &config::ControlGroup) {
+        let group_id = config.id;
+        let mut targets = BTreeSet::new();
+
+        for &t in &config.targets {
+            self.membership.entry(t).or_default().insert(group_id);
+            targets.insert(t);
         }
 
-        self.groups.push(ControlGroup {
-            id: config.id,
-            name: config.name.clone(),
-            targets,
-        });
+        self.groups.insert(group_id, ControlGroup { targets });
+        self.rebuild_all_assignments();
     }
 }
 
@@ -157,6 +171,12 @@ impl<'a> SharedState<'a> {
         &self.inner.buses
     }
 
+    /// Get control groups.
+    #[inline]
+    pub(crate) fn control_groups(&self) -> &RwLock<ControlGroups> {
+        &self.inner.control_groups
+    }
+
     /// Lock and return information on input ports.
     #[inline]
     pub(crate) fn shared_ports(&self) -> SharedPorts<'_> {
@@ -203,29 +223,14 @@ impl<'a> SharedState<'a> {
         let mut buses = self.inner.buses.lock();
         let control_groups = self.inner.control_groups.read();
 
-        if let Some(group) = control_groups.targets.get(&target)
-            && let Some(group) = control_groups.groups.get(*group)
-        {
-            for &target in &group.targets {
-                match target {
-                    ControlTarget::Port { id } => {
-                        if let Some(port) = ports.get_mut(&id) {
-                            f(&mut port.state);
-                            self.inner.notify(ClientEvent::PortUpdated(id));
-                        }
-                    }
-                    ControlTarget::BusLink { id, link } => {
-                        if let Some(bus) = buses.get_mut(&id) {
-                            if let Some(bus_link) = bus.links.get_mut(&link) {
-                                f(&mut bus_link.state);
-                                self.inner.notify(ClientEvent::LinkUpdated(id, link));
-                            }
-                        }
-                    }
-                }
-            }
+        let targets = if let Some(targets) = control_groups.assignments.get(&target) {
+            targets
         } else {
-            match target {
+            slice::from_ref(&target)
+        };
+
+        for target in targets {
+            match *target {
                 ControlTarget::Port { id } => {
                     if let Some(port) = ports.get_mut(&id) {
                         f(&mut port.state);
@@ -306,7 +311,6 @@ impl<'a> SharedState<'a> {
 
         sort.sort();
 
-        // Get current defacto position and calculate the new position.
         let Some((current, new)) = sort
             .iter()
             .position(|(_, id)| *id == port_id)
@@ -433,6 +437,95 @@ impl<'a> SharedState<'a> {
         f(data);
 
         self.inner.notify(ClientEvent::LinkUpdated(bus_id, link));
+    }
+
+    /// Create a new control group with the given target in it.
+    pub(crate) fn create_control_group(&self, target: ControlTarget) {
+        let group_id = ControlGroupUuid::new(Uuid::now_v6(&self.inner.machine_id));
+        self.assign_to_control_group(group_id, target);
+    }
+
+    /// Assign a target to an existing control group.
+    pub(crate) fn assign_to_control_group(
+        &self,
+        group_id: ControlGroupUuid,
+        target: ControlTarget,
+    ) {
+        let mut control_groups = self.inner.control_groups.write();
+
+        let group = control_groups.groups.entry(group_id).or_default();
+
+        let mut changed = false;
+        changed |= group.targets.insert(target);
+        changed |= control_groups
+            .membership
+            .entry(target)
+            .or_default()
+            .insert(group_id);
+
+        control_groups.rebuild_all_assignments();
+
+        if changed {
+            self.inner
+                .notify(ClientEvent::ControlTargetAssigned(group_id, target));
+        }
+    }
+
+    /// Unassign a target from a control group.
+    pub(crate) fn unassign_from_control_group(
+        &self,
+        group_id: ControlGroupUuid,
+        target: ControlTarget,
+    ) {
+        let mut control_groups = self.inner.control_groups.write();
+
+        let Some(group_ids) = control_groups.membership.get_mut(&target) else {
+            return;
+        };
+
+        group_ids.remove(&group_id);
+
+        if group_ids.is_empty() {
+            control_groups.membership.remove(&target);
+        }
+
+        if let Some(group) = control_groups.groups.get_mut(&group_id) {
+            group.targets.remove(&target);
+
+            if group.targets.is_empty() {
+                control_groups.groups.remove(&group_id);
+            }
+        }
+
+        control_groups.rebuild_all_assignments();
+
+        self.inner
+            .notify(ClientEvent::ControlTargetUnassigned(group_id, target));
+    }
+
+    /// Remove a target from all control groups.
+    pub(crate) fn remove_from_all_control_groups(&self, target: ControlTarget) {
+        let mut control_groups = self.inner.control_groups.write();
+
+        let Some(group_ids) = control_groups.membership.remove(&target) else {
+            return;
+        };
+
+        for group_id in group_ids {
+            let Some(group) = control_groups.groups.get_mut(&group_id) else {
+                continue;
+            };
+
+            group.targets.remove(&target);
+
+            if !group.targets.is_empty() {
+                continue;
+            }
+
+            control_groups.groups.remove(&group_id);
+        }
+
+        self.inner.notify(ClientEvent::ControlTargetRemoved(target));
     }
 }
 
