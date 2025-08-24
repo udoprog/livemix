@@ -1,13 +1,18 @@
 use std::error::Error;
 use std::fmt::Write;
+use std::net::SocketAddr;
 use std::ops::{Deref, DerefMut};
 use std::panic::{self, AssertUnwindSafe};
+use std::pin::pin;
+use std::process::{ExitStatus, Stdio};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::FutureExt;
 use serde_json::Value;
 use thirtyfour::prelude::*;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -15,18 +20,51 @@ use tokio::task::JoinHandle;
 pub(crate) async fn run(
     f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>,
 ) -> Result<()> {
-    tracing_subscriber::fmt::try_init().map_err(|e| anyhow!(e))?;
+    _ = tracing_subscriber::fmt::try_init();
 
-    let (driver, mut session) = Session::new().await?;
+    let mut buf = String::new();
+    let mut geckodriver = GeckoDriver::new(&mut buf).await?;
+
+    tracing::info!("Geckodriver address: {:?}", geckodriver.address);
+
+    let (driver, mut session) = Session::new(geckodriver.address).await?;
     let mut driver = TestDriver(driver);
 
-    let panic_result = AssertUnwindSafe(f(&mut driver, &mut session))
-        .catch_unwind()
-        .await;
+    let result = {
+        let task = AssertUnwindSafe(f(&mut driver, &mut session)).catch_unwind();
+
+        let mut task = pin!(task);
+
+        loop {
+            tokio::select! {
+                result = task.as_mut() => {
+                    break Some(result);
+                }
+                result = geckodriver.line(&mut buf) => {
+                    let n = result?;
+
+                    if n == 0 {
+                        tracing::warn!("geckodriver output ended");
+                        break None;
+                    }
+
+                    tracing::info!("geckodriver: {}", buf.trim());
+                }
+            }
+        }
+    };
+
     let TestDriver(driver) = driver;
 
     let driver_result = driver.quit().await;
     let session_result = session.quit().await;
+
+    geckodriver.kill().await?;
+    let status = geckodriver.wait().await?;
+
+    let Some(panic_result) = result else {
+        bail!("geckodriver exited unexpectedly: {status}");
+    };
 
     let result = match panic_result {
         Ok(result) => result,
@@ -36,34 +74,34 @@ pub(crate) async fn run(
     let mut errors = String::new();
 
     if let Err(error) = result {
-        write!(errors, "Test error: {error}\n")?;
+        writeln!(errors, "Test error: {error}")?;
 
         let mut source = error.source();
 
         while let Some(e) = source.take() {
-            write!(errors, "  Caused by: {e}\n")?;
+            writeln!(errors, "  Caused by: {e}")?;
             source = e.source();
         }
     }
 
     if let Err(error) = driver_result {
-        write!(errors, "Driver error: {error}\n")?;
+        writeln!(errors, "Driver error: {error}")?;
 
         let mut source = error.source();
 
         while let Some(e) = source.take() {
-            write!(errors, "  Caused by: {e}\n")?;
+            writeln!(errors, "  Caused by: {e}")?;
             source = e.source();
         }
     }
 
     if let Err(error) = session_result {
-        write!(errors, "Session error: {error}\n")?;
+        writeln!(errors, "Session error: {error}")?;
 
         let mut source = error.source();
 
         while let Some(e) = source.take() {
-            write!(errors, "  Caused by: {e}\n")?;
+            writeln!(errors, "  Caused by: {e}")?;
             source = e.source();
         }
     }
@@ -118,7 +156,7 @@ pub(crate) struct Session {
 
 impl Session {
     /// Construct a new session.
-    async fn new() -> Result<(WebDriver, Self)> {
+    async fn new(address: SocketAddr) -> Result<(WebDriver, Self)> {
         let (tx, rx) = oneshot::channel::<()>();
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -134,7 +172,7 @@ impl Session {
         let mut caps = DesiredCapabilities::firefox();
         caps.add_firefox_arg("--headless")?;
 
-        let driver = WebDriver::new("http://localhost:4444", caps).await?;
+        let driver = WebDriver::new(&format!("http://{address}"), caps).await?;
 
         driver.goto(format!("http://localhost:{port}")).await?;
 
@@ -148,5 +186,57 @@ impl Session {
         let _ = self.tx.send(());
         self.app.await??;
         Ok(())
+    }
+}
+
+const GECKODRIVER: &str = "geckodriver";
+
+struct GeckoDriver {
+    process: Child,
+    stdout: BufReader<ChildStdout>,
+    address: SocketAddr,
+}
+
+impl GeckoDriver {
+    async fn new(buf: &mut String) -> Result<Self> {
+        let mut process = Command::new(GECKODRIVER)
+            .args(["--port", "0"])
+            .stdout(Stdio::piped())
+            .stdin(Stdio::null())
+            .spawn()
+            .with_context(|| anyhow!("Failed to spawn {GECKODRIVER}"))?;
+
+        let mut stdout = BufReader::new(process.stdout.take().context("missing stdout")?);
+
+        stdout.read_line(buf).await?;
+
+        let Some(n) = buf.find("Listening on ") else {
+            bail!("Failed to receive address from {GECKODRIVER}");
+        };
+
+        let address = str::parse::<SocketAddr>(buf[n..]["Listening on ".len()..].trim())?;
+
+        Ok(Self {
+            process,
+            stdout,
+            address,
+        })
+    }
+
+    #[inline]
+    async fn line(&mut self, buf: &mut String) -> Result<usize> {
+        let n = self.stdout.read_line(buf).await?;
+        Ok(n)
+    }
+
+    #[inline]
+    async fn kill(&mut self) -> Result<()> {
+        self.process.kill().await?;
+        Ok(())
+    }
+
+    #[inline]
+    async fn wait(&mut self) -> Result<ExitStatus> {
+        Ok(self.process.wait().await?)
     }
 }
