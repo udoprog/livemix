@@ -12,7 +12,7 @@ use serde_json::Value;
 use thirtyfour::prelude::*;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -22,8 +22,9 @@ pub(crate) async fn run(
 ) -> Result<()> {
     _ = tracing_subscriber::fmt::try_init();
 
-    let mut buf = String::new();
-    let mut geckodriver = GeckoDriver::new(&mut buf).await?;
+    let mut buf_stdout = String::new();
+    let mut buf_stderr = String::new();
+    let mut geckodriver = GeckoDriver::new(&mut buf_stdout).await?;
 
     tracing::info!("Geckodriver address: {:?}", geckodriver.address);
 
@@ -40,15 +41,21 @@ pub(crate) async fn run(
                 result = task.as_mut() => {
                     break Some(result);
                 }
-                result = geckodriver.line(&mut buf) => {
-                    let n = result?;
+                result = geckodriver.io(&mut buf_stdout, &mut buf_stderr) => {
+                    let (a, b) = result?;
 
-                    if n == 0 {
+                    if a == 0 && b == 0 {
                         tracing::warn!("geckodriver output ended");
                         break None;
                     }
 
-                    tracing::info!("geckodriver: {}", buf.trim());
+                    if !buf_stdout.is_empty() {
+                        tracing::info!("geckodriver stdout: {}", buf_stdout.trim());
+                    }
+
+                    if !buf_stderr.is_empty() {
+                        tracing::warn!("geckodriver stderr: {}", buf_stderr.trim());
+                    }
                 }
             }
         }
@@ -121,13 +128,46 @@ impl TestDriver {
     ///
     /// These events are specific to livemix, and are emitted explicitly by
     /// livemix to support these tests.
-    pub(crate) async fn wait_for_ready(&self, event: &str) -> Result<()> {
+    pub(crate) async fn wait_page(&self, page: &str) -> Result<()> {
         self.0
             .execute_async(
-                "window.wait.apply(null, arguments)",
-                vec![Value::from(event)],
+                "window.e2e.wait_page(...arguments)",
+                vec![Value::from(page)],
             )
             .await?;
+        Ok(())
+    }
+
+    /// Wait for a response of the given type to be triggered.
+    ///
+    /// These events are specific to livemix, and are emitted explicitly by
+    /// livemix to support these tests.
+    pub(crate) async fn wait_response(&self, response: &str) -> Result<()> {
+        self.0
+            .execute_async(
+                "window.e2e.wait_response(...arguments)",
+                vec![Value::from(response)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Navigate to the given page.
+    pub(crate) async fn navigate_to(&self, id: &str, name: &str) -> Result<()> {
+        let items = self.find_all(By::Css(".nav-item")).await?;
+
+        let item = 'item: {
+            for item in items {
+                if item.text().await? == name {
+                    break 'item item;
+                }
+            }
+
+            bail!("Missing navigation for name `{name}`")
+        };
+
+        item.click().await?;
+        self.wait_page(id).await?;
         Ok(())
     }
 }
@@ -170,7 +210,16 @@ impl Session {
         let app = tokio::spawn(async move { app.run().await });
 
         let mut caps = DesiredCapabilities::firefox();
-        caps.add_firefox_arg("--headless")?;
+
+        let headless = if let Some(headless) = std::env::var_os("E2E_HEADLESS") {
+            headless != "0" && headless != "false"
+        } else {
+            true
+        };
+
+        if headless {
+            caps.add_firefox_arg("--headless")?;
+        }
 
         let driver = WebDriver::new(&format!("http://{address}"), caps).await?;
 
@@ -194,6 +243,7 @@ const GECKODRIVER: &str = "geckodriver";
 struct GeckoDriver {
     process: Child,
     stdout: BufReader<ChildStdout>,
+    stderr: BufReader<ChildStderr>,
     address: SocketAddr,
 }
 
@@ -202,11 +252,13 @@ impl GeckoDriver {
         let mut process = Command::new(GECKODRIVER)
             .args(["--port", "0"])
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .stdin(Stdio::null())
             .spawn()
             .with_context(|| anyhow!("Failed to spawn {GECKODRIVER}"))?;
 
         let mut stdout = BufReader::new(process.stdout.take().context("missing stdout")?);
+        let stderr = BufReader::new(process.stderr.take().context("missing stderr")?);
 
         stdout.read_line(buf).await?;
 
@@ -219,14 +271,26 @@ impl GeckoDriver {
         Ok(Self {
             process,
             stdout,
+            stderr,
             address,
         })
     }
 
     #[inline]
-    async fn line(&mut self, buf: &mut String) -> Result<usize> {
-        let n = self.stdout.read_line(buf).await?;
-        Ok(n)
+    async fn io(&mut self, stdout: &mut String, stderr: &mut String) -> Result<(usize, usize)> {
+        stdout.clear();
+        stderr.clear();
+
+        tokio::select! {
+            n = self.stdout.read_line(stdout) => {
+                let n = n?;
+                Ok((n, 0))
+            }
+            n = self.stderr.read_line(stderr) => {
+                let n = n?;
+                Ok((0, n))
+            }
+        }
     }
 
     #[inline]

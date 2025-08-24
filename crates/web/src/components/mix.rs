@@ -82,7 +82,7 @@ impl Component for Mix {
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if ctx.props().ready {
-            crate::test::notify("page-mix");
+            crate::e2e::set_page("page-mix");
         }
     }
 

@@ -1,7 +1,7 @@
 mod components;
+mod e2e;
 mod gain;
 mod state;
-mod test;
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -467,14 +467,14 @@ impl Component for App {
 
                     html! {
                         <section class="rows gap fill pad-sm">
-                        <Routing {ready} {onwebsocketerror} {filter_from} {filter_to} />
+                            <Routing {ready} {filter_from} {filter_to} {onwebsocketerror} />
                         </section>
                     }
                 }
                 Route::BusRouting { bus_id } => {
                     html! {
                         <section class="rows gap fill pad-sm">
-                            <Routing {ready} {onwebsocketerror} filter_bus={bus_id} />
+                            <Routing {ready} filter_bus={bus_id}  {onwebsocketerror} />
                         </section>
                     }
                 }

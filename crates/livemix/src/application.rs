@@ -38,19 +38,19 @@ impl Application {
         self.config_path = Some(config_path.as_ref().to_owned());
         self
     }
-}
 
-impl<F> Application<F>
-where
-    F: Future,
-{
     /// Disable audio processing.
     #[inline]
     pub fn without_audio(mut self) -> Self {
         self.without_audio = true;
         self
     }
+}
 
+impl<F> Application<F>
+where
+    F: Future,
+{
     /// Modify the application with a custom shutdown future.
     ///
     /// Once the future is signaled, the application should shut down.

@@ -15,12 +15,12 @@ pub(crate) enum Msg {
     WebSocketError(ws::Error),
     AddBus(AddedBus),
     OnAddBus(ws::Packet<api::AddBus>),
-    SaveBus(BusUuid, AddedBus),
+    UpdateBus(BusUuid, AddedBus),
+    OnUpdateBus(ws::Packet<api::UpdateBus>),
     ToggleUpdateBus(BusUuid, bool),
     RemoveBus(BusUuid),
-    ReorderBus(BusUuid, i32),
     OnRemoveBus(ws::Packet<api::RemoveBus>),
-    OnRenameBus(ws::Packet<api::UpdateBus>),
+    ReorderBus(BusUuid, i32),
     OnReorderBus(ws::Packet<api::ReorderBus>),
 }
 
@@ -104,17 +104,25 @@ impl Component for Buses {
 
                 true
             }
-            Msg::SaveBus(bus_id, bus) => {
+            Msg::UpdateBus(bus_id, bus) => {
                 self.edit_bus = self.ws.request(
                     ctx,
                     api::UpdateBusRequest {
                         bus_id,
                         name: &bus.name,
                     },
-                    Msg::OnRenameBus,
+                    Msg::OnUpdateBus,
                 );
 
                 self.edited.remove(&bus_id);
+                true
+            }
+            Msg::OnUpdateBus(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                crate::e2e::set_response("on-update-bus");
                 true
             }
             Msg::ToggleUpdateBus(bus_id, edit) => {
@@ -148,13 +156,6 @@ impl Component for Buses {
 
                 true
             }
-            Msg::OnRenameBus(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
             Msg::OnReorderBus(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
@@ -181,7 +182,7 @@ impl Component for Buses {
 
                     let left = if edit {
                         let onsave = ctx.link().callback(move |bus| {
-                            Msg::SaveBus(bus_id, bus)
+                            Msg::UpdateBus(bus_id, bus)
                         });
 
                         let onreorder = ctx.link().callback(move |delta| Msg::ReorderBus(bus_id, delta));
@@ -255,7 +256,7 @@ impl Component for Buses {
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if ctx.props().ready {
-            crate::test::notify("page-buses");
+            crate::e2e::set_page("page-buses");
         }
     }
 }
@@ -364,9 +365,9 @@ pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
         <section class="bus-update rows gap-xs">
             <section class="columns gap-xs">
             <section class="inline-form fill">
-                <input class="input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
-                <span class="btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
-                <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
+                <input class="bus-update-name input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
+                <span class="bus-update-save btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
+                <span class="bus-update-cancel btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
             </section>
             {onreorder}
             </section>
