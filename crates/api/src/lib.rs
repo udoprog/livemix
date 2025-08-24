@@ -10,8 +10,8 @@ use yew::html::IntoPropValue;
 use yew::virtual_dom::{Key, VNode};
 
 api::define! {
-    endpoint UpdateLink {
-        request = UpdateLinkRequest;
+    endpoint UpdateState {
+        request = UpdateStateRequest;
         response<'de> = Empty;
     }
 
@@ -22,11 +22,6 @@ api::define! {
 
     endpoint UpdatePort {
         request<'de> = UpdatePortRequest<'de>;
-        response<'de> = Empty;
-    }
-
-    endpoint UpdatePortState {
-        request = UpdatePortStateRequest;
         response<'de> = Empty;
     }
 
@@ -142,11 +137,23 @@ uuid! {
     pub struct PortUuid;
     /// The global identifier of a bus.
     pub struct BusUuid;
+    /// Control group.
+    pub struct ControlGroupUuid;
+}
+
+/// The target of a control group.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+#[musli(Text, tag = "type")]
+pub enum ControlTarget {
+    #[musli(Text, name = "port")]
+    Port { id: PortUuid },
+    #[musli(Text, name = "bus-link")]
+    BusLink { id: BusUuid, link: Link },
 }
 
 /// A link.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[musli(packed)]
+#[musli(Binary, packed)]
 pub struct Link {
     /// The input port the link is from.
     pub from: PortUuid,
@@ -813,11 +820,11 @@ where
 #[derive(Debug, Encode, Decode)]
 pub struct Empty;
 
-/// Set the volume of a port.
+/// Set the state of a control target.
 #[derive(Debug, Encode, Decode)]
-pub struct UpdatePortStateRequest {
-    /// The port to set the volume for.
-    pub port_id: PortUuid,
+pub struct UpdateStateRequest {
+    /// The target to update the state for.
+    pub target: ControlTarget,
     /// The gain to set.
     pub gain: f32,
     /// The mute state to set.
@@ -826,28 +833,12 @@ pub struct UpdatePortStateRequest {
     pub solo: bool,
 }
 
-/// Set the volume of a port.
-#[derive(Debug, Encode, Decode)]
-pub struct UpdateLinkRequest {
-    /// The bus the port is associated with..
-    pub bus_id: BusUuid,
-    /// The port to set the volume for.
-    pub link: Link,
-    /// The gain to set.
-    pub gain: f32,
-    /// The mute state to set.
-    pub mute: bool,
-    /// The solo state to set.
-    pub solo: bool,
-}
-
-impl UpdateLinkRequest {
+impl UpdateStateRequest {
     /// Create an empty update link request.
     #[inline]
-    pub fn empty(bus_id: BusUuid, link: Link) -> Self {
+    pub fn empty(target: ControlTarget) -> Self {
         Self {
-            bus_id,
-            link,
+            target,
             gain: 1.0,
             mute: false,
             solo: false,

@@ -6,7 +6,7 @@ use std::mem;
 use std::path::Path;
 
 use anyhow::Result;
-use api::{BusUuid, Channel, Color, Direction, Link, PortUuid};
+use api::{BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid};
 use musli::{Decode, Encode};
 use rand::Rng;
 use tempfile::NamedTempFile;
@@ -18,93 +18,6 @@ use crate::shared::{self, ClientEvent};
 const ID_ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const BASE: [u8; 6] = [0xde, 0xad, 0xbe, 0xef, 0x79, 0x86];
 
-#[derive(Default, Clone, Debug)]
-pub(crate) struct BusLink {
-    /// Whether the link is enabled or not. Enabled is whether or not it's
-    /// checked in the matrix and determines whether the link is in use.
-    pub(crate) enabled: bool,
-    /// The volume of the port.
-    pub(crate) gain: f32,
-    /// If the port is muted.
-    pub(crate) mute: bool,
-    /// If the port is soloed.
-    pub(crate) solo: bool,
-}
-
-impl BusLink {
-    #[inline]
-    fn from_shared(shared: &shared::BusLink) -> Self {
-        Self {
-            enabled: shared.enabled,
-            gain: shared.gain,
-            mute: shared.mute,
-            solo: shared.solo,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn to_shared(&self) -> shared::BusLink {
-        shared::BusLink {
-            enabled: self.enabled,
-            gain: self.gain,
-            mute: self.mute,
-            solo: self.solo,
-        }
-    }
-}
-
-#[derive(Default, Clone, Debug)]
-pub(crate) struct Bus {
-    /// The unique id of the bus.
-    pub(crate) id: BusUuid,
-    /// The name of the bus.
-    pub(crate) name: String,
-    /// Explicit ordering of the bus.
-    pub(crate) order: u32,
-    /// Master gain on the bus.
-    pub(crate) gain: f32,
-    /// Links.
-    pub(crate) links: BTreeMap<Link, BusLink>,
-}
-
-impl Bus {
-    #[inline]
-    fn from_shared(bus_id: BusUuid, bus: &shared::Bus) -> Self {
-        Self {
-            id: bus_id,
-            order: bus.order,
-            name: bus.name.clone(),
-            gain: bus.gain,
-            links: BTreeMap::new(),
-        }
-    }
-
-    #[inline]
-    fn from_config(bus: FileBus) -> Self {
-        let mut links = BTreeMap::new();
-
-        for link in bus.links {
-            links.insert(
-                Link::new(link.from, link.to),
-                BusLink {
-                    enabled: link.enabled,
-                    gain: link.gain,
-                    mute: link.mute,
-                    solo: link.solo,
-                },
-            );
-        }
-
-        Self {
-            id: bus.id,
-            name: bus.name,
-            order: bus.order,
-            gain: bus.gain,
-            links,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Machine id.
@@ -113,6 +26,8 @@ pub(crate) struct Config {
     pub(crate) ports: Vec<Port>,
     /// Buses.
     pub(crate) buses: BTreeMap<BusUuid, Bus>,
+    /// Control groups.
+    pub(crate) control_groups: Vec<ControlGroup>,
     /// If the config in-memory has been modified.
     pub(crate) changed: bool,
 }
@@ -124,6 +39,7 @@ impl Config {
             id: random_id(),
             ports: Vec::new(),
             buses: BTreeMap::new(),
+            control_groups: Vec::new(),
             changed: true,
         };
 
@@ -173,10 +89,18 @@ impl Config {
                     buses.insert(bus.id, Bus::from_config(bus));
                 }
 
+                // Control groups.
+                let mut control_groups = Vec::new();
+
+                for group in file_config.control_groups {
+                    control_groups.push(group);
+                }
+
                 Config {
                     id,
                     ports,
                     buses,
+                    control_groups,
                     changed,
                 }
             }
@@ -216,9 +140,9 @@ impl Config {
                         port.channel = p.channel;
                         port.color = p.color;
                         port.name = p.name.clone();
-                        port.gain = p.gain;
-                        port.mute = p.mute;
-                        port.solo = p.solo;
+                        port.gain = p.state.gain;
+                        port.mute = p.state.mute;
+                        port.solo = p.state.solo;
                     } else {
                         self.ports.push(Port {
                             direction: p.direction,
@@ -227,9 +151,9 @@ impl Config {
                             color: p.color,
                             order: p.order,
                             name: p.name.clone(),
-                            gain: p.gain,
-                            mute: p.mute,
-                            solo: p.solo,
+                            gain: p.state.gain,
+                            mute: p.state.mute,
+                            solo: p.state.solo,
                         });
                     }
 
@@ -268,7 +192,7 @@ impl Config {
                         continue;
                     };
 
-                    let Some(state) = b.links.get(&link) else {
+                    let Some(bl) = b.links.get(&link) else {
                         continue;
                     };
 
@@ -279,14 +203,14 @@ impl Config {
                     match bus.links.entry(link) {
                         Entry::Occupied(mut e) => {
                             let link = e.get_mut();
-                            link.enabled = state.enabled;
-                            link.gain = state.gain;
-                            link.mute = state.mute;
-                            link.solo = state.solo;
+                            link.enabled = bl.enabled;
+                            link.gain = bl.state.gain;
+                            link.mute = bl.state.mute;
+                            link.solo = bl.state.solo;
                             self.changed = true;
                         }
                         Entry::Vacant(e) => {
-                            e.insert(BusLink::from_shared(state));
+                            e.insert(BusLink::from_shared(bl));
                             self.changed = true;
                         }
                     }
@@ -352,8 +276,14 @@ impl Config {
             config.buses.push(bus);
         }
 
+        for cg in &self.control_groups {
+            config.control_groups.push(cg.clone());
+        }
+
         config.ports.sort_by_key(|p| (p.direction, p.order, p.id));
         config.buses.sort_by_key(|b| (b.order, b.id));
+        // Keep stable ordering of control groups by id for diff-friendly output.
+        config.control_groups.sort_by_key(|g| g.id);
         Some(config)
     }
 }
@@ -409,11 +339,110 @@ impl Port {
             name: self.name.clone(),
             channel: self.channel,
             color: self.color,
-            gain: self.gain,
-            mute: self.mute,
-            solo: self.solo,
+            state: shared::State {
+                gain: self.gain,
+                mute: self.mute,
+                solo: self.solo,
+            },
         }
     }
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct BusLink {
+    /// Whether the link is enabled or not. Enabled is whether or not it's
+    /// checked in the matrix and determines whether the link is in use.
+    pub(crate) enabled: bool,
+    /// The volume of the port.
+    pub(crate) gain: f32,
+    /// If the port is muted.
+    pub(crate) mute: bool,
+    /// If the port is soloed.
+    pub(crate) solo: bool,
+}
+
+impl BusLink {
+    #[inline]
+    fn from_shared(shared: &shared::BusLink) -> Self {
+        Self {
+            enabled: shared.enabled,
+            gain: shared.state.gain,
+            mute: shared.state.mute,
+            solo: shared.state.solo,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::BusLink {
+        shared::BusLink {
+            enabled: self.enabled,
+            state: shared::State {
+                gain: self.gain,
+                mute: self.mute,
+                solo: self.solo,
+            },
+        }
+    }
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Bus {
+    /// The unique id of the bus.
+    pub(crate) id: BusUuid,
+    /// The name of the bus.
+    pub(crate) name: String,
+    /// Explicit ordering of the bus.
+    pub(crate) order: u32,
+    /// Master gain on the bus.
+    pub(crate) gain: f32,
+    /// Links.
+    pub(crate) links: BTreeMap<Link, BusLink>,
+}
+
+impl Bus {
+    #[inline]
+    fn from_shared(bus_id: BusUuid, bus: &shared::Bus) -> Self {
+        Self {
+            id: bus_id,
+            order: bus.order,
+            name: bus.name.clone(),
+            gain: bus.gain,
+            links: BTreeMap::new(),
+        }
+    }
+
+    #[inline]
+    fn from_config(bus: FileBus) -> Self {
+        let mut links = BTreeMap::new();
+
+        for link in bus.links {
+            links.insert(
+                Link::new(link.from, link.to),
+                BusLink {
+                    enabled: link.enabled,
+                    gain: link.gain,
+                    mute: link.mute,
+                    solo: link.solo,
+                },
+            );
+        }
+
+        Self {
+            id: bus.id,
+            name: bus.name,
+            order: bus.order,
+            gain: bus.gain,
+            links,
+        }
+    }
+}
+
+#[derive(Default, Clone, Debug, Encode, Decode)]
+pub(crate) struct ControlGroup {
+    pub(crate) id: ControlGroupUuid,
+    pub(crate) name: String,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    pub(crate) targets: Vec<ControlTarget>,
 }
 
 #[inline]
@@ -466,15 +495,10 @@ impl FileBusLink {
 
 #[derive(Default, Clone, Debug, Encode, Decode)]
 pub(crate) struct FileBus {
-    /// The unique id of the bus.
     pub(crate) id: BusUuid,
-    /// The name of the bus.
     pub(crate) name: String,
-    /// Explicit ordering of the bus.
     pub(crate) order: u32,
-    /// Master gain on the bus.
     pub(crate) gain: f32,
-    /// Ports.
     #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub(crate) links: Vec<FileBusLink>,
 }
@@ -485,11 +509,14 @@ pub(crate) struct FileConfig {
     #[musli(default, skip_encoding_if = Option::is_none)]
     id: Option<String>,
     /// Ports.
-    #[musli(default)]
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     ports: Vec<Port>,
     /// Links.
-    #[musli(default)]
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     buses: Vec<FileBus>,
+    /// Control groups.
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
+    control_groups: Vec<ControlGroup>,
 }
 
 impl FileConfig {

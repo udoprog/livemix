@@ -40,7 +40,8 @@ struct Output<'a> {
 pub struct PortData {
     uuid: PortUuid,
     gain: f32,
-    muted: bool,
+    mute: bool,
+    solo: bool,
     sample: f32,
 }
 
@@ -661,7 +662,7 @@ impl Processor {
         };
 
         'skip: {
-            if let Some(PortData { muted: true, .. }) = self.input_data.get(port.id.index()) {
+            if let Some(PortData { mute: true, .. }) = self.input_data.get(port.id.index()) {
                 break 'skip;
             }
 
@@ -790,7 +791,7 @@ impl Processor {
             }
         }
 
-        if let Some(PortData { muted: true, .. }) = self.output_data.get(output.port_id.index()) {
+        if let Some(PortData { mute: true, .. }) = self.output_data.get(output.port_id.index()) {
             for s in output_region.as_slice_mut().iter_mut() {
                 *s = 0.0;
             }
@@ -1043,13 +1044,14 @@ impl Processor {
 
                     if let Some(data) = datas.get_mut(local_id.index()) {
                         data.uuid = p.id;
-                        data.gain = p.gain;
-                        data.muted = p.mute;
+                        data.gain = p.state.gain;
+                        data.mute = p.state.mute;
+                        data.solo = p.state.solo;
 
                         // If the port is muted, and it's an input buffer, we
                         // need to zero the collected samples in the bus link
                         // since they'll no longer be updating.
-                        if data.muted && matches!(p.direction, api::Direction::Input) {
+                        if data.mute && matches!(p.direction, api::Direction::Input) {
                             for bus in self.bus_data.iter_mut() {
                                 let has_one =
                                     bus.routes.iter_outputs(local_id.index()).next().is_some();
@@ -1175,9 +1177,9 @@ impl Processor {
                     ) {
                         data.from = link.from;
                         data.to = link.to;
-                        data.gain = d.gain;
-                        data.mute = d.mute;
-                        data.solo = d.solo;
+                        data.gain = d.state.gain;
+                        data.mute = d.state.mute;
+                        data.solo = d.state.solo;
                         d.enabled
                     } else {
                         false

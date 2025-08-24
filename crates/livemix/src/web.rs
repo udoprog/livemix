@@ -66,9 +66,9 @@ async fn handler(
                         name: p.name.clone(),
                         channel: p.channel,
                         color: p.color,
-                        gain: p.gain,
-                        mute: p.mute,
-                        solo: p.solo,
+                        gain: p.state.gain,
+                        mute: p.state.mute,
+                        solo: p.state.solo,
                     }));
                 }
                 ClientEvent::PortRemoved(port_id) => {
@@ -102,9 +102,9 @@ async fn handler(
                         bus_id,
                         link,
                         enabled: p.enabled,
-                        gain: p.gain,
-                        mute: p.mute,
-                        solo: p.solo,
+                        gain: p.state.gain,
+                        mute: p.state.mute,
+                        solo: p.state.solo,
                     }));
                 }
                 ClientEvent::PortsReordered => {
@@ -228,7 +228,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.add_port(
+                self.client.shared().add_port(
                     request.direction,
                     request.name,
                     request.channel,
@@ -241,7 +241,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.update_port(request.port_id, |port| {
+                self.client.shared().update_port(request.port_id, |port| {
                     let mut changed = false;
 
                     if port.name != request.name {
@@ -269,7 +269,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.remove_port(request.port_id);
+                self.client.shared().remove_port(request.port_id);
                 outgoing.write(api::Empty);
             }
             api::ReorderPort::KIND => {
@@ -277,7 +277,9 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.reorder_port(request.port_id, request.delta);
+                self.client
+                    .shared()
+                    .reorder_port(request.port_id, request.delta);
                 outgoing.write(api::Empty);
             }
             api::AddBus::KIND => {
@@ -285,7 +287,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.add_bus(request.name);
+                self.client.shared().add_bus(request.name);
                 outgoing.write(api::Empty);
             }
             api::UpdateBus::KIND => {
@@ -293,7 +295,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.edit_bus(request.bus_id, request.name);
+                self.client.shared().edit_bus(request.bus_id, request.name);
                 outgoing.write(api::Empty);
             }
             api::RemoveBus::KIND => {
@@ -301,7 +303,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.remove_bus(request.bus_id);
+                self.client.shared().remove_bus(request.bus_id);
                 outgoing.write(api::Empty);
             }
             api::ReorderBus::KIND => {
@@ -309,32 +311,22 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.reorder_bus(request.bus_id, request.delta);
+                self.client
+                    .shared()
+                    .reorder_bus(request.bus_id, request.delta);
                 outgoing.write(api::Empty);
             }
-            api::UpdatePortState::KIND => {
-                let Some(request) = incoming.read::<api::UpdatePortStateRequest>() else {
-                    return Ok(());
-                };
-
-                self.client.update_port_state(request.port_id, move |p| {
-                    p.gain = request.gain;
-                    p.mute = request.mute;
-                    p.solo = request.solo;
-                });
-
-                outgoing.write(api::Empty);
-            }
-            api::UpdateLink::KIND => {
-                let Some(request) = incoming.read::<api::UpdateLinkRequest>() else {
+            api::UpdateState::KIND => {
+                let Some(request) = incoming.read::<api::UpdateStateRequest>() else {
                     return Ok(());
                 };
 
                 self.client
-                    .update_link(request.bus_id, request.link, move |p| {
-                        p.gain = request.gain;
-                        p.mute = request.mute;
-                        p.solo = request.solo;
+                    .shared()
+                    .update_state(request.target, move |state| {
+                        state.gain = request.gain;
+                        state.mute = request.mute;
+                        state.solo = request.solo;
                     });
 
                 outgoing.write(api::Empty);
@@ -345,6 +337,7 @@ impl ws::Handler for MyHandler {
                 };
 
                 self.client
+                    .shared()
                     .update_link(request.bus_id, request.link, move |p| {
                         p.enabled = request.enabled;
                     });

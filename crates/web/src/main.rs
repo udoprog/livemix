@@ -6,7 +6,7 @@ mod state;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use api::{BusUuid, Direction, Link, PortUuid};
+use api::{BusUuid, ControlTarget, Direction, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -49,10 +49,8 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
     OutputSamples(ws::Packet<api::Samples>),
-    UpdatePortState(PortUuid, MixPortState),
-    OnUpdatePortState(ws::Packet<api::UpdatePortState>),
-    UpdateLink(BusUuid, Link, MixPortState),
-    OnUpdateLink(ws::Packet<api::UpdateLink>),
+    UpdateState(ControlTarget, MixPortState),
+    OnUpdateState(ws::Packet<api::UpdateState>),
     ClearError,
 }
 
@@ -82,8 +80,7 @@ struct App {
     error: String,
     global: Global,
     samples: GlobalSamples,
-    port_state: ws::Request<api::UpdatePortState>,
-    bus_port_state: ws::Request<api::UpdateLink>,
+    update_state: ws::Request<api::UpdateState>,
 }
 
 impl Component for App {
@@ -111,8 +108,7 @@ impl Component for App {
             error: String::new(),
             global: Global::new(),
             samples: GlobalSamples::new(),
-            port_state: ws::Request::empty(),
-            bus_port_state: ws::Request::empty(),
+            update_state: ws::Request::empty(),
         }
     }
 
@@ -136,37 +132,18 @@ impl Component for App {
 
                 true
             }
-            Msg::UpdatePortState(port_id, state) => {
-                let req = api::UpdatePortStateRequest {
-                    port_id,
+            Msg::UpdateState(target, state) => {
+                let req = api::UpdateStateRequest {
+                    target,
                     gain: state.gain,
                     mute: state.mute,
                     solo: state.solo,
                 };
 
-                self.port_state = self.ws.request(ctx, req, Msg::OnUpdatePortState);
+                self.update_state = self.ws.request(ctx, req, Msg::OnUpdateState);
                 true
             }
-            Msg::OnUpdatePortState(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::UpdateLink(bus_id, link, state) => {
-                let req = api::UpdateLinkRequest {
-                    bus_id,
-                    link,
-                    gain: state.gain,
-                    mute: state.mute,
-                    solo: state.solo,
-                };
-
-                self.bus_port_state = self.ws.request(ctx, req, Msg::OnUpdateLink);
-                true
-            }
-            Msg::OnUpdateLink(packet) => {
+            Msg::OnUpdateState(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
@@ -429,16 +406,22 @@ impl Component for App {
 
             match route {
                 Route::Mix => {
-                    let onportstate = link.callback(|(b, c)| Msg::UpdatePortState(b, c));
-                    let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
+                    let onportstate =
+                        link.callback(|(id, c)| Msg::UpdateState(ControlTarget::Port { id }, c));
+                    let onbusportstate = link.callback(|(id, link, c)| {
+                        Msg::UpdateState(ControlTarget::BusLink { id, link }, c)
+                    });
 
                     html! {
                         <Mix {ready} {onportstate} {onbusportstate} />
                     }
                 }
                 Route::MixBus { bus_id } => {
-                    let onportstate = link.callback(|(b, c)| Msg::UpdatePortState(b, c));
-                    let onbusportstate = link.callback(|(a, b, c)| Msg::UpdateLink(a, b, c));
+                    let onportstate =
+                        link.callback(|(id, c)| Msg::UpdateState(ControlTarget::Port { id }, c));
+                    let onbusportstate = link.callback(|(id, link, c)| {
+                        Msg::UpdateState(ControlTarget::BusLink { id, link }, c)
+                    });
 
                     html! {
                         <Mix {ready} bus={bus_id} {onportstate} {onbusportstate} />
