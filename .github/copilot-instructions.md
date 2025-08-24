@@ -1,0 +1,163 @@
+# AI Assistant Project Instructions (livemix)
+
+Purpose: Low-latency PipeWire-based live audio mixer with a Yew (WASM) web UI. Core crates form a layered architecture: real‑time audio engine (PipeWire protocol + mixing), shared state & persistence, websocket API, and SPA frontend.
+
+## Architecture (Crates & Roles)
+- `crates/livemix`: Main server (binary) + audio backend + web serving. Features: `bundle` (embed built web UI via `rust-embed`), `spawn-blocking` (run audio backend in blocking thread), `log-timings` (trace DSP cycle timings).
+- `crates/api`: Shared wire types + endpoints via `musli_web::api::define!`; dual Binary/Text encodings; UUID newtypes (`PortUuid`, `BusUuid`, etc). Update this when adding/removing websocket endpoints or broadcast events.
+- `crates/web`: Yew 0.21 CSR app. Connects over WS (`/ws`) using generated API kinds; renders mixer, routing matrix, timings, gain/mute/solo controls.
+- `crates/client`: PipeWire stream + node/port abstractions, stats, low-level event mapping.
+- `crates/protocol`, `pod`, `pod-macros`, `zerocopy`, `system`: Low-level PipeWire protocol / POD encoding, FFI abstractions, polling, eventfd helpers. Treat as foundational; minimize allocations & panics inside hot path.
+
+## Runtime Data Flow
+1. PipeWire callbacks drive `AudioBackend::process` (real-time): reads input port buffers, mixes into outputs, applies per-port + per-link gains/mute/solo, collects peak samples & timing stats (ring buffer of last 128 cycles).
+2. Shared state (`Shared` / `SharedClient`) is mutated by websocket handler (user actions). State changes enqueue `ClientEvent`s consumed by audio backend & web broadcast loop.
+3. Websocket (`/ws`) sends API requests (e.g. `UpdateState`) -> handler mutates shared state -> events broadcast back as `api::Event::*` + periodic `TimingsEvent` + sampled peaks (`SamplesBody`).
+4. Config (`livemix.json`) loaded on startup, then periodically auto-saved (5s debounce) after state changes; saving done on blocking thread. Only writes when `Config.changed` was set by consumed events.
+
+## Key Patterns & Conventions
+- Serialization: `musli` with explicit Text/Binary impls; enums often tagged (`#[musli(Text, tag = "type")]`). New fields: prefer adding with `#[musli(default, skip_encoding_if = ...)]` to keep backward compatibility.
+- Channel & ID Newtypes: Macros (`uuid!`, `channels!`) generate encode/decode + UI helpers; follow existing macro style when adding identifiers or channels.
+- Real-time constraints: Inside `AudioBackend::process` avoid allocations (uses `bumpalo` arena per cycle) and locks; do not perform I/O or logging except guarded by feature flags. Zeroing & mixing code assumes mono F32 format; adjust `format_matches` if supporting more.
+- Event propagation: When adding new shared state fields, emit appropriate `ClientEvent` variant and extend both: (a) `web.rs` broadcast aggregation & (b) frontend `main.rs` match on `api::Event` to keep UI in sync.
+- Config extension: Add runtime struct field + include in `FileConfig` with stable ordering (sort before save) to keep diffs minimal; gate optional sections with defaults & `skip_encoding_if`.
+- Entity identity: Once an entity might be persisted or broadcast, give it a UUID newtype (avoid plain integers beyond ephemeral UI prototypes).
+- Multi-membership modeling: For N:N relations prefer explicit small fixed-capacity collections (e.g. `SmallVec`) with reverse indices for fast removal/pruning.
+- Menu components: After two similar contextual menus exist, factor shared backdrop + positioning into a reusable helper before adding a third.
+
+## Yew Frontend Coding Style
+- **Callbacks**: Use `ctx.link().callback(<callback>)` instead of `Callback::from(<callback>)` when sending messages
+- **Callback props**: Use lowercase names without underscores (e.g., `onclick`, `ongroupselect`)
+- **Component attributes**: Use shorthand `{prop}` when local variable name matches prop name instead of `prop={prop}`
+- **Helper function parameters**: Put `ctx` parameter first in helper methods
+- **HTML collections**: Use `VList` directly instead of `Vec` when generating collections of `Html` elements
+- **Set membership**: Use `contains` method for set membership checks instead of `get().map()`
+- **Enums over sentinels**: Use explicit enums instead of sentinel values (e.g., `enum GroupSelect { None, Existing(u32), New }` instead of `Option<u32>` with `u32::MAX` sentinel)
+- **Comments**: Remove all comments unless specifically requested. Never add documentation comments (`///`) or inline comments (`//`) without explicit user request
+
+## API Design & Refactoring Patterns
+- **Boolean-to-enum conversions**: When replacing boolean fields in API structs, create descriptive enums with clear variant names (e.g., `GroupAction::Assign`/`GroupAction::Unassign` instead of `assign: bool`). Use `#[musli(Text, tag = "type")]` for tagged text serialization and explicit `#[musli(Text, name = "...")]` for variant names.
+- **Toggle operations**: When implementing toggle behavior in frontend (e.g., group membership), don't pass toggle state to backend. Instead, determine current state in frontend and send explicit assign/unassign action to backend. Pattern: `let action = if is_currently_assigned { Action::Remove } else { Action::Add };`
+- **Compilation fixes during refactoring**: When changing API field types, compilation errors in frontend often reveal where business logic needs updating. Use these as opportunities to clarify intent rather than just fixing syntax.
+- **Multi-membership data structures**: Use `HashMap<Target, HashSet<GroupId>>` for reverse lookups (what groups is X in) and `BTreeMap<GroupId, Group>` for group storage. This enables efficient membership queries and maintains deterministic iteration order.
+- **Frontend state synchronization**: When backend authority controls entity lifecycle (like group pruning), frontend should only remove entities when explicitly told by backend events, not based on local state changes.
+
+## Build / Run Workflows
+- **Development checks**: Always use `cargo check --all-features` or `cargo build --all-features` to ensure all optional features compile
+- **Server (with embedded UI)**: `cargo run -p livemix --features bundle` (add `--features log-timings` to trace DSP timings). Default bind: `localhost:8140` (override via `--bind host:port`).
+- **Dev UI (hot reload)**: `trunk serve --config Trunk.toml` THEN run server on the proxy target ports expected by `Trunk.toml` (currently proxies to 127.0.0.1:3000) so start server with `--bind 127.0.0.1:3000` OR adjust `Trunk.toml` to match 8140.
+- **Build UI for bundling**: Run `trunk build --config Trunk.toml` from workspace root (not from `crates/web/`) to produce `crates/web/dist/`; ensure `bundle` feature enabled so assets are embedded.
+- **Testing**: Use `cargo test --test e2e` for end-to-end tests; requires web assets to be built first.
+- **Example**: `cargo run -p livemix --example capture_sine` (writes WAV of captured sine input).
+- **Working directory**: Always run commands from workspace root (`/home/udoprog/repo/livemix`) unless specifically targeting a subcrate.
+
+## Adding an API Endpoint
+1. Define in `crates/api/src/lib.rs` inside `api::define!` block (request / response / broadcast body types).
+2. Add data structs with `Encode/Decode` derives; keep binary compatibility (additive changes + defaults).
+3. Implement handler branch in `crates/livemix/src/web.rs::MyHandler::handle` matching `api::<Name>::KIND`.
+4. Add corresponding `ClientEvent` variants in `crates/livemix/src/shared/client.rs` if state changes need broadcasting.
+5. Update event handling in all match statements: `web.rs` (broadcast events), `audio_backend.rs` (add stub handlers), `config.rs` (persistence logic).
+6. Update frontend: listen via `ws::Handle` (add listener or extend existing match in `web/src/main.rs`).
+7. If state mutated: emit `ClientEvent` variant; update audio backend `update_from_client` if real-time relevant.
+
+## Pitfalls / Gotchas
+- Mismatch of proxy port (Trunk 3000 vs server default 8140) causes WS failures; align ports in dev.
+- Removing a port/bus: must clean up mixing matrices (`Processor::update_from_client` already clears bits) – keep logic mirrored if adding new link types.
+- Gain/mute/solo updates must propagate to both bus link matrices and port data for accurate peak sampling.
+- Config save is debounced; rapid successive changes may defer write until previous save completes (`save_again` flag). Avoid introducing blocking work on main async loop.
+- **ClientEvent exhaustiveness**: When adding new `ClientEvent` variants, must update ALL match statements in: `web.rs` (event broadcasting), `audio_backend.rs` (processing), and `config.rs` (persistence).
+- **Working directory**: Commands like `trunk build` should be run from workspace root, not from subdirectories, to avoid losing workspace context.
+
+## Component WebSocket Refactoring Patterns
+Goal: keep websocket logic closest to the UI that initiates it to avoid prop drilling.
+
+Minimal pattern:
+- Store a `ws::Handle` via context; keep per-request `ws::Request<T>` handles.
+- Message variants pair `Action` / `OnAction` plus `WebSocketError`.
+- Implement `From<ws::Error>` for the message enum and forward errors through `onwebsocketerror`.
+- Use `ctx.link().callback(...)` everywhere (no `Callback::from` for messages).
+- Initialize request handles with `ws::Request::empty()`.
+
+Apply this only when a component directly triggers a backend change; otherwise keep it presentational.
+
+## Component Consolidation & Refactoring Best Practices
+
+### File Organization Priorities (Lessons from Control Group Refactoring)
+- **Keep existing files**: When consolidating functionality, evolve existing files rather than creating new ones
+- **Maintain naming patterns**: Follow the project's established component naming conventions (e.g., plurals like `Buses`, `Ports`, `ControlGroups`)
+- **Preserve module structure**: Keep the same import/export patterns in `components.rs`
+- **Avoid parallel structures**: Don't create new files alongside existing ones when the goal is consolidation
+
+### Component Consolidation Strategy
+1. **Choose the primary file**: Pick the file that contains the most complete implementation as the consolidation target
+2. **Evolve in-place**: Extend the chosen component to handle all use cases rather than creating new components
+3. **Update all consumers**: Change import statements to use the evolved component
+4. **Clean up completely**: Remove unused files and update module exports
+5. **Follow existing patterns**: Component names should match project conventions, not describe implementation details
+
+### E2E Testing Integration Requirements
+- **Critical**: E2E tests require `wait_page` and `wait_trigger` calls to be integrated into the components being tested, not just called from test side
+- **Component integration**: Components must call `crate::e2e::page` and `crate::e2e::trigger` to enable test synchronization
+  - `crate::e2e::page(page_name)` - signals when a page is loaded; `wait_page` will wake up when requested page is set
+  - `crate::e2e::trigger(response_name)` - signals when a websocket response is received; only wakes up a single `wait_trigger` call
+- **Do not write new e2e tests** during refactoring unless you understand the specific integration requirements
+- **Focus on existing tests**: Ensure `cargo test --test e2e` continues to pass rather than adding new test coverage
+- **Investigation first**: If e2e testing is requested, study existing test patterns and component event emissions before attempting
+
+### Refactoring Validation Steps (Updated)
+1. `cargo check --all-features` - ensure compilation across all feature combinations
+2. `trunk build --config Trunk.toml` - verify web application builds
+3. `cargo test --test e2e` - ensure existing integration tests pass
+4. **Skip new e2e tests** unless specifically requested and requirements understood
+5. Manual verification that functionality works as expected in browser
+
+## Control Group Implementation Patterns
+Essentials (details implemented in `ControlGroups` component):
+- Data model: `BTreeMap<GroupUuid, Group>` + reverse index `HashMap<Target, HashSet<GroupUuid>>` (predictable order + fast lookup).
+- Backend prunes empty groups; frontend never locally removes them.
+- Membership toggles decided client‑side by inspecting current membership; send explicit Assign/Unassign.
+- Broadcast events drive UI; no optimistic local removal.
+
+## WebSocket Responsibility Map (Current Implementation)
+- Mix component: Issues `UpdateStateRequest` for gain/mute/solo on `Port` and `BusLink` targets.
+- ControlGroups component: Handles create, assign/unassign, and remove-all control group operations (all control group websocket requests live here).
+- Ports component: Handles port add/update/remove/reorder requests.
+- Slider component: Pure presentational for gain/mute/solo; delegates actions upward via callbacks provided by `Mix` (no websocket logic inside `Slider`).
+
+Keep each domain’s websocket logic isolated; when introducing a new category of requests, prefer adding or extending a single owning component instead of scattering request code across multiple components.
+
+## ControlGroups Component Contract
+- Props: `target: ControlTarget`, `onwebsocketerror: Callback<ws::Error>` (optional).
+- Internal state: `open` (bool), `coordinates: Option<(i32,i32)>`, websocket handle + request handles for create/update/remove.
+- Behavior: Menu toggled via click; membership toggles send assign/unassign based on current membership snapshot; menu stays open after assign/unassign, closes on RemoveAll or backdrop click.
+- Output: No custom events; relies on broadcast state updates to refresh UI. All websocket errors forwarded through `onwebsocketerror`.
+- Reuse: Embed `<ControlGroups target={...} />` wherever a control target UI is shown (ports, bus links, etc.).
+
+When adding additional per-target menus, follow this encapsulation pattern: all websocket request initiation + error forwarding live inside the component; parent only supplies target identity and optional error callback.
+
+## Viewport Menu Positioning (Implemented Pattern)
+Control group menu positioning uses fixed CSS with custom properties set from the opening click event (no runtime layout measurement):
+
+Required CSS variables set inline on menu root:
+`--menu-anchor-x`, `--menu-anchor-y`, optional `--menu-offset-y`.
+
+Example inline style string:
+`--menu-anchor-x: 120px; --menu-anchor-y: 340px; --menu-offset-y: 4px;`
+
+Core idea: clamp inside viewport using `position: fixed; transform: translate(min(var(--menu-anchor-x), calc(100vw - 100%)), min(var(--menu-anchor-y), calc(100vh - 100%)));` (see existing `.control-group-menu`). New context menus should reuse this variable contract instead of introducing JS measurements.
+
+## When Modifying DSP Code
+- Preserve zero-allocation inner loop (no Vec reallocation; reserve upfront or reuse buffers).
+- Keep `TIMING_SAMPLES` ring size small; large growth impacts latency of stats updates.
+- Update tests / add a quick example if changing buffer size constants (e.g. `WANTED_BUFFER_SAMPLES`).
+
+## Incremental Development Workflow
+Loop for any change:
+1. `cargo check --all-features`
+2. `trunk build --config Trunk.toml` (before e2e)
+3. `cargo test --test e2e`
+4. Iterate in small, focused commits.
+
+Fix compile errors immediately; keep warnings near zero; rely on broadcasts instead of optimistic UI unless explicitly required.
+
+Questions / unclear areas? Open an issue or ask to expand a section before implementing large changes.
