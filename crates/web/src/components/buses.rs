@@ -13,15 +13,12 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     WebSocketError(ws::Error),
+    OnResponse(ws::RawPacket),
     AddBus(AddedBus),
-    OnAddBus(ws::Packet<api::AddBus>),
     UpdateBus(BusUuid, AddedBus),
-    OnUpdateBus(ws::Packet<api::UpdateBus>),
     ToggleUpdateBus(BusUuid, bool),
     RemoveBus(BusUuid),
-    OnRemoveBus(ws::Packet<api::RemoveBus>),
     ReorderBus(BusUuid, i32),
-    OnReorderBus(ws::Packet<api::ReorderBus>),
 }
 
 impl From<ws::Error> for Msg {
@@ -91,39 +88,36 @@ impl Component for Buses {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::AddBus(bus) => {
-                self.add_bus =
-                    self.ws
-                        .request(ctx, api::AddBusRequest { name: &bus.name }, Msg::OnAddBus);
-                true
-            }
-            Msg::OnAddBus(packet) => {
+            Msg::OnResponse(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
-                crate::e2e::trigger("on-add-bus");
+                crate::e2e::trigger(packet.kind());
+                false
+            }
+            Msg::AddBus(bus) => {
+                self.add_bus = self
+                    .ws
+                    .request(ctx)
+                    .body(api::AddBusRequest { name: &bus.name })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
+
                 true
             }
             Msg::UpdateBus(bus_id, bus) => {
-                self.update_bus = self.ws.request(
-                    ctx,
-                    api::UpdateBusRequest {
+                self.update_bus = self
+                    .ws
+                    .request(ctx)
+                    .body(api::UpdateBusRequest {
                         bus_id,
                         name: &bus.name,
-                    },
-                    Msg::OnUpdateBus,
-                );
+                    })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
 
                 self.edited.remove(&bus_id);
-                true
-            }
-            Msg::OnUpdateBus(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                crate::e2e::trigger("on-update-bus");
                 true
             }
             Msg::ToggleUpdateBus(bus_id, edit) => {
@@ -136,32 +130,21 @@ impl Component for Buses {
                 true
             }
             Msg::RemoveBus(bus_id) => {
-                self.remove_bus =
-                    self.ws
-                        .request(ctx, api::RemoveBusRequest { bus_id }, Msg::OnRemoveBus);
+                self.remove_bus = self
+                    .ws
+                    .request(ctx)
+                    .body(api::RemoveBusRequest { bus_id })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
                 true
             }
             Msg::ReorderBus(bus_id, delta) => {
-                self.reorder_bus = self.ws.request(
-                    ctx,
-                    api::ReorderBusRequest { bus_id, delta },
-                    Msg::OnReorderBus,
-                );
-
-                true
-            }
-            Msg::OnRemoveBus(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::OnReorderBus(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
+                self.reorder_bus = self
+                    .ws
+                    .request(ctx)
+                    .body(api::ReorderBusRequest { bus_id, delta })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
                 true
             }
         }

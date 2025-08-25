@@ -11,11 +11,9 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     WebSocketError(ws::Error),
+    OnResponse(ws::RawPacket),
     ToggleMenu(bool, Option<(i32, i32)>),
     Assign(GroupSelect),
-    OnCreate(ws::Packet<api::CreateControlGroup>),
-    OnUpdate(ws::Packet<api::UpdateControlGroup>),
-    OnRemove(ws::Packet<api::RemoveControlGroup>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,6 +93,14 @@ impl Component for ControlGroups {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
+            Msg::OnResponse(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                crate::e2e::trigger(packet.kind());
+                false
+            }
             Msg::ToggleMenu(open, coordinates) => {
                 self.open = open;
                 self.coordinates = coordinates;
@@ -105,11 +111,12 @@ impl Component for ControlGroups {
 
                 match group_select {
                     GroupSelect::New => {
-                        self.create_control_group = self.ws.request(
-                            ctx,
-                            api::CreateControlGroupRequest { target },
-                            Msg::OnCreate,
-                        );
+                        self.create_control_group = self
+                            .ws
+                            .request(ctx)
+                            .body(api::CreateControlGroupRequest { target })
+                            .on_raw_packet(Msg::OnResponse)
+                            .send();
                     }
                     GroupSelect::Toggle(group_id) => {
                         let groups = self.global.control_groups().borrow();
@@ -122,47 +129,29 @@ impl Component for ControlGroups {
                             api::ControlGroupAction::Assign
                         };
 
-                        self.update_control_group = self.ws.request(
-                            ctx,
-                            api::UpdateControlGroupRequest {
+                        self.update_control_group = self
+                            .ws
+                            .request(ctx)
+                            .body(api::UpdateControlGroupRequest {
                                 group_id,
                                 target,
                                 action,
-                            },
-                            Msg::OnUpdate,
-                        );
+                            })
+                            .on_raw_packet(Msg::OnResponse)
+                            .send();
                     }
                     GroupSelect::RemoveAll => {
-                        self.remove_control_group = self.ws.request(
-                            ctx,
-                            api::RemoveControlGroupRequest { target },
-                            Msg::OnRemove,
-                        );
+                        self.remove_control_group = self
+                            .ws
+                            .request(ctx)
+                            .body(api::RemoveControlGroupRequest { target })
+                            .on_raw_packet(Msg::OnResponse)
+                            .send();
+
                         self.open = false;
                     }
                 }
 
-                true
-            }
-            Msg::OnCreate(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-                crate::e2e::trigger("on-create-control-group");
-                true
-            }
-            Msg::OnUpdate(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-                crate::e2e::trigger("on-update-control-group");
-                true
-            }
-            Msg::OnRemove(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-                crate::e2e::trigger("on-remove-control-group");
                 true
             }
         }

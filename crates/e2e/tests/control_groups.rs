@@ -16,7 +16,7 @@ async fn bus_control_groups() -> Result<()> {
         bus_name.send_keys("TEST BUS 1").await?;
         bus_save.click().await?;
 
-        driver.wait_trigger("on-add-bus").await?;
+        driver.wait_trigger("AddBus").await?;
         Ok(())
     })
     .await?;

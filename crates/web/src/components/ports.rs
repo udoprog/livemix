@@ -11,18 +11,15 @@ use crate::components::{ButtonLink, ControlGroups, LineLevels};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
-    WebSocketError(ws::Error),
     SetWs(ws::Handle),
     SetGlobal(Global),
+    WebSocketError(ws::Error),
+    OnResponse(ws::RawPacket),
     AddPort(Direction, SavePort),
-    OnAddPort(ws::Packet<api::AddPort>),
     UpdatePort(PortUuid, SavePort),
     ToggleUpdatePort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
-    OnRemovePort(ws::Packet<api::RemovePort>),
-    OnRenamePort(ws::Packet<api::UpdatePort>),
-    OnReorderPort(ws::Packet<api::ReorderPort>),
 }
 
 impl From<ws::Error> for Msg {
@@ -87,10 +84,6 @@ impl Component for Ports {
     #[inline]
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::WebSocketError(error) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
-            }
             Msg::SetGlobal(global) => {
                 self.global = global;
                 true
@@ -99,37 +92,45 @@ impl Component for Ports {
                 self.ws = ws;
                 false
             }
+            Msg::WebSocketError(error) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
+            Msg::OnResponse(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                crate::e2e::trigger(packet.kind());
+                false
+            }
             Msg::AddPort(direction, port) => {
-                self.add_port = self.ws.request(
-                    ctx,
-                    api::AddPortRequest {
+                self.add_port = self
+                    .ws
+                    .request(ctx)
+                    .body(api::AddPortRequest {
                         direction,
                         name: &port.name,
                         channel: port.channel,
                         color: port.color,
-                    },
-                    Msg::OnAddPort,
-                );
-                true
-            }
-            Msg::OnAddPort(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-                crate::e2e::trigger("on-add-port");
+                    })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
+
                 true
             }
             Msg::UpdatePort(port_id, port) => {
-                self.update_port = self.ws.request(
-                    ctx,
-                    api::UpdatePortRequest {
+                self.update_port = self
+                    .ws
+                    .request(ctx)
+                    .body(api::UpdatePortRequest {
                         port_id,
                         name: &port.name,
                         channel: port.channel,
                         color: port.color,
-                    },
-                    Msg::OnRenamePort,
-                );
+                    })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
 
                 self.edited.remove(&port_id);
                 true
@@ -144,44 +145,26 @@ impl Component for Ports {
                 true
             }
             Msg::RemovePort(direction, port_id) => {
-                self.remove_port = self.ws.request(
-                    ctx,
-                    api::RemovePortRequest { direction, port_id },
-                    Msg::OnRemovePort,
-                );
+                self.remove_port = self
+                    .ws
+                    .request(ctx)
+                    .body(api::RemovePortRequest { direction, port_id })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
+
                 true
             }
             Msg::ReorderPort(direction, port_id, delta) => {
-                self.reorder_port = self.ws.request(
-                    ctx,
-                    api::ReorderPortRequest {
+                self.reorder_port = self
+                    .ws
+                    .request(ctx)
+                    .body(api::ReorderPortRequest {
                         direction,
                         port_id,
                         delta,
-                    },
-                    Msg::OnReorderPort,
-                );
-
-                true
-            }
-            Msg::OnRemovePort(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::OnRenamePort(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::OnReorderPort(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
+                    })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
 
                 true
             }

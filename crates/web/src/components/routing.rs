@@ -11,8 +11,8 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     WebSocketError(ws::Error),
+    OnResponse(ws::RawPacket),
     EnableLink(BusUuid, Link, bool),
-    OnEnableLink(ws::Packet<api::EnableLink>),
 }
 
 impl From<ws::Error> for Msg {
@@ -90,24 +90,27 @@ impl Component for Routing {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::EnableLink(bus_id, link, enabled) => {
-                self.enable_link = self.ws.request(
-                    ctx,
-                    api::EnableLinkRequest {
-                        bus_id,
-                        link,
-                        enabled,
-                    },
-                    Msg::OnEnableLink,
-                );
-                true
-            }
-            Msg::OnEnableLink(packet) => {
+            Msg::OnResponse(packet) => {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
 
+                crate::e2e::trigger(packet.kind());
                 false
+            }
+            Msg::EnableLink(bus_id, link, enabled) => {
+                self.enable_link = self
+                    .ws
+                    .request(ctx)
+                    .body(api::EnableLinkRequest {
+                        bus_id,
+                        link,
+                        enabled,
+                    })
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
+
+                true
             }
         }
     }

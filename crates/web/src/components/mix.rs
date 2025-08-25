@@ -20,11 +20,11 @@ pub(crate) struct MixPortState {
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetWs(ws::Handle),
+    WebSocketError(ws::Error),
+    OnResponse(ws::RawPacket),
     SelectBus(BusUuid),
     SelectIO,
     UpdateState(ControlTarget, MixPortState),
-    OnUpdateState(ws::Packet<api::UpdateState>),
-    WebSocketError(ws::Error),
 }
 
 impl From<ws::Error> for Msg {
@@ -95,6 +95,18 @@ impl Component for Mix {
                 self.ws = ws;
                 true
             }
+            Msg::WebSocketError(error) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
+            Msg::OnResponse(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                crate::e2e::trigger(packet.kind());
+                false
+            }
             Msg::SelectBus(bus_id) => {
                 self.navigator.push(&Route::MixBus { bus_id });
                 true
@@ -111,19 +123,13 @@ impl Component for Mix {
                     solo: state.solo,
                 };
 
-                self.update_state = self.ws.request(ctx, req, Msg::OnUpdateState);
+                self.update_state = self
+                    .ws
+                    .request(ctx)
+                    .body(req)
+                    .on_raw_packet(Msg::OnResponse)
+                    .send();
                 true
-            }
-            Msg::OnUpdateState(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::WebSocketError(error) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
             }
         }
     }
