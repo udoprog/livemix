@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-musli = { version = "0.0.134", features = ["serde"] }
-musli-web = { version = "0.0.134", features = ["api"] }
+musli = { version = "0.0.135", features = ["serde"] }
+musli-web = { version = "0.0.135", features = ["api"] }
 uuid = { version = "1.18.0", features = ["serde"] }
 yew = { version = "0.21.0" }

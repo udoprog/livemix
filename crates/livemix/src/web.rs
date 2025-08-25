@@ -42,13 +42,11 @@ async fn handler(
     State(shared): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
-    async fn server_updates(
+    fn server_updates(
         mut server: Pin<&mut ws::Server<axum08::AxumServer, impl ws::Handler>>,
         client: &SharedClient,
     ) -> Result<()> {
         let shared = client.shared();
-
-        let mut events = Vec::new();
 
         while let Some(ev) = client.next() {
             match ev {
@@ -59,20 +57,24 @@ async fn handler(
                         continue;
                     };
 
-                    events.push(api::Event::PortUpdated(api::PortUpdatedEvent {
-                        direction: p.direction,
-                        port_id,
-                        order: p.order,
-                        name: p.name.clone(),
-                        channel: p.channel,
-                        color: p.color,
-                        gain: p.state.gain,
-                        mute: p.state.mute,
-                        solo: p.state.solo,
-                    }));
+                    server
+                        .as_mut()
+                        .broadcast(api::Event::PortUpdated(api::PortUpdatedEvent {
+                            direction: p.direction,
+                            port_id,
+                            order: p.order,
+                            name: p.name.clone(),
+                            channel: p.channel,
+                            color: p.color,
+                            gain: p.state.gain,
+                            mute: p.state.mute,
+                            solo: p.state.solo,
+                        }))?;
                 }
                 ClientEvent::PortRemoved(port_id) => {
-                    events.push(api::Event::PortRemoved(api::PortRemovedEvent { port_id }));
+                    server
+                        .as_mut()
+                        .broadcast(api::Event::PortRemoved(api::PortRemovedEvent { port_id }))?;
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let buses = shared.shared_buses();
@@ -81,15 +83,19 @@ async fn handler(
                         continue;
                     };
 
-                    events.push(api::Event::BusUpdated(api::BusUpdatedEvent {
-                        bus_id,
-                        order: bus.order,
-                        name: bus.name.clone(),
-                        gain: bus.gain,
-                    }));
+                    server
+                        .as_mut()
+                        .broadcast(api::Event::BusUpdated(api::BusUpdatedEvent {
+                            bus_id,
+                            order: bus.order,
+                            name: bus.name.clone(),
+                            gain: bus.gain,
+                        }))?;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
-                    events.push(api::Event::BusRemoved(api::BusRemovedEvent { bus_id }));
+                    server
+                        .as_mut()
+                        .broadcast(api::Event::BusRemoved(api::BusRemovedEvent { bus_id }))?;
                 }
                 ClientEvent::LinkUpdated(bus_id, link) => {
                     let ports = shared.shared_buses();
@@ -98,57 +104,59 @@ async fn handler(
                         continue;
                     };
 
-                    events.push(api::Event::LinkUpdated(api::LinkUpdatedEvent {
-                        bus_id,
-                        link,
-                        enabled: p.enabled,
-                        gain: p.state.gain,
-                        mute: p.state.mute,
-                        solo: p.state.solo,
-                    }));
+                    server
+                        .as_mut()
+                        .broadcast(api::Event::LinkUpdated(api::LinkUpdatedEvent {
+                            bus_id,
+                            link,
+                            enabled: p.enabled,
+                            gain: p.state.gain,
+                            mute: p.state.mute,
+                            solo: p.state.solo,
+                        }))?;
                 }
                 ClientEvent::PortsReordered => {
                     let ports = shared.ports().lock();
 
-                    events.push(api::Event::PortsOrdered(api::PortsOrderedEvent {
-                        orders: ports.values().map(|p| (p.id, p.order)).collect(),
-                    }));
+                    server.as_mut().broadcast(api::Event::PortsOrdered(
+                        api::PortsOrderedEvent {
+                            orders: ports.values().map(|p| (p.id, p.order)).collect(),
+                        },
+                    ))?;
                 }
                 ClientEvent::BusesReordered => {
                     let buses = shared.shared_buses();
 
-                    events.push(api::Event::BusesOrdered(api::BusesOrderedEvent {
-                        orders: buses.values().map(|b| (b.id, b.order)).collect(),
-                    }));
+                    server.as_mut().broadcast(api::Event::BusesOrdered(
+                        api::BusesOrderedEvent {
+                            orders: buses.values().map(|b| (b.id, b.order)).collect(),
+                        },
+                    ))?;
                 }
                 ClientEvent::ControlTargetAssigned(group_id, target) => {
-                    events.push(api::Event::ControlGroupUpdated(
+                    server.as_mut().broadcast(api::Event::ControlGroupUpdated(
                         api::ControlGroupUpdatedEvent {
                             group_id,
                             target,
                             action: api::ControlGroupAction::Assign,
                         },
-                    ));
+                    ))?;
                 }
                 ClientEvent::ControlTargetUnassigned(group_id, target) => {
-                    events.push(api::Event::ControlGroupUpdated(
+                    server.as_mut().broadcast(api::Event::ControlGroupUpdated(
                         api::ControlGroupUpdatedEvent {
                             group_id,
                             target,
                             action: api::ControlGroupAction::Unassign,
                         },
-                    ));
+                    ))?;
                 }
                 ClientEvent::ControlTargetRemoved(target) => {
-                    events.push(api::Event::ControlTargetRemoved(
+                    server.as_mut().broadcast(api::Event::ControlTargetRemoved(
                         api::ControlTargetRemovedEvent { target },
-                    ));
+                    ))?;
                 }
             }
-        }
-
-        for ev in events {
-            server.as_mut().broadcast(ev).await?;
         }
 
         Ok(())
@@ -163,9 +171,9 @@ async fn handler(
         ));
 
         client.initialize();
-        server.as_mut().broadcast(api::Event::Connected).await?;
-        server_updates(server.as_mut(), &client).await?;
-        server.as_mut().broadcast(api::Event::Started).await?;
+        server.as_mut().broadcast(api::Event::Connected)?;
+        server_updates(server.as_mut(), &client)?;
+        server.as_mut().broadcast(api::Event::Started)?;
 
         let mut port_samples = Vec::new();
         let mut bus_samples = Vec::new();
@@ -174,7 +182,7 @@ async fn handler(
         loop {
             tokio::select! {
                 () = client.notified() => {
-                    server_updates(server.as_mut(), &client).await?;
+                    server_updates(server.as_mut(), &client)?;
                 }
                 _ = timings.tick() => {
                     let t = client.shared().get_timings();
@@ -184,7 +192,7 @@ async fn handler(
                         count: t.count,
                         min: t.min,
                         max: t.max,
-                    })).await?;
+                    }))?;
                 }
                 _ = client.samples_notified() => {
                     port_samples.clear();
@@ -195,7 +203,7 @@ async fn handler(
                     server.as_mut().broadcast(api::SamplesBody {
                         port_samples: port_samples.clone(),
                         bus_samples: bus_samples.clone(),
-                    }).await?;
+                    })?;
                 }
                 result = server.as_mut().run() => {
                     result?;
