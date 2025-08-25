@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid};
 use musli_web::yew021 as ws;
@@ -26,7 +26,7 @@ pub(crate) enum Msg {
     OnRemovePort(ws::Packet<api::RemovePort>),
     OnRenamePort(ws::Packet<api::UpdatePort>),
     OnReorderPort(ws::Packet<api::ReorderPort>),
-    ToggleControlGroupMenu(PortUuid, bool),
+    ToggleControlGroupMenu(PortUuid, bool, Option<(i32, i32)>),
     AssignToGroup(PortUuid, GroupSelect),
     OnCreateControlGroup(ws::Packet<api::CreateControlGroup>),
     OnUpdateControlGroup(ws::Packet<api::UpdateControlGroup>),
@@ -49,6 +49,7 @@ pub(crate) struct Props {
 pub(crate) struct Ports {
     edited: HashSet<PortUuid>,
     control_group_menus_open: HashSet<PortUuid>,
+    menu_coordinates: HashMap<PortUuid, (i32, i32)>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
@@ -81,6 +82,7 @@ impl Component for Ports {
         Self {
             edited: HashSet::new(),
             control_group_menus_open: HashSet::new(),
+            menu_coordinates: HashMap::new(),
             ws,
             _ws_handle: _ws_handle,
             global,
@@ -201,11 +203,15 @@ impl Component for Ports {
 
                 true
             }
-            Msg::ToggleControlGroupMenu(port_id, open) => {
+            Msg::ToggleControlGroupMenu(port_id, open, coordinates) => {
                 if open {
                     self.control_group_menus_open.insert(port_id);
+                    if let Some(coords) = coordinates {
+                        self.menu_coordinates.insert(port_id, coords);
+                    }
                 } else {
                     self.control_group_menus_open.remove(&port_id);
+                    self.menu_coordinates.remove(&port_id);
                 }
 
                 true
@@ -336,7 +342,7 @@ impl Component for Ports {
                             left = html! {
                                 <section class="rows gap-sm">
                                     <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
-                                    {render_control_group_ui(ctx, port_id, self.control_group_menus_open.contains(&port_id))}
+                                    {render_control_group_ui(ctx, port_id, self.control_group_menus_open.contains(&port_id), self.menu_coordinates.get(&port_id).copied())}
                                 </section>
                             };
 
@@ -872,16 +878,22 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
     html.into()
 }
 
-fn render_control_group_ui(ctx: &Context<Ports>, port_id: PortUuid, open: bool) -> Html {
+fn render_control_group_ui(
+    ctx: &Context<Ports>,
+    port_id: PortUuid,
+    open: bool,
+    coordinates: Option<(i32, i32)>,
+) -> Html {
     let target = ControlTarget::Port { id: port_id };
 
-    let onclick = ctx
-        .link()
-        .callback(move |_| Msg::ToggleControlGroupMenu(port_id, !open));
+    let onclick = ctx.link().callback(move |e: MouseEvent| {
+        let coordinates = Some((e.client_x(), e.client_y()));
+        Msg::ToggleControlGroupMenu(port_id, !open, coordinates)
+    });
 
     let onclose = ctx
         .link()
-        .callback(move |_| Msg::ToggleControlGroupMenu(port_id, false));
+        .callback(move |_| Msg::ToggleControlGroupMenu(port_id, false, None));
 
     let ongroupselect = ctx
         .link()
@@ -896,6 +908,7 @@ fn render_control_group_ui(ctx: &Context<Ports>, port_id: PortUuid, open: bool) 
                 {open}
                 {ongroupselect}
                 {onclose}
+                {coordinates}
             />
         </div>
     }

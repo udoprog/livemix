@@ -41,14 +41,27 @@
 }
 
 .control-group-menu {
-    position: absolute;
-    top: 100%;
-    left: 0;
+    position: fixed;
+    inset: 0 auto auto 0;
+
+    --menu-anchor-x: 0px;
+    --menu-anchor-y: 0px;
+    --menu-offset-x: 0px;
+    --menu-offset-y: 4px;
+
+    // Viewport-aware positioning using CSS custom properties.
+    //
+    // See <https://mionskowski.pl/posts/positioning-a-context-menu-using-pure-css/>
+    transform: translate(min(calc(var(--menu-anchor-x) + var(--menu-offset-x)), calc(100vw - 100%)),
+            min(calc(var(--menu-anchor-y) + var(--menu-offset-y)), calc(100vh - 100%)));
+
     background: $input-background;
     border: 1px solid $table-border;
     border-radius: $border-radius;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
     min-width: 180px;
+    max-height: calc(100vh - 8px);
+    overflow-y: auto;
     z-index: 1001;
 }
 
@@ -71,7 +84,7 @@
 
     &.clickable {
         cursor: pointer;
-        
+
         &:hover {
             background: $alternate-color;
         }

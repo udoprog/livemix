@@ -19,6 +19,7 @@ pub struct ControlGroupMenuProps {
     pub open: bool,
     pub ongroupselect: Callback<GroupSelect>,
     pub onclose: Callback<()>,
+    pub coordinates: Option<(i32, i32)>,
 }
 
 #[function_component(ControlGroupMenu)]
@@ -113,10 +114,20 @@ pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
         e.stop_propagation();
     });
 
+    // Generate CSS custom properties for viewport-aware positioning
+    let menu_style = if let Some((x, y)) = props.coordinates {
+        format!(
+            "--menu-anchor-x: {}px; --menu-anchor-y: {}px; --menu-offset-y: 4px;",
+            x, y
+        )
+    } else {
+        String::new()
+    };
+
     html! {
         <>
             <section class="control-group-menu-backdrop" onclick={on_backdrop_click}></section>
-            <section class="control-group-menu" onclick={stop_propagation}>
+            <section class="control-group-menu" style={menu_style} onclick={stop_propagation}>
                 {items}
             </section>
         </>
@@ -182,14 +193,14 @@ pub fn control_group_badge(props: &ControlGroupBadgeProps) -> Html {
 #[derive(Properties, PartialEq)]
 pub struct ControlGroupButtonProps {
     pub target: ControlTarget,
-    pub onclick: Callback<()>,
+    pub onclick: Callback<MouseEvent>,
 }
 
 #[function_component(ControlGroupButton)]
 pub fn control_group_button(props: &ControlGroupButtonProps) -> Html {
     let onclick = {
         let on_click = props.onclick.clone();
-        Callback::from(move |_| on_click.emit(()))
+        Callback::from(move |e: MouseEvent| on_click.emit(e))
     };
 
     html! {
