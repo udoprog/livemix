@@ -2,31 +2,36 @@
 // fixture to wait for specific events.
 
 window.e2e = {
-    responses: {},
-    deferred: [],
-    page: null,
+    __triggers: {},
+    __defer: [],
+    __page: null,
     /**
      * Set that the given response has been received.
      *
      * @param {string} response The response that has been received.
      * @returns {void}
      */
-    set_response: function(response) {
+    trigger: function(response) {
+        let remaining = (this.__triggers[response] || 0) + 1;
         let count = 0;
 
         // iterate through this.queue and notify any promises which are waiting for this event and removed it from the list.
-        for (const item of this.deferred) {
-            if (item.response === response) {
+        for (const item of this.__defer) {
+            if (remaining === 0) {
+                break;
+            }
+
+            if (item.resolve !== null && item.response === response) {
                 item.resolve();
+                item.resolve = null;
+                remaining -= 1;
                 count += 1;
             }
         }
 
-        this.deferred = this.deferred.filter(item => item.response !== response);
-
-        if (count === 0) {
-            this.responses[response] = true;
-        }
+        console.log("trigger", {response, count, remaining});
+        this.__defer = this.__defer.filter(item => item.resolve !== null);
+        this.__triggers[response] = remaining;
     },
     /**
      * Set that the given page has been fully loaded and can be interacted with.
@@ -34,19 +39,24 @@ window.e2e = {
      * @param {string} page The page that has been fully loaded.
      * @returns {void}
      */
-    set_page: function(page) {
-        if (this.page === page) {
+    page: function(page) {
+        if (this.__page === page) {
             return;
         }
 
-        for (const item of this.deferred) {
-            if (item.page === page) {
+        let count = 0;
+
+        for (const item of this.__defer) {
+            if (item.resolve !== null && item.page === page) {
                 item.resolve();
+                item.resolve = null;
+                count += 1;
             }
         }
 
-        this.deferred = this.deferred.filter(item => item.page !== page);
-        this.page = page;
+        console.log("page", {page, count});
+        this.__defer = this.__defer.filter(item => item.resolve !== null);
+        this.__page = page;
     },
     /**
      * Wait for the given page to be fully loaded.
@@ -56,23 +66,29 @@ window.e2e = {
      * @returns {void}
      */
     wait_page: function(page, resolve) {
-        if (this.page === page) {
+        console.log("wait_page", {page, current: this.__page});
+
+        if (this.__page === page) {
             resolve();
             return;
         }
 
-        this.deferred.push({ resolve, page });
+        this.__defer.push({ resolve, page });
     },
     /**
      * Wait for the given response.
      */
-    wait_response: function(response, resolve) {
-        if (this.responses[response]) {
-            delete this.responses[response];
+    wait_trigger: function(response, resolve) {
+        let count = this.__triggers[response] || 0;
+
+        console.log("wait_trigger", {response, count});
+
+        if (count > 0) {
             resolve();
+            this.__triggers[response] = count - 1;
             return;
         }
 
-        this.deferred.push({ resolve, response });
+        this.__defer.push({ resolve, response });
     }
 };

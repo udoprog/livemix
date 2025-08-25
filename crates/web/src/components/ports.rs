@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid};
 use musli_web::yew021 as ws;
@@ -7,10 +7,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::control_groups::GroupSelect;
-use crate::components::{
-    ButtonLink, ControlGroupBadge, ControlGroupButton, ControlGroupMenu, LineLevels,
-};
+use crate::components::{ButtonLink, ControlGroups, LineLevels};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -26,11 +23,6 @@ pub(crate) enum Msg {
     OnRemovePort(ws::Packet<api::RemovePort>),
     OnRenamePort(ws::Packet<api::UpdatePort>),
     OnReorderPort(ws::Packet<api::ReorderPort>),
-    ToggleControlGroupMenu(PortUuid, bool, Option<(i32, i32)>),
-    AssignToGroup(PortUuid, GroupSelect),
-    OnCreateControlGroup(ws::Packet<api::CreateControlGroup>),
-    OnUpdateControlGroup(ws::Packet<api::UpdateControlGroup>),
-    OnRemoveControlGroup(ws::Packet<api::RemoveControlGroup>),
 }
 
 impl From<ws::Error> for Msg {
@@ -48,8 +40,6 @@ pub(crate) struct Props {
 
 pub(crate) struct Ports {
     edited: HashSet<PortUuid>,
-    control_group_menus_open: HashSet<PortUuid>,
-    menu_coordinates: HashMap<PortUuid, (i32, i32)>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
@@ -58,9 +48,6 @@ pub(crate) struct Ports {
     update_port: ws::Request<api::UpdatePort>,
     remove_port: ws::Request<api::RemovePort>,
     reorder_port: ws::Request<api::ReorderPort>,
-    create_control_group: ws::Request<api::CreateControlGroup>,
-    update_control_group: ws::Request<api::UpdateControlGroup>,
-    remove_control_group: ws::Request<api::RemoveControlGroup>,
 }
 
 impl Component for Ports {
@@ -81,8 +68,6 @@ impl Component for Ports {
 
         Self {
             edited: HashSet::new(),
-            control_group_menus_open: HashSet::new(),
-            menu_coordinates: HashMap::new(),
             ws,
             _ws_handle: _ws_handle,
             global,
@@ -91,9 +76,6 @@ impl Component for Ports {
             update_port: ws::Request::empty(),
             remove_port: ws::Request::empty(),
             reorder_port: ws::Request::empty(),
-            create_control_group: ws::Request::empty(),
-            update_control_group: ws::Request::empty(),
-            remove_control_group: ws::Request::empty(),
         }
     }
 
@@ -134,7 +116,7 @@ impl Component for Ports {
                 let Some(api::Empty) = packet.decode(ctx) else {
                     return false;
                 };
-
+                crate::e2e::trigger("on-add-port");
                 true
             }
             Msg::UpdatePort(port_id, port) => {
@@ -203,85 +185,6 @@ impl Component for Ports {
 
                 true
             }
-            Msg::ToggleControlGroupMenu(port_id, open, coordinates) => {
-                if open {
-                    self.control_group_menus_open.insert(port_id);
-                    if let Some(coords) = coordinates {
-                        self.menu_coordinates.insert(port_id, coords);
-                    }
-                } else {
-                    self.control_group_menus_open.remove(&port_id);
-                    self.menu_coordinates.remove(&port_id);
-                }
-
-                true
-            }
-            Msg::AssignToGroup(port_id, group_select) => {
-                let target = ControlTarget::Port { id: port_id };
-
-                match group_select {
-                    GroupSelect::New => {
-                        self.create_control_group = self.ws.request(
-                            ctx,
-                            api::CreateControlGroupRequest { target },
-                            Msg::OnCreateControlGroup,
-                        );
-                    }
-                    GroupSelect::Toggle(group_id) => {
-                        let target = ControlTarget::Port { id: port_id };
-                        let groups = self.global.control_groups().borrow();
-                        let current_groups = groups.groups_of(target);
-                        let is_assigned = current_groups.contains(&group_id);
-
-                        let action = if is_assigned {
-                            api::ControlGroupAction::Unassign
-                        } else {
-                            api::ControlGroupAction::Assign
-                        };
-
-                        self.update_control_group = self.ws.request(
-                            ctx,
-                            api::UpdateControlGroupRequest {
-                                group_id,
-                                target,
-                                action,
-                            },
-                            Msg::OnUpdateControlGroup,
-                        );
-                    }
-                    GroupSelect::RemoveAll => {
-                        self.remove_control_group = self.ws.request(
-                            ctx,
-                            api::RemoveControlGroupRequest { target },
-                            Msg::OnRemoveControlGroup,
-                        );
-                        self.control_group_menus_open.remove(&port_id);
-                    }
-                }
-
-                true
-            }
-            Msg::OnCreateControlGroup(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::OnUpdateControlGroup(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
-            Msg::OnRemoveControlGroup(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
-
-                true
-            }
         }
     }
 
@@ -342,7 +245,7 @@ impl Component for Ports {
                             left = html! {
                                 <section class="rows gap-sm">
                                     <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
-                                    {render_control_group_ui(ctx, port_id, self.control_group_menus_open.contains(&port_id), self.menu_coordinates.get(&port_id).copied())}
+                                    <ControlGroups target={ControlTarget::Port { id: port_id }} onwebsocketerror={ctx.props().onwebsocketerror.clone()} />
                                 </section>
                             };
 
@@ -392,6 +295,12 @@ impl Component for Ports {
             <div class="columns gap page">
                 {inner}
             </div>
+        }
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if ctx.props().ready {
+            crate::e2e::page("page-ports");
         }
     }
 }
@@ -876,40 +785,4 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
     }
 
     html.into()
-}
-
-fn render_control_group_ui(
-    ctx: &Context<Ports>,
-    port_id: PortUuid,
-    open: bool,
-    coordinates: Option<(i32, i32)>,
-) -> Html {
-    let target = ControlTarget::Port { id: port_id };
-
-    let onclick = ctx.link().callback(move |e: MouseEvent| {
-        let coordinates = Some((e.client_x(), e.client_y()));
-        Msg::ToggleControlGroupMenu(port_id, !open, coordinates)
-    });
-
-    let onclose = ctx
-        .link()
-        .callback(move |_| Msg::ToggleControlGroupMenu(port_id, false, None));
-
-    let ongroupselect = ctx
-        .link()
-        .callback(move |group_select: GroupSelect| Msg::AssignToGroup(port_id, group_select));
-
-    html! {
-        <div class="control-group-section">
-            <ControlGroupBadge {target} />
-            <ControlGroupButton {target} {onclick} />
-            <ControlGroupMenu
-                {target}
-                {open}
-                {ongroupselect}
-                {onclose}
-                {coordinates}
-            />
-        </div>
-    }
 }

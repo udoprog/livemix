@@ -1,8 +1,8 @@
-use api::{Channel, Color};
+use api::{Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{Levels, SampleSource};
+use crate::components::{ControlGroups, Levels, SampleSource};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -40,6 +40,8 @@ pub(crate) struct Props {
     pub(crate) onmute: Callback<bool>,
     #[prop_or_default]
     pub(crate) onsolo: Callback<bool>,
+    #[prop_or_default]
+    pub(crate) control_target: Option<ControlTarget>,
 }
 
 pub(crate) struct Slider {
@@ -62,10 +64,9 @@ impl Component for Slider {
             Msg::SetInput(input) => {
                 let value = gain::to_gain(input, &gain::SLIDER_STEPS);
                 ctx.props().ongain.emit(value);
+                false
             }
         }
-
-        false
     }
 
     #[inline]
@@ -174,6 +175,23 @@ impl Component for Slider {
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
+
+        let control_group_ui = ctx.props().control_target.map(|target| {
+            html! {
+                <ControlGroups {target} />
+            }
+        });
+
+        // Generate data-test attributes for slider root based on control target
+        let data_target_type = match ctx.props().control_target {
+            Some(ControlTarget::Port { .. }) => "port",
+            Some(ControlTarget::BusLink { .. }) => "bus-link",
+            _ => "unknown",
+        };
+
+        // Add gain value display for e2e testing
+        let gain_value_display = format!("{:.1}%", ctx.props().gain * 100.0);
+
         let onmousedown = Callback::from(|e: MouseEvent| {
             const LIMIT: f32 = 30.0;
 
@@ -227,7 +245,7 @@ impl Component for Slider {
         };
 
         html! {
-            <div class="slider slider-gap rows center">
+            <div class="slider slider-gap rows center" data-test="slider" data-target-type={data_target_type}>
                 <section class="rows rows-center gap-m slider-ports">
                     {from}
                     <span class="connect">{"🡇"}</span>
@@ -235,8 +253,12 @@ impl Component for Slider {
                 </section>
 
                 <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
-                <span class={mute_classes} onclick={onmute}>{"MUTE"}</span>
-                <span class={solo_classes} onclick={onsolo}>{"SOLO"}</span>
+                <span class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</span>
+                <span class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</span>
+
+                <span class="gain-value" data-test="gain-value" style="font-size: 0.8em;">{gain_value_display}</span>
+
+                {control_group_ui}
 
                 <section class="columns knob">
                     <Levels class="slider-adjust" sample_source={ctx.props().sample_source} />

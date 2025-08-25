@@ -2,7 +2,7 @@ mod slider;
 pub(crate) use self::slider::Slider;
 
 mod mix;
-pub(crate) use self::mix::{Mix, MixPortState};
+pub(crate) use self::mix::Mix;
 
 mod ports;
 pub(crate) use self::ports::Ports;
@@ -23,4 +23,4 @@ mod visuals;
 pub(crate) use self::visuals::{Levels, LineLevels, SampleSource};
 
 mod control_groups;
-pub(crate) use self::control_groups::{ControlGroupBadge, ControlGroupButton, ControlGroupMenu};
+pub(crate) use self::control_groups::ControlGroups;

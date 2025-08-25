@@ -529,6 +529,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "e2e"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "livemix",
+ "serde_json",
+ "thirtyfour",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "either"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3028,15 +3042,9 @@ dependencies = [
 name = "web"
 version = "0.0.0"
 dependencies = [
- "anyhow",
  "api",
  "console_error_panic_hook",
- "futures-util",
- "livemix",
  "musli-web",
- "serde_json",
- "thirtyfour",
- "tokio",
  "tracing",
  "tracing-subscriber",
  "tracing-wasm",

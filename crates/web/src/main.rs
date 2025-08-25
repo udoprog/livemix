@@ -6,7 +6,7 @@ mod state;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use api::{BusUuid, ControlTarget, Direction, PortUuid};
+use api::{BusUuid, Direction, PortUuid};
 use musli_web::yew021::{self as ws, Connect};
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -16,7 +16,7 @@ use yew_router::prelude::*;
 
 use crate::state::{Entry, GlobalTimings};
 
-use self::components::{Buses, Mix, MixPortState, NavExtra, NavLink, Ports, Routing};
+use self::components::{Buses, Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -49,8 +49,6 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
     OutputSamples(ws::Packet<api::Samples>),
-    UpdateState(ControlTarget, MixPortState),
-    OnUpdateState(ws::Packet<api::UpdateState>),
     ClearError,
 }
 
@@ -80,7 +78,6 @@ struct App {
     error: String,
     global: Global,
     samples: GlobalSamples,
-    update_state: ws::Request<api::UpdateState>,
 }
 
 impl Component for App {
@@ -108,7 +105,6 @@ impl Component for App {
             error: String::new(),
             global: Global::new(),
             samples: GlobalSamples::new(),
-            update_state: ws::Request::empty(),
         }
     }
 
@@ -129,24 +125,6 @@ impl Component for App {
                 if matches!(state, ws::State::Closed) {
                     self.ready = false;
                 }
-
-                true
-            }
-            Msg::UpdateState(target, state) => {
-                let req = api::UpdateStateRequest {
-                    target,
-                    gain: state.gain,
-                    mute: state.mute,
-                    solo: state.solo,
-                };
-
-                self.update_state = self.ws.request(ctx, req, Msg::OnUpdateState);
-                true
-            }
-            Msg::OnUpdateState(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
-                    return false;
-                };
 
                 true
             }
@@ -437,25 +415,13 @@ impl Component for App {
 
             match route {
                 Route::Mix => {
-                    let onportstate =
-                        link.callback(|(id, c)| Msg::UpdateState(ControlTarget::Port { id }, c));
-                    let onbusportstate = link.callback(|(id, link, c)| {
-                        Msg::UpdateState(ControlTarget::BusLink { id, link }, c)
-                    });
-
                     html! {
-                        <Mix {ready} {onportstate} {onbusportstate} />
+                        <Mix {ready} {onwebsocketerror} />
                     }
                 }
                 Route::MixBus { bus_id } => {
-                    let onportstate =
-                        link.callback(|(id, c)| Msg::UpdateState(ControlTarget::Port { id }, c));
-                    let onbusportstate = link.callback(|(id, link, c)| {
-                        Msg::UpdateState(ControlTarget::BusLink { id, link }, c)
-                    });
-
                     html! {
-                        <Mix {ready} bus={bus_id} {onportstate} {onbusportstate} />
+                        <Mix {ready} bus={bus_id} {onwebsocketerror} />
                     }
                 }
                 Route::Ports => html! {

@@ -44,7 +44,7 @@ pub(crate) struct Buses {
     _global_handle: ContextHandle<Global>,
     edited: HashSet<BusUuid>,
     add_bus: ws::Request<api::AddBus>,
-    edit_bus: ws::Request<api::UpdateBus>,
+    update_bus: ws::Request<api::UpdateBus>,
     remove_bus: ws::Request<api::RemoveBus>,
     reorder_bus: ws::Request<api::ReorderBus>,
 }
@@ -72,7 +72,7 @@ impl Component for Buses {
             edited: HashSet::new(),
             add_bus: ws::Request::empty(),
             remove_bus: ws::Request::empty(),
-            edit_bus: ws::Request::empty(),
+            update_bus: ws::Request::empty(),
             reorder_bus: ws::Request::empty(),
         }
     }
@@ -102,10 +102,11 @@ impl Component for Buses {
                     return false;
                 };
 
+                crate::e2e::trigger("on-add-bus");
                 true
             }
             Msg::UpdateBus(bus_id, bus) => {
-                self.edit_bus = self.ws.request(
+                self.update_bus = self.ws.request(
                     ctx,
                     api::UpdateBusRequest {
                         bus_id,
@@ -122,7 +123,7 @@ impl Component for Buses {
                     return false;
                 };
 
-                crate::e2e::set_response("on-update-bus");
+                crate::e2e::trigger("on-update-bus");
                 true
             }
             Msg::ToggleUpdateBus(bus_id, edit) => {
@@ -256,7 +257,7 @@ impl Component for Buses {
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if ctx.props().ready {
-            crate::e2e::set_page("page-buses");
+            crate::e2e::page("page-buses");
         }
     }
 }

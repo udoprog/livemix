@@ -1,29 +1,215 @@
-use core::fmt;
 use std::collections::BTreeSet;
+use std::fmt;
 
 use api::{ControlGroupUuid, ControlTarget};
+use musli_web::yew021 as ws;
 use yew::{prelude::*, virtual_dom::VList};
 
 use crate::state::Global;
 
+pub(crate) enum Msg {
+    SetWs(ws::Handle),
+    SetGlobal(Global),
+    WebSocketError(ws::Error),
+    ToggleMenu(bool, Option<(i32, i32)>),
+    Assign(GroupSelect),
+    OnCreate(ws::Packet<api::CreateControlGroup>),
+    OnUpdate(ws::Packet<api::UpdateControlGroup>),
+    OnRemove(ws::Packet<api::RemoveControlGroup>),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GroupSelect {
+pub(crate) enum GroupSelect {
     New,
     Toggle(ControlGroupUuid),
     RemoveAll,
 }
 
+impl From<ws::Error> for Msg {
+    #[inline]
+    fn from(err: ws::Error) -> Self {
+        Msg::WebSocketError(err)
+    }
+}
+
 #[derive(Properties, PartialEq)]
-pub struct ControlGroupMenuProps {
-    pub target: ControlTarget,
-    pub open: bool,
-    pub ongroupselect: Callback<GroupSelect>,
-    pub onclose: Callback<()>,
-    pub coordinates: Option<(i32, i32)>,
+pub(crate) struct Props {
+    pub(crate) target: ControlTarget,
+    #[prop_or_default]
+    pub(crate) onwebsocketerror: Callback<ws::Error>,
+}
+
+pub(crate) struct ControlGroups {
+    open: bool,
+    coordinates: Option<(i32, i32)>,
+    ws: ws::Handle,
+    _ws_handle: ContextHandle<ws::Handle>,
+    global: Global,
+    _global_handle: ContextHandle<Global>,
+    create_control_group: ws::Request<api::CreateControlGroup>,
+    update_control_group: ws::Request<api::UpdateControlGroup>,
+    remove_control_group: ws::Request<api::RemoveControlGroup>,
+}
+
+impl Component for ControlGroups {
+    type Message = Msg;
+    type Properties = Props;
+
+    #[inline]
+    fn create(ctx: &Context<Self>) -> Self {
+        let (ws, _ws_handle) = ctx
+            .link()
+            .context::<ws::Handle>(ctx.link().callback(Msg::SetWs))
+            .expect("missing websocket handle");
+
+        let (global, _global_handle) = ctx
+            .link()
+            .context::<Global>(ctx.link().callback(Msg::SetGlobal))
+            .expect("missing global");
+
+        Self {
+            open: false,
+            coordinates: None,
+            ws,
+            _ws_handle,
+            global,
+            _global_handle,
+            create_control_group: ws::Request::empty(),
+            update_control_group: ws::Request::empty(),
+            remove_control_group: ws::Request::empty(),
+        }
+    }
+
+    #[inline]
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            Msg::SetWs(ws) => {
+                self.ws = ws;
+                false
+            }
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                true
+            }
+            Msg::WebSocketError(error) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
+            Msg::ToggleMenu(open, coordinates) => {
+                self.open = open;
+                self.coordinates = coordinates;
+                true
+            }
+            Msg::Assign(group_select) => {
+                let target = ctx.props().target;
+
+                match group_select {
+                    GroupSelect::New => {
+                        self.create_control_group = self.ws.request(
+                            ctx,
+                            api::CreateControlGroupRequest { target },
+                            Msg::OnCreate,
+                        );
+                    }
+                    GroupSelect::Toggle(group_id) => {
+                        let groups = self.global.control_groups().borrow();
+                        let current_groups = groups.groups_of(target);
+                        let is_assigned = current_groups.contains(&group_id);
+
+                        let action = if is_assigned {
+                            api::ControlGroupAction::Unassign
+                        } else {
+                            api::ControlGroupAction::Assign
+                        };
+
+                        self.update_control_group = self.ws.request(
+                            ctx,
+                            api::UpdateControlGroupRequest {
+                                group_id,
+                                target,
+                                action,
+                            },
+                            Msg::OnUpdate,
+                        );
+                    }
+                    GroupSelect::RemoveAll => {
+                        self.remove_control_group = self.ws.request(
+                            ctx,
+                            api::RemoveControlGroupRequest { target },
+                            Msg::OnRemove,
+                        );
+                        self.open = false;
+                    }
+                }
+
+                true
+            }
+            Msg::OnCreate(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+                crate::e2e::trigger("on-create-control-group");
+                true
+            }
+            Msg::OnUpdate(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+                crate::e2e::trigger("on-update-control-group");
+                true
+            }
+            Msg::OnRemove(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+                crate::e2e::trigger("on-remove-control-group");
+                true
+            }
+        }
+    }
+
+    #[inline]
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let target = ctx.props().target;
+        let open = self.open;
+        let coordinates = self.coordinates;
+
+        let onclick = ctx.link().callback(move |event: MouseEvent| {
+            let coordinates = Some((event.client_x(), event.client_y()));
+            Msg::ToggleMenu(!open, coordinates)
+        });
+
+        let onclose = ctx.link().callback(move |_| Msg::ToggleMenu(false, None));
+
+        let ongroupselect = ctx.link().callback(Msg::Assign);
+
+        html! {
+            <div class="control-group-section">
+                <ControlGroupBadge {target} />
+                <ControlGroupButton {target} {onclick} />
+                <ControlGroupMenu
+                    {target}
+                    {open}
+                    {coordinates}
+                    {ongroupselect}
+                    {onclose}
+                />
+            </div>
+        }
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ControlGroupMenuProps {
+    target: ControlTarget,
+    open: bool,
+    ongroupselect: Callback<GroupSelect>,
+    onclose: Callback<()>,
+    coordinates: Option<(i32, i32)>,
 }
 
 #[function_component(ControlGroupMenu)]
-pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
+fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
     let control_groups = global.control_groups();
     let groups = control_groups.borrow();
@@ -65,7 +251,7 @@ pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
         });
 
         items.push(html! {
-            <section class={classes!("control-group-menu-item", "columns", "clickable", is_selected.then_some("active"))} onclick={on_toggle}>
+            <section class={classes!("control-group-menu-item", "columns", "clickable", is_selected.then_some("active"))} data-test="control-group-item" onclick={on_toggle}>
                 <span class="control-group-member-tokens">{member_tokens}</span>
                 {for checkmark}
             </section>
@@ -90,14 +276,14 @@ pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
         };
 
         remove_all = Some(html! {
-            <span class="btn btn-xs btn-danger" title="Remove from all control groups" onclick={on_remove_all}>{"🗙"}</span>
+            <span class="btn btn-xs btn-danger" data-test="control-group-remove-all" title="Remove from all control groups" onclick={on_remove_all}>{"🗙"}</span>
         });
     }
 
     items.push(html! {
         <section class="control-group-menu-item rows">
             <section class="btn-group">
-                <span class="btn btn-xs btn-primary" title="Add new control group" onclick={on_create}>{"new group"}</span>
+                <span class="btn btn-xs btn-primary" data-test="control-group-new" title="Add new control group" onclick={on_create}>{"new group"}</span>
                 {remove_all}
             </section>
         </section>
@@ -127,7 +313,7 @@ pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
     html! {
         <>
             <section class="control-group-menu-backdrop" onclick={on_backdrop_click}></section>
-            <section class="control-group-menu" style={menu_style} onclick={stop_propagation}>
+            <section class="control-group-menu" data-test="control-group-menu" style={menu_style} onclick={stop_propagation}>
                 {items}
             </section>
         </>
@@ -135,12 +321,12 @@ pub fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
 }
 
 #[derive(Properties, PartialEq)]
-pub struct ControlGroupBadgeProps {
-    pub target: ControlTarget,
+struct ControlGroupBadgeProps {
+    target: ControlTarget,
 }
 
-#[function_component(ControlGroupBadge)]
-pub fn control_group_badge(props: &ControlGroupBadgeProps) -> Html {
+#[function_component]
+fn ControlGroupBadge(props: &ControlGroupBadgeProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
     let control_groups = global.control_groups();
     let groups = control_groups.borrow();
@@ -162,6 +348,7 @@ pub fn control_group_badge(props: &ControlGroupBadgeProps) -> Html {
             html! {
                 <span
                     class="control-group-badge"
+                    data-test="control-group-badge"
                     style={format!("background-color: {}", color)}
                     title={title}
                 >
@@ -174,7 +361,7 @@ pub fn control_group_badge(props: &ControlGroupBadgeProps) -> Html {
     let overflow_count = group_ids.len().saturating_sub(3);
     let overflow_badge = if overflow_count > 0 {
         html! {
-            <span class="control-group-badge" title={format!("+{} more groups", overflow_count)}>
+            <span class="control-group-badge" data-test="control-group-badge" title={format!("+{} more groups", overflow_count)}>
                 {format!("+{}", overflow_count)}
             </span>
         }
@@ -191,20 +378,20 @@ pub fn control_group_badge(props: &ControlGroupBadgeProps) -> Html {
 }
 
 #[derive(Properties, PartialEq)]
-pub struct ControlGroupButtonProps {
-    pub target: ControlTarget,
-    pub onclick: Callback<MouseEvent>,
+struct ControlGroupButtonProps {
+    target: ControlTarget,
+    onclick: Callback<MouseEvent>,
 }
 
-#[function_component(ControlGroupButton)]
-pub fn control_group_button(props: &ControlGroupButtonProps) -> Html {
+#[function_component]
+fn ControlGroupButton(props: &ControlGroupButtonProps) -> Html {
     let onclick = {
         let on_click = props.onclick.clone();
         Callback::from(move |e: MouseEvent| on_click.emit(e))
     };
 
     html! {
-        <button class="control-group-button" onclick={onclick} title="Manage control group">
+        <button class="control-group-button" data-test="control-group-button" onclick={onclick} title="Manage control group">
             {"🔗"}
         </button>
     }
@@ -262,13 +449,16 @@ impl fmt::Display for Summarize<'_> {
 
         let mut s = self.text;
         let mut numeric = false;
+        let mut continuing_uppercase = false;
 
         loop {
             let Some(c) = s.chars().next() else {
                 break;
             };
 
-            if numeric {
+            if continuing_uppercase && c.is_uppercase() {
+                write!(f, "{}", c.to_uppercase())?;
+            } else if numeric {
                 if c.is_numeric() {
                     let e = s.find(|c: char| !c.is_numeric()).unwrap_or(s.len());
                     write!(f, "{}", &s[..e])?;
@@ -280,9 +470,12 @@ impl fmt::Display for Summarize<'_> {
                 if c.is_whitespace() || !c.is_alphabetic() {
                     numeric = false;
                 }
+
+                continuing_uppercase = false;
             } else if c.is_alphabetic() {
                 write!(f, "{}", c.to_uppercase())?;
                 numeric = true;
+                continuing_uppercase = true;
             }
 
             s = &s[c.len_utf8()..];

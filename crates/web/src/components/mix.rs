@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
-use api::{BusUuid, Color, Direction, Link, PortUuid};
+use api::{BusUuid, Color, ControlTarget, Direction, PortUuid};
+use musli_web::yew021 as ws;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -18,8 +19,19 @@ pub(crate) struct MixPortState {
 
 pub(crate) enum Msg {
     SetGlobal(Global),
+    SetWs(ws::Handle),
     SelectBus(BusUuid),
     SelectIO,
+    UpdateState(ControlTarget, MixPortState),
+    OnUpdateState(ws::Packet<api::UpdateState>),
+    WebSocketError(ws::Error),
+}
+
+impl From<ws::Error> for Msg {
+    #[inline]
+    fn from(err: ws::Error) -> Self {
+        Msg::WebSocketError(err)
+    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -27,14 +39,16 @@ pub(crate) struct Props {
     pub(crate) ready: bool,
     #[prop_or_default]
     pub(crate) bus: Option<BusUuid>,
-    pub(crate) onportstate: Callback<(PortUuid, MixPortState)>,
-    pub(crate) onbusportstate: Callback<(BusUuid, Link, MixPortState)>,
+    pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
 pub(crate) struct Mix {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    ws: ws::Handle,
+    _ws_handle: ContextHandle<ws::Handle>,
     navigator: Navigator,
+    update_state: ws::Request<api::UpdateState>,
 }
 
 impl Component for Mix {
@@ -48,12 +62,20 @@ impl Component for Mix {
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
 
+        let (ws, _ws_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetWs))
+            .expect_throw("missing ws");
+
         let navigator = ctx.link().navigator().expect("missing navigator");
 
         Self {
             global,
             _global_handle,
+            ws,
+            _ws_handle,
             navigator,
+            update_state: ws::Request::empty(),
         }
     }
 
@@ -63,10 +85,14 @@ impl Component for Mix {
     }
 
     #[inline]
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetGlobal(global) => {
                 self.global = global;
+                true
+            }
+            Msg::SetWs(ws) => {
+                self.ws = ws;
                 true
             }
             Msg::SelectBus(bus_id) => {
@@ -77,12 +103,34 @@ impl Component for Mix {
                 self.navigator.push(&Route::Mix);
                 true
             }
+            Msg::UpdateState(target, state) => {
+                let req = api::UpdateStateRequest {
+                    target,
+                    gain: state.gain,
+                    mute: state.mute,
+                    solo: state.solo,
+                };
+
+                self.update_state = self.ws.request(ctx, req, Msg::OnUpdateState);
+                true
+            }
+            Msg::OnUpdateState(packet) => {
+                let Some(api::Empty) = packet.decode(ctx) else {
+                    return false;
+                };
+
+                true
+            }
+            Msg::WebSocketError(error) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
         }
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         if ctx.props().ready {
-            crate::e2e::set_page("page-mix");
+            crate::e2e::page("page-mix");
         }
     }
 
@@ -130,9 +178,9 @@ impl Component for Mix {
                                 solo: p.slider.solo,
                             };
 
-                            let ongain = ctx.props().onportstate.reform(move |gain| (port_id, MixPortState { gain, ..base }));
-                            let onmute = ctx.props().onportstate.reform(move |mute| (port_id, MixPortState { mute, ..base }));
-                            let onsolo = ctx.props().onportstate.reform(move |solo| (port_id, MixPortState { solo, ..base }));
+                            let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { gain, ..base }));
+                            let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { mute, ..base }));
+                            let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { solo, ..base }));
 
                             let from;
                             let from_color;
@@ -154,6 +202,8 @@ impl Component for Mix {
                                 }
                             }
 
+                            let control_target = Some(ControlTarget::Port { id: port_id });
+
                             Some(html! {
                                 <Slider
                                     {ongain}
@@ -168,7 +218,8 @@ impl Component for Mix {
                                     {onmute}
                                     mute={p.slider.mute}
                                     {onsolo}
-                                    solo={p.slider.solo} />
+                                    solo={p.slider.solo}
+                                    {control_target} />
                             })
                         })}
                     </div>
@@ -227,9 +278,11 @@ impl Component for Mix {
                                 solo: state.solo,
                             };
 
-                            let ongain = ctx.props().onbusportstate.reform(move |gain| (bus_id, link, MixPortState { gain, ..base }));
-                            let onmute = ctx.props().onbusportstate.reform(move |mute| (bus_id, link, MixPortState { mute, ..base }));
-                            let onsolo = ctx.props().onbusportstate.reform(move |solo| (bus_id, link, MixPortState { solo, ..base }));
+                            let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { gain, ..base }));
+                            let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { mute, ..base }));
+                            let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { solo, ..base }));
+
+                            let control_target = Some(ControlTarget::BusLink { id: bus_id, link });
 
                             Some(html! {
                                 <Slider
@@ -245,7 +298,8 @@ impl Component for Mix {
                                     {onmute}
                                     mute={state.mute}
                                     {onsolo}
-                                    solo={state.solo} />
+                                    solo={state.solo}
+                                    {control_target} />
                             })
                         })}
                     </div>

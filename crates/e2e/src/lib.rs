@@ -6,7 +6,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
 use std::process::{ExitStatus, Stdio};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::FutureExt;
 use serde_json::Value;
 use thirtyfour::prelude::*;
@@ -15,11 +15,15 @@ use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio::time::{self, Duration};
+
+pub mod prelude {
+    pub use anyhow::{Context, Result, anyhow, bail, ensure};
+    pub use thirtyfour::prelude::*;
+}
 
 /// Run the given closure inside of the end to end test environment.
-pub(crate) async fn run(
-    f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>,
-) -> Result<()> {
+pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>) -> Result<()> {
     _ = tracing_subscriber::fmt::try_init();
 
     let mut buf_stdout = String::new();
@@ -29,7 +33,12 @@ pub(crate) async fn run(
     tracing::info!("Geckodriver address: {:?}", geckodriver.address);
 
     let (driver, mut session) = Session::new(geckodriver.address).await?;
-    let mut driver = TestDriver(driver);
+    let mut driver = TestDriver {
+        driver,
+        wait_timeout: Duration::from_secs(1),
+    };
+
+    let mut timeout = pin!(time::sleep(Duration::from_secs(10)));
 
     let result = {
         let task = AssertUnwindSafe(f(&mut driver, &mut session)).catch_unwind();
@@ -38,15 +47,17 @@ pub(crate) async fn run(
 
         loop {
             tokio::select! {
+                _ = timeout.as_mut() => {
+                    break Err("test timed out");
+                }
                 result = task.as_mut() => {
-                    break Some(result);
+                    break Ok(result);
                 }
                 result = geckodriver.io(&mut buf_stdout, &mut buf_stderr) => {
                     let (a, b) = result?;
 
                     if a == 0 && b == 0 {
-                        tracing::warn!("geckodriver output ended");
-                        break None;
+                        break Err("geckodriver output ended");
                     }
 
                     if !buf_stdout.is_empty() {
@@ -61,16 +72,17 @@ pub(crate) async fn run(
         }
     };
 
-    let TestDriver(driver) = driver;
+    let TestDriver { driver, .. } = driver;
 
     let driver_result = driver.quit().await;
     let session_result = session.quit().await;
 
     geckodriver.kill().await?;
-    let status = geckodriver.wait().await?;
+    _ = geckodriver.wait().await?;
 
-    let Some(panic_result) = result else {
-        bail!("geckodriver exited unexpectedly: {status}");
+    let panic_result = match result {
+        Ok(result) => result,
+        Err(error) => bail!(error),
     };
 
     let result = match panic_result {
@@ -121,39 +133,56 @@ pub(crate) async fn run(
 }
 
 /// Wrapper for `WebDriver` which adds convenience methods for testing.
-pub(crate) struct TestDriver(WebDriver);
+pub struct TestDriver {
+    driver: WebDriver,
+    wait_timeout: Duration,
+}
 
 impl TestDriver {
     /// Wait for the custom event to be ready.
     ///
     /// These events are specific to livemix, and are emitted explicitly by
     /// livemix to support these tests.
-    pub(crate) async fn wait_page(&self, page: &str) -> Result<()> {
-        self.0
-            .execute_async(
-                "window.e2e.wait_page(...arguments)",
-                vec![Value::from(page)],
-            )
-            .await?;
-        Ok(())
+    ///
+    /// This will timeout after a configured timeout.
+    pub async fn wait_page(&self, page: &str) -> Result<()> {
+        tracing::info!(page, "Waiting");
+
+        self.run_function("window.e2e.wait_page", vec![Value::from(page)])
+            .await
     }
 
     /// Wait for a response of the given type to be triggered.
     ///
     /// These events are specific to livemix, and are emitted explicitly by
     /// livemix to support these tests.
-    pub(crate) async fn wait_response(&self, response: &str) -> Result<()> {
-        self.0
-            .execute_async(
-                "window.e2e.wait_response(...arguments)",
-                vec![Value::from(response)],
-            )
-            .await?;
-        Ok(())
+    ///
+    /// This will timeout after a configured timeout.
+    pub async fn wait_trigger(&self, response: &str) -> Result<()> {
+        tracing::info!(response, "Waiting");
+
+        self.run_function("window.e2e.wait_trigger", vec![Value::from(response)])
+            .await
+    }
+
+    async fn run_function(&self, what: &str, args: Vec<Value>) -> Result<()> {
+        let script = format!("{what}(...arguments)");
+        let task = self.driver.execute_async(&script, args.clone());
+        let timeout = time::sleep(self.wait_timeout);
+
+        tokio::select! {
+            _ = timeout => {
+                Err(anyhow!("{what}({args:?}) timed out after {:?}", self.wait_timeout))
+            }
+            result = task => {
+                result?;
+                Ok(())
+            }
+        }
     }
 
     /// Navigate to the given page.
-    pub(crate) async fn navigate_to(&self, id: &str, name: &str) -> Result<()> {
+    pub async fn navigate_to(&self, id: &str, name: &str) -> Result<()> {
         let items = self.find_all(By::Css(".nav-item")).await?;
 
         let item = 'item: {
@@ -170,6 +199,52 @@ impl TestDriver {
         self.wait_page(id).await?;
         Ok(())
     }
+
+    /// Find the text contents of all nodes match the given [`By`].
+    #[inline]
+    pub async fn find_all_texts(&self, by: impl IntoBy) -> Result<Vec<String>> {
+        let mut texts = Vec::new();
+
+        for item in self.find_all(by.into_by()).await? {
+            texts.push(item.text().await?);
+        }
+
+        Ok(texts)
+    }
+
+    /// Find an element by text.
+    #[inline]
+    pub async fn find_one_by_text(&self, text: &str) -> Result<WebElement> {
+        self.find_one_by(By::XPath(&format!("//*[text()='{text}']")))
+            .await
+    }
+
+    /// Find an element by xpath.
+    #[inline]
+    pub async fn find_one_by_xpath(&self, xpath: &str) -> Result<WebElement> {
+        self.find_one_by(By::XPath(xpath)).await
+    }
+
+    /// Find an element by css.
+    pub async fn find_one_by(&self, by: impl IntoBy) -> Result<WebElement> {
+        let by = by.into_by();
+
+        tracing::info!(?by, "Finding one element");
+
+        let items = self.find_all(by.clone()).await?;
+
+        ensure!(
+            items.len() == 1,
+            "Expected exactly one by {by}, but got {}",
+            items.len()
+        );
+
+        let Some(item) = items.into_iter().next() else {
+            bail!("Missing element by {by}")
+        };
+
+        Ok(item)
+    }
 }
 
 impl Deref for TestDriver {
@@ -177,19 +252,19 @@ impl Deref for TestDriver {
 
     #[inline]
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.driver
     }
 }
 
 impl DerefMut for TestDriver {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+        &mut self.driver
     }
 }
 
 /// A handle to a livemix server running without an audio backend.
-pub(crate) struct Session {
+pub struct Session {
     tx: oneshot::Sender<()>,
     app: JoinHandle<Result<()>>,
 }
@@ -302,5 +377,23 @@ impl GeckoDriver {
     #[inline]
     async fn wait(&mut self) -> Result<ExitStatus> {
         Ok(self.process.wait().await?)
+    }
+}
+
+pub trait IntoBy {
+    fn into_by(self) -> By;
+}
+
+impl IntoBy for &str {
+    #[inline]
+    fn into_by(self) -> By {
+        By::Css(self)
+    }
+}
+
+impl IntoBy for By {
+    #[inline]
+    fn into_by(self) -> By {
+        self
     }
 }

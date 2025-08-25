@@ -113,6 +113,13 @@ impl Component for Routing {
     }
 
     #[inline]
+    fn rendered(&mut self, ctx: &Context<Self>, _first_render: bool) {
+        if ctx.props().ready {
+            crate::e2e::page("page-routing");
+        }
+    }
+
+    #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ports = self.global.ports().borrow();
         let buses = self.global.buses().borrow();
