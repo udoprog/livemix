@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::fmt::Write;
 use std::net::SocketAddr;
-use std::ops::{Deref, DerefMut};
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
 use std::process::{ExitStatus, Stdio};
@@ -34,7 +33,7 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
 
     let (driver, mut session) = Session::new(geckodriver.address).await?;
     let mut driver = TestDriver {
-        driver,
+        inner: driver,
         wait_timeout: Duration::from_secs(1),
     };
 
@@ -72,7 +71,7 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
         }
     };
 
-    let TestDriver { driver, .. } = driver;
+    let TestDriver { inner: driver, .. } = driver;
 
     let driver_result = driver.quit().await;
     let session_result = session.quit().await;
@@ -132,9 +131,114 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
     Ok(())
 }
 
+macro_rules! common {
+    () => {
+        /// Find the text contents of all nodes match the given [`By`].
+        #[inline]
+        pub async fn find_all_texts(&self, by: impl IntoBy) -> Result<Vec<String>> {
+            let mut texts = Vec::new();
+
+            for item in self.find_all(by.into_by()).await? {
+                texts.push(item.text().await?);
+            }
+
+            Ok(texts)
+        }
+
+        /// Find an element by text.
+        #[inline]
+        pub async fn find_one_by_text(&self, text: &str) -> Result<TestElement> {
+            self.find_one_by(By::XPath(&format!("//*[text()='{text}']")))
+                .await
+        }
+
+        /// Find an element by xpath.
+        #[inline]
+        pub async fn find_one_by_xpath(&self, xpath: &str) -> Result<TestElement> {
+            self.find_one_by(By::XPath(xpath)).await
+        }
+
+        /// Find an element by css.
+        pub async fn find_one_by(&self, by: impl IntoBy) -> Result<TestElement> {
+            let by = by.into_by();
+
+            tracing::info!(?by, "Finding one element");
+
+            let items = self.find_all(by.clone()).await?;
+
+            ensure!(
+                items.len() == 1,
+                "Expected exactly one by {by}, but got {}",
+                items.len()
+            );
+
+            let Some(item) = items.into_iter().next() else {
+                bail!("Missing element by {by}")
+            };
+
+            Ok(item)
+        }
+
+        /// Find all elements matching `by`.
+        pub async fn find_all(&self, by: impl Into<By>) -> Result<Vec<TestElement>> {
+            let by = by.into();
+            tracing::info!(?by, "Finding all elements");
+
+            let task = self.inner.find_all(by.clone());
+            let timeout = time::sleep(self.wait_timeout);
+
+            tokio::select! {
+                _ = timeout => {
+                    Err(anyhow!("find_elements({by:?}) timed out after {:?}", self.wait_timeout))
+                }
+                result = task => {
+                    Ok(result?.into_iter().map(|inner| TestElement { inner, wait_timeout: self.wait_timeout }).collect::<Vec<_>>())
+                }
+            }
+        }
+    }
+}
+
+/// A wrapped WebElement.
+pub struct TestElement {
+    inner: WebElement,
+    wait_timeout: Duration,
+}
+
+impl TestElement {
+    /// Click the element.
+    pub async fn click(&self) -> Result<()> {
+        tracing::info!("Clicking element");
+        self.inner.click().await?;
+        Ok(())
+    }
+
+    /// Get the text contents for this element.
+    pub async fn text(&self) -> Result<String> {
+        tracing::info!("Getting element text");
+        Ok(self.inner.text().await?)
+    }
+
+    /// Clear the element contents.
+    pub async fn clear(&self) -> Result<()> {
+        tracing::info!("Clearing element text");
+        self.inner.clear().await?;
+        Ok(())
+    }
+
+    /// Send the specified input targeting the element.
+    pub async fn send_keys(&self, keys: &str) -> Result<()> {
+        tracing::info!(?keys, "Sending keys to element");
+        self.inner.send_keys(keys).await?;
+        Ok(())
+    }
+
+    common!();
+}
+
 /// Wrapper for `WebDriver` which adds convenience methods for testing.
 pub struct TestDriver {
-    driver: WebDriver,
+    inner: WebDriver,
     wait_timeout: Duration,
 }
 
@@ -167,7 +271,7 @@ impl TestDriver {
 
     async fn run_function(&self, what: &str, args: Vec<Value>) -> Result<()> {
         let script = format!("{what}(...arguments)");
-        let task = self.driver.execute_async(&script, args.clone());
+        let task = self.inner.execute_async(&script, args.clone());
         let timeout = time::sleep(self.wait_timeout);
 
         tokio::select! {
@@ -200,67 +304,7 @@ impl TestDriver {
         Ok(())
     }
 
-    /// Find the text contents of all nodes match the given [`By`].
-    #[inline]
-    pub async fn find_all_texts(&self, by: impl IntoBy) -> Result<Vec<String>> {
-        let mut texts = Vec::new();
-
-        for item in self.find_all(by.into_by()).await? {
-            texts.push(item.text().await?);
-        }
-
-        Ok(texts)
-    }
-
-    /// Find an element by text.
-    #[inline]
-    pub async fn find_one_by_text(&self, text: &str) -> Result<WebElement> {
-        self.find_one_by(By::XPath(&format!("//*[text()='{text}']")))
-            .await
-    }
-
-    /// Find an element by xpath.
-    #[inline]
-    pub async fn find_one_by_xpath(&self, xpath: &str) -> Result<WebElement> {
-        self.find_one_by(By::XPath(xpath)).await
-    }
-
-    /// Find an element by css.
-    pub async fn find_one_by(&self, by: impl IntoBy) -> Result<WebElement> {
-        let by = by.into_by();
-
-        tracing::info!(?by, "Finding one element");
-
-        let items = self.find_all(by.clone()).await?;
-
-        ensure!(
-            items.len() == 1,
-            "Expected exactly one by {by}, but got {}",
-            items.len()
-        );
-
-        let Some(item) = items.into_iter().next() else {
-            bail!("Missing element by {by}")
-        };
-
-        Ok(item)
-    }
-}
-
-impl Deref for TestDriver {
-    type Target = WebDriver;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.driver
-    }
-}
-
-impl DerefMut for TestDriver {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.driver
-    }
+    common!();
 }
 
 /// A handle to a livemix server running without an audio backend.

@@ -1,6 +1,7 @@
 use e2e::prelude::*;
 
 #[tokio::test]
+#[tracing::instrument]
 async fn bus_control_groups() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
@@ -9,14 +10,17 @@ async fn bus_control_groups() -> Result<()> {
         let create_bus = driver.find_one_by_text("+bus").await?;
         create_bus.click().await?;
 
-        let bus_name = driver.find_one_by(".bus-update input[type='text']").await?;
-        let bus_save = driver.find_one_by(".bus-update-save").await?;
+        let name = driver.find_one_by_xpath("//input[@type='text']").await?;
+        let save = driver.find_one_by_xpath("//span[text()='Save']").await?;
 
-        bus_name.clear().await?;
-        bus_name.send_keys("TEST BUS 1").await?;
-        bus_save.click().await?;
+        name.clear().await?;
+        name.send_keys("stream").await?;
+        save.click().await?;
 
         driver.wait_trigger("AddBus").await?;
+
+        let names = driver.find_all_texts(".bus-name").await?;
+        assert_eq!(names, ["main", "stream"]);
         Ok(())
     })
     .await?;

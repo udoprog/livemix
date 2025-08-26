@@ -350,8 +350,8 @@ pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
             <section class="columns gap-xs">
             <section class="inline-form fill">
                 <input class="bus-update-name input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
-                <span class="bus-update-save btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
-                <span class="bus-update-cancel btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
+                <span class="btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
+                <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
             </section>
             {onreorder}
             </section>
