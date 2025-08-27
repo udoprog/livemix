@@ -176,21 +176,12 @@ impl Component for Slider {
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
 
-        let control_group_ui = ctx.props().control_target.map(|target| {
-            html! {
-                <ControlGroups {target} />
-            }
-        });
-
         // Generate data-test attributes for slider root based on control target
         let data_target_type = match ctx.props().control_target {
             Some(ControlTarget::Port { .. }) => "port",
             Some(ControlTarget::BusLink { .. }) => "bus-link",
             _ => "unknown",
         };
-
-        // Add gain value display for e2e testing
-        let gain_value_display = format!("{:.1}%", ctx.props().gain * 100.0);
 
         let onmousedown = Callback::from(|e: MouseEvent| {
             const LIMIT: f32 = 30.0;
@@ -244,6 +235,11 @@ impl Component for Slider {
             None => html!(<span class="port-color to">{"OUT"}</span>),
         };
 
+        let unary_gain = ctx
+            .link()
+            .callback(|_: MouseEvent| Msg::SetInput(gain::UNARY));
+        let gain_display = format!("{} dB", gain::to_db(ctx.props().gain));
+
         html! {
             <div class="slider slider-gap rows center" data-test="slider" data-target-type={data_target_type}>
                 <section class="rows rows-center gap-m slider-ports">
@@ -256,9 +252,13 @@ impl Component for Slider {
                 <span class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</span>
 
-                <span class="gain-value" data-test="gain-value" style="font-size: 0.8em;">{gain_value_display}</span>
+                {for ctx.props().control_target.map(|target| {
+                    html! {
+                        <ControlGroups {target} />
+                    }
+                })}
 
-                {control_group_ui}
+                <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
                 <section class="columns knob">
                     <Levels class="slider-adjust" sample_source={ctx.props().sample_source} />

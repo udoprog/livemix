@@ -245,18 +245,18 @@ struct MyHandler {
 }
 
 impl ws::Handler for MyHandler {
-    type Error = anyhow::Error;
+    type Response = Result<bool, anyhow::Error>;
 
     async fn handle(
         &mut self,
         kind: &str,
         incoming: &mut ws::Incoming<'_>,
         outgoing: &mut ws::Outgoing<'_>,
-    ) -> Result<(), Self::Error> {
+    ) -> Self::Response {
         match kind {
             api::AddPort::KIND => {
                 let Some(request) = incoming.read::<api::AddPortRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().add_port(
@@ -269,7 +269,7 @@ impl ws::Handler for MyHandler {
             }
             api::UpdatePort::KIND => {
                 let Some(request) = incoming.read::<api::UpdatePortRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().update_port(request.port_id, |port| {
@@ -297,7 +297,7 @@ impl ws::Handler for MyHandler {
             }
             api::RemovePort::KIND => {
                 let Some(request) = incoming.read::<api::RemovePortRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().remove_port(request.port_id);
@@ -305,7 +305,7 @@ impl ws::Handler for MyHandler {
             }
             api::ReorderPort::KIND => {
                 let Some(request) = incoming.read::<api::ReorderPortRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client
@@ -315,7 +315,7 @@ impl ws::Handler for MyHandler {
             }
             api::AddBus::KIND => {
                 let Some(request) = incoming.read::<api::AddBusRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().add_bus(request.name);
@@ -323,7 +323,7 @@ impl ws::Handler for MyHandler {
             }
             api::UpdateBus::KIND => {
                 let Some(request) = incoming.read::<api::UpdateBusRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().edit_bus(request.bus_id, request.name);
@@ -331,7 +331,7 @@ impl ws::Handler for MyHandler {
             }
             api::RemoveBus::KIND => {
                 let Some(request) = incoming.read::<api::RemoveBusRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().remove_bus(request.bus_id);
@@ -339,7 +339,7 @@ impl ws::Handler for MyHandler {
             }
             api::ReorderBus::KIND => {
                 let Some(request) = incoming.read::<api::ReorderBusRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client
@@ -349,7 +349,7 @@ impl ws::Handler for MyHandler {
             }
             api::UpdateState::KIND => {
                 let Some(request) = incoming.read::<api::UpdateStateRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client
@@ -364,7 +364,7 @@ impl ws::Handler for MyHandler {
             }
             api::EnableLink::KIND => {
                 let Some(request) = incoming.read::<api::EnableLinkRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client
@@ -377,7 +377,7 @@ impl ws::Handler for MyHandler {
             }
             api::CreateControlGroup::KIND => {
                 let Some(request) = incoming.read::<api::CreateControlGroupRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client.shared().create_control_group(request.target);
@@ -385,7 +385,7 @@ impl ws::Handler for MyHandler {
             }
             api::UpdateControlGroup::KIND => {
                 let Some(request) = incoming.read::<api::UpdateControlGroupRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 match request.action {
@@ -405,7 +405,7 @@ impl ws::Handler for MyHandler {
             }
             api::RemoveControlGroup::KIND => {
                 let Some(request) = incoming.read::<api::RemoveControlGroupRequest>() else {
-                    return Ok(());
+                    return Ok(false);
                 };
 
                 self.client
@@ -414,9 +414,11 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            _ => {}
+            _ => {
+                return Ok(false);
+            }
         }
 
-        Ok(())
+        Ok(true)
     }
 }

@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use api::{ControlGroupUuid, ControlTarget};
-use musli_web::yew021 as ws;
-use yew::{prelude::*, virtual_dom::VList};
+use musli_web::yew021::*;
+use yew::prelude::*;
+use yew::virtual_dom::VList;
 
 use crate::state::Global;
 
@@ -11,7 +12,7 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     WebSocketError(ws::Error),
-    OnResponse(ws::RawPacket),
+    OnResponse(Result<ws::RawPacket, ws::Error>),
     ToggleMenu(bool, Option<(i32, i32)>),
     Assign(GroupSelect),
 }
@@ -19,7 +20,7 @@ pub(crate) enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum GroupSelect {
     New,
-    Toggle(ControlGroupUuid),
+    Toggle(ControlGroupUuid, api::ControlGroupAction),
     RemoveAll,
 }
 
@@ -44,9 +45,9 @@ pub(crate) struct ControlGroups {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
-    create_control_group: ws::Request<api::CreateControlGroup>,
-    update_control_group: ws::Request<api::UpdateControlGroup>,
-    remove_control_group: ws::Request<api::RemoveControlGroup>,
+    create_control_group: ws::Request,
+    update_control_group: ws::Request,
+    remove_control_group: ws::Request,
 }
 
 impl Component for ControlGroups {
@@ -93,8 +94,12 @@ impl Component for ControlGroups {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::OnResponse(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
+            Msg::OnResponse(Err(error)) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
+            Msg::OnResponse(Ok(packet)) => {
+                let Ok(api::Empty) = packet.decode() else {
                     return false;
                 };
 
@@ -113,39 +118,29 @@ impl Component for ControlGroups {
                     GroupSelect::New => {
                         self.create_control_group = self
                             .ws
-                            .request(ctx)
+                            .request()
                             .body(api::CreateControlGroupRequest { target })
-                            .on_raw_packet(Msg::OnResponse)
+                            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                             .send();
                     }
-                    GroupSelect::Toggle(group_id) => {
-                        let groups = self.global.control_groups().borrow();
-                        let current_groups = groups.groups_of(target);
-                        let is_assigned = current_groups.contains(&group_id);
-
-                        let action = if is_assigned {
-                            api::ControlGroupAction::Unassign
-                        } else {
-                            api::ControlGroupAction::Assign
-                        };
-
+                    GroupSelect::Toggle(group_id, action) => {
                         self.update_control_group = self
                             .ws
-                            .request(ctx)
+                            .request()
                             .body(api::UpdateControlGroupRequest {
                                 group_id,
                                 target,
                                 action,
                             })
-                            .on_raw_packet(Msg::OnResponse)
+                            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                             .send();
                     }
                     GroupSelect::RemoveAll => {
                         self.remove_control_group = self
                             .ws
-                            .request(ctx)
+                            .request()
                             .body(api::RemoveControlGroupRequest { target })
-                            .on_raw_packet(Msg::OnResponse)
+                            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                             .send();
 
                         self.open = false;
@@ -225,11 +220,19 @@ fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
         let is_selected = current_group_ids.contains(group_id);
         let member_tokens = render_member_tokens(&global, &group.targets);
 
+        let is_assigned = current_group_ids.contains(&group_id);
+
         let on_toggle = {
             let on_group_select = on_group_select.clone();
             let group_id = *group_id;
             Callback::from(move |_| {
-                on_group_select.emit(GroupSelect::Toggle(group_id));
+                let action = if is_assigned {
+                    api::ControlGroupAction::Unassign
+                } else {
+                    api::ControlGroupAction::Assign
+                };
+
+                on_group_select.emit(GroupSelect::Toggle(group_id, action));
             })
         };
 

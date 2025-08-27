@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid};
-use musli_web::yew021 as ws;
+use musli_web::yew021::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -13,20 +13,12 @@ use crate::{Global, Route};
 pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
-    WebSocketError(ws::Error),
-    OnResponse(ws::RawPacket),
+    OnResponse(Result<ws::RawPacket, ws::Error>),
     AddPort(Direction, SavePort),
     UpdatePort(PortUuid, SavePort),
     ToggleUpdatePort(PortUuid, bool),
     RemovePort(Direction, PortUuid),
     ReorderPort(Direction, PortUuid, i32),
-}
-
-impl From<ws::Error> for Msg {
-    #[inline]
-    fn from(err: ws::Error) -> Self {
-        Msg::WebSocketError(err)
-    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -41,10 +33,10 @@ pub(crate) struct Ports {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
-    add_port: ws::Request<api::AddPort>,
-    update_port: ws::Request<api::UpdatePort>,
-    remove_port: ws::Request<api::RemovePort>,
-    reorder_port: ws::Request<api::ReorderPort>,
+    add_port: ws::Request,
+    update_port: ws::Request,
+    remove_port: ws::Request,
+    reorder_port: ws::Request,
 }
 
 impl Component for Ports {
@@ -92,12 +84,12 @@ impl Component for Ports {
                 self.ws = ws;
                 false
             }
-            Msg::WebSocketError(error) => {
+            Msg::OnResponse(Err(error)) => {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::OnResponse(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
+            Msg::OnResponse(Ok(packet)) => {
+                let Ok(api::Empty) = packet.decode() else {
                     return false;
                 };
 
@@ -107,14 +99,14 @@ impl Component for Ports {
             Msg::AddPort(direction, port) => {
                 self.add_port = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::AddPortRequest {
                         direction,
                         name: &port.name,
                         channel: port.channel,
                         color: port.color,
                     })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 true
@@ -122,14 +114,14 @@ impl Component for Ports {
             Msg::UpdatePort(port_id, port) => {
                 self.update_port = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::UpdatePortRequest {
                         port_id,
                         name: &port.name,
                         channel: port.channel,
                         color: port.color,
                     })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 self.edited.remove(&port_id);
@@ -147,9 +139,9 @@ impl Component for Ports {
             Msg::RemovePort(direction, port_id) => {
                 self.remove_port = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::RemovePortRequest { direction, port_id })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 true
@@ -157,13 +149,13 @@ impl Component for Ports {
             Msg::ReorderPort(direction, port_id, delta) => {
                 self.reorder_port = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::ReorderPortRequest {
                         direction,
                         port_id,
                         delta,
                     })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 true

@@ -1,5 +1,5 @@
 use api::{BusUuid, Direction, Link, PortUuid};
-use musli_web::yew021 as ws;
+use musli_web::yew021::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -10,16 +10,8 @@ use crate::{Global, Route};
 pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
-    WebSocketError(ws::Error),
-    OnResponse(ws::RawPacket),
+    OnResponse(Result<ws::RawPacket, ws::Error>),
     EnableLink(BusUuid, Link, bool),
-}
-
-impl From<ws::Error> for Msg {
-    #[inline]
-    fn from(err: ws::Error) -> Self {
-        Msg::WebSocketError(err)
-    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -39,7 +31,7 @@ pub(crate) struct Routing {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
-    enable_link: ws::Request<api::EnableLink>,
+    enable_link: ws::Request,
 }
 
 impl Component for Routing {
@@ -86,12 +78,12 @@ impl Component for Routing {
                 self.global = global;
                 true
             }
-            Msg::WebSocketError(error) => {
+            Msg::OnResponse(Err(error)) => {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::OnResponse(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
+            Msg::OnResponse(Ok(packet)) => {
+                let Ok(api::Empty) = packet.decode() else {
                     return false;
                 };
 
@@ -101,13 +93,13 @@ impl Component for Routing {
             Msg::EnableLink(bus_id, link, enabled) => {
                 self.enable_link = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::EnableLinkRequest {
                         bus_id,
                         link,
                         enabled,
                     })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 true

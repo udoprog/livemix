@@ -376,9 +376,9 @@ dependencies = [
 
 [[package]]
 name = "clap"
-version = "4.5.45"
+version = "4.5.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fc0e74a703892159f5ae7d3aac52c8e6c392f5ae5f359c70b5881d60aaac318"
+checksum = "2c5e4fcf9c21d2e544ca1ee9d8552de13019a42aa7dbf32747fa7aaf1df76e57"
 dependencies = [
  "clap_builder",
  "clap_derive",
@@ -386,9 +386,9 @@ dependencies = [
 
 [[package]]
 name = "clap_builder"
-version = "4.5.44"
+version = "4.5.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3e7f4214277f3c7aa526a59dd3fbe306a370daee1f8b7b8c987069cd8e888a8"
+checksum = "fecb53a0e6fcfb055f686001bc2e2592fa527efaf38dbe81a6a9563562e57d41"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1507,9 +1507,9 @@ dependencies = [
 
 [[package]]
 name = "musli"
-version = "0.0.136"
+version = "0.0.139"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b13b563c94e5e48bb3e29ae9a72d154ac3f0768fe429fc6879282762f143d829"
+checksum = "6d79748a5cb971e22d3e1d9e52bee6782bd7e7b68269f797b74965e24cd3b174"
 dependencies = [
  "itoa",
  "loom",
@@ -1521,18 +1521,18 @@ dependencies = [
 
 [[package]]
 name = "musli-core"
-version = "0.0.136"
+version = "0.0.139"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2639c25df3f9ff1352135b7ef9f65d882a719ce9b45d9014e768818afc88cd2e"
+checksum = "3a9b8895c230a628d5bce9b2c03dded92ecfe84c6c64dd093f72e61d7e8c8218"
 dependencies = [
  "musli-macros",
 ]
 
 [[package]]
 name = "musli-macros"
-version = "0.0.136"
+version = "0.0.139"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "128e1ebf10612ab257da982843c7b999c7148f9fac580abe4ce15ed0c9ffcd66"
+checksum = "86cc1929228ee4a9c93a1537c4cfc58b0c2ee604c487967065a894d209c3969f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1541,16 +1541,15 @@ dependencies = [
 
 [[package]]
 name = "musli-web"
-version = "0.0.136"
+version = "0.0.139"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8475d5aa43c6fbb293ac988627c611e13d9045ab452a83d6fa2ff721946b0faf"
+checksum = "b8e3a45b2541bc532317c185b30716d0bd3aa64dacd7b56295f06b10aab72ed5"
 dependencies = [
  "axum",
  "axum-core",
  "bytes",
  "futures-core",
  "gloo-timers",
- "log",
  "musli",
  "rand",
  "slab",

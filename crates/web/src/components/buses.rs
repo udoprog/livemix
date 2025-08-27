@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::BusUuid;
-use musli_web::yew021 as ws;
+use musli_web::yew021::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -13,7 +13,7 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     WebSocketError(ws::Error),
-    OnResponse(ws::RawPacket),
+    OnResponse(Result<ws::RawPacket, ws::Error>),
     AddBus(AddedBus),
     UpdateBus(BusUuid, AddedBus),
     ToggleUpdateBus(BusUuid, bool),
@@ -40,10 +40,10 @@ pub(crate) struct Buses {
     global: Global,
     _global_handle: ContextHandle<Global>,
     edited: HashSet<BusUuid>,
-    add_bus: ws::Request<api::AddBus>,
-    update_bus: ws::Request<api::UpdateBus>,
-    remove_bus: ws::Request<api::RemoveBus>,
-    reorder_bus: ws::Request<api::ReorderBus>,
+    add_bus: ws::Request,
+    update_bus: ws::Request,
+    remove_bus: ws::Request,
+    reorder_bus: ws::Request,
 }
 
 impl Component for Buses {
@@ -88,8 +88,12 @@ impl Component for Buses {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::OnResponse(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
+            Msg::OnResponse(Err(error)) => {
+                ctx.props().onwebsocketerror.emit(error);
+                false
+            }
+            Msg::OnResponse(Ok(packet)) => {
+                let Ok(api::Empty) = packet.decode() else {
                     return false;
                 };
 
@@ -99,9 +103,9 @@ impl Component for Buses {
             Msg::AddBus(bus) => {
                 self.add_bus = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::AddBusRequest { name: &bus.name })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 true
@@ -109,12 +113,12 @@ impl Component for Buses {
             Msg::UpdateBus(bus_id, bus) => {
                 self.update_bus = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::UpdateBusRequest {
                         bus_id,
                         name: &bus.name,
                     })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
                 self.edited.remove(&bus_id);
@@ -132,18 +136,18 @@ impl Component for Buses {
             Msg::RemoveBus(bus_id) => {
                 self.remove_bus = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::RemoveBusRequest { bus_id })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
                 true
             }
             Msg::ReorderBus(bus_id, delta) => {
                 self.reorder_bus = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(api::ReorderBusRequest { bus_id, delta })
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
                 true
             }

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::{BusUuid, Color, ControlTarget, Direction, PortUuid};
-use musli_web::yew021 as ws;
+use musli_web::yew021::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -20,18 +20,10 @@ pub(crate) struct MixPortState {
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetWs(ws::Handle),
-    WebSocketError(ws::Error),
-    OnResponse(ws::RawPacket),
+    OnResponse(Result<ws::RawPacket, ws::Error>),
     SelectBus(BusUuid),
     SelectIO,
     UpdateState(ControlTarget, MixPortState),
-}
-
-impl From<ws::Error> for Msg {
-    #[inline]
-    fn from(err: ws::Error) -> Self {
-        Msg::WebSocketError(err)
-    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -48,7 +40,7 @@ pub(crate) struct Mix {
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
     navigator: Navigator,
-    update_state: ws::Request<api::UpdateState>,
+    update_state: ws::Request,
 }
 
 impl Component for Mix {
@@ -95,12 +87,12 @@ impl Component for Mix {
                 self.ws = ws;
                 true
             }
-            Msg::WebSocketError(error) => {
+            Msg::OnResponse(Err(error)) => {
                 ctx.props().onwebsocketerror.emit(error);
                 false
             }
-            Msg::OnResponse(packet) => {
-                let Some(api::Empty) = packet.decode(ctx) else {
+            Msg::OnResponse(Ok(packet)) => {
+                let Ok(api::Empty) = packet.decode() else {
                     return false;
                 };
 
@@ -125,10 +117,11 @@ impl Component for Mix {
 
                 self.update_state = self
                     .ws
-                    .request(ctx)
+                    .request()
                     .body(req)
-                    .on_raw_packet(Msg::OnResponse)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
+
                 true
             }
         }

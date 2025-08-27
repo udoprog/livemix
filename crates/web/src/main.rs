@@ -3,11 +3,11 @@ mod e2e;
 mod gain;
 mod state;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 
 use api::{BusUuid, Direction, PortUuid};
-use musli_web::yew021::{self as ws, Connect};
+use musli_web::yew021::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
@@ -44,19 +44,11 @@ pub(crate) enum Route {
 }
 
 enum Msg {
-    WebSocket(ws::Msg),
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
     StateUpdate(ws::Packet<api::State>),
     OutputSamples(ws::Packet<api::Samples>),
     ClearError,
-}
-
-impl From<ws::Msg> for Msg {
-    #[inline]
-    fn from(msg: ws::Msg) -> Self {
-        Msg::WebSocket(msg)
-    }
 }
 
 impl From<ws::Error> for Msg {
@@ -67,17 +59,20 @@ impl From<ws::Error> for Msg {
 }
 
 struct App {
-    service: ws::Service<Self>,
-    ws: ws::Handle,
-    _state: ws::Listener<api::State>,
-    _output_samples: ws::Listener<api::Samples>,
-    _updates: ws::StateListener,
+    service: ws::Service,
+    #[allow(dead_code)]
+    state_listener: ws::StateListener,
+    #[allow(dead_code)]
+    state_update: ws::Listener,
+    #[allow(dead_code)]
+    output_samples: ws::Listener,
     open: bool,
     ready: bool,
     bump_when_ready: bool,
     error: String,
     global: Global,
     samples: GlobalSamples,
+    queue: VecDeque<&'static str>,
 }
 
 impl Component for App {
@@ -85,35 +80,39 @@ impl Component for App {
     type Properties = ();
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (mut service, handle) = ws::Service::new(ctx, Connect::location_with_path("/ws"));
+        let service = ws::connect(ws::Connect::location_with_path("/ws"))
+            .on_error(ctx.link().callback(Msg::WebSocketError))
+            .build();
 
         service.connect();
 
-        let _state = handle.listen(ctx, Msg::StateUpdate);
-        let _output_samples = handle.listen(ctx, Msg::OutputSamples);
-        let _updates = handle.state_changes(ctx, Msg::ConnectionUpdate);
+        let state_update = service
+            .handle()
+            .listen(ctx.link().callback(Msg::StateUpdate));
+        let output_samples = service
+            .handle()
+            .listen(ctx.link().callback(Msg::OutputSamples));
+        let (state_current, state_listener) = service
+            .handle()
+            .on_state_change(ctx.link().callback(Msg::ConnectionUpdate));
 
         Self {
             service,
-            ws: handle,
-            _state,
-            _output_samples,
-            _updates,
-            open: false,
+            state_listener,
+            state_update,
+            output_samples,
+            open: matches!(state_current, ws::State::Open),
             ready: false,
             bump_when_ready: false,
             error: String::new(),
             global: Global::new(),
             samples: GlobalSamples::new(),
+            queue: VecDeque::new(),
         }
     }
 
-    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::WebSocket(msg) => {
-                self.service.update(msg);
-                false
-            }
             Msg::WebSocketError(error) => {
                 self.error.clear();
                 _ = write!(self.error, "{error}");
@@ -129,11 +128,15 @@ impl Component for App {
                 true
             }
             Msg::StateUpdate(packet) => {
-                let Some(state) = packet.decode_broadcast(ctx) else {
+                let Ok(event) = packet.decode_broadcast() else {
                     return false;
                 };
 
-                match state {
+                if self.ready {
+                    self.queue.push_back(event.kind());
+                }
+
+                match event {
                     api::Event::Connected => {
                         self.global.ports().borrow_mut().clear();
                         self.ready = false;
@@ -317,10 +320,10 @@ impl Component for App {
                 }
             }
             Msg::OutputSamples(packet) => {
-                let Some(api::SamplesBody {
+                let Ok(api::SamplesBody {
                     port_samples,
                     bus_samples,
-                }) = packet.decode_broadcast(ctx)
+                }) = packet.decode_broadcast()
                 else {
                     return false;
                 };
@@ -342,6 +345,15 @@ impl Component for App {
             Msg::ClearError => {
                 self.error.clear();
                 true
+            }
+        }
+    }
+
+    fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        // Hook up e2e triggers for when we are done rendering.
+        if self.ready {
+            while let Some(kind) = self.queue.pop_front() {
+                crate::e2e::trigger(kind);
             }
         }
     }
@@ -471,7 +483,7 @@ impl Component for App {
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
-                    <ContextProvider<ws::Handle> context={self.ws.clone()}>
+                    <ContextProvider<ws::Handle> context={self.service.handle()}>
                         <BrowserRouter>
                             <section class="container rows">
                                 <nav>

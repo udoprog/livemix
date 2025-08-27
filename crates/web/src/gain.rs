@@ -1,4 +1,6 @@
-use std::{f32::consts, ops::Range};
+use core::f32::consts;
+use core::fmt;
+use core::ops::Range;
 
 const SEG1_TAPER: f32 = 1.0;
 
@@ -9,6 +11,8 @@ pub(crate) static SLIDER_STEPS: &[Step] = &[
     Step::new(530..760, -10.0..0.0),
     Step::new(760..1000, 0.0..10.0),
 ];
+
+pub(crate) static UNARY: u32 = 760;
 
 pub(crate) struct Step {
     knob: Range<u32>,
@@ -58,6 +62,23 @@ pub(crate) fn to_gain(knob: u32, steps: &[Step]) -> f32 {
     };
 
     value
+}
+
+struct Db(f32);
+
+impl fmt::Display for Db {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_infinite() {
+            write!(f, "-∞")
+        } else {
+            write!(f, "{:.1}", self.0)
+        }
+    }
+}
+
+/// Coerce a value to db.
+pub(crate) fn to_db(gain: f32) -> impl fmt::Display {
+    Db(gain.log10() * 20.0)
 }
 
 /// Map integer knob positions to gain.

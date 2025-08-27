@@ -18,8 +18,8 @@ protocol = { path = "../protocol" }
 client = { path = "../client" }
 system = { path = "../system" }
 
-musli = { version = "0.0.136", features = ["json"] }
-musli-web = { version = "0.0.136", features = ["axum08"] }
+musli = { version = "0.0.139", features = ["json"] }
+musli-web = { version = "0.0.139", features = ["axum08"] }
 api = { path = "../api" }
 
 anyhow = "1.0.98"

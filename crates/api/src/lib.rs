@@ -1064,7 +1064,7 @@ pub struct CreateControlGroupRequest {
 }
 
 /// Control group action.
-#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 #[musli(Text)]
 pub enum ControlGroupAction {
     #[musli(Text, name = "assign")]
@@ -1148,6 +1148,26 @@ pub enum Event {
     ControlTargetRemoved(ControlTargetRemovedEvent),
     /// Received DSP timings.
     TimingsUpdated(TimingsEvent),
+}
+
+impl Event {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Event::Connected => "connected",
+            Event::Started => "started",
+            Event::PortUpdated(_) => "port-updated",
+            Event::PortRemoved(_) => "port-removed",
+            Event::BusUpdated(_) => "bus-updated",
+            Event::BusRemoved(_) => "bus-removed",
+            Event::LinkUpdated(_) => "link-updated",
+            Event::PortsOrdered(_) => "ports-ordered",
+            Event::BusesOrdered(_) => "buses-ordered",
+            Event::ControlGroupCreated(_) => "control-group-created",
+            Event::ControlGroupUpdated(_) => "control-group-updated",
+            Event::ControlTargetRemoved(_) => "control-target-removed",
+            Event::TimingsUpdated(_) => "timings-updated",
+        }
+    }
 }
 
 /// Output samples send.

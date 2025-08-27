@@ -76,6 +76,10 @@
         height: $slider-width;
         user-select: none;
     }
+
+    .gain-value {
+        font-size: calc($font-size * 0.9);
+    }
 }
 
 @include until($desktop) {
@@ -216,6 +220,11 @@
         align-items: center;
         justify-content: center;
         font-weight: bold;
+    }
+
+    .gain-value {
+        font-weight: bold;
+        text-align: center;
     }
 
     .knob {
