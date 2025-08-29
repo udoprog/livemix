@@ -24,7 +24,7 @@ api = { path = "../api" }
 
 anyhow = "1.0.98"
 tracing = "0.1.41"
-tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
+tracing-subscriber = { version = "0.3.20", features = ["fmt"] }
 tokio = { version = "1.45", features = ["full", "net"] }
 axum = { version = "0.8", features = ["json", "ws", "tokio", "http1", "http2"] }
 hound = "3.5.1"
