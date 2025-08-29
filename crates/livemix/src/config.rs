@@ -7,6 +7,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use api::{BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid};
+use musli::json;
 use musli::{Decode, Encode};
 use rand::Rng;
 use tempfile::NamedTempFile;
@@ -61,6 +62,10 @@ impl Config {
 
     /// Load a configuration from default paths.
     pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<Config> {
+        const ENCODING: json::Encoding = json::Encoding::new();
+
+        let path = path.as_ref();
+
         let config = match fs::read_to_string(path) {
             Ok(data) => {
                 let mut out = String::with_capacity(data.len());
@@ -75,7 +80,15 @@ impl Config {
                     out.push_str(line.trim());
                 }
 
-                let file_config: FileConfig = musli::json::from_str(&out)?;
+                let cx = musli::context::new().with_trace();
+
+                let result = ENCODING.from_str_with(&cx, &out);
+
+                for error in cx.errors() {
+                    tracing::error!("{}: {error}", path.display());
+                }
+
+                let file_config: FileConfig = result?;
                 let ports = file_config.ports;
 
                 let (id, changed) = match file_config.id {
