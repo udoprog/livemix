@@ -567,8 +567,6 @@ impl FileConfig {
     /// Save the configuration to file.
     pub(crate) fn save(self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
-        tracing::info!("Saving configuration to {}", path.display());
-
         let mut f = NamedTempFile::new_in(".")?;
         musli::json::to_writer(&mut f, &self)?;
         f.persist(path)?;

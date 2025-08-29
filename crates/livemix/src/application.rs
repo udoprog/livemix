@@ -175,15 +175,22 @@ where
                             let path = path.to_owned();
 
                             saving.set(Fuse::new(tokio::task::spawn_blocking(move || {
-                                if let Err(error) = file.save(path) {
-                                    tracing::error!("Failed to save configuration: {error}");
-                                }
+                                (file.save(&path), path)
                             })));
                         }
                     }
                 }
-                _ = saving.as_mut() => {
-                    tracing::info!("Configuration saved");
+                result = saving.as_mut() => {
+                    let (result, path) = result?;
+
+                    match result {
+                        Ok(()) => {
+                            tracing::info!("Saved: {}", path.display());
+                        }
+                        Err(error) => {
+                            tracing::error!("Failed to save: {}: {error}", path.display());
+                        }
+                    }
 
                     if mem::take(&mut save_again) {
                         timer.as_mut().set(Fuse::new(time::sleep(time::Duration::from_secs(0))));

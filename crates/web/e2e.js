@@ -29,7 +29,7 @@ window.e2e = {
             }
         }
 
-        console.log("trigger", {response, count, remaining});
+        console.debug("trigger", {response, count, remaining});
         this.__defer = this.__defer.filter(item => item.resolve !== null);
         this.__triggers[response] = remaining;
     },
@@ -54,7 +54,7 @@ window.e2e = {
             }
         }
 
-        console.log("page", {page, count});
+        console.debug("page", {page, count});
         this.__defer = this.__defer.filter(item => item.resolve !== null);
         this.__page = page;
     },
@@ -66,7 +66,7 @@ window.e2e = {
      * @returns {void}
      */
     wait_page: function(page, resolve) {
-        console.log("wait_page", {page, current: this.__page});
+        console.debug("wait_page", {page, current: this.__page});
 
         if (this.__page === page) {
             resolve();
@@ -81,7 +81,7 @@ window.e2e = {
     wait_trigger: function(response, resolve) {
         let count = this.__triggers[response] || 0;
 
-        console.log("wait_trigger", {response, count});
+        console.debug("wait_trigger", {response, count});
 
         if (count > 0) {
             resolve();

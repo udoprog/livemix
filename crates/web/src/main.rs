@@ -46,8 +46,8 @@ pub(crate) enum Route {
 enum Msg {
     WebSocketError(ws::Error),
     ConnectionUpdate(ws::State),
-    StateUpdate(ws::Packet<api::State>),
-    OutputSamples(ws::Packet<api::Samples>),
+    StateUpdate(Result<ws::Packet<api::State>, ws::Error>),
+    OutputSamples(Result<ws::Packet<api::Samples>, ws::Error>),
     ClearError,
 }
 
@@ -89,9 +89,11 @@ impl Component for App {
         let state_update = service
             .handle()
             .listen(ctx.link().callback(Msg::StateUpdate));
+
         let output_samples = service
             .handle()
             .listen(ctx.link().callback(Msg::OutputSamples));
+
         let (state_current, state_listener) = service
             .handle()
             .on_state_change(ctx.link().callback(Msg::ConnectionUpdate));
@@ -127,7 +129,12 @@ impl Component for App {
 
                 true
             }
-            Msg::StateUpdate(packet) => {
+            Msg::StateUpdate(Err(error)) => {
+                self.error.clear();
+                _ = write!(self.error, "{error}");
+                true
+            }
+            Msg::StateUpdate(Ok(packet)) => {
                 let Ok(event) = packet.decode_broadcast() else {
                     return false;
                 };
@@ -319,7 +326,12 @@ impl Component for App {
                     false
                 }
             }
-            Msg::OutputSamples(packet) => {
+            Msg::OutputSamples(Err(error)) => {
+                self.error.clear();
+                _ = write!(self.error, "{error}");
+                true
+            }
+            Msg::OutputSamples(Ok(packet)) => {
                 let Ok(api::SamplesBody {
                     port_samples,
                     bus_samples,
