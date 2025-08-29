@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid};
-use musli_web::yew021::*;
+use musli_web::yew021::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -61,10 +61,10 @@ impl Component for Ports {
             _ws_handle: _ws_handle,
             global,
             _global_handle: _state_handle,
-            add_port: ws::Request::empty(),
-            update_port: ws::Request::empty(),
-            remove_port: ws::Request::empty(),
-            reorder_port: ws::Request::empty(),
+            add_port: ws::Request::new(),
+            update_port: ws::Request::new(),
+            remove_port: ws::Request::new(),
+            reorder_port: ws::Request::new(),
         }
     }
 

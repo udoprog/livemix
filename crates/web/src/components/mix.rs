@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::{BusUuid, Color, ControlTarget, Direction, PortUuid};
-use musli_web::yew021::*;
+use musli_web::yew021::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -67,7 +67,7 @@ impl Component for Mix {
             ws,
             _ws_handle,
             navigator,
-            update_state: ws::Request::empty(),
+            update_state: ws::Request::new(),
         }
     }
 

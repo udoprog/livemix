@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 
 use api::{BusUuid, Direction, PortUuid};
-use musli_web::yew021::*;
+use musli_web::yew021::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
@@ -80,7 +80,7 @@ impl Component for App {
     type Properties = ();
 
     fn create(ctx: &Context<Self>) -> Self {
-        let service = ws::connect(ws::Connect::location_with_path("/ws"))
+        let service = ws::connect(ws::Connect::location("ws"))
             .on_error(ctx.link().callback(Msg::WebSocketError))
             .build();
 

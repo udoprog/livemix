@@ -1,5 +1,5 @@
 use api::{BusUuid, Direction, Link, PortUuid};
-use musli_web::yew021::*;
+use musli_web::yew021::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;

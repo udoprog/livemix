@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use api::{ControlGroupUuid, ControlTarget};
-use musli_web::yew021::*;
+use musli_web::yew021::prelude::*;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
@@ -73,9 +73,9 @@ impl Component for ControlGroups {
             _ws_handle,
             global,
             _global_handle,
-            create_control_group: ws::Request::empty(),
-            update_control_group: ws::Request::empty(),
-            remove_control_group: ws::Request::empty(),
+            create_control_group: ws::Request::new(),
+            update_control_group: ws::Request::new(),
+            remove_control_group: ws::Request::new(),
         }
     }
 

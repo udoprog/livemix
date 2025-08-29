@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::BusUuid;
-use musli_web::yew021::*;
+use musli_web::yew021::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -67,10 +67,10 @@ impl Component for Buses {
             global,
             _global_handle,
             edited: HashSet::new(),
-            add_bus: ws::Request::empty(),
-            remove_bus: ws::Request::empty(),
-            update_bus: ws::Request::empty(),
-            reorder_bus: ws::Request::empty(),
+            add_bus: ws::Request::new(),
+            remove_bus: ws::Request::new(),
+            update_bus: ws::Request::new(),
+            reorder_bus: ws::Request::new(),
         }
     }
 
