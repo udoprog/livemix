@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use api::{BusUuid, Color, ControlTarget, Direction, PortUuid};
-use musli_web::yew021::prelude::*;
+use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;

@@ -85,10 +85,10 @@ impl Inner {
 
     /// Update samples.
     #[inline]
-    pub(crate) fn update_samples<'a>(
+    pub(crate) fn update_samples<'s>(
         &self,
-        port_samples: impl IntoIterator<Item = (&'a PortUuid, &'a f32)>,
-        bus_samples: impl IntoIterator<Item = (&'a (BusUuid, Link), &'a f32)>,
+        port_samples: impl IntoIterator<Item = (&'s PortUuid, f32)>,
+        bus_samples: impl IntoIterator<Item = (&'s (BusUuid, Link), f32)>,
     ) {
         let mut sampling = self.sampling.lock();
 
@@ -97,11 +97,11 @@ impl Inner {
 
         sampling
             .port_samples
-            .extend(port_samples.into_iter().map(|(&id, &s)| (id, s)));
+            .extend(port_samples.into_iter().map(|(&id, s)| (id, s)));
 
         sampling
             .bus_samples
-            .extend(bus_samples.into_iter().map(|(&key, &s)| (key, s)));
+            .extend(bus_samples.into_iter().map(|(&key, s)| (key, s)));
 
         self.samples_notify.notify_one();
     }

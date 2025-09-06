@@ -1,5 +1,5 @@
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::slice;
 use std::sync::{Arc, Weak};
 
@@ -194,12 +194,12 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn update_client_samples<'s>(
         &self,
-        port_samples: impl IntoIterator<Item = (&'s PortUuid, &'s f32)> + Copy,
-        bus_samples: impl IntoIterator<Item = (&'s (BusUuid, Link), &'s f32)> + Copy,
+        port_samples: impl IntoIterator<Item = (&'s PortUuid, f32)> + Clone,
+        bus_samples: impl IntoIterator<Item = (&'s (BusUuid, Link), f32)> + Clone,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
-                client.update_samples(port_samples, bus_samples);
+                client.update_samples(port_samples.clone(), bus_samples.clone());
             }
         });
     }
@@ -697,8 +697,31 @@ impl Port {
 
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) port_samples: Vec<(PortUuid, f32)>,
-    pub(crate) bus_samples: Vec<((BusUuid, Link), f32)>,
+    pub(crate) port_samples: Vec<(PortUuid, Vec<f32>)>,
+    pub(crate) bus_samples: Vec<((BusUuid, Link), Vec<f32>)>,
+    /// Stored buffers to avoid reallocations.
+    pub(crate) buffers: VecDeque<Vec<f32>>,
+}
+
+impl Sampling {
+    /// Allocate a buffer of the given size.
+    pub(crate) fn alloc(&mut self, capacity: usize) -> Vec<f32> {
+        if let Some(mut buf) = self.buffers.pop_front() {
+            if buf.capacity() < capacity {
+                buf.clear();
+                buf.reserve(capacity);
+            }
+
+            return buf;
+        }
+
+        Vec::with_capacity(capacity)
+    }
+
+    /// Return a buffer to the pool.
+    pub(crate) fn free(&mut self, buf: Vec<f32>) {
+        self.buffers.push_back(buf);
+    }
 }
 
 #[derive(Clone, Copy)]

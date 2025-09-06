@@ -2,3 +2,4 @@
 /.vscode
 *.wav
 /livemix.json
+/Cargo.lock

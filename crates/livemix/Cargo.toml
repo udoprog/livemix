@@ -18,8 +18,8 @@ protocol = { path = "../protocol" }
 client = { path = "../client" }
 system = { path = "../system" }
 
-musli = { version = "0.0.144", features = ["json"] }
-musli-web = { version = "0.0.144", features = ["axum08"] }
+musli = { version = "0.0.145", features = ["json"] }
+musli-web = { version = "0.0.145", features = ["axum08"] }
 api = { path = "../api" }
 
 anyhow = "1.0.98"
@@ -40,3 +40,4 @@ mime_guess = { version = "2.0.5", default-features = false }
 tower-http = { version = "0.6.6", default-features = false, features = ["cors"] }
 clap = { version = "4.5.45", features = ["derive"] }
 bumpalo = { version = "3.19.0", features = ["collections"] }
+rustfft = "6.4.0"

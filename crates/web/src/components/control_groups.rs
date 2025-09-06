@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use api::{ControlGroupUuid, ControlTarget};
-use musli_web::yew021::prelude::*;
+use musli_web::web03::prelude::*;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 

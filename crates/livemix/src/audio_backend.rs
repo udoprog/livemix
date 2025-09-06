@@ -36,13 +36,13 @@ struct Output<'a> {
     gain: f32,
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 pub struct PortData {
     uuid: PortUuid,
     gain: f32,
     mute: bool,
     solo: bool,
-    sample: f32,
+    samples: Vec<f32>,
 }
 
 pub struct AudioBackend<'a, P> {
@@ -205,35 +205,33 @@ where
                     if let Ok(mut sampling) = self.sampling_return.try_recv() {
                         sampling.port_samples.clear();
 
-                        sampling
-                            .port_samples
-                            .extend(self.inner.input_data.iter().filter_map(|d| {
-                                if d.uuid.is_empty() {
-                                    None
-                                } else {
-                                    Some((d.uuid, d.sample))
-                                }
-                            }));
+                        for d in self
+                            .inner
+                            .input_data
+                            .iter()
+                            .chain(self.inner.output_data.iter())
+                        {
+                            if d.uuid.is_empty() {
+                                continue;
+                            }
 
-                        sampling
-                            .port_samples
-                            .extend(self.inner.output_data.iter().filter_map(|d| {
-                                if d.uuid.is_empty() {
-                                    None
-                                } else {
-                                    Some((d.uuid, d.sample))
-                                }
-                            }));
+                            let mut buf = sampling.alloc(d.samples.len());
+                            buf.extend_from_slice(&d.samples);
+                            sampling.port_samples.push((d.uuid, buf));
+                        }
 
-                        let iter = self.inner.bus_data.iter().flat_map(|b| {
-                            b.routes.iter_ports().flat_map(|(from, to)| {
-                                let link = b.links.get(from.index(), to.index())?;
-                                Some(((b.id, Link::new(link.from, link.to)), link.sample))
-                            })
-                        });
+                        for b in &self.inner.bus_data {
+                            for (from, to) in b.routes.iter_ports() {
+                                let Some(link) = b.links.get(from.index(), to.index()) else {
+                                    continue;
+                                };
 
-                        sampling.bus_samples.clear();
-                        sampling.bus_samples.extend(iter);
+                                let id = (b.id, Link::new(link.from, link.to));
+                                let mut buf = sampling.alloc(link.samples.len());
+                                buf.extend_from_slice(&link.samples);
+                                sampling.bus_samples.push((id, buf));
+                            }
+                        }
 
                         _ = self.sampling_send.try_send(sampling);
                     }
@@ -416,14 +414,14 @@ impl BusId {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BusLink {
     from: PortUuid,
     to: PortUuid,
     gain: f32,
     mute: bool,
     solo: bool,
-    sample: f32,
+    samples: Vec<f32>,
 }
 
 impl Default for BusLink {
@@ -434,7 +432,7 @@ impl Default for BusLink {
             gain: 1.0,
             mute: false,
             solo: false,
-            sample: 0.0,
+            samples: Vec::new(),
         }
     }
 }
@@ -670,28 +668,19 @@ impl Processor {
                 let iter = bus.routes.iter_outputs(port.id.index());
 
                 for output_id in iter {
-                    let (bus_gain, sample) =
+                    let (bus_gain, samples) =
                         match bus.links.get_mut(port.id.index(), output_id.index()) {
-                            Some(d) if d.mute => (0.0, Some(&mut d.sample)),
-                            Some(d) => (d.gain, Some(&mut d.sample)),
+                            Some(d) if d.mute => (0.0, Some(&mut d.samples)),
+                            Some(d) => (d.gain, Some(&mut d.samples)),
                             // Since we don't want to blow people's eardrums off, IF
                             // we don't have a port setting, we assume that the
                             // channel is quiet.
                             None => (0.0, None),
                         };
 
-                    if let Some(s) = sample {
-                        let mut v = 0.0;
-
-                        for mut s in self.input_mix.iter().copied() {
-                            s *= input_gain * bus_gain;
-
-                            if s > v {
-                                v = s;
-                            }
-                        }
-
-                        *s = v;
+                    if let Some(samples) = samples {
+                        samples.clear();
+                        samples.extend_from_slice(&self.input_mix);
                     }
 
                     let Some(output) = outputs.get_mut(output_id.index()) else {
@@ -741,17 +730,8 @@ impl Processor {
         };
 
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
-            let mut s = 0.0;
-
-            for v in &self.input_mix {
-                let v = (*v * input_gain).abs();
-
-                if v > s {
-                    s = v;
-                }
-            }
-
-            d.sample = s;
+            d.samples.clear();
+            d.samples.extend_from_slice(&self.input_mix);
         }
 
         Ok(())
@@ -763,8 +743,6 @@ impl Processor {
         ob: PortOutputBuffer<'_>,
         duration: u64,
     ) -> Result<()> {
-        let mut s = 0.0;
-
         let b = ob.buffer();
         let data = &b.datas[0];
 
@@ -785,10 +763,9 @@ impl Processor {
                 .size_unchecked(output.init);
         }
 
-        for v in output_region.as_slice().iter().map(|s| s.abs()) {
-            if v > s {
-                s = v;
-            }
+        if let Some(d) = self.output_data.get_mut(output.port_id.index()) {
+            d.samples.clear();
+            d.samples.extend_from_slice(output_region.as_slice());
         }
 
         if let Some(PortData { mute: true, .. }) = self.output_data.get(output.port_id.index()) {
@@ -810,10 +787,6 @@ impl Processor {
         });
 
         ob.have_data();
-
-        if let Some(d) = self.output_data.get_mut(output.port_id.index()) {
-            d.sample = s;
-        }
 
         Ok(())
     }
@@ -855,7 +828,7 @@ impl Processor {
 
             if !self.format_matches(port) {
                 if let Some(d) = self.output_data.get_mut(port.id.index()) {
-                    d.sample = 0.0;
+                    d.samples.clear();
                 }
 
                 continue;
@@ -867,7 +840,7 @@ impl Processor {
         for port in node.ports.input_ports() {
             if !self.format_matches(port) {
                 if let Some(d) = self.input_data.get_mut(port.id.index()) {
-                    d.sample = 0.0;
+                    d.samples.clear();
                 }
 
                 continue;
@@ -945,7 +918,7 @@ impl Processor {
         // Finally process the remaining input ports.
         while let Some(port_id) = self.input_queue.pop_front() {
             if let Some(d) = self.input_data.get_mut(port_id.index()) {
-                d.sample = 0.0;
+                d.samples.clear();
             }
         }
 
@@ -1058,7 +1031,7 @@ impl Processor {
 
                                 if has_one {
                                     for link in bus.links.iter_mut() {
-                                        link.sample = 0.0;
+                                        link.samples.clear();
                                     }
                                 }
                             }
@@ -1191,14 +1164,11 @@ impl Processor {
                         bus.routes.clear_bit(from.index() as u32, to.index() as u32);
                     }
                 }
-                ClientEvent::PortsReordered { .. } => { /* not interested in re-ordering events */ }
-                ClientEvent::BusesReordered { .. } => { /* not interested in re-ordering events */ }
-                ClientEvent::ControlTargetAssigned(_, _) => { /* not interested in control group events */
-                }
-                ClientEvent::ControlTargetUnassigned(_, _) => { /* not interested in control group events */
-                }
-                ClientEvent::ControlTargetRemoved(_) => { /* not interested in control group events */
-                }
+                ClientEvent::PortsReordered { .. } => { /* not interested */ }
+                ClientEvent::BusesReordered { .. } => { /* not interested */ }
+                ClientEvent::ControlTargetAssigned(_, _) => { /* not interested */ }
+                ClientEvent::ControlTargetUnassigned(_, _) => { /* not interested */ }
+                ClientEvent::ControlTargetRemoved(_) => { /* not interested */ }
             }
         }
 

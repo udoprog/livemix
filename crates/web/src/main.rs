@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 
 use api::{BusUuid, Direction, PortUuid};
-use musli_web::yew021::prelude::*;
+use musli_web::web03::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
@@ -88,11 +88,11 @@ impl Component for App {
 
         let state_update = service
             .handle()
-            .listen(ctx.link().callback(Msg::StateUpdate));
+            .on_broadcast(ctx.link().callback(Msg::StateUpdate));
 
         let output_samples = service
             .handle()
-            .listen(ctx.link().callback(Msg::OutputSamples));
+            .on_broadcast(ctx.link().callback(Msg::OutputSamples));
 
         let (state_current, state_listener) = service
             .handle()
