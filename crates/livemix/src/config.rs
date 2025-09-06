@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
+use std::collections::BTreeSet;
+use std::collections::{BTreeMap, btree_map};
 use std::fs;
 use std::io;
 use std::mem;
@@ -214,7 +214,7 @@ impl Config {
                     };
 
                     match bus.links.entry(link) {
-                        Entry::Occupied(mut e) => {
+                        btree_map::Entry::Occupied(mut e) => {
                             let link = e.get_mut();
                             link.enabled = bl.enabled;
                             link.gain = bl.state.gain;
@@ -222,7 +222,7 @@ impl Config {
                             link.solo = bl.state.solo;
                             self.changed = true;
                         }
-                        Entry::Vacant(e) => {
+                        btree_map::Entry::Vacant(e) => {
                             e.insert(BusLink::from_shared(bl));
                             self.changed = true;
                         }
@@ -248,14 +248,11 @@ impl Config {
                 }
                 ClientEvent::ControlTargetAssigned(group_id, target) => {
                     if let Some(group) = self.control_groups.iter_mut().find(|g| g.id == group_id) {
-                        if !group.targets.contains(&target) {
-                            group.targets.push(target);
-                            self.changed = true;
-                        }
+                        self.changed |= group.targets.insert(target);
                     } else {
                         self.control_groups.push(ControlGroup {
                             id: group_id,
-                            targets: vec![target],
+                            targets: BTreeSet::from([target]),
                         });
 
                         self.changed = true;
@@ -263,27 +260,21 @@ impl Config {
                 }
                 ClientEvent::ControlTargetUnassigned(group_id, target) => {
                     if let Some(group) = self.control_groups.iter_mut().find(|g| g.id == group_id) {
-                        if let Some(pos) = group.targets.iter().position(|&t| t == target) {
-                            group.targets.remove(pos);
-                            self.changed = true;
+                        self.changed |= group.targets.remove(&target);
+                    }
 
-                            if group.targets.is_empty() {
-                                self.control_groups.retain(|g| g.id != group_id);
-                            }
-                        }
+                    if self.changed {
+                        self.control_groups.retain(|g| !g.targets.is_empty());
                     }
                 }
                 ClientEvent::ControlTargetRemoved(target) => {
                     let mut groups_to_remove = Vec::new();
 
                     for group in &mut self.control_groups {
-                        if let Some(pos) = group.targets.iter().position(|&t| t == target) {
-                            group.targets.remove(pos);
-                            self.changed = true;
+                        self.changed |= group.targets.remove(&target);
 
-                            if group.targets.is_empty() {
-                                groups_to_remove.push(group.id);
-                            }
+                        if group.targets.is_empty() {
+                            groups_to_remove.push(group.id);
                         }
                     }
 
@@ -498,8 +489,8 @@ impl Bus {
 #[derive(Default, Clone, Debug, Encode, Decode)]
 pub(crate) struct ControlGroup {
     pub(crate) id: ControlGroupUuid,
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
-    pub(crate) targets: Vec<ControlTarget>,
+    #[musli(default, skip_encoding_if = BTreeSet::is_empty)]
+    pub(crate) targets: BTreeSet<ControlTarget>,
 }
 
 #[inline]

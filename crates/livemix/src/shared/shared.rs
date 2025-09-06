@@ -23,41 +23,32 @@ pub(crate) struct ControlGroup {
 #[derive(Default)]
 pub(crate) struct ControlGroups {
     pub(crate) groups: BTreeMap<ControlGroupUuid, ControlGroup>,
-    membership: HashMap<ControlTarget, BTreeSet<ControlGroupUuid>>,
     assignments: HashMap<ControlTarget, Vec<ControlTarget>>,
 }
 
 impl ControlGroups {
     fn rebuild_all_assignments(&mut self) {
-        for (&target, targets) in &self.membership {
-            let assignments = self.assignments.entry(target).or_default();
-            assignments.clear();
+        self.assignments.clear();
 
-            for &group_id in targets {
-                let Some(g) = self.groups.get(&group_id) else {
-                    return;
-                };
-
-                for &target in &g.targets {
-                    assignments.push(target);
-                }
+        for group in self.groups.values() {
+            for &target in &group.targets {
+                let assignment = self.assignments.entry(target).or_default();
+                assignment.extend(&group.targets);
             }
+        }
 
-            assignments.sort();
-            assignments.dedup();
+        for (_, targets) in &mut self.assignments {
+            targets.sort_unstable();
+            targets.dedup();
         }
     }
 
     fn push_config(&mut self, config: &config::ControlGroup) {
-        let group_id = config.id;
-        let mut targets = BTreeSet::new();
+        let group = ControlGroup {
+            targets: config.targets.clone(),
+        };
 
-        for &t in &config.targets {
-            self.membership.entry(t).or_default().insert(group_id);
-            targets.insert(t);
-        }
-
-        self.groups.insert(group_id, ControlGroup { targets });
+        self.groups.insert(config.id, group);
         self.rebuild_all_assignments();
     }
 }
@@ -455,17 +446,9 @@ impl<'a> SharedState<'a> {
 
         let group = control_groups.groups.entry(group_id).or_default();
 
-        let mut changed = false;
-        changed |= group.targets.insert(target);
-        changed |= control_groups
-            .membership
-            .entry(target)
-            .or_default()
-            .insert(group_id);
+        if group.targets.insert(target) {
+            control_groups.rebuild_all_assignments();
 
-        control_groups.rebuild_all_assignments();
-
-        if changed {
             self.inner
                 .notify(ClientEvent::ControlTargetAssigned(group_id, target));
         }
@@ -478,54 +461,38 @@ impl<'a> SharedState<'a> {
         target: ControlTarget,
     ) {
         let mut control_groups = self.inner.control_groups.write();
-
-        let Some(group_ids) = control_groups.membership.get_mut(&target) else {
-            return;
-        };
-
-        group_ids.remove(&group_id);
-
-        if group_ids.is_empty() {
-            control_groups.membership.remove(&target);
-        }
+        let mut changed = false;
 
         if let Some(group) = control_groups.groups.get_mut(&group_id) {
-            group.targets.remove(&target);
+            changed |= group.targets.remove(&target);
 
             if group.targets.is_empty() {
                 control_groups.groups.remove(&group_id);
             }
         }
 
-        control_groups.rebuild_all_assignments();
+        if changed {
+            control_groups.rebuild_all_assignments();
 
-        self.inner
-            .notify(ClientEvent::ControlTargetUnassigned(group_id, target));
+            self.inner
+                .notify(ClientEvent::ControlTargetUnassigned(group_id, target));
+        }
     }
 
     /// Remove a target from all control groups.
     pub(crate) fn remove_from_all_control_groups(&self, target: ControlTarget) {
         let mut control_groups = self.inner.control_groups.write();
 
-        let Some(group_ids) = control_groups.membership.remove(&target) else {
-            return;
-        };
+        let mut changed = false;
 
-        for group_id in group_ids {
-            let Some(group) = control_groups.groups.get_mut(&group_id) else {
-                continue;
-            };
-
-            group.targets.remove(&target);
-
-            if !group.targets.is_empty() {
-                continue;
-            }
-
-            control_groups.groups.remove(&group_id);
+        for group in control_groups.groups.values_mut() {
+            changed |= group.targets.remove(&target);
         }
 
-        self.inner.notify(ClientEvent::ControlTargetRemoved(target));
+        if changed {
+            control_groups.groups.retain(|_, g| !g.targets.is_empty());
+            self.inner.notify(ClientEvent::ControlTargetRemoved(target));
+        }
     }
 }
 
