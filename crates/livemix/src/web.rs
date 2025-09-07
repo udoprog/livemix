@@ -175,8 +175,7 @@ async fn handler(
         server_updates(server.as_mut(), &client)?;
         server.as_mut().broadcast(api::Event::Started)?;
 
-        let mut port_samples = Vec::new();
-        let mut bus_samples = Vec::new();
+        let mut samples = Vec::new();
         let mut timings = time::interval(Duration::from_secs(1));
 
         loop {
@@ -195,14 +194,12 @@ async fn handler(
                     }))?;
                 }
                 _ = client.samples_notified() => {
-                    port_samples.clear();
-                    bus_samples.clear();
+                    samples.clear();
 
-                    client.take_samples(&mut port_samples, &mut bus_samples);
+                    client.take_samples(&mut samples);
 
                     server.as_mut().broadcast(api::SamplesBody {
-                        port_samples: port_samples.clone(),
-                        bus_samples: bus_samples.clone(),
+                        samples: samples.clone(),
                     })?;
                 }
                 result = server.as_mut().run() => {

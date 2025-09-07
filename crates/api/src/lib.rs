@@ -166,6 +166,16 @@ pub enum ControlTarget {
     BusLink { id: BusUuid, link: Link },
 }
 
+/// The target of a sample.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type")]
+pub enum SampleTarget {
+    #[musli(Text, name = "port")]
+    Port { id: PortUuid },
+    #[musli(Text, name = "bus-link")]
+    BusLink { id: BusUuid, link: Link },
+}
+
 /// A link.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Binary, packed)]
@@ -1173,8 +1183,6 @@ impl Event {
 /// Output samples send.
 #[derive(Debug, Encode, Decode)]
 pub struct SamplesBody {
-    /// Port samples collected.
-    pub port_samples: Vec<(PortUuid, f32)>,
-    /// Bus samples collected.
-    pub bus_samples: Vec<((BusUuid, Link), f32)>,
+    /// Samples collected.
+    pub samples: Vec<(SampleTarget, f32)>,
 }

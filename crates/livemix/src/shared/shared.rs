@@ -4,7 +4,10 @@ use std::slice;
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
-use api::{BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid};
+use api::{
+    BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid,
+    SampleTarget,
+};
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
 use system::EventFd;
@@ -185,12 +188,11 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn update_client_samples<'s>(
         &self,
-        port_samples: impl IntoIterator<Item = (&'s PortUuid, f32)> + Clone,
-        bus_samples: impl IntoIterator<Item = (&'s (BusUuid, Link), f32)> + Clone,
+        samples: impl IntoIterator<Item = (&'s SampleTarget, f32)> + Clone,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
-                client.update_samples(port_samples.clone(), bus_samples.clone());
+                client.update_samples(samples.clone());
             }
         });
     }
@@ -662,6 +664,7 @@ impl Port {
     }
 }
 
+/// A sample buffer.
 #[derive(Clone)]
 pub(crate) struct SampleBuf {
     pub(crate) rate: u32,
@@ -671,8 +674,7 @@ pub(crate) struct SampleBuf {
 
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) port_samples: Vec<(PortUuid, SampleBuf)>,
-    pub(crate) bus_samples: Vec<((BusUuid, Link), SampleBuf)>,
+    pub(crate) samples: Vec<(SampleTarget, SampleBuf)>,
     /// Stored buffers to avoid reallocations.
     pub(crate) buffers: VecDeque<Vec<f32>>,
 }

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::future;
 use std::sync::{Arc, Weak};
 
-use api::{BusUuid, ControlGroupUuid, ControlTarget, Link, PortUuid};
+use api::{BusUuid, ControlGroupUuid, ControlTarget, Link, PortUuid, SampleTarget};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -57,8 +57,7 @@ pub enum ClientEvent {
 
 #[derive(Default)]
 pub(crate) struct ClientSampling {
-    port_samples: Vec<(PortUuid, f32)>,
-    bus_samples: Vec<((BusUuid, Link), f32)>,
+    samples: Vec<(SampleTarget, f32)>,
 }
 
 pub(super) struct Inner {
@@ -87,21 +86,15 @@ impl Inner {
     #[inline]
     pub(crate) fn update_samples<'s>(
         &self,
-        port_samples: impl IntoIterator<Item = (&'s PortUuid, f32)>,
-        bus_samples: impl IntoIterator<Item = (&'s (BusUuid, Link), f32)>,
+        samples: impl IntoIterator<Item = (&'s SampleTarget, f32)>,
     ) {
         let mut sampling = self.sampling.lock();
 
-        sampling.port_samples.clear();
-        sampling.bus_samples.clear();
+        sampling.samples.clear();
 
         sampling
-            .port_samples
-            .extend(port_samples.into_iter().map(|(&id, s)| (id, s)));
-
-        sampling
-            .bus_samples
-            .extend(bus_samples.into_iter().map(|(&key, s)| (key, s)));
+            .samples
+            .extend(samples.into_iter().map(|(id, sample)| (*id, sample)));
 
         self.samples_notify.notify_one();
     }
@@ -150,14 +143,9 @@ impl SharedClient {
 
     /// Collect output samples.
     #[inline]
-    pub(crate) fn take_samples(
-        &self,
-        port_samples: &mut Vec<(PortUuid, f32)>,
-        bus_samples: &mut Vec<((BusUuid, Link), f32)>,
-    ) {
+    pub(crate) fn take_samples(&self, samples: &mut Vec<(SampleTarget, f32)>) {
         let mut sampling = self.inner.sampling.lock();
-        port_samples.extend(sampling.port_samples.drain(..));
-        bus_samples.extend(sampling.bus_samples.drain(..));
+        samples.extend(sampling.samples.drain(..));
     }
 
     /// Initialize client with events.

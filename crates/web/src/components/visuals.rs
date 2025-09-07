@@ -1,11 +1,11 @@
-use api::{BusUuid, Link, PortUuid};
+use api::{BusUuid, Link, PortUuid, SampleTarget};
 use yew::prelude::*;
 
 use crate::{GlobalSamples, gain};
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct LineLevelsProps {
-    pub(crate) port_id: PortUuid,
+    pub(crate) target: SampleTarget,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
@@ -16,7 +16,7 @@ pub(crate) fn line_levels(props: &LineLevelsProps) -> Html {
 
     let samples = samples.samples().borrow();
 
-    let sample = samples.get(props.port_id);
+    let sample = samples.get(props.target);
     let value = gain::from_gain(sample, &gain::SLIDER_STEPS) as f32 / 10.0;
 
     html! {
@@ -47,8 +47,14 @@ pub(crate) fn levels(props: &LevelsProps) -> Html {
 
     let sample = match props.sample_source {
         SampleSource::None => 0.0,
-        SampleSource::Port(port_id) => samples.samples().borrow().get(port_id),
-        SampleSource::Bus(bus_id, link) => samples.bus_samples().borrow().get(bus_id, link),
+        SampleSource::Port(id) => samples
+            .samples()
+            .borrow()
+            .get(SampleTarget::Port { id: id }),
+        SampleSource::Bus(id, link) => samples
+            .samples()
+            .borrow()
+            .get(SampleTarget::BusLink { id, link }),
     };
 
     let mut gain = 100f32 - gain::from_gain(sample, &gain::SLIDER_STEPS) as f32 / 10.0;

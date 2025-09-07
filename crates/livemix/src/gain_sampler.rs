@@ -1,8 +1,8 @@
-use api::{BusUuid, Link, PortUuid};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::Sender;
 
 use anyhow::Result;
+use api::SampleTarget;
 use tokio::sync::mpsc::Receiver;
 
 use crate::Shared;
@@ -23,8 +23,7 @@ struct Entry {
 /// produces gain updates to all clients.
 pub struct GainSampler {
     shared: Shared,
-    port_samples: BTreeMap<PortUuid, Entry>,
-    bus_samples: BTreeMap<(BusUuid, Link), Entry>,
+    samples: BTreeMap<SampleTarget, Entry>,
     sampling_receive: Receiver<Sampling>,
     sampling_return: Sender<Sampling>,
     free: Vec<SampleBuf>,
@@ -39,16 +38,14 @@ impl GainSampler {
         // Seed the channel.
         for _ in 0..4 {
             _ = sampling_return.send(Sampling {
-                port_samples: Vec::with_capacity(64),
-                bus_samples: Vec::with_capacity(64),
+                samples: Vec::with_capacity(64),
                 buffers: VecDeque::from(vec![Vec::with_capacity(256); 64]),
             });
         }
 
         Self {
             shared,
-            port_samples: BTreeMap::new(),
-            bus_samples: BTreeMap::new(),
+            samples: BTreeMap::new(),
             sampling_receive,
             sampling_return,
             free: Vec::new(),
@@ -63,22 +60,8 @@ impl GainSampler {
 
         let now = client::utils::get_monotonic_nsec()?;
 
-        for (id, buf) in sampling.port_samples.drain(..) {
-            let e = self.port_samples.entry(id).or_default();
-
-            if e.rate != buf.rate || e.duration != buf.duration {
-                e.start = now;
-                e.rate = buf.rate;
-                e.duration = buf.duration;
-                e.buf.clear();
-            }
-
-            e.buf.extend(&buf.data[..]);
-            self.free.push(buf);
-        }
-
-        for (id, buf) in sampling.bus_samples.drain(..) {
-            let e = self.bus_samples.entry(id).or_default();
+        for (target, buf) in sampling.samples.drain(..) {
+            let e = self.samples.entry(target).or_default();
 
             if e.rate != buf.rate || e.duration != buf.duration {
                 e.start = now;
@@ -97,7 +80,7 @@ impl GainSampler {
 
         _ = self.sampling_return.send(sampling);
 
-        for e in self.port_samples.values_mut() {
+        for e in self.samples.values_mut() {
             e.sample = 0.0;
 
             if e.duration == 0 || e.rate == 0 {
@@ -121,37 +104,9 @@ impl GainSampler {
             e.start = now;
         }
 
-        for e in self.bus_samples.values_mut() {
-            e.sample = 0.0;
+        let samples = self.samples.iter().map(|(key, e)| (key, e.sample));
 
-            if e.duration == 0 || e.rate == 0 {
-                continue;
-            }
-
-            let delta = now - e.start;
-            let max_samples = (e.rate as u64 * delta) / NANOS_PER_SEC;
-            let min_diff = (e.duration / 16).max(1);
-
-            if e.duration > max_samples && e.duration - max_samples > min_diff {
-                continue;
-            }
-
-            let max_samples = max_samples.next_multiple_of(e.duration) as usize;
-
-            for v in e.buf.drain(..max_samples.min(e.buf.len())) {
-                e.sample = e.sample.max(v.abs());
-            }
-
-            e.start = now;
-        }
-
-        let ports = self.port_samples.iter().map(|(key, e)| (key, e.sample));
-        let buses = self.bus_samples.iter().map(|(key, e)| (key, e.sample));
-
-        self.shared.shared().update_client_samples(ports, buses);
-
-        self.port_samples.retain(|_, e| e.rate != 0);
-        self.bus_samples.retain(|_, e| e.rate != 0);
+        self.shared.shared().update_client_samples(samples);
         Ok(())
     }
 }

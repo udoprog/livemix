@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::rc::Rc;
 
-use api::{BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid};
+use api::{
+    BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid,
+    SampleTarget,
+};
 
 #[derive(Debug)]
 pub(crate) struct Bus {
@@ -143,7 +146,7 @@ impl ControlGroups {
 
 #[derive(Debug)]
 pub(crate) struct Samples {
-    data: HashMap<PortUuid, f32>,
+    data: HashMap<SampleTarget, f32>,
 }
 
 impl Samples {
@@ -154,44 +157,15 @@ impl Samples {
     }
 
     #[inline]
-    pub(crate) fn replace(&mut self, samples: &[(PortUuid, f32)]) {
+    pub(crate) fn replace(&mut self, samples: &[(SampleTarget, f32)]) {
         for (id, value) in samples {
             self.data.insert(*id, *value);
         }
     }
 
     #[inline]
-    pub(crate) fn get(&self, id: PortUuid) -> f32 {
+    pub(crate) fn get(&self, id: SampleTarget) -> f32 {
         let Some(s) = self.data.get(&id) else {
-            return 0.0;
-        };
-
-        *s
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct BusSamples {
-    data: HashMap<(BusUuid, Link), f32>,
-}
-
-impl BusSamples {
-    fn new() -> Self {
-        Self {
-            data: HashMap::new(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn replace(&mut self, samples: &[((BusUuid, Link), f32)]) {
-        for (id, value) in samples {
-            self.data.insert(*id, *value);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn get(&self, bus_id: BusUuid, link: Link) -> f32 {
-        let Some(s) = self.data.get(&(bus_id, link)) else {
             return 0.0;
         };
 
@@ -350,14 +324,12 @@ where
 
 struct GlobalSamplesState {
     samples: RefCell<Samples>,
-    bus_samples: RefCell<BusSamples>,
 }
 
 impl GlobalSamplesState {
     pub(crate) fn new() -> Self {
         Self {
             samples: RefCell::new(Samples::new()),
-            bus_samples: RefCell::new(BusSamples::new()),
         }
     }
 }
@@ -385,11 +357,6 @@ impl GlobalSamples {
     #[inline]
     pub(crate) fn samples(&self) -> &RefCell<Samples> {
         &self.state.samples
-    }
-
-    #[inline]
-    pub(crate) fn bus_samples(&self) -> &RefCell<BusSamples> {
-        &self.state.bus_samples
     }
 }
 

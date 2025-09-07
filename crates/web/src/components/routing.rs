@@ -1,4 +1,4 @@
-use api::{BusUuid, Direction, Link, PortUuid};
+use api::{BusUuid, Direction, Link, PortUuid, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -157,7 +157,7 @@ impl Component for Routing {
                                                 {&to.name}
                                             </TextLink>
 
-                                            <LineLevels class="vertical-adjust" port_id={to.id} />
+                                            <LineLevels class="vertical-adjust" target={SampleTarget::Port { id: to.id }} />
                                         </section>
                                     </section>
                                 })
@@ -183,7 +183,7 @@ impl Component for Routing {
                                                 {&from.name}
                                             </TextLink>
 
-                                            <LineLevels port_id={from_id} />
+                                            <LineLevels target={SampleTarget::Port { id: from_id }} />
                                         </section>
                                     </section>
 

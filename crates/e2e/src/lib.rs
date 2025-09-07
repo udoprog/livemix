@@ -337,7 +337,7 @@ impl Session {
         };
 
         if headless {
-            caps.add_firefox_arg("--headless")?;
+            caps.add_arg("--headless")?;
         }
 
         let driver = WebDriver::new(&format!("http://{address}"), caps).await?;

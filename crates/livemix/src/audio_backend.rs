@@ -5,7 +5,7 @@ use std::slice;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
-use api::{BusUuid, Link, PortUuid};
+use api::{BusUuid, Link, PortUuid, SampleTarget};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
@@ -230,10 +230,11 @@ where
                                 None => 0,
                             };
 
+                            let id = SampleTarget::Port { id: d.uuid };
                             let mut buf =
                                 sampling.alloc(d.samples.len(), rate, self.inner.duration);
                             buf.data.extend_from_slice(&d.samples);
-                            sampling.port_samples.push((d.uuid, buf));
+                            sampling.samples.push((id, buf));
                         }
 
                         for b in &self.inner.bus_data {
@@ -255,11 +256,14 @@ where
                                     continue;
                                 };
 
-                                let id = (b.id, Link::new(link.from, link.to));
+                                let id = SampleTarget::BusLink {
+                                    id: b.id,
+                                    link: Link::new(link.from, link.to),
+                                };
                                 let mut buf =
                                     sampling.alloc(link.samples.len(), f.rate, self.inner.duration);
                                 buf.data.extend_from_slice(&link.samples);
-                                sampling.bus_samples.push((id, buf));
+                                sampling.samples.push((id, buf));
                             }
                         }
 

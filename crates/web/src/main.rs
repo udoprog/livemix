@@ -332,19 +332,11 @@ impl Component for App {
                 true
             }
             Msg::OutputSamples(Ok(packet)) => {
-                let Ok(api::SamplesBody {
-                    port_samples,
-                    bus_samples,
-                }) = packet.decode_broadcast()
-                else {
+                let Ok(api::SamplesBody { samples }) = packet.decode_broadcast() else {
                     return false;
                 };
 
-                self.samples.samples().borrow_mut().replace(&port_samples);
-                self.samples
-                    .bus_samples()
-                    .borrow_mut()
-                    .replace(&bus_samples);
+                self.samples.samples().borrow_mut().replace(&samples);
 
                 if self.ready {
                     self.samples.bump();

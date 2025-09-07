@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid};
+use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -248,7 +248,7 @@ impl Component for Ports {
                                     {right}
                                 </div>
 
-                                <LineLevels {port_id} />
+                                <LineLevels target={SampleTarget::Port { id: port_id }} />
                             </>
                         }
                     })}
