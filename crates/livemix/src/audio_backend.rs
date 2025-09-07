@@ -42,7 +42,20 @@ pub struct PortData {
     gain: f32,
     mute: bool,
     solo: bool,
+    /// Samples collected.
     samples: Vec<f32>,
+    /// The audio format associated with the port.
+    format: Option<object::AudioFormat>,
+}
+
+impl PortData {
+    fn clear(&mut self) {
+        self.uuid = PortUuid::EMPTY;
+        self.gain = 1.0;
+        self.mute = false;
+        self.solo = false;
+        self.samples.clear();
+    }
 }
 
 pub struct AudioBackend<'a, P> {
@@ -118,7 +131,7 @@ where
         Ok(AudioBackend {
             inner: Processor {
                 tick: 0,
-                formats: HashMap::new(),
+                duration: 0,
                 stats: Stats::default(),
                 input_data: Vec::new(),
                 output_data: Vec::new(),
@@ -203,20 +216,23 @@ where
                     }
 
                     if let Ok(mut sampling) = self.sampling_return.try_recv() {
-                        sampling.port_samples.clear();
-
-                        for d in self
-                            .inner
-                            .input_data
-                            .iter()
-                            .chain(self.inner.output_data.iter())
-                        {
+                        for d in self.inner.input_data.iter().chain(&self.inner.output_data) {
                             if d.uuid.is_empty() {
                                 continue;
                             }
 
-                            let mut buf = sampling.alloc(d.samples.len());
-                            buf.extend_from_slice(&d.samples);
+                            if d.samples.is_empty() {
+                                continue;
+                            }
+
+                            let rate = match d.format.as_ref() {
+                                Some(f) => f.rate,
+                                None => 0,
+                            };
+
+                            let mut buf =
+                                sampling.alloc(d.samples.len(), rate, self.inner.duration);
+                            buf.data.extend_from_slice(&d.samples);
                             sampling.port_samples.push((d.uuid, buf));
                         }
 
@@ -226,9 +242,23 @@ where
                                     continue;
                                 };
 
+                                if link.samples.is_empty() {
+                                    continue;
+                                }
+
+                                let Some(f) = self
+                                    .inner
+                                    .input_data
+                                    .get(from.index())
+                                    .and_then(|d| d.format.as_ref())
+                                else {
+                                    continue;
+                                };
+
                                 let id = (b.id, Link::new(link.from, link.to));
-                                let mut buf = sampling.alloc(link.samples.len());
-                                buf.extend_from_slice(&link.samples);
+                                let mut buf =
+                                    sampling.alloc(link.samples.len(), f.rate, self.inner.duration);
+                                buf.data.extend_from_slice(&link.samples);
                                 sampling.bus_samples.push((id, buf));
                             }
                         }
@@ -253,9 +283,15 @@ where
                             id::MediaType::AUDIO => {
                                 let audio_format =
                                     param.value.as_ref().read::<object::AudioFormat>()?;
-                                self.inner
-                                    .formats
-                                    .insert((direction, port_id), audio_format);
+
+                                let datas = match direction {
+                                    Direction::Input => &mut self.inner.input_data,
+                                    Direction::Output => &mut self.inner.output_data,
+                                };
+
+                                if let Some(d) = datas.get_mut(port_id.index()) {
+                                    d.format = Some(audio_format);
+                                }
                             }
                             other => {
                                 tracing::error!(?other, "Unsupported media type on port");
@@ -270,7 +306,15 @@ where
                     ..
                 }) => {
                     tracing::trace!("Removed format parameter from port {direction}/{port_id}");
-                    self.inner.formats.remove(&(direction, port_id));
+
+                    let datas = match direction {
+                        Direction::Input => &mut self.inner.input_data,
+                        Direction::Output => &mut self.inner.output_data,
+                    };
+
+                    if let Some(d) = datas.get_mut(port_id.index()) {
+                        d.format = None;
+                    }
                 }
                 _ => {
                     // Other events, ignore.
@@ -421,6 +465,7 @@ struct BusLink {
     gain: f32,
     mute: bool,
     solo: bool,
+    /// Samples collected.
     samples: Vec<f32>,
 }
 
@@ -583,7 +628,7 @@ struct BusData {
 
 struct Processor {
     tick: usize,
-    formats: HashMap<(Direction, PortId), object::AudioFormat>,
+    duration: u64,
     stats: Stats,
     input_data: Vec<PortData>,
     output_data: Vec<PortData>,
@@ -602,7 +647,12 @@ struct Processor {
 
 impl Processor {
     fn format_matches(&self, port: &Port) -> bool {
-        let Some(f) = self.formats.get(&(port.direction, port.id)) else {
+        let datas = match port.direction {
+            Direction::Input => &self.input_data,
+            Direction::Output => &self.output_data,
+        };
+
+        let Some(f) = datas.get(port.id.index()).and_then(|d| d.format.as_ref()) else {
             return false;
         };
 
@@ -668,19 +718,19 @@ impl Processor {
                 let iter = bus.routes.iter_outputs(port.id.index());
 
                 for output_id in iter {
-                    let (bus_gain, samples) =
+                    let (bus_gain, bus_link) =
                         match bus.links.get_mut(port.id.index(), output_id.index()) {
-                            Some(d) if d.mute => (0.0, Some(&mut d.samples)),
-                            Some(d) => (d.gain, Some(&mut d.samples)),
+                            Some(d) if d.mute => (0.0, Some(d)),
+                            Some(d) => (d.gain, Some(d)),
                             // Since we don't want to blow people's eardrums off, IF
                             // we don't have a port setting, we assume that the
                             // channel is quiet.
                             None => (0.0, None),
                         };
 
-                    if let Some(samples) = samples {
-                        samples.clear();
-                        samples.extend_from_slice(&self.input_mix);
+                    if let Some(d) = bus_link {
+                        d.samples.clear();
+                        d.samples.extend_from_slice(&self.input_mix);
                     }
 
                     let Some(output) = outputs.get_mut(output_id.index()) else {
@@ -737,12 +787,7 @@ impl Processor {
         Ok(())
     }
 
-    fn handle_output(
-        &mut self,
-        output: &mut Output<'_>,
-        ob: PortOutputBuffer<'_>,
-        duration: u64,
-    ) -> Result<()> {
+    fn handle_output(&mut self, output: &mut Output<'_>, ob: PortOutputBuffer<'_>) -> Result<()> {
         let b = ob.buffer();
         let data = &b.datas[0];
 
@@ -750,7 +795,7 @@ impl Processor {
         let ptr = uninit_region.as_mut_ptr();
         let len = uninit_region.len();
         let base = ptr.wrapping_add(output.init);
-        let extra = len.min(duration as usize).saturating_sub(output.init);
+        let extra = len.min(self.duration as usize).saturating_sub(output.init);
 
         let mut output_region;
 
@@ -774,7 +819,7 @@ impl Processor {
             }
         }
 
-        if output.init < duration as usize {
+        if output.init < self.duration as usize {
             self.stats.duration_underwrites += 1;
         }
 
@@ -813,6 +858,8 @@ impl Processor {
         let Some(duration) = node.duration() else {
             bail!("Clock duration is not configured on node")
         };
+
+        self.duration = duration;
 
         for port in node.ports.output_ports() {
             outputs.push(Output {
@@ -898,7 +945,7 @@ impl Processor {
             // necessary.
             for output in outputs.iter_mut().filter(|o| o.init > 0) {
                 if let Some(ob) = output.ob.take() {
-                    self.handle_output(output, ob, duration)?;
+                    self.handle_output(output, ob)?;
                 }
             }
 
@@ -924,7 +971,7 @@ impl Processor {
 
         for mut output in outputs.drain(..) {
             if let Some(ob) = output.ob.take() {
-                self.handle_output(&mut output, ob, duration)?;
+                self.handle_output(&mut output, ob)?;
             }
         }
 
@@ -1052,7 +1099,7 @@ impl Processor {
                         };
 
                         node_changed = true;
-                        datas[local_id.index()] = PortData::default();
+                        datas[local_id.index()].clear();
                     }
 
                     for bus in &mut self.bus_data {

@@ -662,32 +662,48 @@ impl Port {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct SampleBuf {
+    pub(crate) rate: u32,
+    pub(crate) duration: u64,
+    pub(crate) data: Vec<f32>,
+}
+
 /// A collection of samples.
 pub struct Sampling {
-    pub(crate) port_samples: Vec<(PortUuid, Vec<f32>)>,
-    pub(crate) bus_samples: Vec<((BusUuid, Link), Vec<f32>)>,
+    pub(crate) port_samples: Vec<(PortUuid, SampleBuf)>,
+    pub(crate) bus_samples: Vec<((BusUuid, Link), SampleBuf)>,
     /// Stored buffers to avoid reallocations.
     pub(crate) buffers: VecDeque<Vec<f32>>,
 }
 
 impl Sampling {
     /// Allocate a buffer of the given size.
-    pub(crate) fn alloc(&mut self, capacity: usize) -> Vec<f32> {
+    pub(crate) fn alloc(&mut self, capacity: usize, rate: u32, duration: u64) -> SampleBuf {
         if let Some(mut buf) = self.buffers.pop_front() {
             if buf.capacity() < capacity {
                 buf.clear();
                 buf.reserve(capacity);
             }
 
-            return buf;
+            return SampleBuf {
+                rate,
+                duration,
+                data: buf,
+            };
         }
 
-        Vec::with_capacity(capacity)
+        SampleBuf {
+            rate,
+            duration,
+            data: Vec::with_capacity(capacity),
+        }
     }
 
     /// Return a buffer to the pool.
-    pub(crate) fn free(&mut self, buf: Vec<f32>) {
-        self.buffers.push_back(buf);
+    pub(crate) fn free(&mut self, mut buf: SampleBuf) {
+        buf.data.clear();
+        self.buffers.push_back(buf.data);
     }
 }
 
