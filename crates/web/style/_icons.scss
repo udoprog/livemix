@@ -1,0 +1,49 @@
+@use 'icons_generated' as icons;
+@use 'variables' as *;
+
+@mixin icon($name) {
+    &.#{$name} {
+        mask-image: url('/static/icons/#{$name}.svg');
+        background-color: var(--icon-color);
+    }
+}
+
+.icon {
+    display: inline-block;
+    vertical-align: middle;
+
+    height: 100%;
+    aspect-ratio: 1;
+
+    // The colour a glyph is painted with. Defaults to the body text colour; the
+    // modifiers below override it.
+    --icon-color: #{$text-color};
+
+    mask-size: contain;
+    mask-repeat: no-repeat;
+    mask-position: center;
+
+    &.primary {
+        --icon-color: #{$primary-color};
+    }
+
+    &.success {
+        --icon-color: #{$success-color};
+    }
+
+    &.danger {
+        --icon-color: #{$danger-color};
+    }
+
+    &.warning {
+        --icon-color: #{$warning-color};
+    }
+
+    &.sm {
+        height: 80%;
+    }
+
+    @each $name in icons.$names {
+        @include icon($name);
+    }
+}

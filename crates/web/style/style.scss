@@ -1,14 +1,18 @@
 @use 'sass:color';
 @use 'sass:map';
+@use 'variables' as *;
+@use 'mixins' as *;
 
-@import "_reset";
-@import "_variables";
-@import "_mixins";
-@import "_control_groups";
-@import "_table";
-@import "_input";
-@import "_flow";
-@import "_mix";
+@use 'reset';
+@use 'control_groups';
+@use 'table';
+@use 'input';
+@use 'flow';
+@use 'mix';
+@use 'icons';
+@use 'flags';
+@use 'language';
+@use 'context_menu';
 
 :root {
     --background-color: #2a2a2a;

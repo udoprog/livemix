@@ -10,6 +10,15 @@ use yew::html::IntoPropValue;
 #[cfg(feature = "yew")]
 use yew::virtual_dom::{Key, VNode};
 
+mod language;
+pub use self::language::{Language, ParseLanguageErr};
+
+mod country;
+pub use self::country::{Country, ParseCountryErr};
+
+mod locale;
+pub use self::locale::{Locale, ParseLocaleErr};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {

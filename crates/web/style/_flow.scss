@@ -1,3 +1,6 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
 .pad {
     @include sizes(padding, $padding, 1.5);
 }

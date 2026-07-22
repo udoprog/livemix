@@ -1,0 +1,74 @@
+@use 'variables' as *;
+
+// Aligns an icon or flag to the height of the text it sits next to. Used by the
+// status bar's connection/error indicators and the language selector button.
+.item-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3em;
+
+    > .icon {
+        height: 1.1em;
+        width: 1.1em;
+    }
+}
+
+// Keep status-bar glyphs sized to the small status text.
+#status {
+    .icon {
+        height: 1.1em;
+        width: 1.1em;
+    }
+
+    .flag {
+        height: 1em;
+    }
+}
+
+// The flag button in the status bar.
+.lang-select {
+    padding: 0;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+
+    > .flag {
+        display: block;
+        height: 1em;
+        border-radius: 2px;
+    }
+}
+
+// A flag image, sized to sit inline with text.
+.flag {
+    border-radius: 2px;
+}
+
+// A row in the language menu: flag + endonym.
+.lang-option {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5em;
+
+    padding: 0.25em 0.5em;
+    background: transparent;
+    border: 0;
+    border-radius: $border-radius;
+    color: $text-color;
+    text-align: left;
+    cursor: pointer;
+
+    > .flag {
+        height: 1.1em;
+    }
+
+    &:hover {
+        background: $alternate-color;
+    }
+
+    &.active {
+        color: $light-text-color;
+        font-weight: bold;
+    }
+}

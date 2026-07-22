@@ -1,10 +1,12 @@
 mod components;
 mod e2e;
+mod error;
 mod gain;
+mod l10n;
 mod state;
+mod ui;
 
 use std::collections::{HashMap, VecDeque};
-use std::fmt::Write;
 
 use api::{BusId, Direction, PortId};
 use musli_web::web03::prelude::*;
@@ -14,7 +16,10 @@ use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use crate::error::{Error, ErrorSink, Message, RcError};
+use crate::l10n::{L10n, Locale};
 use crate::state::{Entry, GlobalTimings};
+use crate::ui::{ContextMenu, ErrorBox, LanguageSelector};
 
 use self::components::{Buses, Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
@@ -48,7 +53,10 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(Result<ws::Packet<api::State>, ws::Error>),
     OutputSamples(Result<ws::Packet<api::Samples>, ws::Error>),
+    /// An error a component could not handle, routed here through [`ErrorSink`].
+    Error(Error),
     ClearError,
+    SetLang(Locale),
 }
 
 impl From<ws::Error> for Msg {
@@ -69,10 +77,16 @@ struct App {
     open: bool,
     ready: bool,
     bump_when_ready: bool,
-    error: String,
+    error: Option<RcError>,
     global: Global,
     samples: GlobalSamples,
     queue: VecDeque<&'static str>,
+    /// The active language, shared with every component through context.
+    l10n: L10n,
+    /// Where components send errors they cannot handle; shared through context.
+    errors: ErrorSink,
+    onclearerror: Callback<()>,
+    onsetlang: Callback<Locale>,
 }
 
 impl Component for App {
@@ -98,6 +112,8 @@ impl Component for App {
             .handle()
             .on_state_change(ctx.link().callback(Msg::ConnectionUpdate));
 
+        let link = ctx.link();
+
         Self {
             service,
             state_listener,
@@ -106,18 +122,21 @@ impl Component for App {
             open: matches!(state_current, ws::State::Open),
             ready: false,
             bump_when_ready: false,
-            error: String::new(),
+            error: None,
             global: Global::new(),
             samples: GlobalSamples::new(),
             queue: VecDeque::new(),
+            l10n: L10n::new(l10n::load()),
+            errors: ErrorSink::new(link.callback(Msg::Error)),
+            onclearerror: link.callback(|()| Msg::ClearError),
+            onsetlang: link.callback(Msg::SetLang),
         }
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
-                self.error.clear();
-                _ = write!(self.error, "{error}");
+                self.error = Some(RcError::from(Error::from(error)));
                 true
             }
             Msg::ConnectionUpdate(state) => {
@@ -130,13 +149,16 @@ impl Component for App {
                 true
             }
             Msg::StateUpdate(Err(error)) => {
-                self.error.clear();
-                _ = write!(self.error, "{error}");
+                self.error = Some(RcError::from(Error::from(error)));
                 true
             }
             Msg::StateUpdate(Ok(packet)) => {
-                let Ok(event) = packet.decode_event() else {
-                    return false;
+                let event = match packet.decode_event() {
+                    Ok(event) => event,
+                    Err(error) => {
+                        self.error = Some(RcError::from(Error::new(Message::DecodingState, error)));
+                        return true;
+                    }
                 };
 
                 if self.ready {
@@ -327,13 +349,17 @@ impl Component for App {
                 }
             }
             Msg::OutputSamples(Err(error)) => {
-                self.error.clear();
-                _ = write!(self.error, "{error}");
+                self.error = Some(RcError::from(Error::from(error)));
                 true
             }
             Msg::OutputSamples(Ok(packet)) => {
-                let Ok(api::SamplesBody { samples }) = packet.decode_event() else {
-                    return false;
+                let api::SamplesBody { samples } = match packet.decode_event() {
+                    Ok(body) => body,
+                    Err(error) => {
+                        self.error =
+                            Some(RcError::from(Error::new(Message::DecodingSamples, error)));
+                        return true;
+                    }
                 };
 
                 self.samples.samples().borrow_mut().replace(&samples);
@@ -346,8 +372,21 @@ impl Component for App {
                     false
                 }
             }
+            Msg::Error(error) => {
+                self.error = Some(RcError::from(error));
+                true
+            }
             Msg::ClearError => {
-                self.error.clear();
+                self.error = None;
+                true
+            }
+            Msg::SetLang(lang) => {
+                if self.l10n.lang() == lang {
+                    return false;
+                }
+
+                self.l10n = self.l10n.with_lang(lang);
+                l10n::store(lang);
                 true
             }
         }
@@ -363,71 +402,15 @@ impl Component for App {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let error = if !self.error.is_empty() {
-            let onclick = ctx.link().callback(|_| Msg::ClearError);
-
-            html! {
-                <>
-                    <span class="text text-xs">{"/"}</span>
-                    <span class="text text-xs text-danger clickable" onclick={onclick.clone()} title="Click to hide">{format!("{}", self.error)}</span>
-                    <span class="text text-xs clickable" onclick={onclick.clone()}>{"🗙"}</span>
-                </>
-            }
-        } else {
-            html! {}
-        };
-
-        let connection = if self.open {
-            html! {
-                <span class="text-success">{format!("Connected")}</span>
-            }
-        } else {
-            html! {
-                <span class="text-danger">{format!("Disconnected")}</span>
-            }
-        };
-
-        let started = if self.ready {
-            html! {
-                <span class="text-success">{"Ready"}</span>
-            }
-        } else {
-            html! {
-                <span class="text-warning">{"Not ready"}</span>
-            }
-        };
-
-        let status = html! {
-            <div id="collection" class="columns gap-xs">
-                {connection}
-                <span>{"/"}</span>
-                {started}
-                {error}
-            </div>
-        };
-
-        let timings = self.global.timings().borrow();
-
-        let timings = self.ready.then(|| {
-            html! {
-                <div id="timings" class="columns gap-xs">
-                    <span>{"DSP:"}</span>
-                    <span>{format!("min: {}", timing(timings.min))}</span>
-                    <span>{"-"}</span>
-                    <span>{format!("avg: {}", timing(timings.average()))}</span>
-                    <span>{"-"}</span>
-                    <span>{format!("max: {}", timing(timings.max))}</span>
-                </div>
-            }
-        });
-
         let ready = self.ready;
         let link = ctx.link().clone();
+        let l10n = self.l10n.clone();
 
         let onwebsocketerror = link.callback(|error| Msg::WebSocketError(error));
 
         let switch = Callback::from(move |route: Route| -> Html {
             let onwebsocketerror = onwebsocketerror.clone();
+            let l10n = l10n.clone();
 
             match route {
                 Route::Mix => {
@@ -477,7 +460,7 @@ impl Component for App {
                 Route::NotFound => {
                     html! {
                         <section class="rows gap fill pad-sm">
-                            <div id="content" class="page banner danger">{"There is nothing here"}</div>
+                            <div id="content" class="page banner danger">{l10n.text("not-found")}</div>
                         </section>
                     }
                 }
@@ -488,30 +471,150 @@ impl Component for App {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<ws::Handle> context={self.service.handle()}>
+                    <ContextProvider<ErrorSink> context={self.errors.clone()}>
+                    <ContextProvider<L10n> context={self.l10n.clone()}>
                         <BrowserRouter>
                             <section class="container rows">
                                 <nav>
                                     <section class="nav-items">
-                                        <NavLink to={Route::Mix}>{"Mix"}</NavLink>
-                                        <NavLink to={Route::Ports}>{"Ports"}</NavLink>
-                                        <NavLink to={Route::Buses}>{"Buses"}</NavLink>
-                                        <NavLink to={Route::Routing}>{"Routing"}</NavLink>
+                                        <NavLink to={Route::Mix}>{self.l10n.text("nav-mix")}</NavLink>
+                                        <NavLink to={Route::Ports}>{self.l10n.text("nav-ports")}</NavLink>
+                                        <NavLink to={Route::Buses}>{self.l10n.text("nav-buses")}</NavLink>
+                                        <NavLink to={Route::Routing}>{self.l10n.text("nav-routing")}</NavLink>
                                         <NavExtra />
                                     </section>
                                 </nav>
 
                                 <div id="status" class="columns gap-sm pad-xs text text-xs">
-                                    {status}
-                                    {timings}
+                                    <StatusBar
+                                        connected={self.open}
+                                        {ready}
+                                        error={self.error.clone()}
+                                        onclearerror={self.onclearerror.clone()}
+                                        lang={self.l10n.lang()}
+                                        onsetlang={self.onsetlang.clone()}
+                                    />
                                 </div>
 
                                 <Switch<Route> render={switch} />
                             </section>
                         </BrowserRouter>
+                    </ContextProvider<L10n>>
+                    </ContextProvider<ErrorSink>>
                     </ContextProvider<ws::Handle>>
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
         }
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct StatusBarProps {
+    connected: bool,
+    ready: bool,
+    /// The last error, if one is outstanding. Shown as a warning indicator; the
+    /// detail is a click away.
+    error: Option<RcError>,
+    onclearerror: Callback<()>,
+    lang: Locale,
+    onsetlang: Callback<Locale>,
+}
+
+#[function_component]
+fn StatusBar(props: &StatusBarProps) -> Html {
+    let l10n = use_context::<L10n>().expect("Expected l10n in context");
+    let global = use_context::<Global>().expect("Expected global in context");
+
+    // Whether the error detail popover is open. Starts closed on every new error:
+    // an error is worth showing, not worth interrupting for.
+    let open = use_state(|| false);
+    let anchor = use_node_ref();
+
+    let on_open = {
+        let open = open.clone();
+        Callback::from(move |_| open.set(true))
+    };
+
+    let on_close = {
+        let open = open.clone();
+        Callback::from(move |()| open.set(false))
+    };
+
+    // Dismissing the error takes the popover with it.
+    let on_clear = {
+        let open = open.clone();
+        let onclearerror = props.onclearerror.clone();
+
+        Callback::from(move |()| {
+            open.set(false);
+            onclearerror.emit(());
+        })
+    };
+
+    let (icon, icon_color, title) = if props.connected {
+        ("signal", "success", l10n.text("status-connected"))
+    } else {
+        ("signal-slash", "danger", l10n.text("status-disconnected"))
+    };
+
+    let started = if props.ready {
+        html! { <span class="text-success">{l10n.text("status-ready")}</span> }
+    } else {
+        html! { <span class="text-warning">{l10n.text("status-not-ready")}</span> }
+    };
+
+    let timings = props.ready.then(|| {
+        let timings = global.timings().borrow();
+
+        html! {
+            <div id="timings" class="columns gap-xs">
+                <span>{format!("{}:", l10n.text("status-dsp"))}</span>
+                <span>{format!("min: {}", timing(timings.min))}</span>
+                <span>{"-"}</span>
+                <span>{format!("avg: {}", timing(timings.average()))}</span>
+                <span>{"-"}</span>
+                <span>{format!("max: {}", timing(timings.max))}</span>
+            </div>
+        }
+    });
+
+    html! {
+        <>
+            <div id="collection" class="columns gap-xs">
+                <span class="item-inline" title={title}>
+                    <span class={classes!("icon", icon, icon_color)} />
+                </span>
+                <span>{"/"}</span>
+                {started}
+
+                if let Some(error) = &props.error {
+                    <span class="text text-xs">{"/"}</span>
+                    <span
+                        ref={anchor.clone()}
+                        class="item-inline clickable"
+                        title={l10n.text(error.message.key())}
+                        onclick={on_open}
+                    >
+                        <span class="icon exclamation-triangle danger" />
+                    </span>
+
+                    if *open {
+                        <ContextMenu
+                            icon="exclamation-triangle"
+                            prompt={l10n.text("toolbar-error")}
+                            anchor={anchor.clone()}
+                            {on_close}
+                        >
+                            <ErrorBox error={error.clone()} onclearerror={on_clear} />
+                        </ContextMenu>
+                    }
+                }
+            </div>
+
+            {timings}
+
+            <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
+        </>
     }
 }
 

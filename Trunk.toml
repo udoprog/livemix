@@ -2,6 +2,21 @@
 target = "crates/web/index.html"
 dist = "crates/web/dist"
 
+# The generated Sass name lists are written by the pre_build hook below; ignore
+# them so rewriting them doesn't retrigger the watcher into a rebuild loop.
+[watch]
+ignore = [
+    "crates/web/style/_flags_generated.scss",
+    "crates/web/style/_icons_generated.scss",
+]
+
+# Regenerate the flag/icon Sass name lists from the bundled SVGs before compiling
+# styles, so they stay in sync with the 3rdparty submodules without hand-maintenance.
+[[hooks]]
+stage = "pre_build"
+command = "cargo"
+command_arguments = ["run", "-p", "tools", "--", "scss"]
+
 [[proxy]]
 rewrite = "/ws"
 backend = "ws://[::1]:8140/ws"

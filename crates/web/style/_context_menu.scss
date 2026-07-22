@@ -1,0 +1,58 @@
+@use 'variables' as *;
+
+// Reusable anchored popover shell (ContextMenu). The catcher captures outside
+// clicks; the menu box is positioned by the component into the `--cm-*`
+// variables and hidden until then to avoid a first-frame flash.
+.context-catcher {
+    position: fixed;
+    inset: 0;
+    z-index: 400;
+}
+
+.context-menu {
+    position: fixed;
+    z-index: 1;
+    left: var(--cm-left);
+    top: var(--cm-top);
+    visibility: hidden;
+
+    display: flex;
+    flex-direction: column;
+    width: fit-content;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+
+    gap: $padding;
+    padding: $padding;
+
+    background: $input-background;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.context-menu-header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3em;
+    align-items: center;
+
+    > span {
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
+
+    .focus {
+        font-weight: bold;
+    }
+}
+
+// The error detail body inside a popover.
+.error-box {
+    max-width: 32rem;
+
+    p {
+        margin: 0 0 0.3em;
+    }
+}

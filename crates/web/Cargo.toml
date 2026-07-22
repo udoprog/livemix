@@ -8,10 +8,28 @@ musli-web = { version = "0.4.3", default-features = false, features = ["web03", 
 api = { path = "../api", default-features = false, features = ["yew"] }
 
 wasm-bindgen = "0.2.100"
-web-sys = "0.3.77"
 yew = { version = "0.23.0", features = ["csr"] }
 yew-router = "0.20.0"
 console_error_panic_hook = "0.1.7"
 tracing-wasm = "0.2.1"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
+fluent = "0.17.0"
+unic-langid = { version = "0.9.6", features = ["macros"] }
+derive_more = { version = "2", features = ["display"] }
+
+[dependencies.web-sys]
+version = "0.3.77"
+features = [
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "EventTarget",
+    "HtmlElement",
+    "Location",
+    "MouseEvent",
+    "Navigator",
+    "Storage",
+    "Window",
+]

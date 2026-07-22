@@ -9,6 +9,9 @@ rand = ["dep:rand"]
 yew = ["dep:yew", "dep:implicit-clone"]
 
 [dependencies]
+iso639 = { path = "../iso639" }
+iso3166 = { path = "../iso3166" }
+locales = { path = "../locales" }
 musli = { version = "0.0.149" }
 musli-web = { version = "0.4.3", features = ["api"] }
 base64 = "0.22.1"
