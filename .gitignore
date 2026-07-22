@@ -3,3 +3,4 @@
 *.wav
 /livemix.json
 /Cargo.lock
+/*.db

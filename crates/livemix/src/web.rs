@@ -26,7 +26,16 @@ pub async fn serve(shared: Shared, listener: TcpListener) -> Result<()> {
         .allow_origin(AllowOrigin::any())
         .allow_methods(AllowMethods::any());
 
-    let router = crate::bundle::router(shared).layer(cors);
+    let router = common_routes(Router::new(), shared);
+
+    // With `--features bundle` the compiled web frontend is embedded and served,
+    // so the binary ships as a single self-contained server. Without it (the
+    // development default) only `/ws` is served; `trunk serve` provides the
+    // frontend and proxies `/ws` here.
+    #[cfg(feature = "bundle")]
+    let router = router.fallback(axum::routing::get(crate::bundle::handler));
+
+    let router = router.layer(cors);
 
     tracing::info!("Listening on http://{}", listener.local_addr()?);
 

@@ -168,7 +168,7 @@ where
                     let mut properties = Properties::new();
 
                     properties.insert(prop::NODE_NAME, "livemix");
-                    properties.insert(prop::NODE_DESCRIPTION, "Livemix I/O node");
+                    properties.insert(prop::NODE_DESCRIPTION, "Livemix");
                     properties.insert(prop::MEDIA_CLASS, "Audio/Duplex");
                     properties.insert(prop::MEDIA_TYPE, "Audio");
                     properties.insert(prop::MEDIA_CATEGORY, "Duplex");

@@ -1244,8 +1244,6 @@ impl Stream {
 
                         let region = mm.offset(data, 1)?.size(max_size)?;
 
-                        ensure!(offset == 0);
-
                         self.memory.track(&region);
                         region
                     }
