@@ -3,8 +3,16 @@ name = "api"
 edition = "2024"
 publish = false
 
+[features]
+sqll = ["dep:sqll"]
+rand = ["dep:rand"]
+yew = ["dep:yew", "dep:implicit-clone"]
+
 [dependencies]
-musli = { version = "0.0.145", features = ["serde"] }
-musli-web = { version = "0.0.145", features = ["api"] }
-uuid = { version = "1.18.0", features = ["serde"] }
-yew = { version = "0.21.0" }
+musli = { version = "0.0.149" }
+musli-web = { version = "0.4.3", features = ["api"] }
+base64 = "0.22.1"
+rand = { version = "0.9.2", optional = true }
+sqll = { version = "0.14.3", optional = true }
+yew = { version = "0.23.0", optional = true }
+implicit-clone = { version = "0.6.0", optional = true }

@@ -1,5 +1,4 @@
 use std::future::Pending;
-use std::mem;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -9,9 +8,8 @@ use async_fuse::Fuse;
 use system::EventFd;
 use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
-use tokio::time;
 
-use crate::{AudioBackend, Config, GainSampler, Shared};
+use crate::{AudioBackend, Config, Db, GainSampler, Shared};
 
 pub struct Application<F = Pending<()>> {
     config_path: Option<PathBuf>,
@@ -73,12 +71,21 @@ where
         let (sampling_sender_send, sampling_sender_recv) = tokio::sync::mpsc::channel(4);
         let (sampling_return_send, sampling_return_recv) = std::sync::mpsc::channel();
 
-        let mut config = match &self.config_path {
-            Some(path) => Config::from_path(path).context("loading configuration from file")?,
+        let db = match &self.config_path {
+            Some(path) => Some(Db::open(path).context("opening configuration database")?),
+            None => None,
+        };
+
+        let config = match &db {
+            Some(db) => db.load().await.context("loading configuration from database")?,
             None => Config::new(),
         };
 
         let shared = Shared::from_config(&config).context("setting up shared state from config")?;
+
+        // Persistence is incremental from here on (see `Db::apply`); the loaded
+        // config is only needed to seed the shared state.
+        drop(config);
 
         let mut serve = pin!(crate::web::serve(shared.clone(), self.listener));
 
@@ -141,11 +148,8 @@ where
 
         let client = shared.notify_client();
 
-        let mut timer = pin!(Fuse::empty());
         let mut ctrl_f = pin!(ctrl_c());
         let mut shutdown = pin!(self.shutdown);
-        let mut saving = pin!(Fuse::empty());
-        let mut save_again = false;
 
         let mut resampler =
             GainSampler::new(shared.clone(), sampling_sender_recv, sampling_return_send);
@@ -161,39 +165,9 @@ where
                     break;
                 }
                 () = client.notified() => {
-                    config.update_from_shared(&client).context("updating and saving configuration")?;
-                    timer.as_mut().set(Fuse::new(time::sleep(time::Duration::from_secs(5))));
-                }
-                _ = timer.as_mut() => {
-                    if !saving.is_empty() {
-                        save_again = true;
-                        continue;
-                    }
-
-                    if let Some(path) = &self.config_path {
-                        if let Some(file) = config.serialize() {
-                            let path = path.to_owned();
-
-                            saving.set(Fuse::new(tokio::task::spawn_blocking(move || {
-                                (file.save(&path), path)
-                            })));
-                        }
-                    }
-                }
-                result = saving.as_mut() => {
-                    let (result, path) = result?;
-
-                    match result {
-                        Ok(()) => {
-                            tracing::info!("Saved: {}", path.display());
-                        }
-                        Err(error) => {
-                            tracing::error!("Failed to save: {}: {error}", path.display());
-                        }
-                    }
-
-                    if mem::take(&mut save_again) {
-                        timer.as_mut().set(Fuse::new(time::sleep(time::Duration::from_secs(0))));
+                    match &db {
+                        Some(db) => db.apply(&client).await.context("persisting configuration")?,
+                        None => while client.next().is_some() {},
                     }
                 }
                 _ = resampler.work() => {
@@ -217,11 +191,10 @@ where
             audio.await.context("waiting for audio backend to finish")?;
         }
 
-        if let Some(path) = &self.config_path {
-            if let Some(file) = config.serialize() {
-                if let Err(error) = file.save(path) {
-                    tracing::error!("Failed to save configuration: {error}");
-                }
+        // Flush any events that arrived after the last notification.
+        if let Some(db) = &db {
+            if let Err(error) = db.apply(&client).await {
+                tracing::error!("Failed to persist configuration: {error}");
             }
         }
 

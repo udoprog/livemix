@@ -6,7 +6,7 @@ mod state;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 
-use api::{BusUuid, Direction, PortUuid};
+use api::{BusId, Direction, PortId};
 use musli_web::web03::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -24,7 +24,7 @@ pub(crate) enum Route {
     #[at("/")]
     Mix,
     #[at("/mix/:bus_id")]
-    MixBus { bus_id: BusUuid },
+    MixBus { bus_id: BusId },
     #[at("/ports")]
     Ports,
     #[at("/buses")]
@@ -34,10 +34,10 @@ pub(crate) enum Route {
     #[at("/routing/:direction/:port_id")]
     PortRouting {
         direction: Direction,
-        port_id: PortUuid,
+        port_id: PortId,
     },
     #[at("/routing/bus/:bus_id")]
-    BusRouting { bus_id: BusUuid },
+    BusRouting { bus_id: BusId },
     #[not_found]
     #[at("/404")]
     NotFound,
@@ -84,7 +84,7 @@ impl Component for App {
             .on_error(ctx.link().callback(Msg::WebSocketError))
             .build();
 
-        service.connect();
+        service.open();
 
         let state_update = service
             .handle()
@@ -135,7 +135,7 @@ impl Component for App {
                 true
             }
             Msg::StateUpdate(Ok(packet)) => {
-                let Ok(event) = packet.decode_broadcast() else {
+                let Ok(event) = packet.decode_event() else {
                     return false;
                 };
 
@@ -144,11 +144,11 @@ impl Component for App {
                 }
 
                 match event {
-                    api::Event::Connected => {
+                    api::StateEvent::Connected => {
                         self.global.ports().borrow_mut().clear();
                         self.ready = false;
                     }
-                    api::Event::Started => {
+                    api::StateEvent::Started => {
                         self.ready = true;
 
                         if self.bump_when_ready {
@@ -156,10 +156,10 @@ impl Component for App {
                             self.samples.bump();
                         }
                     }
-                    api::Event::PortRemoved(api::PortRemovedEvent { port_id }) => {
+                    api::StateEvent::PortRemoved(api::PortRemovedEvent { port_id }) => {
                         self.global.ports().borrow_mut().remove(&port_id);
                     }
-                    api::Event::PortUpdated(api::PortUpdatedEvent {
+                    api::StateEvent::PortUpdated(api::PortUpdatedEvent {
                         direction,
                         port_id,
                         order,
@@ -198,7 +198,7 @@ impl Component for App {
                             });
                         }
                     },
-                    api::Event::BusUpdated(api::BusUpdatedEvent {
+                    api::StateEvent::BusUpdated(api::BusUpdatedEvent {
                         bus_id,
                         order,
                         name,
@@ -225,11 +225,11 @@ impl Component for App {
                             });
                         }
                     },
-                    api::Event::BusRemoved(api::BusRemovedEvent { bus_id }) => {
+                    api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         let mut buses = self.global.buses().borrow_mut();
                         _ = buses.remove(&bus_id).is_some();
                     }
-                    api::Event::LinkUpdated(api::LinkUpdatedEvent {
+                    api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id,
                         link,
                         enabled,
@@ -248,7 +248,7 @@ impl Component for App {
                             link.solo = solo;
                         }
                     }
-                    api::Event::PortsOrdered(api::PortsOrderedEvent { orders }) => {
+                    api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {
                         let mut ports = self.global.ports().borrow_mut();
 
                         for (port_id, order) in orders {
@@ -259,7 +259,7 @@ impl Component for App {
 
                         ports.sort();
                     }
-                    api::Event::BusesOrdered(api::BusesOrderedEvent { orders }) => {
+                    api::StateEvent::BusesOrdered(api::BusesOrderedEvent { orders }) => {
                         let mut buses = self.global.buses().borrow_mut();
 
                         for (bus_id, order) in orders {
@@ -270,7 +270,7 @@ impl Component for App {
 
                         buses.sort();
                     }
-                    api::Event::TimingsUpdated(api::TimingsEvent {
+                    api::StateEvent::TimingsUpdated(api::TimingsEvent {
                         sum,
                         count,
                         min,
@@ -283,7 +283,7 @@ impl Component for App {
                             max,
                         };
                     }
-                    api::Event::ControlGroupCreated(api::ControlGroupCreatedEvent {
+                    api::StateEvent::ControlGroupCreated(api::ControlGroupCreatedEvent {
                         group_id,
                         target,
                     }) => {
@@ -292,7 +292,7 @@ impl Component for App {
                             .borrow_mut()
                             .create_group(group_id, target);
                     }
-                    api::Event::ControlGroupUpdated(api::ControlGroupUpdatedEvent {
+                    api::StateEvent::ControlGroupUpdated(api::ControlGroupUpdatedEvent {
                         group_id,
                         target,
                         action,
@@ -308,7 +308,7 @@ impl Component for App {
                             }
                         }
                     }
-                    api::Event::ControlTargetRemoved(api::ControlTargetRemovedEvent { target }) => {
+                    api::StateEvent::ControlTargetRemoved(api::ControlTargetRemovedEvent { target }) => {
                         self.global
                             .control_groups()
                             .borrow_mut()
@@ -332,7 +332,7 @@ impl Component for App {
                 true
             }
             Msg::OutputSamples(Ok(packet)) => {
-                let Ok(api::SamplesBody { samples }) = packet.decode_broadcast() else {
+                let Ok(api::SamplesBody { samples }) = packet.decode_event() else {
                     return false;
                 };
 
@@ -457,8 +457,8 @@ impl Component for App {
                 },
                 Route::PortRouting { direction, port_id } => {
                     let (filter_from, filter_to) = match direction {
-                        Direction::Input => (port_id, PortUuid::EMPTY),
-                        Direction::Output => (PortUuid::EMPTY, port_id),
+                        Direction::Input => (port_id, PortId::EMPTY),
+                        Direction::Output => (PortId::EMPTY, port_id),
                     };
 
                     html! {

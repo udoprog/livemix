@@ -5,14 +5,13 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId,
     SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
 use system::EventFd;
 use tokio::sync::Notify;
-use uuid::Uuid;
 
 use crate::config::{self, Config};
 
@@ -25,7 +24,7 @@ pub(crate) struct ControlGroup {
 
 #[derive(Default)]
 pub(crate) struct ControlGroups {
-    pub(crate) groups: BTreeMap<ControlGroupUuid, ControlGroup>,
+    pub(crate) groups: BTreeMap<ControlGroupId, ControlGroup>,
     assignments: HashMap<ControlTarget, Vec<ControlTarget>>,
 }
 
@@ -98,7 +97,6 @@ impl Shared {
 
         Ok(Self {
             inner: Arc::new(Inner {
-                machine_id: config.machine_id(),
                 timings: Mutex::new(Timings {
                     sum: 0,
                     count: 0,
@@ -155,13 +153,13 @@ impl<'a> SharedState<'a> {
 
     /// Get ports.
     #[inline]
-    pub(crate) fn ports(&self) -> &Mutex<HashMap<PortUuid, Port>> {
+    pub(crate) fn ports(&self) -> &Mutex<HashMap<PortId, Port>> {
         &self.inner.ports
     }
 
     /// Get buses.
     #[inline]
-    pub(crate) fn buses(&self) -> &Mutex<HashMap<BusUuid, Bus>> {
+    pub(crate) fn buses(&self) -> &Mutex<HashMap<BusId, Bus>> {
         &self.inner.buses
     }
 
@@ -252,7 +250,7 @@ impl<'a> SharedState<'a> {
     ) {
         let mut ports = self.inner.ports.lock();
 
-        let port_id = PortUuid::new(Uuid::now_v6(&self.inner.machine_id));
+        let port_id = PortId::random();
         let order = ports.len() as u32;
         ports.insert(
             port_id,
@@ -263,7 +261,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given port.
-    pub(crate) fn remove_port(&self, port_id: PortUuid) {
+    pub(crate) fn remove_port(&self, port_id: PortId) {
         let mut ports = self.inner.ports.lock();
 
         if ports.remove(&port_id).is_some() {
@@ -272,7 +270,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given port.
-    pub(crate) fn update_port(&self, port_id: PortUuid, edit: impl FnOnce(&mut Port) -> bool) {
+    pub(crate) fn update_port(&self, port_id: PortId, edit: impl FnOnce(&mut Port) -> bool) {
         let mut ports = self.inner.ports.lock();
 
         let Some(port) = ports.get_mut(&port_id) else {
@@ -285,7 +283,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Reorder the given port.
-    pub(crate) fn reorder_port(&self, port_id: PortUuid, delta: i32) {
+    pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
@@ -337,7 +335,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn add_bus(&self, name: &str) {
         let mut buses = self.inner.buses.lock();
 
-        let bus_id = BusUuid::new(Uuid::now_v6(&self.inner.machine_id));
+        let bus_id = BusId::random();
         let order = buses.len() as u32;
         buses.insert(bus_id, Bus::new(bus_id, order, name.to_owned()));
 
@@ -345,7 +343,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given bus.
-    pub(crate) fn remove_bus(&self, bus_id: BusUuid) {
+    pub(crate) fn remove_bus(&self, bus_id: BusId) {
         let mut buses = self.inner.buses.lock();
 
         if buses.remove(&bus_id).is_some() {
@@ -354,7 +352,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given bus.
-    pub(crate) fn edit_bus(&self, bus_id: BusUuid, name: &str) {
+    pub(crate) fn edit_bus(&self, bus_id: BusId, name: &str) {
         let mut buses = self.inner.buses.lock();
 
         let Some(bus) = buses.get_mut(&bus_id) else {
@@ -374,7 +372,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Reorder the given bus.
-    pub(crate) fn reorder_bus(&self, bus_id: BusUuid, delta: i32) {
+    pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
@@ -415,7 +413,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the volume for a port.
-    pub(crate) fn update_link(&self, bus_id: BusUuid, link: Link, f: impl FnOnce(&mut BusLink)) {
+    pub(crate) fn update_link(&self, bus_id: BusId, link: Link, f: impl FnOnce(&mut BusLink)) {
         let mut buses = self.buses().lock();
 
         let Some(entry) = buses.get_mut(&bus_id) else {
@@ -434,14 +432,14 @@ impl<'a> SharedState<'a> {
 
     /// Create a new control group with the given target in it.
     pub(crate) fn create_control_group(&self, target: ControlTarget) {
-        let group_id = ControlGroupUuid::new(Uuid::now_v6(&self.inner.machine_id));
+        let group_id = ControlGroupId::random();
         self.assign_to_control_group(group_id, target);
     }
 
     /// Assign a target to an existing control group.
     pub(crate) fn assign_to_control_group(
         &self,
-        group_id: ControlGroupUuid,
+        group_id: ControlGroupId,
         target: ControlTarget,
     ) {
         let mut control_groups = self.inner.control_groups.write();
@@ -459,7 +457,7 @@ impl<'a> SharedState<'a> {
     /// Unassign a target from a control group.
     pub(crate) fn unassign_from_control_group(
         &self,
-        group_id: ControlGroupUuid,
+        group_id: ControlGroupId,
         target: ControlTarget,
     ) {
         let mut control_groups = self.inner.control_groups.write();
@@ -499,11 +497,9 @@ impl<'a> SharedState<'a> {
 }
 
 pub(super) struct Inner {
-    /// Unique machine identifier.
-    machine_id: [u8; 6],
     timings: Mutex<Timings>,
-    ports: Mutex<HashMap<PortUuid, Port>>,
-    buses: Mutex<HashMap<BusUuid, Bus>>,
+    ports: Mutex<HashMap<PortId, Port>>,
+    buses: Mutex<HashMap<BusId, Bus>>,
     // Control groups.
     control_groups: RwLock<ControlGroups>,
     // Connected clients to update.
@@ -530,25 +526,25 @@ impl Inner {
 
 /// Shared access to input and output ports.
 pub struct SharedPorts<'a> {
-    ports: MutexGuard<'a, HashMap<PortUuid, Port>>,
+    ports: MutexGuard<'a, HashMap<PortId, Port>>,
 }
 
 impl SharedPorts<'_> {
     /// Get a reference to a port.
-    pub(crate) fn get(&self, port_id: PortUuid) -> Option<&Port> {
+    pub(crate) fn get(&self, port_id: PortId) -> Option<&Port> {
         self.ports.get(&port_id)
     }
 }
 
 /// Shared collection of buses.
 pub struct SharedBuses<'a> {
-    buses: MutexGuard<'a, HashMap<BusUuid, Bus>>,
+    buses: MutexGuard<'a, HashMap<BusId, Bus>>,
 }
 
 impl SharedBuses<'_> {
     /// Get a reference to a bus.
     #[inline]
-    pub(crate) fn get(&self, bus_id: &BusUuid) -> Option<&Bus> {
+    pub(crate) fn get(&self, bus_id: &BusId) -> Option<&Bus> {
         self.buses.get(bus_id)
     }
 
@@ -585,7 +581,7 @@ impl Default for BusLink {
 /// A bus that can group a set of outputs.
 pub struct Bus {
     /// The identifier of the bus.
-    pub(crate) id: BusUuid,
+    pub(crate) id: BusId,
     /// The order of the bus.
     pub(crate) order: u32,
     /// The name of the bus.
@@ -598,7 +594,7 @@ pub struct Bus {
 
 impl Bus {
     #[inline]
-    fn new(id: BusUuid, order: u32, name: String) -> Self {
+    fn new(id: BusId, order: u32, name: String) -> Self {
         Self {
             id,
             order,
@@ -625,7 +621,7 @@ pub struct Port {
     /// The direction of the port.
     pub(crate) direction: Direction,
     /// The port identifier.
-    pub(crate) id: PortUuid,
+    pub(crate) id: PortId,
     /// Order specification for the port.
     pub(crate) order: u32,
     /// The name of the input port.
@@ -642,7 +638,7 @@ impl Port {
     #[inline]
     fn new(
         direction: Direction,
-        id: PortUuid,
+        id: PortId,
         order: u32,
         name: String,
         channel: Channel,

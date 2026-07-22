@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{BusUuid, Color, ControlTarget, Direction, PortUuid};
+use api::{BusId, Color, ControlTarget, Direction, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -21,7 +21,7 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     SetWs(ws::Handle),
     OnResponse(Result<ws::RawPacket, ws::Error>),
-    SelectBus(BusUuid),
+    SelectBus(BusId),
     SelectIO,
     UpdateState(ControlTarget, MixPortState),
 }
@@ -30,7 +30,7 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     pub(crate) ready: bool,
     #[prop_or_default]
-    pub(crate) bus: Option<BusUuid>,
+    pub(crate) bus: Option<BusId>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -67,7 +67,7 @@ impl Component for Mix {
             ws,
             _ws_handle,
             navigator,
-            update_state: ws::Request::new(),
+            update_state: ws::Request::default(),
         }
     }
 
@@ -96,7 +96,7 @@ impl Component for Mix {
                     return false;
                 };
 
-                crate::e2e::trigger(packet.kind());
+                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
                 false
             }
             Msg::SelectBus(bus_id) => {
@@ -145,14 +145,14 @@ impl Component for Mix {
                     .iter()
                     .flat_map(|(k, d)| d.enabled.then_some(k.from))
             })
-            .collect::<HashSet<PortUuid>>();
+            .collect::<HashSet<PortId>>();
 
         let outputs = bus
             .into_iter()
             .flat_map(|b| b.links.iter().flat_map(|(k, d)| d.enabled.then_some(k.to)))
-            .collect::<HashSet<PortUuid>>();
+            .collect::<HashSet<PortId>>();
 
-        let direction_sliders = |direction: Direction, filters: &HashSet<PortUuid>| {
+        let direction_sliders = |direction: Direction, filters: &HashSet<PortId>| {
             let ports = self.global.ports().borrow();
 
             Some(html! {

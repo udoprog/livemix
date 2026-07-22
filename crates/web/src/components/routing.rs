@@ -1,4 +1,4 @@
-use api::{BusUuid, Direction, Link, PortUuid, SampleTarget};
+use api::{BusId, Direction, Link, PortId, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -11,18 +11,18 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     OnResponse(Result<ws::RawPacket, ws::Error>),
-    EnableLink(BusUuid, Link, bool),
+    EnableLink(BusId, Link, bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
     #[prop_or_default]
-    pub(crate) filter_from: PortUuid,
+    pub(crate) filter_from: PortId,
     #[prop_or_default]
-    pub(crate) filter_to: PortUuid,
+    pub(crate) filter_to: PortId,
     #[prop_or_default]
-    pub(crate) filter_bus: Option<BusUuid>,
+    pub(crate) filter_bus: Option<BusId>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -87,7 +87,7 @@ impl Component for Routing {
                     return false;
                 };
 
-                crate::e2e::trigger(packet.kind());
+                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
                 false
             }
             Msg::EnableLink(bus_id, link, enabled) => {

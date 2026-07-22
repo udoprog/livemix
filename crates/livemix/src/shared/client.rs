@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::future;
 use std::sync::{Arc, Weak};
 
-use api::{BusUuid, ControlGroupUuid, ControlTarget, Link, PortUuid, SampleTarget};
+use api::{BusId, ControlGroupId, ControlTarget, Link, PortId, SampleTarget};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -34,23 +34,23 @@ impl ClientNotify {
 #[non_exhaustive]
 pub enum ClientEvent {
     /// A port has been added.
-    PortUpdated(PortUuid),
+    PortUpdated(PortId),
     /// A port has been removed.
-    PortRemoved(PortUuid),
+    PortRemoved(PortId),
     /// Ports have been reordered.
     PortsReordered,
     /// A bus has been added.
-    BusUpdated(BusUuid),
+    BusUpdated(BusId),
     /// A bus has been removed.
-    BusRemoved(BusUuid),
+    BusRemoved(BusId),
     /// Buses have been reordered.
     BusesReordered,
     /// A link was added.
-    LinkUpdated(BusUuid, Link),
+    LinkUpdated(BusId, Link),
     /// A control target was assigned to a group.
-    ControlTargetAssigned(ControlGroupUuid, ControlTarget),
+    ControlTargetAssigned(ControlGroupId, ControlTarget),
     /// A control target was unassigned from a group.
-    ControlTargetUnassigned(ControlGroupUuid, ControlTarget),
+    ControlTargetUnassigned(ControlGroupId, ControlTarget),
     /// A control target was removed from all groups.
     ControlTargetRemoved(ControlTarget),
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use api::{ControlGroupUuid, ControlTarget};
+use api::{ControlGroupId, ControlTarget};
 use musli_web::web03::prelude::*;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
@@ -20,7 +20,7 @@ pub(crate) enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum GroupSelect {
     New,
-    Toggle(ControlGroupUuid, api::ControlGroupAction),
+    Toggle(ControlGroupId, api::ControlGroupAction),
     RemoveAll,
 }
 
@@ -73,9 +73,9 @@ impl Component for ControlGroups {
             _ws_handle,
             global,
             _global_handle,
-            create_control_group: ws::Request::new(),
-            update_control_group: ws::Request::new(),
-            remove_control_group: ws::Request::new(),
+            create_control_group: ws::Request::default(),
+            update_control_group: ws::Request::default(),
+            remove_control_group: ws::Request::default(),
         }
     }
 
@@ -103,7 +103,7 @@ impl Component for ControlGroups {
                     return false;
                 };
 
-                crate::e2e::trigger(packet.kind());
+                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
                 false
             }
             Msg::ToggleMenu(open, coordinates) => {
@@ -481,7 +481,7 @@ fn summarize(text: &str) -> Summarize<'_> {
     Summarize { text }
 }
 
-fn group_color(group_id: ControlGroupUuid) -> String {
+fn group_color(group_id: ControlGroupId) -> String {
     let uuid_str = group_id.to_string();
     let hash = uuid_str
         .chars()

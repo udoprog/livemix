@@ -5,7 +5,9 @@ use std::slice;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
-use api::{BusUuid, Link, PortUuid, SampleTarget};
+// `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
+// type share the bare `Id` names, so the api identifiers are aliased here.
+use api::{BusId as ApiBusId, Link, PortId as ApiPortId, SampleTarget};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
@@ -38,7 +40,7 @@ struct Output<'a> {
 
 #[derive(Default, Clone)]
 pub struct PortData {
-    uuid: PortUuid,
+    uuid: ApiPortId,
     gain: f32,
     mute: bool,
     solo: bool,
@@ -50,7 +52,7 @@ pub struct PortData {
 
 impl PortData {
     fn clear(&mut self) {
-        self.uuid = PortUuid::EMPTY;
+        self.uuid = ApiPortId::EMPTY;
         self.gain = 1.0;
         self.mute = false;
         self.solo = false;
@@ -464,8 +466,8 @@ impl BusId {
 
 #[derive(Clone)]
 struct BusLink {
-    from: PortUuid,
-    to: PortUuid,
+    from: ApiPortId,
+    to: ApiPortId,
     gain: f32,
     mute: bool,
     solo: bool,
@@ -476,8 +478,8 @@ struct BusLink {
 impl Default for BusLink {
     fn default() -> Self {
         Self {
-            from: PortUuid::EMPTY,
-            to: PortUuid::EMPTY,
+            from: ApiPortId::EMPTY,
+            to: ApiPortId::EMPTY,
             gain: 1.0,
             mute: false,
             solo: false,
@@ -621,7 +623,7 @@ where
 
 struct BusData {
     /// The associated bus identifier.
-    id: BusUuid,
+    id: ApiBusId,
     // The routes of the bus.
     routes: Matrix<u64>,
     // Master gain on the bus.
@@ -637,8 +639,8 @@ struct Processor {
     input_data: Vec<PortData>,
     output_data: Vec<PortData>,
     bus_data: Vec<BusData>,
-    to_port: HashMap<PortUuid, (Direction, PortId)>,
-    to_bus: HashMap<BusUuid, BusId>,
+    to_port: HashMap<ApiPortId, (Direction, PortId)>,
+    to_bus: HashMap<ApiBusId, BusId>,
     // Input queue being processed.
     input_queue: VecDeque<PortId>,
     // Output queue being processed.

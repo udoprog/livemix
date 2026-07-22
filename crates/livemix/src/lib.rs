@@ -17,6 +17,9 @@ pub(crate) use shared::{Shared, SharedClient};
 mod config;
 pub(crate) use config::Config;
 
+mod db;
+pub(crate) use db::Db;
+
 mod gain_sampler;
 pub(crate) use gain_sampler::GainSampler;
 

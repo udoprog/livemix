@@ -1,4 +1,4 @@
-use api::{BusUuid, Link, PortUuid, SampleTarget};
+use api::{BusId, Link, PortId, SampleTarget};
 use yew::prelude::*;
 
 use crate::{GlobalSamples, gain};
@@ -30,8 +30,8 @@ pub(crate) fn line_levels(props: &LineLevelsProps) -> Html {
 pub(crate) enum SampleSource {
     #[default]
     None,
-    Port(PortUuid),
-    Bus(BusUuid, Link),
+    Port(PortId),
+    Bus(BusId, Link),
 }
 
 #[derive(Properties, Clone, PartialEq)]

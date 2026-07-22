@@ -4,13 +4,13 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusUuid, Channel, Color, ControlGroupUuid, ControlTarget, Direction, Link, PortUuid,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId,
     SampleTarget,
 };
 
 #[derive(Debug)]
 pub(crate) struct Bus {
-    pub(crate) id: BusUuid,
+    pub(crate) id: BusId,
     pub(crate) order: u32,
     pub(crate) name: String,
     pub(crate) gain: f32,
@@ -22,7 +22,7 @@ pub(crate) struct Port {
     /// The direction of the port.
     pub(crate) direction: Direction,
     /// The server-side port id.
-    pub(crate) id: PortUuid,
+    pub(crate) id: PortId,
     /// The port order.
     pub(crate) order: u32,
     /// The name of the port.
@@ -50,8 +50,8 @@ pub(crate) struct LocalControlGroup {
 
 #[derive(Debug)]
 pub(crate) struct ControlGroups {
-    groups: BTreeMap<ControlGroupUuid, LocalControlGroup>,
-    membership: HashMap<ControlTarget, BTreeSet<ControlGroupUuid>>,
+    groups: BTreeMap<ControlGroupId, LocalControlGroup>,
+    membership: HashMap<ControlTarget, BTreeSet<ControlGroupId>>,
 }
 
 impl ControlGroups {
@@ -64,23 +64,23 @@ impl ControlGroups {
     }
 
     #[inline]
-    pub(crate) fn groups_of(&self, target: ControlTarget) -> &BTreeSet<ControlGroupUuid> {
-        static EMPTY: BTreeSet<ControlGroupUuid> = BTreeSet::new();
+    pub(crate) fn groups_of(&self, target: ControlTarget) -> &BTreeSet<ControlGroupId> {
+        static EMPTY: BTreeSet<ControlGroupId> = BTreeSet::new();
         self.membership.get(&target).map(|v| v).unwrap_or(&EMPTY)
     }
 
     #[inline]
-    pub(crate) fn groups(&self) -> &BTreeMap<ControlGroupUuid, LocalControlGroup> {
+    pub(crate) fn groups(&self) -> &BTreeMap<ControlGroupId, LocalControlGroup> {
         &self.groups
     }
 
     #[inline]
-    pub(crate) fn get(&self, group_id: ControlGroupUuid) -> Option<&LocalControlGroup> {
+    pub(crate) fn get(&self, group_id: ControlGroupId) -> Option<&LocalControlGroup> {
         self.groups.get(&group_id)
     }
 
     #[inline]
-    pub(crate) fn create_group(&mut self, group_id: ControlGroupUuid, target: ControlTarget) {
+    pub(crate) fn create_group(&mut self, group_id: ControlGroupId, target: ControlTarget) {
         let group = LocalControlGroup {
             targets: std::iter::once(target).collect(),
         };
@@ -91,7 +91,7 @@ impl ControlGroups {
     #[inline]
     pub(crate) fn assign_to_control_group(
         &mut self,
-        group_id: ControlGroupUuid,
+        group_id: ControlGroupId,
         target: ControlTarget,
     ) {
         let group = self.groups.entry(group_id).or_default();
@@ -102,7 +102,7 @@ impl ControlGroups {
     #[inline]
     pub(crate) fn unassign_from_control_group(
         &mut self,
-        group_id: ControlGroupUuid,
+        group_id: ControlGroupId,
         target: ControlTarget,
     ) {
         let Some(group) = self.groups.get_mut(&group_id) else {
@@ -181,9 +181,9 @@ pub(crate) trait Identifiable<I> {
     fn order(&self) -> u32;
 }
 
-impl Identifiable<PortUuid> for Port {
+impl Identifiable<PortId> for Port {
     #[inline]
-    fn id(&self) -> &PortUuid {
+    fn id(&self) -> &PortId {
         &self.id
     }
 
@@ -193,9 +193,9 @@ impl Identifiable<PortUuid> for Port {
     }
 }
 
-impl Identifiable<BusUuid> for Bus {
+impl Identifiable<BusId> for Bus {
     #[inline]
-    fn id(&self) -> &BusUuid {
+    fn id(&self) -> &BusId {
         &self.id
     }
 
@@ -387,8 +387,8 @@ impl GlobalTimings {
 
 #[derive(Debug)]
 struct GlobalState {
-    ports: RefCell<ById<PortUuid, Port>>,
-    buses: RefCell<ById<BusUuid, Bus>>,
+    ports: RefCell<ById<PortId, Port>>,
+    buses: RefCell<ById<BusId, Bus>>,
     timings: RefCell<GlobalTimings>,
     control_groups: RefCell<ControlGroups>,
 }
@@ -426,12 +426,12 @@ impl Global {
     }
 
     #[inline]
-    pub(crate) fn ports(&self) -> &RefCell<ById<PortUuid, Port>> {
+    pub(crate) fn ports(&self) -> &RefCell<ById<PortId, Port>> {
         &self.state.ports
     }
 
     #[inline]
-    pub(crate) fn buses(&self) -> &RefCell<ById<BusUuid, Bus>> {
+    pub(crate) fn buses(&self) -> &RefCell<ById<BusId, Bus>> {
         &self.state.buses
     }
 

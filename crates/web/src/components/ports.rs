@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortUuid, SampleTarget};
+use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortId, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -15,10 +15,10 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     OnResponse(Result<ws::RawPacket, ws::Error>),
     AddPort(Direction, SavePort),
-    UpdatePort(PortUuid, SavePort),
-    ToggleUpdatePort(PortUuid, bool),
-    RemovePort(Direction, PortUuid),
-    ReorderPort(Direction, PortUuid, i32),
+    UpdatePort(PortId, SavePort),
+    ToggleUpdatePort(PortId, bool),
+    RemovePort(Direction, PortId),
+    ReorderPort(Direction, PortId, i32),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -28,7 +28,7 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Ports {
-    edited: HashSet<PortUuid>,
+    edited: HashSet<PortId>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
@@ -61,10 +61,10 @@ impl Component for Ports {
             _ws_handle: _ws_handle,
             global,
             _global_handle: _state_handle,
-            add_port: ws::Request::new(),
-            update_port: ws::Request::new(),
-            remove_port: ws::Request::new(),
-            reorder_port: ws::Request::new(),
+            add_port: ws::Request::default(),
+            update_port: ws::Request::default(),
+            remove_port: ws::Request::default(),
+            reorder_port: ws::Request::default(),
         }
     }
 
@@ -93,7 +93,7 @@ impl Component for Ports {
                     return false;
                 };
 
-                crate::e2e::trigger(packet.kind());
+                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
                 false
             }
             Msg::AddPort(direction, port) => {
@@ -283,7 +283,7 @@ impl Component for Ports {
 #[derive(Properties, Clone, PartialEq)]
 struct PortButtonProps {
     direction: Direction,
-    port_id: PortUuid,
+    port_id: PortId,
     onedit: Callback<()>,
     onremove: Callback<()>,
 }

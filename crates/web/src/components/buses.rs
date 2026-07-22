@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::BusUuid;
+use api::BusId;
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -15,10 +15,10 @@ pub(crate) enum Msg {
     WebSocketError(ws::Error),
     OnResponse(Result<ws::RawPacket, ws::Error>),
     AddBus(AddedBus),
-    UpdateBus(BusUuid, AddedBus),
-    ToggleUpdateBus(BusUuid, bool),
-    RemoveBus(BusUuid),
-    ReorderBus(BusUuid, i32),
+    UpdateBus(BusId, AddedBus),
+    ToggleUpdateBus(BusId, bool),
+    RemoveBus(BusId),
+    ReorderBus(BusId, i32),
 }
 
 impl From<ws::Error> for Msg {
@@ -39,7 +39,7 @@ pub(crate) struct Buses {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
-    edited: HashSet<BusUuid>,
+    edited: HashSet<BusId>,
     add_bus: ws::Request,
     update_bus: ws::Request,
     remove_bus: ws::Request,
@@ -67,10 +67,10 @@ impl Component for Buses {
             global,
             _global_handle,
             edited: HashSet::new(),
-            add_bus: ws::Request::new(),
-            remove_bus: ws::Request::new(),
-            update_bus: ws::Request::new(),
-            reorder_bus: ws::Request::new(),
+            add_bus: ws::Request::default(),
+            remove_bus: ws::Request::default(),
+            update_bus: ws::Request::default(),
+            reorder_bus: ws::Request::default(),
         }
     }
 
@@ -97,7 +97,7 @@ impl Component for Buses {
                     return false;
                 };
 
-                crate::e2e::trigger(packet.kind());
+                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
                 false
             }
             Msg::AddBus(bus) => {
@@ -251,7 +251,7 @@ impl Component for Buses {
 
 #[derive(Properties, Clone, PartialEq)]
 struct BusButtonProps {
-    bus_id: BusUuid,
+    bus_id: BusId,
     onedit: Callback<()>,
     onremove: Callback<()>,
 }

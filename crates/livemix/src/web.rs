@@ -1,5 +1,4 @@
 use std::net::SocketAddr;
-use std::pin::{Pin, pin};
 
 use anyhow::Result;
 use axum::Router;
@@ -7,7 +6,6 @@ use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::any;
-use musli_web::api::Endpoint;
 use musli_web::axum08;
 use musli_web::ws;
 use tokio::net::TcpListener;
@@ -43,7 +41,7 @@ async fn handler(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
     fn server_updates(
-        mut server: Pin<&mut ws::Server<axum08::AxumServer, impl ws::Handler>>,
+        server: &mut ws::Server<axum08::AxumServer, MyHandler>,
         client: &SharedClient,
     ) -> Result<()> {
         let shared = client.shared();
@@ -57,24 +55,22 @@ async fn handler(
                         continue;
                     };
 
-                    server
-                        .as_mut()
-                        .broadcast(api::Event::PortUpdated(api::PortUpdatedEvent {
-                            direction: p.direction,
-                            port_id,
-                            order: p.order,
-                            name: p.name.clone(),
-                            channel: p.channel,
-                            color: p.color,
-                            gain: p.state.gain,
-                            mute: p.state.mute,
-                            solo: p.state.solo,
-                        }))?;
+                    server.broadcast(api::StateEvent::PortUpdated(api::PortUpdatedEvent {
+                        direction: p.direction,
+                        port_id,
+                        order: p.order,
+                        name: p.name.clone(),
+                        channel: p.channel,
+                        color: p.color,
+                        gain: p.state.gain,
+                        mute: p.state.mute,
+                        solo: p.state.solo,
+                    }))?;
                 }
                 ClientEvent::PortRemoved(port_id) => {
-                    server
-                        .as_mut()
-                        .broadcast(api::Event::PortRemoved(api::PortRemovedEvent { port_id }))?;
+                    server.broadcast(api::StateEvent::PortRemoved(api::PortRemovedEvent {
+                        port_id,
+                    }))?;
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let buses = shared.shared_buses();
@@ -83,19 +79,15 @@ async fn handler(
                         continue;
                     };
 
-                    server
-                        .as_mut()
-                        .broadcast(api::Event::BusUpdated(api::BusUpdatedEvent {
-                            bus_id,
-                            order: bus.order,
-                            name: bus.name.clone(),
-                            gain: bus.gain,
-                        }))?;
+                    server.broadcast(api::StateEvent::BusUpdated(api::BusUpdatedEvent {
+                        bus_id,
+                        order: bus.order,
+                        name: bus.name.clone(),
+                        gain: bus.gain,
+                    }))?;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
-                    server
-                        .as_mut()
-                        .broadcast(api::Event::BusRemoved(api::BusRemovedEvent { bus_id }))?;
+                    server.broadcast(api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }))?;
                 }
                 ClientEvent::LinkUpdated(bus_id, link) => {
                     let ports = shared.shared_buses();
@@ -104,37 +96,31 @@ async fn handler(
                         continue;
                     };
 
-                    server
-                        .as_mut()
-                        .broadcast(api::Event::LinkUpdated(api::LinkUpdatedEvent {
-                            bus_id,
-                            link,
-                            enabled: p.enabled,
-                            gain: p.state.gain,
-                            mute: p.state.mute,
-                            solo: p.state.solo,
-                        }))?;
+                    server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
+                        bus_id,
+                        link,
+                        enabled: p.enabled,
+                        gain: p.state.gain,
+                        mute: p.state.mute,
+                        solo: p.state.solo,
+                    }))?;
                 }
                 ClientEvent::PortsReordered => {
                     let ports = shared.ports().lock();
 
-                    server.as_mut().broadcast(api::Event::PortsOrdered(
-                        api::PortsOrderedEvent {
-                            orders: ports.values().map(|p| (p.id, p.order)).collect(),
-                        },
-                    ))?;
+                    server.broadcast(api::StateEvent::PortsOrdered(api::PortsOrderedEvent {
+                        orders: ports.values().map(|p| (p.id, p.order)).collect(),
+                    }))?;
                 }
                 ClientEvent::BusesReordered => {
                     let buses = shared.shared_buses();
 
-                    server.as_mut().broadcast(api::Event::BusesOrdered(
-                        api::BusesOrderedEvent {
-                            orders: buses.values().map(|b| (b.id, b.order)).collect(),
-                        },
-                    ))?;
+                    server.broadcast(api::StateEvent::BusesOrdered(api::BusesOrderedEvent {
+                        orders: buses.values().map(|b| (b.id, b.order)).collect(),
+                    }))?;
                 }
                 ClientEvent::ControlTargetAssigned(group_id, target) => {
-                    server.as_mut().broadcast(api::Event::ControlGroupUpdated(
+                    server.broadcast(api::StateEvent::ControlGroupUpdated(
                         api::ControlGroupUpdatedEvent {
                             group_id,
                             target,
@@ -143,7 +129,7 @@ async fn handler(
                     ))?;
                 }
                 ClientEvent::ControlTargetUnassigned(group_id, target) => {
-                    server.as_mut().broadcast(api::Event::ControlGroupUpdated(
+                    server.broadcast(api::StateEvent::ControlGroupUpdated(
                         api::ControlGroupUpdatedEvent {
                             group_id,
                             target,
@@ -152,7 +138,7 @@ async fn handler(
                     ))?;
                 }
                 ClientEvent::ControlTargetRemoved(target) => {
-                    server.as_mut().broadcast(api::Event::ControlTargetRemoved(
+                    server.broadcast(api::StateEvent::ControlTargetRemoved(
                         api::ControlTargetRemovedEvent { target },
                     ))?;
                 }
@@ -163,17 +149,17 @@ async fn handler(
     }
 
     async fn run(socket: WebSocket, client: SharedClient) -> Result<()> {
-        let mut server = pin!(axum08::server(
+        let mut server = axum08::server(
             socket,
             MyHandler {
-                client: client.clone()
-            }
-        ));
+                client: client.clone(),
+            },
+        );
 
         client.initialize();
-        server.as_mut().broadcast(api::Event::Connected)?;
-        server_updates(server.as_mut(), &client)?;
-        server.as_mut().broadcast(api::Event::Started)?;
+        server.broadcast(api::StateEvent::Connected)?;
+        server_updates(&mut server, &client)?;
+        server.broadcast(api::StateEvent::Started)?;
 
         let mut samples = Vec::new();
         let mut timings = time::interval(Duration::from_secs(1));
@@ -181,12 +167,12 @@ async fn handler(
         loop {
             tokio::select! {
                 () = client.notified() => {
-                    server_updates(server.as_mut(), &client)?;
+                    server_updates(&mut server, &client)?;
                 }
                 _ = timings.tick() => {
                     let t = client.shared().get_timings();
 
-                    server.as_mut().broadcast(api::Event::TimingsUpdated(api::TimingsEvent {
+                    server.broadcast(api::StateEvent::TimingsUpdated(api::TimingsEvent {
                         sum: t.sum,
                         count: t.count,
                         min: t.min,
@@ -198,11 +184,11 @@ async fn handler(
 
                     client.take_samples(&mut samples);
 
-                    server.as_mut().broadcast(api::SamplesBody {
+                    server.broadcast(api::SamplesBody {
                         samples: samples.clone(),
                     })?;
                 }
-                result = server.as_mut().run() => {
+                result = server.run() => {
                     result?;
                     break;
                 }
@@ -237,23 +223,25 @@ async fn handler(
     })
 }
 
+#[derive(Clone)]
 struct MyHandler {
     client: SharedClient,
 }
 
 impl ws::Handler for MyHandler {
-    type Response = Result<bool, anyhow::Error>;
+    type Id = api::Request;
+    type Response = Result<()>;
 
     async fn handle(
-        &mut self,
-        kind: &str,
+        &self,
+        id: Self::Id,
         incoming: &mut ws::Incoming<'_>,
         outgoing: &mut ws::Outgoing<'_>,
     ) -> Self::Response {
-        match kind {
-            api::AddPort::KIND => {
+        match id {
+            api::Request::AddPort => {
                 let Some(request) = incoming.read::<api::AddPortRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().add_port(
@@ -264,9 +252,9 @@ impl ws::Handler for MyHandler {
                 );
                 outgoing.write(api::Empty);
             }
-            api::UpdatePort::KIND => {
+            api::Request::UpdatePort => {
                 let Some(request) = incoming.read::<api::UpdatePortRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().update_port(request.port_id, |port| {
@@ -292,17 +280,17 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::RemovePort::KIND => {
+            api::Request::RemovePort => {
                 let Some(request) = incoming.read::<api::RemovePortRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().remove_port(request.port_id);
                 outgoing.write(api::Empty);
             }
-            api::ReorderPort::KIND => {
+            api::Request::ReorderPort => {
                 let Some(request) = incoming.read::<api::ReorderPortRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client
@@ -310,33 +298,33 @@ impl ws::Handler for MyHandler {
                     .reorder_port(request.port_id, request.delta);
                 outgoing.write(api::Empty);
             }
-            api::AddBus::KIND => {
+            api::Request::AddBus => {
                 let Some(request) = incoming.read::<api::AddBusRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().add_bus(request.name);
                 outgoing.write(api::Empty);
             }
-            api::UpdateBus::KIND => {
+            api::Request::UpdateBus => {
                 let Some(request) = incoming.read::<api::UpdateBusRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().edit_bus(request.bus_id, request.name);
                 outgoing.write(api::Empty);
             }
-            api::RemoveBus::KIND => {
+            api::Request::RemoveBus => {
                 let Some(request) = incoming.read::<api::RemoveBusRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().remove_bus(request.bus_id);
                 outgoing.write(api::Empty);
             }
-            api::ReorderBus::KIND => {
+            api::Request::ReorderBus => {
                 let Some(request) = incoming.read::<api::ReorderBusRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client
@@ -344,9 +332,9 @@ impl ws::Handler for MyHandler {
                     .reorder_bus(request.bus_id, request.delta);
                 outgoing.write(api::Empty);
             }
-            api::UpdateState::KIND => {
+            api::Request::UpdateState => {
                 let Some(request) = incoming.read::<api::UpdateStateRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client
@@ -359,9 +347,9 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::EnableLink::KIND => {
+            api::Request::EnableLink => {
                 let Some(request) = incoming.read::<api::EnableLinkRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client
@@ -372,17 +360,17 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::CreateControlGroup::KIND => {
+            api::Request::CreateControlGroup => {
                 let Some(request) = incoming.read::<api::CreateControlGroupRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client.shared().create_control_group(request.target);
                 outgoing.write(api::Empty);
             }
-            api::UpdateControlGroup::KIND => {
+            api::Request::UpdateControlGroup => {
                 let Some(request) = incoming.read::<api::UpdateControlGroupRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 match request.action {
@@ -400,9 +388,9 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::RemoveControlGroup::KIND => {
+            api::Request::RemoveControlGroup => {
                 let Some(request) = incoming.read::<api::RemoveControlGroupRequest>() else {
-                    return Ok(false);
+                    return Ok(());
                 };
 
                 self.client
@@ -411,11 +399,9 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            _ => {
-                return Ok(false);
-            }
+            api::Request::Unknown(_) => {}
         }
 
-        Ok(true)
+        Ok(())
     }
 }

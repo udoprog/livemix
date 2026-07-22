@@ -5,86 +5,102 @@ use std::str::FromStr;
 use musli::mode::{Binary, Text};
 use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
 use musli_web::api;
-use uuid::Uuid;
+#[cfg(feature = "yew")]
 use yew::html::IntoPropValue;
+#[cfg(feature = "yew")]
 use yew::virtual_dom::{Key, VNode};
 
 api::define! {
-    endpoint UpdateState {
-        request = UpdateStateRequest;
-        response<'de> = Empty;
+    pub type UpdateState;
+    impl Endpoint for UpdateState {
+        impl Request for UpdateStateRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint AddPort {
-        request<'de> = AddPortRequest<'de>;
-        response<'de> = Empty;
+    pub type AddPort;
+    impl Endpoint for AddPort {
+        impl<'de> Request for AddPortRequest<'de>;
+        type Response<'de> = Empty;
     }
 
-    endpoint UpdatePort {
-        request<'de> = UpdatePortRequest<'de>;
-        response<'de> = Empty;
+    pub type UpdatePort;
+    impl Endpoint for UpdatePort {
+        impl<'de> Request for UpdatePortRequest<'de>;
+        type Response<'de> = Empty;
     }
 
-    endpoint RemovePort {
-        request<'de> = RemovePortRequest;
-        response<'de> = Empty;
+    pub type RemovePort;
+    impl Endpoint for RemovePort {
+        impl Request for RemovePortRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint ReorderPort {
-        request<'de> = ReorderPortRequest;
-        response<'de> = Empty;
+    pub type ReorderPort;
+    impl Endpoint for ReorderPort {
+        impl Request for ReorderPortRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint AddBus {
-        request<'de> = AddBusRequest<'de>;
-        response<'de> = Empty;
+    pub type AddBus;
+    impl Endpoint for AddBus {
+        impl<'de> Request for AddBusRequest<'de>;
+        type Response<'de> = Empty;
     }
 
-    endpoint UpdateBus {
-        request<'de> = UpdateBusRequest<'de>;
-        response<'de> = Empty;
+    pub type UpdateBus;
+    impl Endpoint for UpdateBus {
+        impl<'de> Request for UpdateBusRequest<'de>;
+        type Response<'de> = Empty;
     }
 
-    endpoint RemoveBus {
-        request<'de> = RemoveBusRequest;
-        response<'de> = Empty;
+    pub type RemoveBus;
+    impl Endpoint for RemoveBus {
+        impl Request for RemoveBusRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint ReorderBus {
-        request<'de> = ReorderBusRequest;
-        response<'de> = Empty;
+    pub type ReorderBus;
+    impl Endpoint for ReorderBus {
+        impl Request for ReorderBusRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint EnableLink {
-        request<'de> = EnableLinkRequest;
-        response<'de> = Empty;
+    pub type EnableLink;
+    impl Endpoint for EnableLink {
+        impl Request for EnableLinkRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint CreateControlGroup {
-        request<'de> = CreateControlGroupRequest;
-        response<'de> = Empty;
+    pub type CreateControlGroup;
+    impl Endpoint for CreateControlGroup {
+        impl Request for CreateControlGroupRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint UpdateControlGroup {
-        request<'de> = UpdateControlGroupRequest;
-        response<'de> = Empty;
+    pub type UpdateControlGroup;
+    impl Endpoint for UpdateControlGroup {
+        impl Request for UpdateControlGroupRequest;
+        type Response<'de> = Empty;
     }
 
-    endpoint RemoveControlGroup {
-        request<'de> = RemoveControlGroupRequest;
-        response<'de> = Empty;
+    pub type RemoveControlGroup;
+    impl Endpoint for RemoveControlGroup {
+        impl Request for RemoveControlGroupRequest;
+        type Response<'de> = Empty;
     }
 
-    broadcast State {
-        body<'de> = Event;
+    pub type State;
+    impl Broadcast for State {
+        impl Event for StateEvent;
     }
 
-    broadcast Samples {
-        body<'de> = SamplesBody;
+    pub type Samples;
+    impl Broadcast for Samples {
+        impl Event for SamplesBody;
     }
 }
 
-macro_rules! uuid {
+macro_rules! id {
     (
         $(
             $(#[doc = $doc:literal])*
@@ -93,67 +109,132 @@ macro_rules! uuid {
     ) => {
         $(
             $(#[doc = $doc])*
-            #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+            ///
+            /// Identifiers are opaque 64-bit numbers, stored directly as
+            /// integers in the database and displayed as URL-safe base64.
+            #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
             #[repr(transparent)]
             #[musli(transparent)]
-            $vis struct $name(#[musli(with = musli::serde)] ::uuid::Uuid);
+            $vis struct $name(u64);
 
             impl $name {
-                /// An empty port identifier.
-                $vis const EMPTY: Self = Self(::uuid::Uuid::nil());
+                /// An empty identifier.
+                $vis const EMPTY: Self = Self(0);
 
-                /// Construct a new port identifier.
+                /// Construct a new identifier from a raw `u64`.
                 #[inline]
-                $vis fn new(uuid: ::uuid::Uuid) -> Self {
-                    Self(uuid)
+                $vis const fn new(id: u64) -> Self {
+                    Self(id)
                 }
 
+                /// Get the raw `u64` representation of the identifier.
                 #[inline]
-                $vis fn is_empty(&self) -> bool {
-                    self.0.is_nil()
+                $vis const fn get(self) -> u64 {
+                    self.0
                 }
-            }
 
-            impl IntoPropValue<VNode> for $name {
+                /// Test if this is the empty identifier.
                 #[inline]
-                fn into_prop_value(self) -> VNode {
-                    self.0.to_string().into()
+                $vis const fn is_empty(&self) -> bool {
+                    self.0 == 0
                 }
-            }
 
-            impl FromStr for $name {
-                type Err = uuid::Error;
-
+                /// Construct a new random identifier.
+                #[cfg(feature = "rand")]
                 #[inline]
-                fn from_str(s: &str) -> Result<Self, Self::Err> {
-                    Ok(Self(Uuid::from_str(s)?))
+                $vis fn random() -> Self {
+                    Self(::rand::random())
                 }
             }
 
             impl fmt::Display for $name {
                 #[inline]
                 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    self.0.fmt(f)
+                    let bytes = self.0.to_be_bytes();
+
+                    let d = ::base64::display::Base64Display::new(
+                        &bytes,
+                        &::base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                    );
+
+                    d.fmt(f)
                 }
             }
 
+            impl fmt::Debug for $name {
+                #[inline]
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    fmt::Display::fmt(self, f)
+                }
+            }
+
+            impl FromStr for $name {
+                type Err = ::base64::DecodeSliceError;
+
+                #[inline]
+                fn from_str(s: &str) -> Result<Self, Self::Err> {
+                    use ::base64::Engine as _;
+                    let mut bytes = [0u8; 8];
+
+                    ::base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .decode_slice(s.as_bytes(), &mut bytes)?;
+
+                    Ok(Self(u64::from_be_bytes(bytes)))
+                }
+            }
+
+            #[cfg(feature = "yew")]
+            impl IntoPropValue<VNode> for $name {
+                #[inline]
+                fn into_prop_value(self) -> VNode {
+                    self.to_string().into()
+                }
+            }
+
+            #[cfg(feature = "yew")]
             impl From<$name> for Key {
                 #[inline]
-                fn from(port: $name) -> Self {
-                    Key::from(u128::from_ne_bytes(*port.0.as_bytes()))
+                fn from(id: $name) -> Self {
+                    Key::from(id.0 as u128)
+                }
+            }
+
+            #[cfg(feature = "sqll")]
+            impl ::sqll::FromColumn<'_> for $name {
+                type Type = ::sqll::ty::Integer;
+
+                #[inline]
+                fn from_column(
+                    stmt: &::sqll::Statement,
+                    index: ::sqll::ty::Integer,
+                ) -> ::sqll::Result<Self> {
+                    let value = i64::from_column(stmt, index)?;
+                    Ok(Self(value.cast_unsigned()))
+                }
+            }
+
+            #[cfg(feature = "sqll")]
+            impl ::sqll::BindValue for $name {
+                #[inline]
+                fn bind_value(
+                    &self,
+                    stmt: &mut ::sqll::Statement,
+                    index: ::sqll::Index,
+                ) -> ::sqll::Result<()> {
+                    self.0.cast_signed().bind_value(stmt, index)
                 }
             }
         )*
     };
 }
 
-uuid! {
+id! {
     /// The global identifier of a port.
-    pub struct PortUuid;
+    pub struct PortId;
     /// The global identifier of a bus.
-    pub struct BusUuid;
+    pub struct BusId;
     /// Control group.
-    pub struct ControlGroupUuid;
+    pub struct ControlGroupId;
 }
 
 /// The target of a control group.
@@ -161,9 +242,9 @@ uuid! {
 #[musli(Text, tag = "type")]
 pub enum ControlTarget {
     #[musli(Text, name = "port")]
-    Port { id: PortUuid },
+    Port { id: PortId },
     #[musli(Text, name = "bus-link")]
-    BusLink { id: BusUuid, link: Link },
+    BusLink { id: BusId, link: Link },
 }
 
 /// The target of a sample.
@@ -171,9 +252,9 @@ pub enum ControlTarget {
 #[musli(Text, tag = "type")]
 pub enum SampleTarget {
     #[musli(Text, name = "port")]
-    Port { id: PortUuid },
+    Port { id: PortId },
     #[musli(Text, name = "bus-link")]
-    BusLink { id: BusUuid, link: Link },
+    BusLink { id: BusId, link: Link },
 }
 
 /// A link.
@@ -181,15 +262,15 @@ pub enum SampleTarget {
 #[musli(Binary, packed)]
 pub struct Link {
     /// The input port the link is from.
-    pub from: PortUuid,
+    pub from: PortId,
     /// The output port the link is to.
-    pub to: PortUuid,
+    pub to: PortId,
 }
 
 impl Link {
     /// Construct a new link.
     #[inline]
-    pub fn new(from: PortUuid, to: PortUuid) -> Self {
+    pub fn new(from: PortId, to: PortId) -> Self {
         Self { from, to }
     }
 }
@@ -495,8 +576,39 @@ macro_rules! channels {
                 })
             }
         }
+
+        impl FromStr for $name {
+            type Err = InvalidChannelError;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                if let Some(rest) = s.strip_prefix("AUX") {
+                    let value = rest.parse::<u32>().map_err(|_| InvalidChannelError)?;
+                    let value = <$aux_ty>::new(value).ok_or(InvalidChannelError)?;
+                    return Ok(Self::$aux(value));
+                }
+
+                match s {
+                    $($variant_prop => Ok(Self::$variant),)*
+                    _ => Err(InvalidChannelError),
+                }
+            }
+        }
     }
 }
+
+/// Error raised when a channel cannot be parsed from its property string.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct InvalidChannelError;
+
+impl fmt::Display for InvalidChannelError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Invalid channel")
+    }
+}
+
+impl core::error::Error for InvalidChannelError {}
 
 channels! {
     /// A channel mapping for a port.
@@ -722,6 +834,7 @@ impl FromStr for Color {
     }
 }
 
+#[cfg(feature = "yew")]
 impl IntoPropValue<VNode> for Color {
     #[inline]
     fn into_prop_value(self) -> VNode {
@@ -881,7 +994,7 @@ pub struct PortUpdatedEvent {
     /// The direction of the port who's volume was modified.
     pub direction: Direction,
     /// The port to set the volume for.
-    pub port_id: PortUuid,
+    pub port_id: PortId,
     /// The order of the port.
     pub order: u32,
     /// The name of the port.
@@ -902,7 +1015,7 @@ pub struct PortUpdatedEvent {
 #[derive(Debug, Encode, Decode)]
 pub struct LinkUpdatedEvent {
     /// The bus the port is associated with.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
     /// The link that is being modified.
     pub link: Link,
     /// Whether the link is enabled in the browser.
@@ -919,14 +1032,14 @@ pub struct LinkUpdatedEvent {
 #[derive(Debug, Encode, Decode)]
 pub struct PortRemovedEvent {
     /// The identifier of the port.
-    pub port_id: PortUuid,
+    pub port_id: PortId,
 }
 
 /// Update a bus.
 #[derive(Debug, Encode, Decode)]
 pub struct BusUpdatedEvent {
     /// The bus being updated.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
     /// The order of the bus.
     pub order: u32,
     /// The name of the updated bus.
@@ -939,21 +1052,21 @@ pub struct BusUpdatedEvent {
 #[derive(Debug, Encode, Decode)]
 pub struct BusRemovedEvent {
     /// The bus being updated.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
 }
 
 /// Update the order of a collection of ports.
 #[derive(Debug, Encode, Decode)]
 pub struct PortsOrderedEvent {
     /// Port orders to update.
-    pub orders: Vec<(PortUuid, u32)>,
+    pub orders: Vec<(PortId, u32)>,
 }
 
 /// Update the order of a collection of buses.
 #[derive(Debug, Encode, Decode)]
 pub struct BusesOrderedEvent {
     /// Bus orders to update.
-    pub orders: Vec<(BusUuid, u32)>,
+    pub orders: Vec<(BusId, u32)>,
 }
 
 /// An event emitted to provide diagnostics to the connected client about the
@@ -989,14 +1102,14 @@ pub struct RemovePortRequest {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The port to remove.
-    pub port_id: PortUuid,
+    pub port_id: PortId,
 }
 
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
 pub struct UpdatePortRequest<'de> {
     /// The port to rename.
-    pub port_id: PortUuid,
+    pub port_id: PortId,
     /// Name to set.
     pub name: &'de str,
     /// Channel to set.
@@ -1011,7 +1124,7 @@ pub struct ReorderPortRequest {
     /// The direction of the port to add.
     pub direction: Direction,
     /// The port to remove.
-    pub port_id: PortUuid,
+    pub port_id: PortId,
     /// Where to move the port.
     pub delta: i32,
 }
@@ -1027,14 +1140,14 @@ pub struct AddBusRequest<'de> {
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveBusRequest {
     /// The bus to remove.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
 }
 
 /// Rename a bus.
 #[derive(Debug, Encode, Decode)]
 pub struct UpdateBusRequest<'de> {
     /// The bus to rename.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
     /// Name to set.
     pub name: &'de str,
 }
@@ -1043,7 +1156,7 @@ pub struct UpdateBusRequest<'de> {
 #[derive(Debug, Encode, Decode)]
 pub struct ReorderBusRequest {
     /// The bus to remove.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
     /// Where to move the bus.
     pub delta: i32,
 }
@@ -1052,7 +1165,7 @@ pub struct ReorderBusRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct EnableLinkRequest {
     /// The bus the link belongs to.
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
     /// The link to enable or disable.
     pub link: Link,
     /// Whether the link is enabled or not.
@@ -1062,7 +1175,7 @@ pub struct EnableLinkRequest {
 /// A link has been removed.
 #[derive(Debug, Encode, Decode)]
 pub struct LinkRemovedEvent {
-    pub bus_id: BusUuid,
+    pub bus_id: BusId,
     pub link: Link,
 }
 
@@ -1089,7 +1202,7 @@ pub struct UpdateControlGroupRequest {
     /// The target to modify.
     pub target: ControlTarget,
     /// The control group to assign or unassign.
-    pub group_id: ControlGroupUuid,
+    pub group_id: ControlGroupId,
     /// The action to perform.
     pub action: ControlGroupAction,
 }
@@ -1105,7 +1218,7 @@ pub struct RemoveControlGroupRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct ControlGroupCreatedEvent {
     /// The control group ID.
-    pub group_id: ControlGroupUuid,
+    pub group_id: ControlGroupId,
     /// The target that created the group.
     pub target: ControlTarget,
 }
@@ -1114,7 +1227,7 @@ pub struct ControlGroupCreatedEvent {
 #[derive(Debug, Encode, Decode)]
 pub struct ControlGroupUpdatedEvent {
     /// The control group ID.
-    pub group_id: ControlGroupUuid,
+    pub group_id: ControlGroupId,
     /// The target that was assigned or unassigned.
     pub target: ControlTarget,
     /// The action that was performed.
@@ -1131,7 +1244,7 @@ pub struct ControlTargetRemovedEvent {
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
-pub enum Event {
+pub enum StateEvent {
     /// The client is connected.
     Connected,
     /// A client is fully configured.
@@ -1160,22 +1273,22 @@ pub enum Event {
     TimingsUpdated(TimingsEvent),
 }
 
-impl Event {
+impl StateEvent {
     pub fn kind(&self) -> &'static str {
         match self {
-            Event::Connected => "connected",
-            Event::Started => "started",
-            Event::PortUpdated(_) => "port-updated",
-            Event::PortRemoved(_) => "port-removed",
-            Event::BusUpdated(_) => "bus-updated",
-            Event::BusRemoved(_) => "bus-removed",
-            Event::LinkUpdated(_) => "link-updated",
-            Event::PortsOrdered(_) => "ports-ordered",
-            Event::BusesOrdered(_) => "buses-ordered",
-            Event::ControlGroupCreated(_) => "control-group-created",
-            Event::ControlGroupUpdated(_) => "control-group-updated",
-            Event::ControlTargetRemoved(_) => "control-target-removed",
-            Event::TimingsUpdated(_) => "timings-updated",
+            StateEvent::Connected => "connected",
+            StateEvent::Started => "started",
+            StateEvent::PortUpdated(_) => "port-updated",
+            StateEvent::PortRemoved(_) => "port-removed",
+            StateEvent::BusUpdated(_) => "bus-updated",
+            StateEvent::BusRemoved(_) => "bus-removed",
+            StateEvent::LinkUpdated(_) => "link-updated",
+            StateEvent::PortsOrdered(_) => "ports-ordered",
+            StateEvent::BusesOrdered(_) => "buses-ordered",
+            StateEvent::ControlGroupCreated(_) => "control-group-created",
+            StateEvent::ControlGroupUpdated(_) => "control-group-updated",
+            StateEvent::ControlTargetRemoved(_) => "control-target-removed",
+            StateEvent::TimingsUpdated(_) => "timings-updated",
         }
     }
 }
