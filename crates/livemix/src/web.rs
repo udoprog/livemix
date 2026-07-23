@@ -75,6 +75,7 @@ async fn handler(
                         mute: p.state.mute,
                         solo: p.state.solo,
                         analyze: p.analyze,
+                        meter: p.meter_insertion,
                     }))?;
                 }
                 ClientEvent::PortRemoved(port_id) => {
@@ -115,6 +116,8 @@ async fn handler(
                         gain: p.state.gain,
                         mute: p.state.mute,
                         solo: p.state.solo,
+                        meter: p.meter_insertion,
+                        insertion: p.insertion,
                     }))?;
                 }
                 ClientEvent::PortsReordered => {
@@ -239,6 +242,7 @@ async fn handler(
                     mute: p.state.mute,
                     solo: p.state.solo,
                     analyze: p.analyze,
+                    meter: p.meter_insertion,
                 }))?;
             }
 
@@ -255,6 +259,8 @@ async fn handler(
                         gain: bl.state.gain,
                         mute: bl.state.mute,
                         solo: bl.state.solo,
+                        meter: bl.meter_insertion,
+                        insertion: bl.insertion,
                     }))?;
                 }
             }

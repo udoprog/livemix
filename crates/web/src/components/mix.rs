@@ -7,7 +7,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 use yew_router::prelude::*;
 
-use crate::components::{SampleSource, Slider};
+use crate::components::{ConfigModal, ConfigTarget, SampleSource, Slider};
 use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +26,8 @@ pub(crate) enum Msg {
     UpdateState(ControlTarget, MixPortState),
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
+    OpenConfig(ConfigTarget),
+    CloseConfig,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -44,6 +46,7 @@ pub(crate) struct Mix {
     navigator: Navigator,
     update_state: ws::Request,
     set_analyze: ws::Request,
+    config_target: Option<ConfigTarget>,
 }
 
 impl Component for Mix {
@@ -72,6 +75,7 @@ impl Component for Mix {
             navigator,
             update_state: ws::Request::default(),
             set_analyze: ws::Request::default(),
+            config_target: None,
         }
     }
 
@@ -152,6 +156,14 @@ impl Component for Mix {
 
                 true
             }
+            Msg::OpenConfig(target) => {
+                self.config_target = Some(target);
+                true
+            }
+            Msg::CloseConfig => {
+                self.config_target = None;
+                true
+            }
         }
     }
 
@@ -209,6 +221,7 @@ impl Component for Mix {
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { solo, ..base }));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
+                            let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
                             let from;
                             let from_color;
@@ -249,6 +262,8 @@ impl Component for Mix {
                                     solo={p.slider.solo}
                                     {onanalyze}
                                     analyze={p.analyze}
+                                    {onconfig}
+                                    configurable={direction == Direction::Input}
                                     {control_target} />
                             })
                         })}
@@ -312,6 +327,7 @@ impl Component for Mix {
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { solo, ..base }));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
+                            let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::BusLink(bus_id, link)));
 
                             let control_target = Some(ControlTarget::BusLink { id: bus_id, link });
 
@@ -332,6 +348,8 @@ impl Component for Mix {
                                     solo={state.solo}
                                     {onanalyze}
                                     analyze={bus.analyze}
+                                    {onconfig}
+                                    configurable={true}
                                     {control_target} />
                             })
                         })}
@@ -364,6 +382,14 @@ impl Component for Mix {
             .chain(buses)
             .chain([direction_button(Direction::Output)]);
 
+        let config_modal = self.config_target.map(|target| {
+            let on_close = ctx.link().callback(|_| Msg::CloseConfig);
+
+            html! {
+                <ConfigModal {target} {on_close} />
+            }
+        });
+
         html! {
             <section class="rows gap fill slider-pad">
                 <section class="pad-sm">
@@ -376,6 +402,8 @@ impl Component for Mix {
                 <div class="columns columns-end push slider-gap">
                     {inner}
                 </div>
+
+                {config_modal}
             </section>
         }
     }

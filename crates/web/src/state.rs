@@ -4,8 +4,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
-    SampleTarget,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
+    PortId, SampleTarget,
 };
 
 #[derive(Debug)]
@@ -35,6 +35,8 @@ pub(crate) struct Port {
     pub(crate) color: Color,
     /// Whether spectrum analysis is enabled for this port.
     pub(crate) analyze: bool,
+    /// Where the port's meter (and analyzer) taps its signal.
+    pub(crate) meter: Insertion,
     /// The knob associated with the port.
     pub(crate) slider: BusLink,
 }
@@ -45,6 +47,10 @@ pub(crate) struct BusLink {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
+    /// Where the link's meter (and analyzer) taps its signal.
+    pub(crate) meter: Insertion,
+    /// Where this route injects the source signal, relative to the source fader.
+    pub(crate) insertion: Insertion,
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.

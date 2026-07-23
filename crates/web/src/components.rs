@@ -33,3 +33,9 @@ pub(crate) use self::rta::Rta;
 
 mod control_groups;
 pub(crate) use self::control_groups::ControlGroups;
+
+mod modal;
+pub(crate) use self::modal::Modal;
+
+mod config_modal;
+pub(crate) use self::config_modal::{ConfigModal, ConfigTarget};

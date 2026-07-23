@@ -207,6 +207,7 @@ impl Component for App {
                         mute,
                         solo,
                         analyze,
+                        meter,
                     }) => match self.global.ports().borrow_mut().entry(port_id) {
                         Entry::Occupied(e) => {
                             let port = e.into_mut();
@@ -216,6 +217,7 @@ impl Component for App {
                             port.channel = channel;
                             port.color = color;
                             port.analyze = analyze;
+                            port.meter = meter;
                             port.slider.gain = gain;
                             port.slider.mute = mute;
                             port.slider.solo = solo;
@@ -229,11 +231,13 @@ impl Component for App {
                                 channel,
                                 color,
                                 analyze,
+                                meter,
                                 slider: BusLink {
                                     enabled: true,
                                     gain,
                                     mute,
                                     solo,
+                                    ..BusLink::default()
                                 },
                             });
                         }
@@ -283,6 +287,8 @@ impl Component for App {
                         gain,
                         mute,
                         solo,
+                        meter,
+                        insertion,
                     }) => {
                         let mut buses = self.global.buses().borrow_mut();
 
@@ -293,6 +299,8 @@ impl Component for App {
                             link.gain = gain;
                             link.mute = mute;
                             link.solo = solo;
+                            link.meter = meter;
+                            link.insertion = insertion;
                         }
                     }
                     api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {

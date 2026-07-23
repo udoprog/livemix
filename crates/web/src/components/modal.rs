@@ -1,0 +1,43 @@
+use yew::prelude::*;
+
+/// A centered overlay dialog. Clicking the dimmed backdrop or the close button
+/// fires `on_close`; clicks inside the dialog are contained so they don't close
+/// it. Purely presentational — the caller owns whether it is mounted.
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
+    pub(crate) children: Children,
+    pub(crate) on_close: Callback<()>,
+}
+
+#[function_component(Modal)]
+pub(crate) fn modal(props: &Props) -> Html {
+    let on_backdrop = {
+        let on_close = props.on_close.clone();
+        Callback::from(move |_: MouseEvent| on_close.emit(()))
+    };
+
+    let on_button = {
+        let on_close = props.on_close.clone();
+        Callback::from(move |_: MouseEvent| on_close.emit(()))
+    };
+
+    html! {
+        <div class="modal-background" onclick={on_backdrop}>
+            <div class="modal" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
+                <div class="modal-header">
+                    if let Some(ref title) = props.title {
+                        <h2 class="modal-title">{title.clone()}</h2>
+                    }
+
+                    <button class="modal-close" title="Close" onclick={on_button}>{"✕"}</button>
+                </div>
+
+                <div class="modal-content">
+                    { for props.children.iter() }
+                </div>
+            </div>
+        </div>
+    }
+}

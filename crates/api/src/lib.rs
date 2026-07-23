@@ -1164,6 +1164,8 @@ pub struct PortUpdatedEvent {
     pub solo: bool,
     /// Whether frequency-domain (spectrum) analysis is enabled for the port.
     pub analyze: bool,
+    /// Where the port's meter (and analyzer) taps its signal.
+    pub meter: Insertion,
 }
 
 /// Bus port state update.
@@ -1181,6 +1183,10 @@ pub struct LinkUpdatedEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+    /// Where the link's meter (and analyzer) taps its signal.
+    pub meter: Insertion,
+    /// Where this route injects the source signal, relative to the source fader.
+    pub insertion: Insertion,
 }
 
 /// Remove a port.
