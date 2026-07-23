@@ -6,7 +6,8 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId, SampleTarget,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
+    SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -95,6 +96,12 @@ impl Shared {
             control_groups.push_config(cg);
         }
 
+        let graph_links = config
+            .graph_links
+            .iter()
+            .map(|gl| (gl.id, gl.to_shared()))
+            .collect::<HashMap<_, _>>();
+
         Ok(Self {
             inner: Arc::new(Inner {
                 timings: Mutex::new(Timings {
@@ -106,6 +113,9 @@ impl Shared {
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
                 control_groups: RwLock::new(control_groups),
+                graph_links: Mutex::new(graph_links),
+                external_ports: Mutex::new(BTreeMap::new()),
+                runtime_links: Mutex::new(Vec::new()),
                 clients: Mutex::new(Slab::new()),
             }),
         })
@@ -167,6 +177,39 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn control_groups(&self) -> &RwLock<ControlGroups> {
         &self.inner.control_groups
+    }
+
+    /// Get the persistent graph links.
+    #[inline]
+    pub(crate) fn graph_links(&self) -> &Mutex<HashMap<GraphLinkId, GraphLink>> {
+        &self.inner.graph_links
+    }
+
+    /// Get the live set of external ports discovered in the graph.
+    #[inline]
+    pub(crate) fn external_ports(&self) -> &Mutex<BTreeMap<ExternalPortKey, ExternalPort>> {
+        &self.inner.external_ports
+    }
+
+    /// Get the live set of links the backend maintains.
+    #[inline]
+    pub(crate) fn runtime_links(&self) -> &Mutex<Vec<RuntimeLink>> {
+        &self.inner.runtime_links
+    }
+
+    /// Replace the live link set, notifying observers if it changed.
+    pub(crate) fn set_runtime_links(&self, links: Vec<RuntimeLink>) {
+        {
+            let mut runtime_links = self.inner.runtime_links.lock();
+
+            if *runtime_links == links {
+                return;
+            }
+
+            *runtime_links = links;
+        }
+
+        self.inner.notify(ClientEvent::RuntimeLinksChanged);
     }
 
     /// Lock and return information on input ports.
@@ -281,7 +324,29 @@ impl<'a> SharedState<'a> {
         let mut ports = self.inner.ports.lock();
 
         if ports.remove(&port_id).is_some() {
+            drop(ports);
             self.inner.notify(ClientEvent::PortRemoved(port_id));
+
+            // Cascade: drop any graph links that referenced this port so shared
+            // state stays consistent with the database cascade.
+            let removed = {
+                let mut graph_links = self.inner.graph_links.lock();
+                let removed = graph_links
+                    .iter()
+                    .filter(|(_, gl)| gl.port == port_id)
+                    .map(|(&id, _)| id)
+                    .collect::<Vec<_>>();
+
+                for id in &removed {
+                    graph_links.remove(id);
+                }
+
+                removed
+            };
+
+            for id in removed {
+                self.inner.notify(ClientEvent::GraphLinkRemoved(id));
+            }
         }
     }
 
@@ -510,6 +575,95 @@ impl<'a> SharedState<'a> {
             self.inner.notify(ClientEvent::ControlTargetRemoved(target));
         }
     }
+
+    /// Add a persistent link between a livemix port and an external port.
+    pub(crate) fn add_graph_link(
+        &self,
+        port: PortId,
+        node_name: &str,
+        port_name: &str,
+        object_path: Option<&str>,
+    ) {
+        let direction = {
+            let ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get(&port) else {
+                return;
+            };
+
+            port.direction
+        };
+
+        let id = GraphLinkId::random();
+
+        self.inner.graph_links.lock().insert(
+            id,
+            GraphLink {
+                port,
+                direction,
+                node_name: node_name.to_owned(),
+                port_name: port_name.to_owned(),
+                object_path: object_path.map(str::to_owned),
+                enabled: true,
+            },
+        );
+
+        self.inner.notify(ClientEvent::GraphLinkUpdated(id));
+    }
+
+    /// Remove a persistent graph link.
+    pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
+        if self.inner.graph_links.lock().remove(&id).is_some() {
+            self.inner.notify(ClientEvent::GraphLinkRemoved(id));
+        }
+    }
+
+    /// Enable or disable a persistent graph link.
+    pub(crate) fn set_graph_link_enabled(&self, id: GraphLinkId, enabled: bool) {
+        let changed = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            if let Some(gl) = graph_links.get_mut(&id) {
+                let changed = gl.enabled != enabled;
+                gl.enabled = enabled;
+                changed
+            } else {
+                false
+            }
+        };
+
+        if changed {
+            self.inner.notify(ClientEvent::GraphLinkUpdated(id));
+        }
+    }
+
+    /// Record that an external port was discovered in the graph.
+    pub(crate) fn upsert_external_port(&self, port: ExternalPort) {
+        let key = (port.node_name.clone(), port.port_name.clone());
+
+        {
+            let mut external_ports = self.inner.external_ports.lock();
+
+            if external_ports.get(&key) == Some(&port) {
+                return;
+            }
+
+            external_ports.insert(key, port.clone());
+        }
+
+        self.inner.notify(ClientEvent::ExternalPortDiscovered(port));
+    }
+
+    /// Record that an external port disappeared from the graph.
+    pub(crate) fn remove_external_port(&self, node_name: &str, port_name: &str) {
+        let key = (node_name.to_owned(), port_name.to_owned());
+
+        let removed = self.inner.external_ports.lock().remove(&key);
+
+        if let Some(port) = removed {
+            self.inner.notify(ClientEvent::ExternalPortRemoved(port));
+        }
+    }
 }
 
 pub(super) struct Inner {
@@ -518,6 +672,13 @@ pub(super) struct Inner {
     buses: Mutex<HashMap<BusId, Bus>>,
     // Control groups.
     control_groups: RwLock<ControlGroups>,
+    // Persistent links to external PipeWire ports.
+    graph_links: Mutex<HashMap<GraphLinkId, GraphLink>>,
+    // Live, non-persisted set of external ports discovered in the graph,
+    // keyed by (node.name, port.name).
+    external_ports: Mutex<BTreeMap<ExternalPortKey, ExternalPort>>,
+    // Live, non-persisted set of links the backend currently maintains.
+    runtime_links: Mutex<Vec<RuntimeLink>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
@@ -535,7 +696,7 @@ impl Inner {
                 continue;
             };
 
-            inner.send(event);
+            inner.send(event.clone());
         }
     }
 
@@ -835,6 +996,58 @@ impl Port {
             state,
         }
     }
+}
+
+/// A persistent link between a livemix port and an external PipeWire port.
+///
+/// The [`GraphLinkId`] is the key of the map this is stored in, so it is not
+/// duplicated here.
+#[derive(Debug, Clone)]
+pub(crate) struct GraphLink {
+    /// The livemix port this link is attached to.
+    pub(crate) port: PortId,
+    /// The direction of the livemix port.
+    pub(crate) direction: Direction,
+    /// The `node.name` of the external endpoint.
+    pub(crate) node_name: String,
+    /// The `port.name` of the external endpoint.
+    pub(crate) port_name: String,
+    /// The `object.path` of the external endpoint, if known.
+    pub(crate) object_path: Option<String>,
+    /// Whether the link is active.
+    pub(crate) enabled: bool,
+}
+
+/// The key identifying an external port: (`node.name`, `port.name`).
+pub(crate) type ExternalPortKey = (String, String);
+
+/// A live PipeWire link the backend maintains for a graph link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RuntimeLink {
+    /// The persistent graph link this connection fulfills.
+    pub(crate) graph_link: GraphLinkId,
+    /// Global id of the external node connected to (unique this session).
+    pub(crate) node_id: u32,
+    /// A friendlier display name for that node, if available.
+    pub(crate) node_label: Option<String>,
+    /// Whether the link is bound and active (vs. pending).
+    pub(crate) active: bool,
+}
+
+/// A port belonging to an external node, discovered in the live graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExternalPort {
+    /// The `node.name` of the port's node. This is the identity used for links.
+    pub(crate) node_name: String,
+    /// A friendlier `node.description` for display only, if the node has one.
+    /// Never used for matching or link creation.
+    pub(crate) node_label: Option<String>,
+    /// The `port.name` of the port.
+    pub(crate) port_name: String,
+    /// The direction of the port.
+    pub(crate) direction: Direction,
+    /// The `object.path` of the port, if known.
+    pub(crate) object_path: Option<String>,
 }
 
 #[derive(Clone, Copy)]

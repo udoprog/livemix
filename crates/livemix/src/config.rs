@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use api::{BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId};
+use api::{
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
+};
 
 use crate::shared;
 
@@ -18,6 +20,8 @@ pub(crate) struct Config {
     pub(crate) buses: BTreeMap<BusId, Bus>,
     /// Control groups.
     pub(crate) control_groups: Vec<ControlGroup>,
+    /// Persistent links to external PipeWire ports.
+    pub(crate) graph_links: Vec<GraphLink>,
 }
 
 impl Config {
@@ -27,6 +31,7 @@ impl Config {
             ports: Vec::new(),
             buses: BTreeMap::new(),
             control_groups: Vec::new(),
+            graph_links: Vec::new(),
         };
 
         let main_bus_id = BusId::random();
@@ -133,4 +138,37 @@ pub(crate) struct Bus {
 pub(crate) struct ControlGroup {
     pub(crate) id: ControlGroupId,
     pub(crate) targets: BTreeSet<ControlTarget>,
+}
+
+/// A persistent link between a livemix port and an external PipeWire port.
+#[derive(Clone, Debug)]
+pub(crate) struct GraphLink {
+    /// The unique id of the graph link.
+    pub(crate) id: GraphLinkId,
+    /// The livemix port this link is attached to.
+    pub(crate) port: PortId,
+    /// The direction of the livemix port.
+    pub(crate) direction: Direction,
+    /// The `node.name` of the external endpoint.
+    pub(crate) node_name: String,
+    /// The `port.name` of the external endpoint.
+    pub(crate) port_name: String,
+    /// The `object.path` of the external endpoint, if known.
+    pub(crate) object_path: Option<String>,
+    /// Whether the link is active.
+    pub(crate) enabled: bool,
+}
+
+impl GraphLink {
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::GraphLink {
+        shared::GraphLink {
+            port: self.port,
+            direction: self.direction,
+            node_name: self.node_name.clone(),
+            port_name: self.port_name.clone(),
+            object_path: self.object_path.clone(),
+            enabled: self.enabled,
+        }
+    }
 }

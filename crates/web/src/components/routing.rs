@@ -1,10 +1,9 @@
 use api::{BusId, Direction, Link, PortId, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{LineLevels, TextLink};
+use crate::components::{LineLevels, TextLink, Toggle};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -198,16 +197,15 @@ impl Component for Routing {
 
                                         let link = Link::new(from_id, to_id);
 
-                                        let onchange = ctx.link().callback(move |e: Event| {
-                                            let input: HtmlInputElement = e.target_unchecked_into();
-                                            Msg::EnableLink(bus_id, link, input.checked())
-                                        });
-
                                         let checked = bus.links.get(&link).map(|l| l.enabled).unwrap_or_default();
+
+                                        let onclick = ctx.link().callback(move |()| {
+                                            Msg::EnableLink(bus_id, link, !checked)
+                                        });
 
                                         Some(html! {
                                             <section class="table-cell middle route">
-                                                <input class="input-grid" type="checkbox" {checked} {onchange} />
+                                                <Toggle {checked} {onclick} />
                                             </section>
                                         })
                                     })}

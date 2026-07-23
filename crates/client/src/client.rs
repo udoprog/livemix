@@ -170,6 +170,22 @@ impl Client {
         Ok(())
     }
 
+    /// Destroy an object identified by its client-side proxy (local) id.
+    pub fn core_destroy(&mut self, id: LocalId) -> Result<()> {
+        let mut pod = pod::array();
+
+        pod.as_mut()
+            .write_struct(|st| st.field().write_sized(id.into_u32()))?;
+
+        self.connection.request(
+            &mut self.outgoing,
+            consts::CORE_ID,
+            op::Core::DESTROY,
+            pod.as_ref(),
+        )?;
+        Ok(())
+    }
+
     /// Update client properties.
     pub fn client_update_properties(&mut self, props: &Properties) -> Result<()> {
         let mut pod = pod::array();

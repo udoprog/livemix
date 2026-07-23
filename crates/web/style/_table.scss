@@ -6,7 +6,7 @@
 
 td, .table-cell {
     display: table-cell;
-    text-align: left;
+    text-align: center;
     vertical-align: top;
 
     &.middle {
@@ -31,6 +31,42 @@ td, .table-cell {
 .table-fill {
     display: table-cell;
     width: 100%;
+}
+
+// Icon-based connection toggle (`Toggle` component) used in the patchbay
+// matrices in place of a native checkbox. `inline-flex` + `vertical-align:
+// middle` lets it centre both inside a flex grid cell and inside a
+// `display: table-cell`. A connected cell shows a link glyph in the primary
+// colour; an empty cell shows a faint plus that brightens on hover.
+.link-toggle {
+    display: inline-flex;
+    vertical-align: middle;
+    align-items: center;
+    justify-content: center;
+    width: 2.2em;
+    height: 2.2em;
+    border-radius: $border-radius;
+    cursor: pointer;
+
+    .icon {
+        height: 1.3em;
+    }
+
+    &:hover {
+        background-color: rgba(127, 127, 127, 0.15);
+    }
+
+    &.on .icon {
+        --icon-color: #{$primary-color};
+    }
+
+    &.off .icon {
+        opacity: 0.15;
+    }
+
+    &.off:hover .icon {
+        opacity: 0.6;
+    }
 }
 
 .table-routing {
@@ -67,6 +103,89 @@ td, .table-cell {
             text-align: right;
             user-select: none;
             white-space: nowrap;
+        }
+    }
+}
+
+// Graph-links patchbay: a CSS grid so each external node's label can span — and
+// stay vertically centered across — all of that node's ports (which a CSS
+// `display: table` cannot do), while the checkbox columns still line up with the
+// diagonal port headers along the top.
+.graph-matrix {
+    display: grid;
+    width: fit-content;
+    grid-template-rows: 6em;
+    // Port rows stay ~3em; an expanded group's inline detail row grows to fit.
+    grid-auto-rows: minmax(3em, auto);
+    margin-top: calc($padding * 4);
+    gap: 0.5em;
+
+    // Background tint painted behind a whole node group. Sits under the
+    // interactive cells (emitted after it) and never intercepts clicks.
+    .graph-band {
+        pointer-events: none;
+        border-radius: $border-radius;
+    }
+
+    // The node label, spanning its ports and vertically centered. Clicking it
+    // expands the live-link detail view for that node group.
+    .graph-node {
+        align-self: center;
+        display: flex;
+        align-items: center;
+        gap: 0.25em;
+        font-weight: bold;
+        white-space: nowrap;
+        padding: 0 $padding;
+        cursor: pointer;
+
+        .icon {
+            height: 1em;
+        }
+
+        &:hover,
+        &.selected {
+            text-decoration: underline;
+        }
+    }
+
+    // Inline live-link detail for an expanded node group, sitting in the group's
+    // tinted band across the full width of the grid.
+    .graph-detail {
+        align-self: stretch;
+        padding: $padding;
+
+        .icon {
+            height: 1em;
+        }
+    }
+
+    // Per-port label down the side.
+    .graph-port {
+        align-self: center;
+        white-space: nowrap;
+        padding: 0 $border-radius;
+    }
+
+    // A connection intersection.
+    .graph-cell {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    // Diagonal header for one of our own ports.
+    .graph-col-header {
+        align-self: end;
+        position: relative;
+        font-weight: bold;
+        white-space: nowrap;
+
+        & > section {
+            transform: rotate(-45deg);
+            transform-origin: bottom left;
+            width: 0;
+            margin-left: 20px;
         }
     }
 }

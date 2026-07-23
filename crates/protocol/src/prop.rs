@@ -31,9 +31,14 @@ properties! {
     MEDIA_CLASS = "media.class";
     MEDIA_ROLE = "media.role";
     MEDIA_TYPE = "media.type";
+    LINK_INPUT_NODE = "link.input.node";
+    LINK_INPUT_PORT = "link.input.port";
+    LINK_OUTPUT_NODE = "link.output.node";
+    LINK_OUTPUT_PORT = "link.output.port";
     NODE_DESCRIPTION = "node.description";
     NODE_ID = "node.id";
     NODE_NAME = "node.name";
+    OBJECT_LINGER = "object.linger";
     OBJECT_PATH = "object.path";
     PORT_ALIAS = "port.alias";
     PORT_DIRECTION = "port.direction";

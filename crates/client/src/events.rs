@@ -1,6 +1,6 @@
 use protocol::id::Param;
 
-use crate::{ClientNodeId, Direction, PortId};
+use crate::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId};
 
 /// An event indicating that properties of a client node have been updated on
 /// the server.
@@ -51,6 +51,8 @@ pub struct RemovePortParamEvent {
 #[non_exhaustive]
 pub enum ObjectKind {
     Node(ClientNodeId),
+    /// A PipeWire link object created by this client.
+    GraphLink(GraphLinkObjectId),
 }
 
 /// An event produced by a stream about things which might interest a client
@@ -67,4 +69,24 @@ pub enum StreamEvent {
     RemoveNodeParam(RemoveNodeParamEvent),
     SetPortParam(SetPortParamEvent),
     RemovePortParam(RemovePortParamEvent),
+    /// An external node appeared in the PipeWire graph.
+    GraphNodeAdded(GlobalId),
+    /// An external node disappeared from the PipeWire graph.
+    GraphNodeRemoved(GlobalId),
+    /// A port appeared in the PipeWire graph (external or one of our own).
+    GraphPortAdded(GlobalId),
+    /// A port disappeared from the PipeWire graph.
+    GraphPortRemoved(GlobalId),
+    /// A link we created has been bound to a global id.
+    GraphLinkCreated {
+        /// The local handle of the created link.
+        object: GraphLinkObjectId,
+        /// The global id the link was bound to.
+        id: GlobalId,
+    },
+    /// A link we created has been removed from the graph.
+    GraphLinkRemoved {
+        /// The local handle of the removed link.
+        object: GraphLinkObjectId,
+    },
 }

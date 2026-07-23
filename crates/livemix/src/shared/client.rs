@@ -3,11 +3,12 @@ use std::future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use api::{BusId, ControlGroupId, ControlTarget, Link, PortId, SampleTarget};
+use api::{BusId, ControlGroupId, ControlTarget, GraphLinkId, Link, PortId, SampleTarget};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
 
+use super::shared::ExternalPort;
 use super::{SharedState, shared};
 
 pub(super) enum ClientNotify {
@@ -31,7 +32,7 @@ impl ClientNotify {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ClientEvent {
     /// A port has been added.
@@ -54,6 +55,16 @@ pub enum ClientEvent {
     ControlTargetUnassigned(ControlGroupId, ControlTarget),
     /// A control target was removed from all groups.
     ControlTargetRemoved(ControlTarget),
+    /// A graph link has been added or updated.
+    GraphLinkUpdated(GraphLinkId),
+    /// A graph link has been removed.
+    GraphLinkRemoved(GraphLinkId),
+    /// An external port was discovered in the graph.
+    ExternalPortDiscovered(ExternalPort),
+    /// An external port disappeared from the graph.
+    ExternalPortRemoved(ExternalPort),
+    /// The set of live links the backend maintains has changed.
+    RuntimeLinksChanged,
 }
 
 #[derive(Default)]
@@ -206,6 +217,18 @@ impl SharedClient {
             for &target in &group.targets {
                 queue.push_back(ClientEvent::ControlTargetAssigned(group_id, target));
             }
+        }
+
+        for &id in shared.graph_links().lock().keys() {
+            queue.push_back(ClientEvent::GraphLinkUpdated(id));
+        }
+
+        for port in shared.external_ports().lock().values() {
+            queue.push_back(ClientEvent::ExternalPortDiscovered(port.clone()));
+        }
+
+        if !shared.runtime_links().lock().is_empty() {
+            queue.push_back(ClientEvent::RuntimeLinksChanged);
         }
     }
 

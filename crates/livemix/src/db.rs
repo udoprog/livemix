@@ -10,12 +10,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use api::{BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId};
+use api::{
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
+};
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
-use crate::config::{Bus, BusLink, Config, ControlGroup, Port};
+use crate::config::{Bus, BusLink, Config, ControlGroup, GraphLink, Port};
 use crate::shared::ClientEvent;
 
 /// Schema for the configuration database. Applied once on open before the pool
@@ -63,6 +65,18 @@ CREATE TABLE IF NOT EXISTS control_targets (
     from_port INTEGER,
     to_port INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS graph_links (
+    id INTEGER PRIMARY KEY,
+    port_id INTEGER NOT NULL,
+    direction TEXT NOT NULL,
+    node_name TEXT NOT NULL,
+    port_name TEXT NOT NULL,
+    object_path TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS graph_links_port ON graph_links (port_id);
 "#;
 
 /// Kind discriminant for a [`ControlTarget`] stored in `control_targets.kind`.
@@ -91,6 +105,19 @@ struct Read {
             Option<BusId>,
             Option<PortId>,
             Option<PortId>,
+        ),
+    >,
+    #[sql = "SELECT id, port_id, direction, node_name, port_name, object_path, enabled FROM graph_links"]
+    select_graph_links: TypedStatement<
+        (),
+        (
+            GraphLinkId,
+            PortId,
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
         ),
     >,
 }
@@ -153,6 +180,29 @@ struct Write {
     delete_bus_link_target_all: TypedStatement<(BusId, PortId, PortId), ()>,
     #[sql = "DELETE FROM control_groups WHERE id NOT IN (SELECT DISTINCT group_id FROM control_targets)"]
     delete_empty_groups: TypedStatement<(), ()>,
+
+    #[sql = "INSERT INTO graph_links (id, port_id, direction, node_name, port_name, object_path, enabled)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET"]
+    #[sql = "port_id = excluded.port_id, direction = excluded.direction,"]
+    #[sql = "node_name = excluded.node_name, port_name = excluded.port_name,"]
+    #[sql = "object_path = excluded.object_path, enabled = excluded.enabled"]
+    upsert_graph_link: TypedStatement<
+        (
+            GraphLinkId,
+            PortId,
+            String,
+            String,
+            String,
+            Option<String>,
+            bool,
+        ),
+        (),
+    >,
+    #[sql = "DELETE FROM graph_links WHERE id = ?"]
+    delete_graph_link: TypedStatement<(GraphLinkId,), ()>,
+    #[sql = "DELETE FROM graph_links WHERE port_id = ?"]
+    delete_graph_links_for_port: TypedStatement<(PortId,), ()>,
 }
 
 /// A single persisted change, produced by draining client events and applied to
@@ -191,6 +241,16 @@ enum Op {
     AssignTarget(ControlGroupId, ControlTarget),
     UnassignTarget(ControlGroupId, ControlTarget),
     RemoveTargetEverywhere(ControlTarget),
+    UpsertGraphLink {
+        id: GraphLinkId,
+        port: PortId,
+        direction: String,
+        node_name: String,
+        port_name: String,
+        object_path: Option<String>,
+        enabled: bool,
+    },
+    RemoveGraphLink(GraphLinkId),
 }
 
 /// Handle to the configuration database.
@@ -341,6 +401,27 @@ impl Db {
                 ClientEvent::ControlTargetRemoved(target) => {
                     ops.push(Op::RemoveTargetEverywhere(target));
                 }
+                ClientEvent::GraphLinkUpdated(id) => {
+                    let graph_links = state.graph_links().lock();
+
+                    if let Some(gl) = graph_links.get(&id) {
+                        ops.push(Op::UpsertGraphLink {
+                            id,
+                            port: gl.port,
+                            direction: gl.direction.short().to_owned(),
+                            node_name: gl.node_name.clone(),
+                            port_name: gl.port_name.clone(),
+                            object_path: gl.object_path.clone(),
+                            enabled: gl.enabled,
+                        });
+                    }
+                }
+                ClientEvent::GraphLinkRemoved(id) => ops.push(Op::RemoveGraphLink(id)),
+                ClientEvent::ExternalPortDiscovered(_)
+                | ClientEvent::ExternalPortRemoved(_)
+                | ClientEvent::RuntimeLinksChanged => {
+                    // Live-only graph state; never persisted.
+                }
             }
         }
 
@@ -413,6 +494,8 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             }
             Op::RemovePort(id) => {
                 w.delete_port.execute((id,))?;
+                // Cascade: drop any graph links that referenced this port.
+                w.delete_graph_links_for_port.execute((id,))?;
             }
             Op::SetPortOrder(id, ord) => {
                 w.update_port_order.execute((ord, id))?;
@@ -488,6 +571,28 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                     }
                 }
                 w.delete_empty_groups.execute(())?;
+            }
+            Op::UpsertGraphLink {
+                id,
+                port,
+                direction,
+                node_name,
+                port_name,
+                object_path,
+                enabled,
+            } => {
+                w.upsert_graph_link.execute((
+                    id,
+                    port,
+                    direction,
+                    node_name,
+                    port_name,
+                    object_path,
+                    enabled,
+                ))?;
+            }
+            Op::RemoveGraphLink(id) => {
+                w.delete_graph_link.execute((id,))?;
             }
         }
     }
@@ -610,10 +715,26 @@ fn load_all(r: &mut Read) -> Result<Config> {
         .filter(|g| !g.targets.is_empty())
         .collect();
 
+    let mut graph_links = Vec::new();
+    let mut q = r.select_graph_links.query()?;
+
+    while let Some((id, port, direction, node_name, port_name, object_path, enabled)) = q.next()? {
+        graph_links.push(GraphLink {
+            id,
+            port,
+            direction: Direction::from_str(&direction).unwrap_or(Direction::Input),
+            node_name,
+            port_name,
+            object_path,
+            enabled: enabled != 0,
+        });
+    }
+
     Ok(Config {
         ports,
         buses,
         control_groups,
+        graph_links,
     })
 }
 

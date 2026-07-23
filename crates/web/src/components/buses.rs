@@ -235,7 +235,7 @@ impl Component for Buses {
 
                 {buses.is_empty().then(|| html! {
                     <div>
-                        <span class="text btn-warning">{"No buses"}</span>
+                        <span class="btn btn-warning">{"No buses"}</span>
                     </div>
                 })}
             </div>

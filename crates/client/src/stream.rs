@@ -14,7 +14,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::SystemTime;
 
 use alloc::borrow::ToOwned;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -42,8 +42,8 @@ use crate::ports::{PortMix, PortMixInner, PortParam};
 use crate::ptr::{atomic, volatile};
 use crate::utils;
 use crate::{
-    Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, LocalId, Memory, MixId,
-    PortId, Ports, Region,
+    Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, GraphLinkObjectId, GraphNode,
+    GraphPort, LocalId, Memory, MixId, PortId, Ports, Region,
 };
 
 const CREATE_CLIENT_NODE: i32 = 0x2000;
@@ -73,6 +73,22 @@ pub struct Stream {
     globals: GlobalMap,
     client_nodes: ClientNodes,
     local_id_to_kind: BTreeMap<LocalId, Kind>,
+    /// External nodes observed in the graph, keyed by their global id.
+    graph_nodes: BTreeMap<GlobalId, GraphNode>,
+    /// Ports observed in the graph (external and our own), keyed by port global id.
+    graph_ports: BTreeMap<GlobalId, GraphPort>,
+    /// Index from `node.name` to node global id for fast endpoint resolution.
+    node_by_name: HashMap<String, GlobalId>,
+    /// Global port ids of our own client-node ports, keyed by
+    /// (node, direction, port index). Direction is part of the key because input
+    /// and output ports have independent index spaces.
+    own_port_globals: HashMap<(ClientNodeId, crate::Direction, PortId), GlobalId>,
+    /// Links created by this client, keyed by their local handle.
+    created_links: HashMap<GraphLinkObjectId, CreatedLink>,
+    /// Reverse index from a bound link global id to its local handle.
+    link_globals: BTreeMap<GlobalId, GraphLinkObjectId>,
+    /// Counter used to allocate [`GraphLinkObjectId`]s.
+    next_link_object: u32,
     has_header: bool,
     header: Header,
     ids: IdSet,
@@ -119,6 +135,13 @@ impl Stream {
             globals: GlobalMap::new(),
             client_nodes: ClientNodes::new(),
             local_id_to_kind: BTreeMap::new(),
+            graph_nodes: BTreeMap::new(),
+            graph_ports: BTreeMap::new(),
+            node_by_name: HashMap::new(),
+            own_port_globals: HashMap::new(),
+            created_links: HashMap::new(),
+            link_globals: BTreeMap::new(),
+            next_link_object: 0,
             has_header: false,
             header: Header::default(),
             ids,
@@ -335,6 +358,24 @@ impl Stream {
                 }
                 Op::NodeReadInterest { node_id } => {
                     self.node_read_interest(node_id)?;
+                }
+                Op::GraphNodeAdded { id } => {
+                    return Ok(Some(StreamEvent::GraphNodeAdded(id)));
+                }
+                Op::GraphNodeRemoved { id } => {
+                    return Ok(Some(StreamEvent::GraphNodeRemoved(id)));
+                }
+                Op::GraphPortAdded { id } => {
+                    return Ok(Some(StreamEvent::GraphPortAdded(id)));
+                }
+                Op::GraphPortRemoved { id } => {
+                    return Ok(Some(StreamEvent::GraphPortRemoved(id)));
+                }
+                Op::GraphLinkCreated { object, id } => {
+                    return Ok(Some(StreamEvent::GraphLinkCreated { object, id }));
+                }
+                Op::GraphLinkRemoved { object } => {
+                    return Ok(Some(StreamEvent::GraphLinkRemoved { object }));
                 }
             }
         }
@@ -590,6 +631,166 @@ impl Stream {
         Ok(())
     }
 
+    /// Iterate over external nodes observed in the graph.
+    pub fn graph_nodes(&self) -> impl Iterator<Item = &GraphNode> {
+        self.graph_nodes.values()
+    }
+
+    /// Iterate over ports observed in the graph (external and our own).
+    pub fn graph_ports(&self) -> impl Iterator<Item = &GraphPort> {
+        self.graph_ports.values()
+    }
+
+    /// Look up a graph node by its global id.
+    pub fn graph_node(&self, id: GlobalId) -> Option<&GraphNode> {
+        self.graph_nodes.get(&id)
+    }
+
+    /// Look up a graph port by its global id.
+    pub fn graph_port(&self, id: GlobalId) -> Option<&GraphPort> {
+        self.graph_ports.get(&id)
+    }
+
+    /// Resolve an external endpoint by its `node.name` and `port.name` to the
+    /// global ids of every matching (owning node, port) pair.
+    ///
+    /// `node.name` is not guaranteed unique — several nodes may share it (e.g.
+    /// two identical devices) — so this returns *all* current matches rather than
+    /// one, letting the caller fan a single desired link out to each of them.
+    /// Results are ordered by port global id (`graph_ports` is a `BTreeMap`).
+    pub fn resolve_external_ports(
+        &self,
+        node_name: &str,
+        port_name: &str,
+    ) -> Vec<(GlobalId, GlobalId)> {
+        let mut matches = Vec::new();
+
+        for port in self.graph_ports.values() {
+            if port.name.as_deref() != Some(port_name) {
+                continue;
+            }
+
+            let Some(node) = self.graph_nodes.get(&port.node) else {
+                continue;
+            };
+
+            if node.name.as_deref() == Some(node_name) {
+                matches.push((port.node, port.id));
+            }
+        }
+
+        matches
+    }
+
+    /// Resolve one of our own client-node ports to its global id, if the server
+    /// has echoed it back through the registry yet. Direction is required because
+    /// input and output ports have independent index spaces.
+    pub fn own_port_global(
+        &self,
+        node: ClientNodeId,
+        direction: crate::Direction,
+        port: PortId,
+    ) -> Option<GlobalId> {
+        self.own_port_globals.get(&(node, direction, port)).copied()
+    }
+
+    /// Get the global id of one of our own client-nodes, if it has been bound.
+    pub fn node_global(&self, node: ClientNodeId) -> Option<GlobalId> {
+        let local_id = self.client_nodes.get(node).ok()?.id;
+        self.globals.by_local(local_id)
+    }
+
+    /// Create a PipeWire link between two ports identified by their global ids.
+    ///
+    /// The link flows from the output side (`out_node`/`out_port`) to the input
+    /// side (`in_node`/`in_port`). Returns a local handle that is correlated
+    /// with the subsequent [`StreamEvent::GraphLinkCreated`] once bound.
+    pub fn create_graph_link(
+        &mut self,
+        out_node: GlobalId,
+        out_port: GlobalId,
+        in_node: GlobalId,
+        in_port: GlobalId,
+    ) -> Result<GraphLinkObjectId> {
+        let (type_name, version) = {
+            let Some(entry) = self
+                .factories
+                .get("link-factory")
+                .and_then(|&id| self.registries.get(id))
+            else {
+                bail!("No link-factory available");
+            };
+
+            let Some(type_name) = entry.props.get("factory.type.name") else {
+                bail!("No factory type name for link-factory");
+            };
+
+            let Some(version) = entry
+                .props
+                .get("factory.type.version")
+                .and_then(|version| str::parse::<u32>(version).ok())
+            else {
+                bail!("No factory type version for link-factory");
+            };
+
+            (type_name.to_owned(), version)
+        };
+
+        let mut props = Properties::new();
+        props.insert(prop::LINK_OUTPUT_NODE, out_node.to_string());
+        props.insert(prop::LINK_OUTPUT_PORT, out_port.to_string());
+        props.insert(prop::LINK_INPUT_NODE, in_node.to_string());
+        props.insert(prop::LINK_INPUT_PORT, in_port.to_string());
+        // Links should be torn down when we disconnect; we rebuild them from the
+        // persisted desired set on the next startup.
+        props.insert(prop::OBJECT_LINGER, "false");
+
+        let new_id = LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
+
+        self.c
+            .core_create_object("link-factory", &type_name, version, new_id, &props)?;
+
+        let object = GraphLinkObjectId::new(self.next_link_object);
+        self.next_link_object = self.next_link_object.wrapping_add(1);
+
+        self.local_id_to_kind
+            .insert(new_id, Kind::GraphLink(object));
+        self.created_links.insert(
+            object,
+            CreatedLink {
+                local_id: new_id,
+                global_id: None,
+            },
+        );
+
+        tracing::debug!(
+            ?object,
+            ?out_node,
+            ?out_port,
+            ?in_node,
+            ?in_port,
+            "Creating graph link"
+        );
+        Ok(object)
+    }
+
+    /// Destroy a link previously created with [`Stream::create_graph_link`].
+    pub fn destroy_graph_link(&mut self, object: GraphLinkObjectId) -> Result<()> {
+        let Some(link) = self.created_links.remove(&object) else {
+            tracing::warn!(?object, "Tried to destroy unknown graph link");
+            return Ok(());
+        };
+
+        if let Some(global_id) = link.global_id {
+            self.link_globals.remove(&global_id);
+        }
+
+        self.local_id_to_kind.remove(&link.local_id);
+        self.c.core_destroy(link.local_id)?;
+        tracing::debug!(?object, "Destroyed graph link");
+        Ok(())
+    }
+
     fn node_read_interest(&mut self, node_id: ClientNodeId) -> Result<()> {
         let node = self.client_nodes.get(node_id)?;
 
@@ -728,6 +929,9 @@ impl Stream {
                     }
                 }
             }
+            Kind::GraphLink(object) => {
+                tracing::trace!(?object, ?self.header, "Unexpected event addressed to a graph link");
+            }
         }
 
         Ok(())
@@ -811,6 +1015,25 @@ impl Stream {
         let (local_id, global_id) = st.read::<(LocalId, GlobalId)>()?;
         self.globals.insert(local_id, global_id);
         tracing::debug!(?local_id, ?global_id);
+
+        // If a link we created just got bound, record its global id and surface it.
+        let object = match self.local_id_to_kind.get(&local_id) {
+            Some(Kind::GraphLink(object)) => Some(*object),
+            _ => None,
+        };
+
+        if let Some(object) = object {
+            if let Some(link) = self.created_links.get_mut(&object) {
+                link.global_id = Some(global_id);
+            }
+
+            self.link_globals.insert(global_id, object);
+            self.ops.push_back(Op::GraphLinkCreated {
+                object,
+                id: global_id,
+            });
+        }
+
         Ok(())
     }
 
@@ -894,6 +1117,30 @@ impl Stream {
                     self.factories.insert(name.to_owned(), index);
                 }
             }
+            consts::INTERFACE_NODE => {
+                let name = registry.props.get(prop::NODE_NAME).map(|s| s.to_owned());
+                let description = registry
+                    .props
+                    .get(prop::NODE_DESCRIPTION)
+                    .map(|s| s.to_owned());
+                let object_path = registry.props.get(prop::OBJECT_PATH).map(|s| s.to_owned());
+
+                if let Some(name) = &name {
+                    self.node_by_name.insert(name.clone(), id);
+                }
+
+                self.graph_nodes.insert(
+                    id,
+                    GraphNode {
+                        id,
+                        name,
+                        description,
+                        object_path,
+                    },
+                );
+
+                self.ops.push_back(Op::GraphNodeAdded { id });
+            }
             consts::INTERFACE_PORT => {
                 if let Some(node_id) = registry.props.get(prop::NODE_ID)
                     && let Some(port_id) = registry.props.get(prop::PORT_ID)
@@ -902,16 +1149,40 @@ impl Stream {
                     && let Ok(port_id) = str::parse::<PortId>(port_id)
                     && let Ok(direction) = str::parse::<crate::Direction>(direction)
                 {
-                    if let Some(Kind::ClientNode(node_id)) = self
+                    let name = registry.props.get(prop::PORT_NAME).map(|s| s.to_owned());
+                    let alias = registry.props.get(prop::PORT_ALIAS).map(|s| s.to_owned());
+                    let format_dsp = registry.props.get(prop::FORMAT_DSP).map(|s| s.to_owned());
+                    let audio_channel = registry
+                        .props
+                        .get(prop::AUDIO_CHANNEL)
+                        .map(|s| s.to_owned());
+
+                    self.graph_ports.insert(
+                        id,
+                        GraphPort {
+                            id,
+                            node: node_id,
+                            port_index: port_id,
+                            direction,
+                            name,
+                            alias,
+                            format_dsp,
+                            audio_channel,
+                        },
+                    );
+
+                    // If the owning node is one of our own client-nodes, remember
+                    // the global id of this port so we can create graph links to it.
+                    if let Some(Kind::ClientNode(client_node_id)) = self
                         .globals
                         .by_global(node_id)
                         .and_then(|local_id| self.local_id_to_kind.get(&local_id))
                     {
-                        tracing::trace!(?node_id, ?port_id, ?registry.props, "Port registry global event");
-                        // let node = self.client_nodes.get_mut(*node_id)?;
-                        // let port = node.ports.get_mut(direction, port_id)?;
-                        // port.props.extend(&registry.props);
+                        self.own_port_globals
+                            .insert((*client_node_id, direction, port_id), id);
                     }
+
+                    self.ops.push_back(Op::GraphPortAdded { id });
                 }
             }
             _ => {}
@@ -939,6 +1210,7 @@ impl Stream {
                         });
                     }
                 }
+                Kind::GraphLink(_) => {}
             }
         }
 
@@ -975,8 +1247,40 @@ impl Stream {
                             tracing::info!(?node_id, "Removed client node");
                         }
                     }
+                    Kind::GraphLink(_) => {}
                 }
             }
+        }
+
+        // Drop the removed global from the observed graph model.
+        if let Some(node) = self.graph_nodes.remove(&id) {
+            if let Some(name) = &node.name
+                && self.node_by_name.get(name) == Some(&id)
+            {
+                self.node_by_name.remove(name);
+            }
+
+            self.ops.push_back(Op::GraphNodeRemoved { id });
+        }
+
+        if let Some(port) = self.graph_ports.remove(&id) {
+            if let Some(Kind::ClientNode(client_node_id)) = self
+                .globals
+                .by_global(port.node)
+                .and_then(|local_id| self.local_id_to_kind.get(&local_id))
+            {
+                self.own_port_globals
+                    .remove(&(*client_node_id, port.direction, port.port_index));
+            }
+
+            self.ops.push_back(Op::GraphPortRemoved { id });
+        }
+
+        // If a link we created was removed (e.g. an endpoint disappeared and the
+        // server tore the link down), surface it so the owner can recreate it.
+        if let Some(object) = self.link_globals.remove(&id) {
+            self.created_links.remove(&object);
+            self.ops.push_back(Op::GraphLinkRemoved { object });
         }
 
         Ok(())
@@ -1529,6 +1833,16 @@ struct RegistryEntry {
 enum Kind {
     Registry,
     ClientNode(ClientNodeId),
+    GraphLink(GraphLinkObjectId),
+}
+
+/// A PipeWire link object created by this client.
+#[derive(Debug)]
+struct CreatedLink {
+    /// The client-side proxy id of the link.
+    local_id: LocalId,
+    /// The global id, once bound.
+    global_id: Option<GlobalId>,
 }
 
 #[derive(Debug)]
@@ -1566,11 +1880,31 @@ enum Op {
     NodeReadInterest {
         node_id: ClientNodeId,
     },
+    GraphNodeAdded {
+        id: GlobalId,
+    },
+    GraphNodeRemoved {
+        id: GlobalId,
+    },
+    GraphPortAdded {
+        id: GlobalId,
+    },
+    GraphPortRemoved {
+        id: GlobalId,
+    },
+    GraphLinkCreated {
+        object: GraphLinkObjectId,
+        id: GlobalId,
+    },
+    GraphLinkRemoved {
+        object: GraphLinkObjectId,
+    },
 }
 
 #[derive(Debug)]
 pub struct GlobalMap {
     global_to_local: BTreeMap<GlobalId, LocalId>,
+    local_to_global: BTreeMap<LocalId, GlobalId>,
 }
 
 impl GlobalMap {
@@ -1578,12 +1912,14 @@ impl GlobalMap {
     fn new() -> Self {
         Self {
             global_to_local: BTreeMap::new(),
+            local_to_global: BTreeMap::new(),
         }
     }
 
     #[inline]
     fn insert(&mut self, local_id: LocalId, global_id: GlobalId) {
         self.global_to_local.insert(global_id, local_id);
+        self.local_to_global.insert(local_id, global_id);
     }
 
     /// Map a global to a local id.
@@ -1592,8 +1928,20 @@ impl GlobalMap {
         self.global_to_local.get(&global_id).copied()
     }
 
+    /// Map a local to a global id.
+    #[inline]
+    fn by_local(&self, local_id: LocalId) -> Option<GlobalId> {
+        self.local_to_global.get(&local_id).copied()
+    }
+
     #[inline]
     fn remove_by_global(&mut self, global_id: GlobalId) -> Option<LocalId> {
-        self.global_to_local.remove(&global_id)
+        let local_id = self.global_to_local.remove(&global_id);
+
+        if let Some(local_id) = local_id {
+            self.local_to_global.remove(&local_id);
+        }
+
+        local_id
     }
 }

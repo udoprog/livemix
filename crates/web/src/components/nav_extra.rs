@@ -16,7 +16,9 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
         | Route::MixBus { .. }
         | Route::Ports { .. }
         | Route::Buses { .. }
-        | Route::Routing { .. } => {
+        | Route::Routing { .. }
+        | Route::GraphInputs { .. }
+        | Route::GraphOutputs { .. } => {
             html!()
         }
         Route::PortRouting { direction, port_id } => {

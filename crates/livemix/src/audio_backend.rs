@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::slice;
@@ -7,10 +7,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
-use api::{BusId as ApiBusId, PortId as ApiPortId};
+use api::{BusId as ApiBusId, GraphLinkId, PortId as ApiPortId};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
-use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
+use client::{
+    ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Port, PortId,
+    PortOutputBuffer, Stats, Stream,
+};
 use pod::{ChoiceType, Type};
 use protocol::Connection;
 use protocol::ffi;
@@ -25,7 +28,7 @@ use tokio::io::unix::AsyncFd;
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
-use crate::shared::{AtomicMeter, AtomicState, ClientEvent, Timings};
+use crate::shared::{AtomicMeter, AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings};
 
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -153,6 +156,7 @@ where
                 output_queue: VecDeque::new(),
                 input_mix: Vec::new(),
                 timings: VecDeque::new(),
+                graph: GraphLinkReconciler::default(),
             },
             shutdown_token,
             notify_token,
@@ -279,10 +283,29 @@ where
                         d.format = None;
                     }
                 }
+                StreamEvent::GraphNodeAdded(_)
+                | StreamEvent::GraphNodeRemoved(_)
+                | StreamEvent::GraphPortAdded(_)
+                | StreamEvent::GraphPortRemoved(_) => {
+                    // The graph changed; re-run reconciliation once, after the
+                    // event drain, rather than doing per-event work.
+                    self.inner.graph.dirty = true;
+                }
+                StreamEvent::GraphLinkCreated { object, id } => {
+                    self.inner.note_graph_link_created(object, id);
+                }
+                StreamEvent::GraphLinkRemoved { object } => {
+                    self.inner.note_graph_link_removed(object);
+                }
                 _ => {
                     // Other events, ignore.
                 }
             }
+        }
+
+        if let Some(node_id) = self.current_node {
+            self.inner
+                .reconcile_graph(self.client, node_id, &mut self.stream)?;
         }
 
         Ok(())
@@ -587,6 +610,54 @@ struct Processor {
     input_mix: Vec<f32>,
     // Collected timings.
     timings: VecDeque<u64>,
+    // Reconciles persistent graph links against the live PipeWire graph.
+    graph: GraphLinkReconciler,
+}
+
+/// Desired persistent graph link, mirrored from client events.
+#[derive(Clone)]
+struct DesiredLink {
+    /// The livemix port to link.
+    port: ApiPortId,
+    /// The direction of the livemix port (determines link orientation).
+    direction: api::Direction,
+    /// The `node.name` of the external endpoint.
+    node_name: String,
+    /// The `port.name` of the external endpoint.
+    port_name: String,
+    /// Whether the link should be active.
+    enabled: bool,
+}
+
+/// A graph link this backend has created (or is waiting to bind).
+struct LiveLink {
+    /// The local handle returned by the stream.
+    object: GraphLinkObjectId,
+    /// The global id, once the link has bound.
+    global: Option<GlobalId>,
+}
+
+/// Reconciles the set of desired persistent graph links against the live
+/// PipeWire graph, creating links when both endpoints are present and
+/// recreating them when an endpoint disappears and later returns.
+#[derive(Default)]
+struct GraphLinkReconciler {
+    /// Desired links, mirrored from `ClientEvents`.
+    desired: HashMap<GraphLinkId, DesiredLink>,
+    /// Live PipeWire links we have created. Because `node.name` is not unique, a
+    /// single desired link may fan out to several external ports, so each is
+    /// tracked per external-port global id.
+    created: HashMap<GraphLinkId, HashMap<GlobalId, LiveLink>>,
+    /// Reverse index from a created link's local handle to (desired link,
+    /// external port global) so bind/removal events can be applied.
+    by_object: HashMap<GraphLinkObjectId, (GraphLinkId, GlobalId)>,
+    /// Last external-port snapshot pushed to shared state (for the UI browser).
+    external_seen: BTreeMap<(String, String), ExternalPort>,
+    /// Last live-link snapshot pushed to shared state (for the UI detail view).
+    runtime_seen: Vec<RuntimeLink>,
+    /// Set when the desired set or the graph model changed; drives a coalesced
+    /// reconcile pass.
+    dirty: bool,
 }
 
 impl Processor {
@@ -1305,6 +1376,43 @@ impl Processor {
                 ClientEvent::ControlTargetAssigned(_, _) => { /* not interested */ }
                 ClientEvent::ControlTargetUnassigned(_, _) => { /* not interested */ }
                 ClientEvent::ControlTargetRemoved(_) => { /* not interested */ }
+                ClientEvent::GraphLinkUpdated(id) => {
+                    let shared = client.shared();
+                    let graph_links = shared.graph_links().lock();
+
+                    if let Some(gl) = graph_links.get(&id) {
+                        self.graph.desired.insert(
+                            id,
+                            DesiredLink {
+                                port: gl.port,
+                                direction: gl.direction,
+                                node_name: gl.node_name.clone(),
+                                port_name: gl.port_name.clone(),
+                                enabled: gl.enabled,
+                            },
+                        );
+                    }
+
+                    self.graph.dirty = true;
+                }
+                ClientEvent::GraphLinkRemoved(id) => {
+                    self.graph.desired.remove(&id);
+
+                    // Tear down every fanned-out link for this desired link.
+                    if let Some(links) = self.graph.created.remove(&id) {
+                        for live in links.into_values() {
+                            self.graph.by_object.remove(&live.object);
+                            stream.destroy_graph_link(live.object)?;
+                        }
+                    }
+
+                    self.graph.dirty = true;
+                }
+                ClientEvent::ExternalPortDiscovered(_)
+                | ClientEvent::ExternalPortRemoved(_)
+                | ClientEvent::RuntimeLinksChanged => {
+                    // Produced by this backend from the graph model; ignore the echo.
+                }
             }
         }
 
@@ -1312,7 +1420,282 @@ impl Processor {
             stream.node_updated(node_id);
         }
 
+        self.reconcile_graph(client, node_id, stream)?;
+
         Ok(())
+    }
+
+    /// Record that a link we created has bound to a global id.
+    fn note_graph_link_created(&mut self, object: GraphLinkObjectId, id: GlobalId) {
+        if let Some(&(glid, ext_port)) = self.graph.by_object.get(&object)
+            && let Some(live) = self
+                .graph
+                .created
+                .get_mut(&glid)
+                .and_then(|m| m.get_mut(&ext_port))
+        {
+            live.global = Some(id);
+            // The link's active status changed; re-run so the UI snapshot is
+            // republished with `active = true`.
+            self.graph.dirty = true;
+        }
+    }
+
+    /// Record that a link we created has been removed by the server (e.g. an
+    /// endpoint disappeared), so it is recreated when the endpoint returns.
+    fn note_graph_link_removed(&mut self, object: GraphLinkObjectId) {
+        if let Some((glid, ext_port)) = self.graph.by_object.remove(&object) {
+            if let Some(m) = self.graph.created.get_mut(&glid) {
+                m.remove(&ext_port);
+            }
+
+            self.graph.dirty = true;
+        }
+    }
+
+    /// Reconcile desired graph links and the external-port mirror against the
+    /// live graph. Coalesced: only runs when the graph or desired set changed.
+    fn reconcile_graph(
+        &mut self,
+        client: &SharedClient,
+        node_id: ClientNodeId,
+        stream: &mut Stream,
+    ) -> Result<()> {
+        if !self.graph.dirty {
+            return Ok(());
+        }
+
+        self.graph.dirty = false;
+
+        let Some(our_node_global) = stream.node_global(node_id) else {
+            // Our node isn't bound yet; retry on the next graph change.
+            self.graph.dirty = true;
+            return Ok(());
+        };
+
+        self.reconcile_graph_links(node_id, our_node_global, stream)?;
+        self.reconcile_external_ports(client, our_node_global, stream);
+        self.publish_runtime_links(client, stream);
+        Ok(())
+    }
+
+    /// Publish the current set of live links into shared state so the UI can
+    /// show, per node group, exactly what has been connected.
+    fn publish_runtime_links(&mut self, client: &SharedClient, stream: &Stream) {
+        let mut links = Vec::new();
+
+        for (&graph_link, per_port) in &self.graph.created {
+            for (&ext_port_global, live) in per_port {
+                // Resolve the external node behind this port for a friendly label
+                // and a unique id; skip if it has already vanished.
+                let (node_id, node_label) = match stream.graph_port(ext_port_global) {
+                    Some(port) => {
+                        let node = stream.graph_node(port.node);
+                        (port.node.get(), node.and_then(|n| n.description.clone()))
+                    }
+                    None => continue,
+                };
+
+                links.push(RuntimeLink {
+                    graph_link,
+                    node_id,
+                    node_label,
+                    active: live.global.is_some(),
+                });
+            }
+        }
+
+        // Stable order so change detection and the UI stay steady.
+        links.sort_by(|a, b| (a.graph_link.get(), a.node_id).cmp(&(b.graph_link.get(), b.node_id)));
+
+        if links != self.graph.runtime_seen {
+            self.graph.runtime_seen = links.clone();
+            client.shared().set_runtime_links(links);
+        }
+    }
+
+    /// Create/destroy PipeWire links so the graph matches the desired set.
+    ///
+    /// Because `node.name` is not unique, each desired link fans out to *every*
+    /// currently-present external port matching its `(node.name, port.name)`.
+    fn reconcile_graph_links(
+        &mut self,
+        node_id: ClientNodeId,
+        our_node_global: GlobalId,
+        stream: &mut Stream,
+    ) -> Result<()> {
+        // Snapshot desired links so `created`/`by_object` can be mutated freely.
+        let wants = self
+            .graph
+            .desired
+            .iter()
+            .map(|(&id, want)| (id, want.clone()))
+            .collect::<Vec<_>>();
+
+        for (glid, want) in wants {
+            // Our own port's global id, if the link is enabled and our port has
+            // been echoed by the registry yet.
+            let own_port_global = want
+                .enabled
+                .then(|| self.to_port.get(&want.port).copied())
+                .flatten()
+                .and_then(|(dir, port)| stream.own_port_global(node_id, dir, port));
+
+            // Every external port this link should currently connect to. Empty
+            // when disabled or our own port isn't ready.
+            let matches = if own_port_global.is_some() {
+                stream.resolve_external_ports(&want.node_name, &want.port_name)
+            } else {
+                Vec::new()
+            };
+
+            // Tear down any links whose external port is no longer wanted.
+            let existing = self
+                .graph
+                .created
+                .get(&glid)
+                .map(|m| m.keys().copied().collect::<Vec<_>>())
+                .unwrap_or_default();
+
+            for ext_port in existing {
+                if matches.iter().any(|(_, port)| *port == ext_port) {
+                    continue;
+                }
+
+                if let Some(m) = self.graph.created.get_mut(&glid)
+                    && let Some(live) = m.remove(&ext_port)
+                {
+                    self.graph.by_object.remove(&live.object);
+                    stream.destroy_graph_link(live.object)?;
+                }
+            }
+
+            // Create a link for each newly matching external port.
+            if let Some(own_port_global) = own_port_global {
+                for (ext_node_global, ext_port_global) in matches {
+                    let already = self
+                        .graph
+                        .created
+                        .get(&glid)
+                        .is_some_and(|m| m.contains_key(&ext_port_global));
+
+                    if already {
+                        continue;
+                    }
+
+                    // Orient: a livemix output feeds an external input; a livemix
+                    // input captures from an external output.
+                    let (out_node, out_port, in_node, in_port) = match want.direction {
+                        api::Direction::Output => (
+                            our_node_global,
+                            own_port_global,
+                            ext_node_global,
+                            ext_port_global,
+                        ),
+                        api::Direction::Input => (
+                            ext_node_global,
+                            ext_port_global,
+                            our_node_global,
+                            own_port_global,
+                        ),
+                    };
+
+                    let object = stream.create_graph_link(out_node, out_port, in_node, in_port)?;
+                    self.graph.created.entry(glid).or_default().insert(
+                        ext_port_global,
+                        LiveLink {
+                            object,
+                            global: None,
+                        },
+                    );
+                    self.graph.by_object.insert(object, (glid, ext_port_global));
+                }
+            }
+
+            // Drop the (now empty) map so a disabled/removed link leaves no trace.
+            if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
+                self.graph.created.remove(&glid);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Push the current set of external ports into shared state so the web UI
+    /// can browse them. Diffs against the last snapshot to emit minimal deltas.
+    fn reconcile_external_ports(
+        &mut self,
+        client: &SharedClient,
+        our_node_global: GlobalId,
+        stream: &Stream,
+    ) {
+        let mut nodes: HashMap<GlobalId, &client::GraphNode> = HashMap::new();
+
+        for node in stream.graph_nodes() {
+            nodes.insert(node.id, node);
+        }
+
+        let mut current: BTreeMap<(String, String), ExternalPort> = BTreeMap::new();
+
+        for port in stream.graph_ports() {
+            if port.node == our_node_global {
+                // Skip our own ports.
+                continue;
+            }
+
+            // livemix only handles audio; hide MIDI/video/control ports so they
+            // can neither be shown nor (mis)linked.
+            if !port.is_audio() {
+                continue;
+            }
+
+            let Some(node) = nodes.get(&port.node) else {
+                continue;
+            };
+
+            let Some(node_name) = &node.name else {
+                continue;
+            };
+
+            let Some(port_name) = &port.name else {
+                continue;
+            };
+
+            let ep = ExternalPort {
+                node_name: node_name.clone(),
+                // Display-only friendlier name; identity stays `node.name`.
+                node_label: node.description.clone(),
+                port_name: port_name.clone(),
+                direction: client_direction(port.direction),
+                object_path: node.object_path.clone(),
+            };
+
+            current.insert((ep.node_name.clone(), ep.port_name.clone()), ep);
+        }
+
+        let shared = client.shared();
+
+        for (key, ep) in &current {
+            if self.graph.external_seen.get(key) != Some(ep) {
+                shared.upsert_external_port(ep.clone());
+            }
+        }
+
+        for key in self.graph.external_seen.keys() {
+            if !current.contains_key(key) {
+                shared.remove_external_port(&key.0, &key.1);
+            }
+        }
+
+        self.graph.external_seen = current;
+    }
+}
+
+/// Convert a client-library direction into the api direction.
+fn client_direction(direction: Direction) -> api::Direction {
+    match direction {
+        Direction::Input => api::Direction::Input,
+        Direction::Output => api::Direction::Output,
     }
 }
 

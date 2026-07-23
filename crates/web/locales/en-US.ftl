@@ -7,6 +7,8 @@ nav-mix = Mix
 nav-ports = Ports
 nav-buses = Buses
 nav-routing = Routing
+nav-inputs = Inputs
+nav-outputs = Outputs
 
 ## Status bar (main.rs)
 

@@ -37,6 +37,12 @@ macro_rules! id {
                     self.0
                 }
 
+                #[doc = concat!(" Get the raw `u32` value of the `", stringify!($name), "`.")]
+                #[inline]
+                pub fn get(self) -> u32 {
+                    self.0
+                }
+
                 /// Get the index of the client node.
                 ///
                 /// Since it was constructed from a `u32`, it can always be

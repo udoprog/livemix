@@ -80,6 +80,24 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type AddGraphLink;
+    impl Endpoint for AddGraphLink {
+        impl<'de> Request for AddGraphLinkRequest<'de>;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveGraphLink;
+    impl Endpoint for RemoveGraphLink {
+        impl Request for RemoveGraphLinkRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetGraphLinkEnabled;
+    impl Endpoint for SetGraphLinkEnabled {
+        impl Request for SetGraphLinkEnabledRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type CreateControlGroup;
     impl Endpoint for CreateControlGroup {
         impl Request for CreateControlGroupRequest;
@@ -244,6 +262,8 @@ id! {
     pub struct BusId;
     /// Control group.
     pub struct ControlGroupId;
+    /// A persistent link between a livemix port and an external PipeWire port.
+    pub struct GraphLinkId;
 }
 
 /// The target of a control group.
@@ -1188,6 +1208,97 @@ pub struct LinkRemovedEvent {
     pub link: Link,
 }
 
+/// Add a persistent link between a livemix port and an external PipeWire port.
+#[derive(Debug, Encode, Decode)]
+pub struct AddGraphLinkRequest<'de> {
+    /// The livemix port to link.
+    pub port: PortId,
+    /// The `node.name` of the external endpoint.
+    pub node_name: &'de str,
+    /// The `port.name` of the external endpoint.
+    pub port_name: &'de str,
+    /// The `object.path` of the external endpoint, for diagnostics/labels.
+    pub object_path: Option<&'de str>,
+}
+
+/// Remove a persistent graph link.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveGraphLinkRequest {
+    /// The graph link to remove.
+    pub id: GraphLinkId,
+}
+
+/// Enable or disable a persistent graph link.
+#[derive(Debug, Encode, Decode)]
+pub struct SetGraphLinkEnabledRequest {
+    /// The graph link to update.
+    pub id: GraphLinkId,
+    /// Whether the link should be active.
+    pub enabled: bool,
+}
+
+/// A graph link has been added or updated.
+#[derive(Debug, Encode, Decode)]
+pub struct GraphLinkUpdatedEvent {
+    /// The graph link identifier.
+    pub id: GraphLinkId,
+    /// The livemix port this link is attached to.
+    pub port: PortId,
+    /// The direction of the livemix port.
+    pub direction: Direction,
+    /// The `node.name` of the external endpoint.
+    pub node_name: String,
+    /// The `port.name` of the external endpoint.
+    pub port_name: String,
+    /// The `object.path` of the external endpoint, if known.
+    pub object_path: Option<String>,
+    /// Whether the link is active.
+    pub enabled: bool,
+}
+
+/// A graph link has been removed.
+#[derive(Debug, Encode, Decode)]
+pub struct GraphLinkRemovedEvent {
+    /// The graph link identifier.
+    pub id: GraphLinkId,
+}
+
+/// A live PipeWire link the backend has created for a graph link. Because
+/// `node.name` is not unique, one graph link may produce several of these.
+#[derive(Debug, Encode, Decode, Clone)]
+pub struct RuntimeLink {
+    /// The persistent graph link this connection fulfills.
+    pub graph_link: GraphLinkId,
+    /// Global id of the external node this connects to (unique this session).
+    pub node_id: u32,
+    /// A friendlier display name for that node, if available.
+    pub node_label: Option<String>,
+    /// Whether the link is bound and active (vs. pending).
+    pub active: bool,
+}
+
+/// The full set of live links the backend currently maintains.
+#[derive(Debug, Encode, Decode)]
+pub struct RuntimeLinksEvent {
+    /// Every live link, across all graph links.
+    pub links: Vec<RuntimeLink>,
+}
+
+/// An external PipeWire port has appeared or disappeared in the graph.
+#[derive(Debug, Encode, Decode)]
+pub struct ExternalPortEvent {
+    /// The `node.name` of the external port. Identity used for links.
+    pub node_name: String,
+    /// A friendlier `node.description` for display only, if available.
+    pub node_label: Option<String>,
+    /// The `port.name` of the external port.
+    pub port_name: String,
+    /// The direction of the external port.
+    pub direction: Direction,
+    /// The `object.path` of the external port, if known.
+    pub object_path: Option<String>,
+}
+
 /// Create a new control group.
 #[derive(Debug, Encode, Decode)]
 pub struct CreateControlGroupRequest {
@@ -1280,6 +1391,16 @@ pub enum StateEvent {
     ControlTargetRemoved(ControlTargetRemovedEvent),
     /// Received DSP timings.
     TimingsUpdated(TimingsEvent),
+    /// A graph link has been added or updated.
+    GraphLinkUpdated(GraphLinkUpdatedEvent),
+    /// A graph link has been removed.
+    GraphLinkRemoved(GraphLinkRemovedEvent),
+    /// An external port appeared in the PipeWire graph.
+    ExternalPortDiscovered(ExternalPortEvent),
+    /// An external port disappeared from the PipeWire graph.
+    ExternalPortRemoved(ExternalPortEvent),
+    /// The set of live links the backend maintains has changed.
+    RuntimeLinksUpdated(RuntimeLinksEvent),
 }
 
 impl StateEvent {
@@ -1298,6 +1419,11 @@ impl StateEvent {
             StateEvent::ControlGroupUpdated(_) => "control-group-updated",
             StateEvent::ControlTargetRemoved(_) => "control-target-removed",
             StateEvent::TimingsUpdated(_) => "timings-updated",
+            StateEvent::GraphLinkUpdated(_) => "graph-link-updated",
+            StateEvent::GraphLinkRemoved(_) => "graph-link-removed",
+            StateEvent::ExternalPortDiscovered(_) => "external-port-discovered",
+            StateEvent::ExternalPortRemoved(_) => "external-port-removed",
+            StateEvent::RuntimeLinksUpdated(_) => "runtime-links-updated",
         }
     }
 }

@@ -4,7 +4,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId, SampleTarget,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
+    SampleTarget,
 };
 
 #[derive(Debug)]
@@ -40,6 +41,39 @@ pub(crate) struct BusLink {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
+}
+
+/// A persistent link between a livemix port and an external PipeWire port.
+///
+/// The link's direction is that of its livemix `port`, so it is not stored here.
+/// Only the fields the matrix keys on are kept; the rest of the server model
+/// (object path, enabled flag) is not needed by the patchbay view.
+#[derive(Debug, Clone)]
+pub(crate) struct GraphLink {
+    pub(crate) port: PortId,
+    pub(crate) node_name: String,
+    pub(crate) port_name: String,
+}
+
+/// A live PipeWire link the backend maintains for a graph link.
+#[derive(Debug, Clone)]
+pub(crate) struct RuntimeLink {
+    pub(crate) graph_link: GraphLinkId,
+    pub(crate) node_id: u32,
+    pub(crate) node_label: Option<String>,
+    pub(crate) active: bool,
+}
+
+/// An external port discovered in the live PipeWire graph.
+#[derive(Debug, Clone)]
+pub(crate) struct ExternalPort {
+    /// The `node.name`; identity used for links and grouping.
+    pub(crate) node_name: String,
+    /// A friendlier display name (`node.description`), if available.
+    pub(crate) node_label: Option<String>,
+    pub(crate) port_name: String,
+    pub(crate) direction: Direction,
+    pub(crate) object_path: Option<String>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -390,6 +424,9 @@ struct GlobalState {
     buses: RefCell<ById<BusId, Bus>>,
     timings: RefCell<GlobalTimings>,
     control_groups: RefCell<ControlGroups>,
+    graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
+    external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
+    runtime_links: RefCell<Vec<RuntimeLink>>,
 }
 
 impl GlobalState {
@@ -400,6 +437,9 @@ impl GlobalState {
             buses: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
             control_groups: RefCell::new(ControlGroups::new()),
+            graph_links: RefCell::new(BTreeMap::new()),
+            external_ports: RefCell::new(BTreeMap::new()),
+            runtime_links: RefCell::new(Vec::new()),
         }
     }
 }
@@ -442,6 +482,21 @@ impl Global {
     #[inline]
     pub(crate) fn control_groups(&self) -> &RefCell<ControlGroups> {
         &self.state.control_groups
+    }
+
+    #[inline]
+    pub(crate) fn graph_links(&self) -> &RefCell<BTreeMap<GraphLinkId, GraphLink>> {
+        &self.state.graph_links
+    }
+
+    #[inline]
+    pub(crate) fn external_ports(&self) -> &RefCell<BTreeMap<(String, String), ExternalPort>> {
+        &self.state.external_ports
+    }
+
+    #[inline]
+    pub(crate) fn runtime_links(&self) -> &RefCell<Vec<RuntimeLink>> {
+        &self.state.runtime_links
     }
 }
 

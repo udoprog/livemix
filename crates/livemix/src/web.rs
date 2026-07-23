@@ -152,6 +152,69 @@ async fn handler(
                         api::ControlTargetRemovedEvent { target },
                     ))?;
                 }
+                ClientEvent::GraphLinkUpdated(id) => {
+                    let graph_links = shared.graph_links().lock();
+
+                    let Some(gl) = graph_links.get(&id) else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::GraphLinkUpdated(
+                        api::GraphLinkUpdatedEvent {
+                            id,
+                            port: gl.port,
+                            direction: gl.direction,
+                            node_name: gl.node_name.clone(),
+                            port_name: gl.port_name.clone(),
+                            object_path: gl.object_path.clone(),
+                            enabled: gl.enabled,
+                        },
+                    ))?;
+                }
+                ClientEvent::GraphLinkRemoved(id) => {
+                    server.broadcast(api::StateEvent::GraphLinkRemoved(
+                        api::GraphLinkRemovedEvent { id },
+                    ))?;
+                }
+                ClientEvent::ExternalPortDiscovered(port) => {
+                    server.broadcast(api::StateEvent::ExternalPortDiscovered(
+                        api::ExternalPortEvent {
+                            node_name: port.node_name,
+                            node_label: port.node_label,
+                            port_name: port.port_name,
+                            direction: port.direction,
+                            object_path: port.object_path,
+                        },
+                    ))?;
+                }
+                ClientEvent::ExternalPortRemoved(port) => {
+                    server.broadcast(api::StateEvent::ExternalPortRemoved(
+                        api::ExternalPortEvent {
+                            node_name: port.node_name,
+                            node_label: port.node_label,
+                            port_name: port.port_name,
+                            direction: port.direction,
+                            object_path: port.object_path,
+                        },
+                    ))?;
+                }
+                ClientEvent::RuntimeLinksChanged => {
+                    let links = shared
+                        .runtime_links()
+                        .lock()
+                        .iter()
+                        .map(|rl| api::RuntimeLink {
+                            graph_link: rl.graph_link,
+                            node_id: rl.node_id,
+                            node_label: rl.node_label.clone(),
+                            active: rl.active,
+                        })
+                        .collect();
+
+                    server.broadcast(api::StateEvent::RuntimeLinksUpdated(
+                        api::RuntimeLinksEvent { links },
+                    ))?;
+                }
             }
         }
 
@@ -446,6 +509,37 @@ impl ws::Handler for MyHandler {
                     .shared()
                     .remove_from_all_control_groups(request.target);
 
+                outgoing.write(api::Empty);
+            }
+            api::Request::AddGraphLink => {
+                let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().add_graph_link(
+                    request.port,
+                    request.node_name,
+                    request.port_name,
+                    request.object_path,
+                );
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveGraphLink => {
+                let Some(request) = incoming.read::<api::RemoveGraphLinkRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().remove_graph_link(request.id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetGraphLinkEnabled => {
+                let Some(request) = incoming.read::<api::SetGraphLinkEnabledRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_graph_link_enabled(request.id, request.enabled);
                 outgoing.write(api::Empty);
             }
             api::Request::Unknown(_) => {}

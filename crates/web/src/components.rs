@@ -13,6 +13,12 @@ pub(crate) use self::buses::Buses;
 mod routing;
 pub(crate) use self::routing::Routing;
 
+mod graph_links;
+pub(crate) use self::graph_links::GraphLinks;
+
+mod toggle;
+pub(crate) use self::toggle::Toggle;
+
 mod links;
 pub(crate) use self::links::{ButtonLink, NavLink, TextLink};
 

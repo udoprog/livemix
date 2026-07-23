@@ -21,7 +21,7 @@ use crate::l10n::{L10n, Locale};
 use crate::state::{Entry, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector};
 
-use self::components::{Buses, Mix, NavExtra, NavLink, Ports, Routing};
+use self::components::{Buses, GraphLinks, Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -36,6 +36,10 @@ pub(crate) enum Route {
     Buses,
     #[at("/routing")]
     Routing,
+    #[at("/graph/inputs")]
+    GraphInputs,
+    #[at("/graph/outputs")]
+    GraphOutputs,
     #[at("/routing/:direction/:port_id")]
     PortRouting {
         direction: Direction,
@@ -168,6 +172,9 @@ impl Component for App {
                 match event {
                     api::StateEvent::Connected => {
                         self.global.ports().borrow_mut().clear();
+                        self.global.graph_links().borrow_mut().clear();
+                        self.global.external_ports().borrow_mut().clear();
+                        self.global.runtime_links().borrow_mut().clear();
                         self.ready = false;
                     }
                     api::StateEvent::Started => {
@@ -338,6 +345,66 @@ impl Component for App {
                             .borrow_mut()
                             .remove_target_from_all_groups(target);
                     }
+                    api::StateEvent::GraphLinkUpdated(api::GraphLinkUpdatedEvent {
+                        id,
+                        port,
+                        direction: _,
+                        node_name,
+                        port_name,
+                        object_path: _,
+                        enabled: _,
+                    }) => {
+                        self.global.graph_links().borrow_mut().insert(
+                            id,
+                            state::GraphLink {
+                                port,
+                                node_name,
+                                port_name,
+                            },
+                        );
+                    }
+                    api::StateEvent::GraphLinkRemoved(api::GraphLinkRemovedEvent { id }) => {
+                        self.global.graph_links().borrow_mut().remove(&id);
+                    }
+                    api::StateEvent::ExternalPortDiscovered(api::ExternalPortEvent {
+                        node_name,
+                        node_label,
+                        port_name,
+                        direction,
+                        object_path,
+                    }) => {
+                        self.global.external_ports().borrow_mut().insert(
+                            (node_name.clone(), port_name.clone()),
+                            state::ExternalPort {
+                                node_name,
+                                node_label,
+                                port_name,
+                                direction,
+                                object_path,
+                            },
+                        );
+                    }
+                    api::StateEvent::ExternalPortRemoved(api::ExternalPortEvent {
+                        node_name,
+                        port_name,
+                        ..
+                    }) => {
+                        self.global
+                            .external_ports()
+                            .borrow_mut()
+                            .remove(&(node_name, port_name));
+                    }
+                    api::StateEvent::RuntimeLinksUpdated(api::RuntimeLinksEvent { links }) => {
+                        *self.global.runtime_links().borrow_mut() = links
+                            .into_iter()
+                            .map(|rl| state::RuntimeLink {
+                                graph_link: rl.graph_link,
+                                node_id: rl.node_id,
+                                node_label: rl.node_label,
+                                active: rl.active,
+                            })
+                            .collect();
+                    }
                 }
 
                 // Indicates that interior state has been changed.
@@ -440,6 +507,16 @@ impl Component for App {
                         <Routing {ready} {onwebsocketerror} />
                     </section>
                 },
+                Route::GraphInputs => html! {
+                    <section class="rows gap fill pad-sm">
+                        <GraphLinks {ready} direction={Direction::Input} {onwebsocketerror} />
+                    </section>
+                },
+                Route::GraphOutputs => html! {
+                    <section class="rows gap fill pad-sm">
+                        <GraphLinks {ready} direction={Direction::Output} {onwebsocketerror} />
+                    </section>
+                },
                 Route::PortRouting { direction, port_id } => {
                     let (filter_from, filter_to) = match direction {
                         Direction::Input => (port_id, PortId::EMPTY),
@@ -483,11 +560,13 @@ impl Component for App {
                                         <NavLink to={Route::Ports}>{self.l10n.text("nav-ports")}</NavLink>
                                         <NavLink to={Route::Buses}>{self.l10n.text("nav-buses")}</NavLink>
                                         <NavLink to={Route::Routing}>{self.l10n.text("nav-routing")}</NavLink>
+                                        <NavLink to={Route::GraphInputs}>{self.l10n.text("nav-inputs")}</NavLink>
+                                        <NavLink to={Route::GraphOutputs}>{self.l10n.text("nav-outputs")}</NavLink>
                                         <NavExtra />
                                     </section>
                                 </nav>
 
-                                <div id="status" class="columns gap-sm pad-xs text text-xs">
+                                <div id="status">
                                     <StatusBar
                                         connected={self.open}
                                         {ready}
@@ -582,7 +661,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
     html! {
         <>
-            <div id="collection" class="columns gap-xs">
+            <div id="connection" class="columns gap-xs">
                 <span class="item-inline" title={title}>
                     <span class={classes!("icon", icon, icon_color)} />
                 </span>

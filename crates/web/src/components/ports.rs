@@ -259,7 +259,7 @@ impl Component for Ports {
 
                     {ports.is_empty().then(|| html! {
                         <div>
-                            <span class="text btn-warning">{"No ports"}</span>
+                            <span class="btn btn-warning">{"No ports"}</span>
                         </div>
                     })}
                 </div>

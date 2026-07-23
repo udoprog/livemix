@@ -27,6 +27,9 @@ pod::macros::consts! {
         /// Create a new object from a factory of a certain type.
         #[display = "Core::CreateObject"]
         CREATE_OBJECT = 6;
+        /// Destroy an object, identified by the client-side proxy id.
+        #[display = "Core::Destroy"]
+        DESTROY = 7;
     }
 
     #[example = GLOBAL]

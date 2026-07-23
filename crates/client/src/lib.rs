@@ -27,6 +27,9 @@ pub use self::client_node::{ClientNode, ClientNodeId, ClientNodes, Clock};
 mod direction;
 pub use self::direction::Direction;
 
+mod graph;
+pub use self::graph::{GraphLinkObjectId, GraphNode, GraphPort};
+
 mod ports;
 pub use self::ports::{MixId, Port, PortId, PortOutputBuffer, PortParam, Ports};
 

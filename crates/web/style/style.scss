@@ -115,6 +115,10 @@ h6 {
 }
 
 .btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
     padding-top: 0;
     padding-bottom: 0;
 
@@ -124,6 +128,8 @@ h6 {
 
     text-align: center;
     overflow: hidden;
+
+    min-height: $input-height;
 
     -moz-box-sizing: border-box;
     -webkit-box-sizing: border-box;
@@ -196,9 +202,25 @@ nav {
 }
 
 #status {
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    gap: 0.5em;
+    padding: 0 0.5em;
+    font-size: 12px;
+    font-weight: bold;
+    background-color: $input-background;
+    min-height: 32px;
+}
+
+#connection {
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    gap: 0.5em;
+    font-size: 12px;
     font-weight: bold;
     user-select: none;
-    background-color: $input-background;
 }
 
 .clickable {
