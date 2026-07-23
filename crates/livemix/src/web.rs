@@ -155,6 +155,45 @@ async fn handler(
             }
         }
 
+        // Control state (gain/mute/solo) arrives via a coalescing dirty flag,
+        // not per-change events, so a knob drag doesn't queue up work. On any
+        // change re-broadcast current state; the mixer state is small, so a full
+        // re-sync per burst is cheap and naturally coalesced.
+        if client.take_state_dirty() {
+            let ports = shared.ports().lock();
+
+            for p in ports.values() {
+                server.broadcast(api::StateEvent::PortUpdated(api::PortUpdatedEvent {
+                    direction: p.direction,
+                    port_id: p.id,
+                    order: p.order,
+                    name: p.name.clone(),
+                    channel: p.channel,
+                    color: p.color,
+                    gain: p.state.gain,
+                    mute: p.state.mute,
+                    solo: p.state.solo,
+                }))?;
+            }
+
+            drop(ports);
+
+            let buses = shared.shared_buses();
+
+            for b in buses.values() {
+                for (link, bl) in b.links.iter() {
+                    server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
+                        bus_id: b.id,
+                        link: *link,
+                        enabled: bl.enabled,
+                        gain: bl.state.gain,
+                        mute: bl.state.mute,
+                        solo: bl.state.solo,
+                    }))?;
+                }
+            }
+        }
+
         Ok(())
     }
 

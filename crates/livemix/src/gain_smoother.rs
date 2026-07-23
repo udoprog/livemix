@@ -31,6 +31,10 @@ const EPSILON: f32 = 1e-5;
 /// nanoseconds, and read the smoothed value with [`GainSmoother::current`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GainSmoother {
+    /// The gain at the start of the current step, i.e. its value before the
+    /// most recent [`advance`](Self::advance). Used to ramp the gain per sample
+    /// across a block instead of stepping it at block boundaries.
+    prev: f32,
     /// The current, smoothed gain.
     current: f32,
     /// The gain we are approaching.
@@ -45,6 +49,7 @@ impl GainSmoother {
     #[inline]
     pub(crate) fn new(gain: f32) -> Self {
         Self {
+            prev: gain,
             current: gain,
             target: gain,
             tau_nanos: DEFAULT_SMOOTHING_NANOS as f32,
@@ -73,14 +78,25 @@ impl GainSmoother {
     /// first configured.
     #[inline]
     pub(crate) fn reset(&mut self, gain: f32) {
+        self.prev = gain;
         self.current = gain;
         self.target = gain;
     }
 
-    /// The current, smoothed gain.
+    /// The current, smoothed gain (the value at the *end* of the most recent
+    /// [`advance`](Self::advance) — i.e. the end of the current block).
     #[inline]
     pub(crate) fn current(&self) -> f32 {
         self.current
+    }
+
+    /// The gain at the *start* of the current block (its value before the most
+    /// recent [`advance`](Self::advance)). Interpolating from here to
+    /// [`current`](Self::current) across the block's samples gives a per-sample
+    /// ramp that is continuous across block boundaries.
+    #[inline]
+    pub(crate) fn previous(&self) -> f32 {
+        self.prev
     }
 
     /// Whether the current gain has reached its target.
@@ -97,6 +113,10 @@ impl GainSmoother {
     /// independent — advancing once by `2 * dt` yields the same result as
     /// advancing twice by `dt`.
     pub(crate) fn advance(&mut self, nanos: u64) -> f32 {
+        // Remember where this block starts so the caller can ramp from `prev`
+        // to `current` across the block's samples.
+        self.prev = self.current;
+
         if self.is_settled() {
             // Already there; also collapse tiny residuals so it stays exact.
             self.current = self.target;
@@ -148,6 +168,40 @@ mod tests {
         let mut s = GainSmoother::new(0.5);
         assert_eq!(s.advance(DEFAULT_SMOOTHING_NANOS), 0.5);
         assert_eq!(s.current(), 0.5);
+    }
+
+    #[test]
+    fn previous_tracks_block_start_for_continuous_ramp() {
+        let mut s = GainSmoother::new(0.0);
+        s.set_target(1.0);
+
+        // Before any advance, previous == current (settled, no ramp).
+        assert_eq!(s.previous(), s.current());
+
+        // Each block's `previous` must equal the prior block's `current`, so a
+        // per-sample ramp from previous->current is continuous across blocks.
+        let mut last_end = s.current();
+
+        for _ in 0..20 {
+            s.advance(1_000_000);
+            assert_eq!(
+                s.previous(),
+                last_end,
+                "block start must equal previous block end"
+            );
+            assert!(s.current() >= s.previous());
+            last_end = s.current();
+        }
+    }
+
+    #[test]
+    fn reset_aligns_previous_and_current() {
+        let mut s = GainSmoother::new(0.0);
+        s.set_target(1.0);
+        s.advance(1_000_000);
+        s.reset(0.25);
+        assert_eq!(s.previous(), 0.25);
+        assert_eq!(s.current(), 0.25);
     }
 
     #[test]

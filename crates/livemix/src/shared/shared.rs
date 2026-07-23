@@ -1,7 +1,7 @@
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
@@ -210,38 +210,49 @@ impl<'a> SharedState<'a> {
 
     /// Set the volume for a port.
     pub(crate) fn update_state(&self, target: ControlTarget, mut f: impl FnMut(&mut State)) {
-        let mut ports = self.inner.ports.lock();
-        let mut buses = self.inner.buses.lock();
-        let control_groups = self.inner.control_groups.read();
+        let mut changed = false;
 
-        let targets = if let Some(targets) = control_groups.assignments.get(&target) {
-            targets
-        } else {
-            slice::from_ref(&target)
-        };
+        {
+            let mut ports = self.inner.ports.lock();
+            let mut buses = self.inner.buses.lock();
+            let control_groups = self.inner.control_groups.read();
 
-        for target in targets {
-            match *target {
-                ControlTarget::Port { id } => {
-                    if let Some(port) = ports.get_mut(&id) {
-                        f(&mut port.state);
-                        // Mirror into the lock-free cell the audio backend polls;
-                        // it needs no event, so only observers are notified.
-                        port.control.store(port.state);
-                        self.inner.notify_observers(ClientEvent::PortUpdated(id));
+            let targets = if let Some(targets) = control_groups.assignments.get(&target) {
+                targets
+            } else {
+                slice::from_ref(&target)
+            };
+
+            for target in targets {
+                match *target {
+                    ControlTarget::Port { id } => {
+                        if let Some(port) = ports.get_mut(&id) {
+                            f(&mut port.state);
+                            // Mirror into the lock-free cell the audio backend
+                            // polls each cycle. No event is queued for it.
+                            port.control.store(port.state);
+                            changed = true;
+                        }
                     }
-                }
-                ControlTarget::BusLink { id, link } => {
-                    if let Some(bus) = buses.get_mut(&id) {
-                        if let Some(bus_link) = bus.links.get_mut(&link) {
-                            f(&mut bus_link.state);
-                            bus_link.control.store(bus_link.state);
-                            self.inner
-                                .notify_observers(ClientEvent::LinkUpdated(id, link));
+                    ControlTarget::BusLink { id, link } => {
+                        if let Some(bus) = buses.get_mut(&id) {
+                            if let Some(bus_link) = bus.links.get_mut(&link) {
+                                f(&mut bus_link.state);
+                                bus_link.control.store(bus_link.state);
+                                changed = true;
+                            }
                         }
                     }
                 }
             }
+        }
+
+        // Coalesce observer notifications outside the state locks: a single
+        // dirty flag per client instead of an event (and a locked broadcast /
+        // DB write) per update. This keeps a rapid knob drag from starving the
+        // task that also drives audio.
+        if changed {
+            self.inner.mark_observers_state_dirty();
         }
     }
 
@@ -528,13 +539,14 @@ impl Inner {
         }
     }
 
-    /// Notify only observer clients (web frontends and persistence), skipping
-    /// the audio backend.
+    /// Mark control state (gain/mute/solo) dirty on observer clients (web
+    /// frontends and persistence), skipping the audio backend.
     ///
-    /// Used for control (gain/mute/solo) changes, which the audio backend reads
-    /// straight from the [`AtomicState`] mirror each process cycle and therefore
-    /// does not need delivered as an event.
-    pub(super) fn notify_observers(&self, event: ClientEvent) {
+    /// The audio backend reads control state straight from the [`AtomicState`]
+    /// mirror each process cycle, so it needs no notification at all. Observers
+    /// only need to know *that* something changed — a single coalescing flag
+    /// rather than a queued event per change — and then re-sync current state.
+    pub(super) fn mark_observers_state_dirty(&self) {
         for (_, client) in self.clients.lock().iter() {
             let Some(inner) = client.upgrade() else {
                 continue;
@@ -544,7 +556,7 @@ impl Inner {
                 continue;
             }
 
-            inner.send(event);
+            inner.mark_state_dirty();
         }
     }
 }
@@ -589,6 +601,8 @@ pub struct BusLink {
     pub(crate) state: State,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free meter level written by the audio backend.
+    pub(crate) meter: Arc<AtomicMeter>,
 }
 
 impl BusLink {
@@ -599,6 +613,7 @@ impl BusLink {
         Self {
             enabled,
             control: AtomicState::shared(state),
+            meter: AtomicMeter::shared(0.0),
             state,
         }
     }
@@ -716,6 +731,39 @@ impl AtomicState {
     }
 }
 
+/// A lock-free meter level for a single target.
+///
+/// The audio backend computes a peak-meter envelope inline while processing and
+/// stores it here each cycle; the meter broadcaster reads the latest value at
+/// UI frame rate. A single scalar per target replaces the raw sample buffers
+/// that used to be shipped over a channel.
+#[derive(Debug)]
+pub struct AtomicMeter {
+    bits: AtomicU32,
+}
+
+impl AtomicMeter {
+    /// Create a new shared meter cell seeded with `level`.
+    #[inline]
+    pub(crate) fn shared(level: f32) -> Arc<Self> {
+        Arc::new(Self {
+            bits: AtomicU32::new(level.to_bits()),
+        })
+    }
+
+    /// Store the latest meter level.
+    #[inline]
+    pub(crate) fn store(&self, level: f32) {
+        self.bits.store(level.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Load the latest meter level.
+    #[inline]
+    pub(crate) fn load(&self) -> f32 {
+        f32::from_bits(self.bits.load(Ordering::Relaxed))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Port {
     /// The direction of the port.
@@ -734,6 +782,8 @@ pub struct Port {
     pub(crate) state: State,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free meter level written by the audio backend.
+    pub(crate) meter: Arc<AtomicMeter>,
 }
 
 impl Port {
@@ -781,53 +831,9 @@ impl Port {
             channel,
             color,
             control: AtomicState::shared(state),
+            meter: AtomicMeter::shared(0.0),
             state,
         }
-    }
-}
-
-/// A sample buffer.
-#[derive(Clone)]
-pub(crate) struct SampleBuf {
-    pub(crate) rate: u32,
-    pub(crate) duration: u64,
-    pub(crate) data: Vec<f32>,
-}
-
-/// A collection of samples.
-pub struct Sampling {
-    pub(crate) samples: Vec<(SampleTarget, SampleBuf)>,
-    /// Stored buffers to avoid reallocations.
-    pub(crate) buffers: VecDeque<Vec<f32>>,
-}
-
-impl Sampling {
-    /// Allocate a buffer of the given size.
-    pub(crate) fn alloc(&mut self, capacity: usize, rate: u32, duration: u64) -> SampleBuf {
-        if let Some(mut buf) = self.buffers.pop_front() {
-            if buf.capacity() < capacity {
-                buf.clear();
-                buf.reserve(capacity);
-            }
-
-            return SampleBuf {
-                rate,
-                duration,
-                data: buf,
-            };
-        }
-
-        SampleBuf {
-            rate,
-            duration,
-            data: Vec::with_capacity(capacity),
-        }
-    }
-
-    /// Return a buffer to the pool.
-    pub(crate) fn free(&mut self, mut buf: SampleBuf) {
-        buf.data.clear();
-        self.buffers.push_back(buf.data);
     }
 }
 
@@ -841,7 +847,19 @@ pub(crate) struct Timings {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicState, State};
+    use super::{AtomicMeter, AtomicState, State};
+
+    #[test]
+    fn atomic_meter_round_trips() {
+        for &level in &[0.0f32, 0.5, 1.0, 2.5, f32::MIN_POSITIVE, f32::MAX] {
+            let cell = AtomicMeter::shared(level);
+            assert_eq!(cell.load().to_bits(), level.to_bits());
+
+            let cell = AtomicMeter::shared(0.0);
+            cell.store(level);
+            assert_eq!(cell.load().to_bits(), level.to_bits());
+        }
+    }
 
     fn assert_round_trip(state: State) {
         let cell = AtomicState::shared(state);

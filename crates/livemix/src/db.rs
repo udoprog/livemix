@@ -344,6 +344,45 @@ impl Db {
             }
         }
 
+        // Control state (gain/mute/solo) arrives via a coalescing dirty flag
+        // rather than per-change events, so a knob drag is persisted as one
+        // batched write per burst instead of one exclusive write per update.
+        if client.take_state_dirty() {
+            let ports = state.ports().lock();
+
+            for p in ports.values() {
+                ops.push(Op::UpsertPort {
+                    id: p.id,
+                    direction: p.direction.short().to_owned(),
+                    ord: p.order as i64,
+                    channel: p.channel.as_prop_value().into_owned(),
+                    color: p.color.to_string(),
+                    name: p.name.clone(),
+                    gain: p.state.gain as f64,
+                    mute: p.state.mute,
+                    solo: p.state.solo,
+                });
+            }
+
+            drop(ports);
+
+            let buses = state.shared_buses();
+
+            for b in buses.values() {
+                for (link, bl) in b.links.iter() {
+                    ops.push(Op::UpsertLink {
+                        bus_id: b.id,
+                        from: link.from,
+                        to: link.to,
+                        enabled: bl.enabled,
+                        gain: bl.state.gain as f64,
+                        mute: bl.state.mute,
+                        solo: bl.state.solo,
+                    });
+                }
+            }
+        }
+
         if ops.is_empty() {
             return Ok(());
         }

@@ -3,12 +3,11 @@ use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::slice;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
-use api::{BusId as ApiBusId, Link, PortId as ApiPortId, SampleTarget};
+use api::{BusId as ApiBusId, PortId as ApiPortId};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{ClientNode, ClientNodeId, Direction, Port, PortId, PortOutputBuffer, Stats, Stream};
@@ -22,11 +21,11 @@ use protocol::prop;
 use protocol::{Properties, id};
 use system::{EventFd, Interest, Poll, PollEvent, RecvBuf, Token};
 use tokio::io::unix::AsyncFd;
-use tokio::sync::mpsc::Sender;
 
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
-use crate::shared::{AtomicState, ClientEvent, Sampling, Timings};
+use crate::meter::PeakMeter;
+use crate::shared::{AtomicMeter, AtomicState, ClientEvent, Timings};
 
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -40,7 +39,9 @@ struct Output<'a> {
     ob: Option<PortOutputBuffer<'a>>,
     // The number of samples that have been initialized.
     init: usize,
-    gain: f32,
+    // Output-port gain at the start and end of this block, ramped per sample.
+    gain_start: f32,
+    gain_end: f32,
 }
 
 #[derive(Default, Clone)]
@@ -52,8 +53,10 @@ pub struct PortData {
     /// Lock-free handle to the shared control state (gain/mute/solo), polled
     /// once per process cycle instead of reacting to per-change events.
     control: Option<Arc<AtomicState>>,
-    /// Samples collected.
-    samples: Vec<f32>,
+    /// Peak-meter envelope, advanced inline while processing.
+    meter: PeakMeter,
+    /// Lock-free cell the meter level is published to for the UI.
+    meter_cell: Option<Arc<AtomicMeter>>,
     /// The audio format associated with the port.
     format: Option<object::AudioFormat>,
 }
@@ -65,7 +68,8 @@ impl PortData {
         self.mute = false;
         self.solo = false;
         self.control = None;
-        self.samples.clear();
+        self.meter = PeakMeter::default();
+        self.meter_cell = None;
     }
 }
 
@@ -76,8 +80,6 @@ pub struct AudioBackend<'a, P> {
     shutdown: &'a EventFd,
     notify: &'a EventFd,
     client: &'a SharedClient,
-    sampling_return: Receiver<Sampling>,
-    sampling_send: Sender<Sampling>,
     current_node: Option<ClientNodeId>,
     events: [PollEvent; 4],
     recv: RecvBuf,
@@ -116,8 +118,6 @@ where
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
-        sampling_return: Receiver<Sampling>,
-        sampling_send: Sender<Sampling>,
         poll: P,
     ) -> Result<Self> {
         let c = Connection::open()?;
@@ -159,8 +159,6 @@ where
             shutdown,
             notify,
             client,
-            sampling_return,
-            sampling_send,
             current_node: None,
             events,
             recv,
@@ -172,6 +170,8 @@ where
 
     fn run_stream(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
         while let Some(ev) = self.stream.run(self.poll.as_poll(), &mut self.recv)? {
+            tracing::trace!(?ev, "Processing stream event");
+
             match ev {
                 StreamEvent::Started => {
                     let mut properties = Properties::new();
@@ -226,60 +226,8 @@ where
                         self.client.shared().update_timings(update);
                     }
 
-                    if let Ok(mut sampling) = self.sampling_return.try_recv() {
-                        for d in self.inner.input_data.iter().chain(&self.inner.output_data) {
-                            if d.id.is_empty() {
-                                continue;
-                            }
-
-                            if d.samples.is_empty() {
-                                continue;
-                            }
-
-                            let rate = match d.format.as_ref() {
-                                Some(f) => f.rate,
-                                None => 0,
-                            };
-
-                            let id = SampleTarget::Port { id: d.id };
-                            let mut buf =
-                                sampling.alloc(d.samples.len(), rate, self.inner.duration);
-                            buf.data.extend_from_slice(&d.samples);
-                            sampling.samples.push((id, buf));
-                        }
-
-                        for b in &self.inner.bus_data {
-                            for (from, to) in b.routes.iter_ports() {
-                                let Some(link) = b.links.get(from.index(), to.index()) else {
-                                    continue;
-                                };
-
-                                if link.samples.is_empty() {
-                                    continue;
-                                }
-
-                                let Some(f) = self
-                                    .inner
-                                    .input_data
-                                    .get(from.index())
-                                    .and_then(|d| d.format.as_ref())
-                                else {
-                                    continue;
-                                };
-
-                                let id = SampleTarget::BusLink {
-                                    id: b.id,
-                                    link: Link::new(link.from, link.to),
-                                };
-                                let mut buf =
-                                    sampling.alloc(link.samples.len(), f.rate, self.inner.duration);
-                                buf.data.extend_from_slice(&link.samples);
-                                sampling.samples.push((id, buf));
-                            }
-                        }
-
-                        _ = self.sampling_send.try_send(sampling);
-                    }
+                    // Meter levels are computed inline in `process` and published
+                    // to per-target atomics; nothing is shipped from here.
                 }
                 StreamEvent::SetPortParam(SetPortParamEvent {
                     node_id,
@@ -385,19 +333,10 @@ impl<'a> AudioBackend<'a, Poll> {
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
-        sampling_return: Receiver<Sampling>,
-        sampling_send: Sender<Sampling>,
     ) -> Result<Self> {
         let poll = Poll::new()?;
 
-        Self::new_inner(
-            shutdown,
-            notify,
-            client,
-            sampling_return,
-            sampling_send,
-            poll,
-        )
+        Self::new_inner(shutdown, notify, client, poll)
     }
 
     /// Run the audio backend synchronously.
@@ -423,21 +362,12 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
-        sampling_return: Receiver<Sampling>,
-        sampling_send: Sender<Sampling>,
     ) -> Result<Self> {
         let poll = Poll::new()?;
         poll.set_nonblocking(true)?;
         let poll = AsyncFd::new(poll)?;
 
-        Self::new_inner(
-            shutdown,
-            notify,
-            client,
-            sampling_return,
-            sampling_send,
-            poll,
-        )
+        Self::new_inner(shutdown, notify, client, poll)
     }
 
     /// Run the audio backend asynchronously.
@@ -483,8 +413,10 @@ struct BusLink {
     /// Lock-free handle to the shared control state, polled once per process
     /// cycle instead of reacting to per-change events.
     control: Option<Arc<AtomicState>>,
-    /// Samples collected.
-    samples: Vec<f32>,
+    /// Peak-meter envelope, advanced inline while processing.
+    meter: PeakMeter,
+    /// Lock-free cell the meter level is published to for the UI.
+    meter_cell: Option<Arc<AtomicMeter>>,
 }
 
 impl Default for BusLink {
@@ -496,7 +428,8 @@ impl Default for BusLink {
             mute: false,
             solo: false,
             control: None,
-            samples: Vec::new(),
+            meter: PeakMeter::default(),
+            meter_cell: None,
         }
     }
 }
@@ -540,11 +473,6 @@ impl<T> Matrix<T> {
     }
 
     #[inline]
-    fn get(&self, x: usize, y: usize) -> Option<&T> {
-        self.data.get(x)?.get(y)
-    }
-
-    #[inline]
     fn get_mut(&mut self, x: usize, y: usize) -> Option<&mut T> {
         self.data.get_mut(x)?.get_mut(y)
     }
@@ -552,6 +480,11 @@ impl<T> Matrix<T> {
     #[inline]
     fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.data.iter_mut().flat_map(|row| row.iter_mut())
+    }
+
+    #[inline]
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.data.iter().flat_map(|row| row.iter())
     }
 }
 
@@ -567,14 +500,6 @@ where
             .unwrap_or_default()
             .iter_ones()
             .map(PortId::new)
-    }
-
-    #[inline]
-    fn iter_ports(&self) -> impl Iterator<Item = (PortId, PortId)> {
-        self.data.iter().enumerate().flat_map(|(from, row)| {
-            row.iter_ones()
-                .map(move |to| (PortId::new(from as u32), PortId::new(to)))
-        })
     }
 }
 
@@ -741,11 +666,23 @@ impl Processor {
             }
         }
 
-        let input_gain = if let Some(d) = self.input_data.get(port.id.index()) {
-            d.gain.current()
+        // Peak of this port's mixed input, fed into the meter envelopes (the
+        // input port's and each bus link it routes to).
+        let input_peak = self
+            .input_mix
+            .iter()
+            .fold(0.0f32, |peak, s| peak.max(s.abs()));
+
+        let (input_start, input_end) = if let Some(d) = self.input_data.get(port.id.index()) {
+            (d.gain.previous(), d.gain.current())
         } else {
-            1.0
+            (1.0, 1.0)
         };
+
+        // The gain ramps linearly across the block's `duration` samples, so a
+        // gain change is spread over every sample instead of stepping at the
+        // block boundary (which is what causes zipper-noise crackle).
+        let ramp_len = self.duration.max(1) as f32;
 
         'skip: {
             if let Some(PortData { mute: true, .. }) = self.input_data.get(port.id.index()) {
@@ -756,19 +693,18 @@ impl Processor {
                 let iter = bus.routes.iter_outputs(port.id.index());
 
                 for output_id in iter {
-                    let (bus_gain, bus_link) =
+                    let (bus_start, bus_end, bus_link) =
                         match bus.links.get_mut(port.id.index(), output_id.index()) {
-                            Some(d) if d.mute => (0.0, Some(d)),
-                            Some(d) => (d.gain.current(), Some(d)),
+                            Some(d) if d.mute => (0.0, 0.0, Some(d)),
+                            Some(d) => (d.gain.previous(), d.gain.current(), Some(d)),
                             // Since we don't want to blow people's eardrums off, IF
                             // we don't have a port setting, we assume that the
                             // channel is quiet.
-                            None => (0.0, None),
+                            None => (0.0, 0.0, None),
                         };
 
                     if let Some(d) = bus_link {
-                        d.samples.clear();
-                        d.samples.extend_from_slice(&self.input_mix);
+                        d.meter.attack(input_peak);
                     }
 
                     let Some(output) = outputs.get_mut(output_id.index()) else {
@@ -779,8 +715,11 @@ impl Processor {
                         continue;
                     };
 
-                    // Premultiply all the relevant gains for profit.
-                    let gain = input_gain * bus_gain * output.gain;
+                    // Premultiply all the relevant gains at the block's start and
+                    // end; the per-sample value is interpolated between them.
+                    let gain_start = input_start * bus_start * output.gain_start;
+                    let gain_end = input_end * bus_end * output.gain_end;
+                    let gain_step = (gain_end - gain_start) / ramp_len;
 
                     let output_buffer = ob.buffer();
                     let output_data = &output_buffer.datas[0];
@@ -804,12 +743,20 @@ impl Processor {
                             None => (&self.input_mix[..], &[][..]),
                         };
 
+                    // The two regions are contiguous within the block, so the
+                    // ramp continues from where the init region leaves off.
+                    let mut gain = gain_start;
+
                     for (o, i) in init.iter_mut().zip(input_mix_init) {
                         *o += *i * gain;
+                        gain += gain_step;
                     }
+
+                    let mut gain = gain_start + gain_step * init_at as f32;
 
                     for (o, i) in uninit.iter_mut().zip(input_mix_uninit) {
                         o.write(*i * gain);
+                        gain += gain_step;
                     }
 
                     output.init += uninit.len().min(input_mix_uninit.len());
@@ -817,9 +764,10 @@ impl Processor {
             }
         };
 
+        // The input port meter shows the (pre-fader) input signal, whether or
+        // not the port is muted.
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
-            d.samples.clear();
-            d.samples.extend_from_slice(&self.input_mix);
+            d.meter.attack(input_peak);
         }
 
         Ok(())
@@ -846,9 +794,15 @@ impl Processor {
                 .size_unchecked(output.init);
         }
 
+        // Meter the output signal before any mute is applied, so a muted output
+        // still shows its level.
+        let output_peak = output_region
+            .as_slice()
+            .iter()
+            .fold(0.0f32, |peak, s| peak.max(s.abs()));
+
         if let Some(d) = self.output_data.get_mut(output.port_id.index()) {
-            d.samples.clear();
-            d.samples.extend_from_slice(output_region.as_slice());
+            d.meter.attack(output_peak);
         }
 
         if let Some(PortData { mute: true, .. }) = self.output_data.get(output.port_id.index()) {
@@ -883,7 +837,7 @@ impl Processor {
     /// `ports`/`buses` lock or wakes this backend; only the latest value is
     /// observed and the smoother ramps towards it, avoiding clicks. Called
     /// exactly once per cycle.
-    fn advance_gains(&mut self, cycle_nanos: u64) {
+    fn advance_dynamics(&mut self, cycle_nanos: u64) {
         for d in self.output_data.iter_mut() {
             if let Some(control) = &d.control {
                 let s = control.load();
@@ -893,14 +847,12 @@ impl Processor {
             }
 
             d.gain.advance(cycle_nanos);
+            // Release the meter for the elapsed cycle before this cycle's peak
+            // is folded in during processing.
+            d.meter.decay(cycle_nanos);
         }
 
-        // Input ports: as above, but a false -> true mute transition must clear
-        // the stale metering samples on the bus links this input feeds, since
-        // they will no longer be updated while muted.
-        for (index, d) in self.input_data.iter_mut().enumerate() {
-            let was_muted = d.mute;
-
+        for d in self.input_data.iter_mut() {
             if let Some(control) = &d.control {
                 let s = control.load();
                 d.gain.set_target(s.gain);
@@ -909,16 +861,7 @@ impl Processor {
             }
 
             d.gain.advance(cycle_nanos);
-
-            if d.mute && !was_muted {
-                for bus in self.bus_data.iter_mut() {
-                    if bus.routes.iter_outputs(index).next().is_some() {
-                        for link in bus.links.iter_mut() {
-                            link.samples.clear();
-                        }
-                    }
-                }
-            }
+            d.meter.decay(cycle_nanos);
         }
 
         for bus in &mut self.bus_data {
@@ -931,6 +874,24 @@ impl Processor {
                 }
 
                 link.gain.advance(cycle_nanos);
+                link.meter.decay(cycle_nanos);
+            }
+        }
+    }
+
+    /// Publish each target's current meter level to its shared cell for the UI.
+    fn publish_meters(&self) {
+        for d in self.input_data.iter().chain(&self.output_data) {
+            if let Some(cell) = &d.meter_cell {
+                cell.store(d.meter.level());
+            }
+        }
+
+        for bus in &self.bus_data {
+            for link in bus.links.iter() {
+                if let Some(cell) = &link.meter_cell {
+                    cell.store(link.meter.level());
+                }
             }
         }
     }
@@ -966,27 +927,29 @@ impl Processor {
 
         // The wall-clock time this cycle represents, derived from the driver
         // clock's cycle duration (in samples) and rate (seconds per sample).
-        // Used to advance the gain smoothers by exactly one cycle.
+        // Advances the gain smoothers and releases the meters by exactly one
+        // cycle.
         let cycle_nanos = clock.nanos().unwrap_or(FALLBACK_CYCLE_NANOS);
-        self.advance_gains(cycle_nanos);
+
+        self.advance_dynamics(cycle_nanos);
 
         for port in node.ports.output_ports() {
+            let (gain_start, gain_end) = self
+                .output_data
+                .get(port.id.index())
+                .map(|d| (d.gain.previous(), d.gain.current()))
+                .unwrap_or((1.0, 1.0));
+
             outputs.push(Output {
                 port_id: port.id,
                 ob: None,
                 init: 0,
-                gain: self
-                    .output_data
-                    .get(port.id.index())
-                    .map(|d| d.gain.current())
-                    .unwrap_or(1.0),
+                gain_start,
+                gain_end,
             });
 
             if !self.format_matches(port, graph_rate) {
-                if let Some(d) = self.output_data.get_mut(port.id.index()) {
-                    d.samples.clear();
-                }
-
+                // Not processed this cycle; its meter simply releases to zero.
                 continue;
             }
 
@@ -995,10 +958,6 @@ impl Processor {
 
         for port in node.ports.input_ports() {
             if !self.format_matches(port, graph_rate) {
-                if let Some(d) = self.input_data.get_mut(port.id.index()) {
-                    d.samples.clear();
-                }
-
                 continue;
             }
 
@@ -1071,18 +1030,19 @@ impl Processor {
             last = Some((self.input_queue.len(), self.output_queue.len()));
         }
 
-        // Finally process the remaining input ports.
-        while let Some(port_id) = self.input_queue.pop_front() {
-            if let Some(d) = self.input_data.get_mut(port_id.index()) {
-                d.samples.clear();
-            }
-        }
+        // Drain any input ports that never produced data this cycle; their
+        // meters just release toward zero.
+        self.input_queue.clear();
 
         for mut output in outputs.drain(..) {
             if let Some(ob) = output.ob.take() {
                 self.handle_output(&mut output, ob)?;
             }
         }
+
+        // Publish the meter envelopes (decayed this cycle, attacked during
+        // processing) to their shared cells for the UI to read.
+        self.publish_meters();
 
         if let Some(timing) = node.end_process(&mut self.stats)? {
             self.timings.push_back(timing);
@@ -1115,6 +1075,8 @@ impl Processor {
         let mut node_changed = false;
 
         while let Some(ev) = client.next() {
+            tracing::trace!(?ev, "Processing client event");
+
             match ev {
                 ClientEvent::PortUpdated(id) => {
                     let shared = client.shared();
@@ -1183,6 +1145,8 @@ impl Processor {
                         // carried on this event. A freshly seen port snaps to its
                         // stored gain, an existing one ramps.
                         data.control = Some(p.control.clone());
+                        // And the meter cell the level is published to.
+                        data.meter_cell = Some(p.meter.clone());
 
                         if is_new {
                             data.gain.reset(p.state.gain);
@@ -1318,6 +1282,7 @@ impl Processor {
                         // Attach the lock-free control handle; gain/mute/solo are
                         // polled from it each process cycle.
                         data.control = Some(d.control.clone());
+                        data.meter_cell = Some(d.meter.clone());
                         data.mute = d.state.mute;
                         data.solo = d.state.solo;
                         d.enabled

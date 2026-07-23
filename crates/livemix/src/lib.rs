@@ -20,5 +20,7 @@ pub(crate) use gain_sampler::GainSampler;
 
 mod gain_smoother;
 
+mod meter;
+
 mod application;
 pub use self::application::Application;

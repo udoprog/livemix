@@ -1,112 +1,75 @@
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use anyhow::Result;
 use api::SampleTarget;
-use tokio::sync::mpsc::Receiver;
+use tokio::time::{self, Interval, MissedTickBehavior};
 
 use crate::Shared;
-use crate::shared::{SampleBuf, Sampling};
 
-const NANOS_PER_SEC: u64 = 1_000_000_000;
+/// Meter refresh interval (~60 fps).
+const FRAME: Duration = Duration::from_millis(16);
 
-#[derive(Default)]
-struct Entry {
-    start: u64,
-    buf: VecDeque<f32>,
-    sample: f32,
-    rate: u32,
-    duration: u64,
-}
-
-/// Components which takes the raw samples coming out of the audio backend and
-/// produces gain updates to all clients.
+/// Reads the audio backend's per-target meter levels at UI frame rate and fans
+/// them out to all clients.
+///
+/// The metering itself — a peak envelope with fast-attack / slow-release
+/// ballistics — is computed inline in the audio backend and published to
+/// lock-free per-target cells. This component only snapshots those cells on a
+/// timer, so it can never drift out of sync with the audio and no sample
+/// buffers are shuffled across the thread boundary.
 pub struct GainSampler {
     shared: Shared,
-    samples: BTreeMap<SampleTarget, Entry>,
-    sampling_receive: Receiver<Sampling>,
-    sampling_return: Sender<Sampling>,
-    free: Vec<SampleBuf>,
+    interval: Interval,
+    /// Reused scratch buffer for the per-frame snapshot.
+    samples: Vec<(SampleTarget, f32)>,
 }
 
 impl GainSampler {
-    pub fn new(
-        shared: Shared,
-        sampling_receive: Receiver<Sampling>,
-        sampling_return: Sender<Sampling>,
-    ) -> Self {
-        // Seed the channel.
-        for _ in 0..4 {
-            _ = sampling_return.send(Sampling {
-                samples: Vec::with_capacity(64),
-                buffers: VecDeque::from(vec![Vec::with_capacity(256); 64]),
-            });
-        }
+    pub fn new(shared: Shared) -> Self {
+        let mut interval = time::interval(FRAME);
+        // If we fall behind, skip missed frames rather than bursting.
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         Self {
             shared,
-            samples: BTreeMap::new(),
-            sampling_receive,
-            sampling_return,
-            free: Vec::new(),
+            interval,
+            samples: Vec::new(),
         }
     }
 
-    /// Fetch all samples seen so far.
+    /// Wait for the next frame, then snapshot and broadcast meter levels.
     pub async fn work(&mut self) -> Result<()> {
-        let Some(mut sampling) = self.sampling_receive.recv().await else {
-            return Ok(());
-        };
+        self.interval.tick().await;
 
-        let now = client::utils::get_monotonic_nsec()?;
+        self.samples.clear();
 
-        for (target, buf) in sampling.samples.drain(..) {
-            let e = self.samples.entry(target).or_default();
+        let state = self.shared.shared();
 
-            if e.rate != buf.rate || e.duration != buf.duration {
-                e.start = now;
-                e.rate = buf.rate;
-                e.duration = buf.duration;
-                e.buf.clear();
+        {
+            let ports = state.ports().lock();
+
+            for p in ports.values() {
+                self.samples
+                    .push((SampleTarget::Port { id: p.id }, p.meter.load()));
             }
-
-            e.buf.extend(&buf.data[..]);
-            self.free.push(buf);
         }
 
-        for buf in self.free.drain(..) {
-            sampling.free(buf);
+        {
+            let buses = state.buses().lock();
+
+            for b in buses.values() {
+                for (&link, bl) in b.links.iter() {
+                    if !bl.enabled {
+                        continue;
+                    }
+
+                    self.samples
+                        .push((SampleTarget::BusLink { id: b.id, link }, bl.meter.load()));
+                }
+            }
         }
 
-        _ = self.sampling_return.send(sampling);
-
-        for e in self.samples.values_mut() {
-            e.sample = 0.0;
-
-            if e.duration == 0 || e.rate == 0 {
-                continue;
-            }
-
-            let delta = now - e.start;
-            let max_samples = (e.rate as u64 * delta) / NANOS_PER_SEC;
-            let min_diff = (e.duration / 16).max(1);
-
-            if e.duration > max_samples && e.duration - max_samples > min_diff {
-                continue;
-            }
-
-            let max_samples = max_samples.next_multiple_of(e.duration) as usize;
-
-            for v in e.buf.drain(..max_samples.min(e.buf.len())) {
-                e.sample = e.sample.max(v.abs());
-            }
-
-            e.start = now;
-        }
-
-        let samples = self.samples.iter().map(|(key, e)| (key, e.sample));
-
-        self.shared.shared().update_client_samples(samples);
+        state.update_client_samples(self.samples.iter().map(|(t, v)| (t, *v)));
         Ok(())
     }
 }

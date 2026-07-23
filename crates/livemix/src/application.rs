@@ -68,9 +68,6 @@ where
     }
 
     pub async fn run(self) -> Result<()> {
-        let (sampling_sender_send, sampling_sender_recv) = tokio::sync::mpsc::channel(4);
-        let (sampling_return_send, sampling_return_recv) = std::sync::mpsc::channel();
-
         let db = match &self.config_path {
             Some(path) => Some(Db::open(path).context("opening configuration database")?),
             None => None,
@@ -106,13 +103,8 @@ where
                     let audio_shutdown = audio_shutdown.clone();
 
                     move || {
-                        let mut audio_backend = AudioBackend::new(
-                            &audio_shutdown,
-                            &audio_notify,
-                            &audio_client,
-                            sampling_return_recv,
-                            sampling_sender_send,
-                        )?;
+                        let mut audio_backend =
+                            AudioBackend::new(&audio_shutdown, &audio_notify, &audio_client)?;
 
                         audio_backend.run()?;
                         Ok::<_, anyhow::Error>(())
@@ -130,13 +122,8 @@ where
         macro_rules! audio_backend {
             () => {{
                 async {
-                    let mut audio_backend = AudioBackend::new_async(
-                        &audio_shutdown,
-                        &audio_notify,
-                        &audio_client,
-                        sampling_return_recv,
-                        sampling_sender_send,
-                    )?;
+                    let mut audio_backend =
+                        AudioBackend::new_async(&audio_shutdown, &audio_notify, &audio_client)?;
 
                     audio_backend.run_async().await
                 }
@@ -154,8 +141,7 @@ where
         let mut ctrl_f = pin!(ctrl_c());
         let mut shutdown = pin!(self.shutdown);
 
-        let mut resampler =
-            GainSampler::new(shared.clone(), sampling_sender_recv, sampling_return_send);
+        let mut resampler = GainSampler::new(shared.clone());
 
         loop {
             tokio::select! {
@@ -170,7 +156,10 @@ where
                 () = client.notified() => {
                     match &db {
                         Some(db) => db.apply(&client).await.context("persisting configuration")?,
-                        None => while client.next().is_some() {},
+                        None => {
+                            while client.next().is_some() {}
+                            client.take_state_dirty();
+                        }
                     }
                 }
                 _ = resampler.work() => {

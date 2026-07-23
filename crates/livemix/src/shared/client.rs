@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{BusId, ControlGroupId, ControlTarget, Link, PortId, SampleTarget};
@@ -68,6 +69,11 @@ pub(super) struct Inner {
     notify: ClientNotify,
     // Queue of client events.
     queue: Mutex<VecDeque<ClientEvent>>,
+    // Set when control state (gain/mute/solo) changed and the client should
+    // re-sync. This coalesces a burst of rapid updates (e.g. dragging a gain
+    // knob) into a single wake-up and a single re-sync, instead of one queued
+    // event and one round of locked work per update.
+    state_dirty: AtomicBool,
     // Input samples sent from the audio backend.
     sampling: Mutex<ClientSampling>,
     // Notification send when samples have been updated.
@@ -80,6 +86,26 @@ impl Inner {
     pub(crate) fn send(&self, event: ClientEvent) {
         self.queue.lock().push_back(event);
         self.notify.notify();
+    }
+
+    /// Mark the client's control state as dirty and wake it.
+    ///
+    /// Idempotent while already dirty: the wake-up only fires on the clean ->
+    /// dirty transition, so a stream of updates collapses to a single pending
+    /// notification. Safe because the producer stores the new state before
+    /// marking and the consumer reads the latest state after clearing the flag
+    /// (see [`Inner::take_state_dirty`]).
+    #[inline]
+    pub(crate) fn mark_state_dirty(&self) {
+        if !self.state_dirty.swap(true, Ordering::AcqRel) {
+            self.notify.notify();
+        }
+    }
+
+    /// Clear and return the control-state dirty flag.
+    #[inline]
+    pub(crate) fn take_state_dirty(&self) -> bool {
+        self.state_dirty.swap(false, Ordering::AcqRel)
     }
 
     /// Whether this client is the audio backend.
@@ -132,6 +158,7 @@ impl SharedClient {
                 shared,
                 notify,
                 queue: Mutex::new(VecDeque::new()),
+                state_dirty: AtomicBool::new(false),
                 sampling: Mutex::new(ClientSampling::default()),
                 samples_notify: Notify::new(),
             }),
@@ -186,6 +213,13 @@ impl SharedClient {
     #[inline]
     pub(crate) fn next(&self) -> Option<ClientEvent> {
         self.inner.queue.lock().pop_front()
+    }
+
+    /// Clear and return whether control state (gain/mute/solo) changed since the
+    /// last check, signalling the client to re-sync current state.
+    #[inline]
+    pub(crate) fn take_state_dirty(&self) -> bool {
+        self.inner.take_state_dirty()
     }
 
     /// Get the full shared state.
