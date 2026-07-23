@@ -14,8 +14,8 @@ iso3166 = { path = "../iso3166" }
 locales = { path = "../locales" }
 musli = { version = "0.0.149" }
 musli-web = { version = "0.4.3", features = ["api"] }
-base64 = "0.22.1"
-rand = { version = "0.9.2", optional = true }
+base64 = "0.23.0"
+rand = { version = "0.10.0", optional = true }
 sqll = { version = "0.14.3", optional = true }
 yew = { version = "0.23.0", optional = true }
 implicit-clone = { version = "0.6.0", optional = true }

@@ -16,5 +16,5 @@ system = { path = "../system", default-features = false }
 zerocopy = { path = "../zerocopy", default-features = false }
 
 bittle = "0.6.0"
-libspa-sys = { version = "0.8.0", optional = true }
-pipewire-sys = { version = "0.8.0", optional = true }
+libspa-sys = { version = "0.10.0", optional = true }
+pipewire-sys = { version = "0.10.0", optional = true }
