@@ -330,7 +330,9 @@ impl Component for App {
                             }
                         }
                     }
-                    api::StateEvent::ControlTargetRemoved(api::ControlTargetRemovedEvent { target }) => {
+                    api::StateEvent::ControlTargetRemoved(api::ControlTargetRemovedEvent {
+                        target,
+                    }) => {
                         self.global
                             .control_groups()
                             .borrow_mut()

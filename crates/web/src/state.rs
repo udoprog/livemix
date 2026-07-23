@@ -4,8 +4,7 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId,
-    SampleTarget,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId, SampleTarget,
 };
 
 #[derive(Debug)]

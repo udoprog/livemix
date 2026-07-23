@@ -105,8 +105,7 @@ struct Write {
     #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
     #[sql = "color = excluded.color, name = excluded.name, gain = excluded.gain,"]
     #[sql = "mute = excluded.mute, solo = excluded.solo"]
-    upsert_port:
-        TypedStatement<(PortId, String, i64, String, String, String, f64, bool, bool), ()>,
+    upsert_port: TypedStatement<(PortId, String, i64, String, String, String, f64, bool, bool), ()>,
     #[sql = "DELETE FROM ports WHERE id = ?"]
     delete_port: TypedStatement<(PortId,), ()>,
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
@@ -458,7 +457,11 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
 }
 
 /// Delete a single target from a specific control group.
-fn delete_target_in_group(w: &mut Write, group_id: ControlGroupId, target: ControlTarget) -> Result<()> {
+fn delete_target_in_group(
+    w: &mut Write,
+    group_id: ControlGroupId,
+    target: ControlTarget,
+) -> Result<()> {
     match target {
         ControlTarget::Port { id } => {
             w.delete_port_target.execute((group_id, id))?;

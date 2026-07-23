@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::slice;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -25,7 +26,7 @@ use tokio::sync::mpsc::Sender;
 
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
-use crate::shared::{ClientEvent, Sampling, Timings};
+use crate::shared::{AtomicState, ClientEvent, Sampling, Timings};
 
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -44,10 +45,13 @@ struct Output<'a> {
 
 #[derive(Default, Clone)]
 pub struct PortData {
-    uuid: ApiPortId,
+    id: ApiPortId,
     gain: GainSmoother,
     mute: bool,
     solo: bool,
+    /// Lock-free handle to the shared control state (gain/mute/solo), polled
+    /// once per process cycle instead of reacting to per-change events.
+    control: Option<Arc<AtomicState>>,
     /// Samples collected.
     samples: Vec<f32>,
     /// The audio format associated with the port.
@@ -56,10 +60,11 @@ pub struct PortData {
 
 impl PortData {
     fn clear(&mut self) {
-        self.uuid = ApiPortId::EMPTY;
+        self.id = ApiPortId::EMPTY;
         self.gain.reset(1.0);
         self.mute = false;
         self.solo = false;
+        self.control = None;
         self.samples.clear();
     }
 }
@@ -223,7 +228,7 @@ where
 
                     if let Ok(mut sampling) = self.sampling_return.try_recv() {
                         for d in self.inner.input_data.iter().chain(&self.inner.output_data) {
-                            if d.uuid.is_empty() {
+                            if d.id.is_empty() {
                                 continue;
                             }
 
@@ -236,7 +241,7 @@ where
                                 None => 0,
                             };
 
-                            let id = SampleTarget::Port { id: d.uuid };
+                            let id = SampleTarget::Port { id: d.id };
                             let mut buf =
                                 sampling.alloc(d.samples.len(), rate, self.inner.duration);
                             buf.data.extend_from_slice(&d.samples);
@@ -475,6 +480,9 @@ struct BusLink {
     gain: GainSmoother,
     mute: bool,
     solo: bool,
+    /// Lock-free handle to the shared control state, polled once per process
+    /// cycle instead of reacting to per-change events.
+    control: Option<Arc<AtomicState>>,
     /// Samples collected.
     samples: Vec<f32>,
 }
@@ -487,6 +495,7 @@ impl Default for BusLink {
             gain: GainSmoother::new(1.0),
             mute: false,
             solo: false,
+            control: None,
             samples: Vec::new(),
         }
     }
@@ -865,16 +874,62 @@ impl Processor {
         Ok(())
     }
 
-    /// Advance every gain smoother by the wall-clock time of a single process
-    /// cycle. Called exactly once per cycle so gain changes ramp instead of
-    /// stepping, avoiding audible clicks.
+    /// Pull the latest control state (gain/mute/solo) from the lock-free
+    /// mirrors and advance every gain smoother by the wall-clock time of a
+    /// single process cycle.
+    ///
+    /// Reading the control state here — rather than reacting to an event per
+    /// change — means a fast gain-knob drag never contends on the shared
+    /// `ports`/`buses` lock or wakes this backend; only the latest value is
+    /// observed and the smoother ramps towards it, avoiding clicks. Called
+    /// exactly once per cycle.
     fn advance_gains(&mut self, cycle_nanos: u64) {
-        for d in self.input_data.iter_mut().chain(&mut self.output_data) {
+        for d in self.output_data.iter_mut() {
+            if let Some(control) = &d.control {
+                let s = control.load();
+                d.gain.set_target(s.gain);
+                d.mute = s.mute;
+                d.solo = s.solo;
+            }
+
             d.gain.advance(cycle_nanos);
+        }
+
+        // Input ports: as above, but a false -> true mute transition must clear
+        // the stale metering samples on the bus links this input feeds, since
+        // they will no longer be updated while muted.
+        for (index, d) in self.input_data.iter_mut().enumerate() {
+            let was_muted = d.mute;
+
+            if let Some(control) = &d.control {
+                let s = control.load();
+                d.gain.set_target(s.gain);
+                d.mute = s.mute;
+                d.solo = s.solo;
+            }
+
+            d.gain.advance(cycle_nanos);
+
+            if d.mute && !was_muted {
+                for bus in self.bus_data.iter_mut() {
+                    if bus.routes.iter_outputs(index).next().is_some() {
+                        for link in bus.links.iter_mut() {
+                            link.samples.clear();
+                        }
+                    }
+                }
+            }
         }
 
         for bus in &mut self.bus_data {
             for link in bus.links.iter_mut() {
+                if let Some(control) = &link.control {
+                    let s = control.load();
+                    link.gain.set_target(s.gain);
+                    link.mute = s.mute;
+                    link.solo = s.solo;
+                }
+
                 link.gain.advance(cycle_nanos);
             }
         }
@@ -1061,21 +1116,21 @@ impl Processor {
 
         while let Some(ev) = client.next() {
             match ev {
-                ClientEvent::PortUpdated(uuid) => {
+                ClientEvent::PortUpdated(id) => {
                     let shared = client.shared();
                     let ports = shared.shared_ports();
                     let node = stream.node_mut(node_id)?;
 
-                    let Some(p) = ports.get(uuid) else {
+                    let Some(p) = ports.get(id) else {
                         // Port has already been removed.
                         continue;
                     };
 
                     // A freshly seen port should adopt its gain immediately; an
                     // update to an existing port should ramp to it.
-                    let is_new = !self.to_port.contains_key(&uuid);
+                    let is_new = !self.to_port.contains_key(&id);
 
-                    let local_id = if let Some((_, local_id)) = self.to_port.get(&uuid).copied() {
+                    let local_id = if let Some((_, local_id)) = self.to_port.get(&id).copied() {
                         let port = node.ports.get_mut(api_direction(p.direction), local_id)?;
 
                         if port.props.insert(prop::PORT_NAME, &p.name) {
@@ -1107,7 +1162,7 @@ impl Processor {
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
                         add_port_params(port)?;
 
-                        self.to_port.insert(uuid, (port.direction, port.id));
+                        self.to_port.insert(id, (port.direction, port.id));
                         port.id
                     };
 
@@ -1121,7 +1176,13 @@ impl Processor {
                     }
 
                     if let Some(data) = datas.get_mut(local_id.index()) {
-                        data.uuid = p.id;
+                        data.id = p.id;
+
+                        // Attach the lock-free control handle; gain/mute/solo are
+                        // then polled from it each process cycle rather than
+                        // carried on this event. A freshly seen port snaps to its
+                        // stored gain, an existing one ramps.
+                        data.control = Some(p.control.clone());
 
                         if is_new {
                             data.gain.reset(p.state.gain);
@@ -1131,22 +1192,6 @@ impl Processor {
 
                         data.mute = p.state.mute;
                         data.solo = p.state.solo;
-
-                        // If the port is muted, and it's an input buffer, we
-                        // need to zero the collected samples in the bus link
-                        // since they'll no longer be updating.
-                        if data.mute && matches!(p.direction, api::Direction::Input) {
-                            for bus in self.bus_data.iter_mut() {
-                                let has_one =
-                                    bus.routes.iter_outputs(local_id.index()).next().is_some();
-
-                                if has_one {
-                                    for link in bus.links.iter_mut() {
-                                        link.samples.clear();
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 ClientEvent::PortRemoved(port_id) => {
@@ -1228,7 +1273,7 @@ impl Processor {
                         self.to_bus.insert(bus.id, bus_id);
                     }
                 }
-                ClientEvent::LinkUpdated(bus_uuid, link) => {
+                ClientEvent::LinkUpdated(bus_id, link) => {
                     let shared = client.shared();
                     let buses = shared.shared_buses();
 
@@ -1240,28 +1285,39 @@ impl Processor {
                         continue;
                     };
 
-                    let Some(bus_id) = self.to_bus.get(&bus_uuid) else {
+                    let Some(bus_local_id) = self.to_bus.get(&bus_id) else {
                         continue;
                     };
 
-                    let Some(b) = buses.get(&bus_uuid) else {
+                    let Some(bus) = buses.get(&bus_id) else {
                         continue;
                     };
 
-                    let Some(bus) = self.bus_data.get_mut(bus_id.index()) else {
+                    let Some(bus_data) = self.bus_data.get_mut(bus_local_id.index()) else {
                         continue;
                     };
 
-                    bus.links
+                    bus_data
+                        .links
                         .reserve(from.index(), to.index(), BusLink::default());
 
                     let enabled = if let (Some(data), Some(d)) = (
-                        bus.links.get_mut(from.index(), to.index()),
-                        b.links.get(&link),
+                        bus_data.links.get_mut(from.index(), to.index()),
+                        bus.links.get(&link),
                     ) {
                         data.from = link.from;
                         data.to = link.to;
-                        data.gain.set_target(d.state.gain);
+
+                        // Snap on first attach, ramp on subsequent updates.
+                        if data.control.is_none() {
+                            data.gain.reset(d.state.gain);
+                        } else {
+                            data.gain.set_target(d.state.gain);
+                        }
+
+                        // Attach the lock-free control handle; gain/mute/solo are
+                        // polled from it each process cycle.
+                        data.control = Some(d.control.clone());
                         data.mute = d.state.mute;
                         data.solo = d.state.solo;
                         d.enabled
@@ -1270,9 +1326,13 @@ impl Processor {
                     };
 
                     if enabled {
-                        bus.routes.set_bit(from.index() as u32, to.index() as u32);
+                        bus_data
+                            .routes
+                            .set_bit(from.index() as u32, to.index() as u32);
                     } else {
-                        bus.routes.clear_bit(from.index() as u32, to.index() as u32);
+                        bus_data
+                            .routes
+                            .clear_bit(from.index() as u32, to.index() as u32);
                     }
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }

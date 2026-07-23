@@ -1,12 +1,12 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::slice;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId,
-    SampleTarget,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, Link, PortId, SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -225,14 +225,19 @@ impl<'a> SharedState<'a> {
                 ControlTarget::Port { id } => {
                     if let Some(port) = ports.get_mut(&id) {
                         f(&mut port.state);
-                        self.inner.notify(ClientEvent::PortUpdated(id));
+                        // Mirror into the lock-free cell the audio backend polls;
+                        // it needs no event, so only observers are notified.
+                        port.control.store(port.state);
+                        self.inner.notify_observers(ClientEvent::PortUpdated(id));
                     }
                 }
                 ControlTarget::BusLink { id, link } => {
                     if let Some(bus) = buses.get_mut(&id) {
                         if let Some(bus_link) = bus.links.get_mut(&link) {
                             f(&mut bus_link.state);
-                            self.inner.notify(ClientEvent::LinkUpdated(id, link));
+                            bus_link.control.store(bus_link.state);
+                            self.inner
+                                .notify_observers(ClientEvent::LinkUpdated(id, link));
                         }
                     }
                 }
@@ -426,6 +431,10 @@ impl<'a> SharedState<'a> {
         };
 
         f(data);
+        // Keep the lock-free mirror consistent. This path also toggles `enabled`
+        // (a routing change), so unlike `update_state` the audio backend still
+        // needs the event — a full notify.
+        data.control.store(data.state);
 
         self.inner.notify(ClientEvent::LinkUpdated(bus_id, link));
     }
@@ -437,11 +446,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Assign a target to an existing control group.
-    pub(crate) fn assign_to_control_group(
-        &self,
-        group_id: ControlGroupId,
-        target: ControlTarget,
-    ) {
+    pub(crate) fn assign_to_control_group(&self, group_id: ControlGroupId, target: ControlTarget) {
         let mut control_groups = self.inner.control_groups.write();
 
         let group = control_groups.groups.entry(group_id).or_default();
@@ -522,6 +527,26 @@ impl Inner {
             inner.send(event);
         }
     }
+
+    /// Notify only observer clients (web frontends and persistence), skipping
+    /// the audio backend.
+    ///
+    /// Used for control (gain/mute/solo) changes, which the audio backend reads
+    /// straight from the [`AtomicState`] mirror each process cycle and therefore
+    /// does not need delivered as an event.
+    pub(super) fn notify_observers(&self, event: ClientEvent) {
+        for (_, client) in self.clients.lock().iter() {
+            let Some(inner) = client.upgrade() else {
+                continue;
+            };
+
+            if inner.is_audio_backend() {
+                continue;
+            }
+
+            inner.send(event);
+        }
+    }
 }
 
 /// Shared access to input and output ports.
@@ -556,25 +581,40 @@ impl SharedBuses<'_> {
 }
 
 /// The settings for a bus port.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BusLink {
     /// If the link is enabled.
     pub(crate) enabled: bool,
     /// The state of the bus link.
     pub(crate) state: State,
+    /// Lock-free mirror of `state` read by the audio backend.
+    pub(crate) control: Arc<AtomicState>,
+}
+
+impl BusLink {
+    /// Construct a bus link from its enabled flag and state, seeding the
+    /// lock-free control mirror.
+    #[inline]
+    pub(crate) fn new(enabled: bool, state: State) -> Self {
+        Self {
+            enabled,
+            control: AtomicState::shared(state),
+            state,
+        }
+    }
 }
 
 impl Default for BusLink {
     #[inline]
     fn default() -> Self {
-        Self {
-            enabled: false,
-            state: State {
+        Self::new(
+            false,
+            State {
                 gain: 1.0,
                 mute: false,
                 solo: false,
             },
-        }
+        )
     }
 }
 
@@ -616,6 +656,66 @@ pub struct State {
     pub(crate) solo: bool,
 }
 
+const MUTE_BIT: u64 = 1 << 32;
+const SOLO_BIT: u64 = 1 << 33;
+
+/// A lock-free mirror of a [`State`].
+///
+/// Control changes (gain/mute/solo) are stored here as well as in the
+/// authoritative [`State`]. The audio backend holds an `Arc` to this cell and
+/// reads the latest value once per process cycle, so rapid updates (e.g.
+/// dragging a gain knob) never contend on the `ports`/`buses` mutex or wake the
+/// audio backend — only the latest value matters, and the smoother interpolates
+/// towards it. The whole state is packed into a single atomic so gain, mute and
+/// solo are always read as a consistent snapshot.
+#[derive(Debug)]
+pub struct AtomicState {
+    bits: AtomicU64,
+}
+
+impl AtomicState {
+    #[inline]
+    fn pack(state: State) -> u64 {
+        let mut bits = u64::from(state.gain.to_bits());
+
+        if state.mute {
+            bits |= MUTE_BIT;
+        }
+
+        if state.solo {
+            bits |= SOLO_BIT;
+        }
+
+        bits
+    }
+
+    /// Create a new shared atomic mirror seeded with `state`.
+    #[inline]
+    pub(crate) fn shared(state: State) -> Arc<Self> {
+        Arc::new(Self {
+            bits: AtomicU64::new(Self::pack(state)),
+        })
+    }
+
+    /// Store the latest state.
+    #[inline]
+    pub(crate) fn store(&self, state: State) {
+        self.bits.store(Self::pack(state), Ordering::Relaxed);
+    }
+
+    /// Load the latest state.
+    #[inline]
+    pub(crate) fn load(&self) -> State {
+        let bits = self.bits.load(Ordering::Relaxed);
+
+        State {
+            gain: f32::from_bits(bits as u32),
+            mute: bits & MUTE_BIT != 0,
+            solo: bits & SOLO_BIT != 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Port {
     /// The direction of the port.
@@ -632,6 +732,8 @@ pub struct Port {
     pub(crate) color: Color,
     /// The port state.
     pub(crate) state: State,
+    /// Lock-free mirror of `state` read by the audio backend.
+    pub(crate) control: Arc<AtomicState>,
 }
 
 impl Port {
@@ -644,6 +746,33 @@ impl Port {
         channel: Channel,
         color: Color,
     ) -> Self {
+        Self::from_state(
+            direction,
+            id,
+            order,
+            name,
+            channel,
+            color,
+            State {
+                gain: 0.0,
+                mute: false,
+                solo: false,
+            },
+        )
+    }
+
+    /// Construct a port from an explicit state, seeding the lock-free control
+    /// mirror. Used when building the shared state from persisted config.
+    #[inline]
+    pub(crate) fn from_state(
+        direction: Direction,
+        id: PortId,
+        order: u32,
+        name: String,
+        channel: Channel,
+        color: Color,
+        state: State,
+    ) -> Self {
         Self {
             direction,
             id,
@@ -651,11 +780,8 @@ impl Port {
             name,
             channel,
             color,
-            state: State {
-                gain: 0.0,
-                mute: false,
-                solo: false,
-            },
+            control: AtomicState::shared(state),
+            state,
         }
     }
 }
@@ -711,4 +837,75 @@ pub(crate) struct Timings {
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AtomicState, State};
+
+    fn assert_round_trip(state: State) {
+        let cell = AtomicState::shared(state);
+        let got = cell.load();
+        assert_eq!(got.gain.to_bits(), state.gain.to_bits());
+        assert_eq!(got.mute, state.mute);
+        assert_eq!(got.solo, state.solo);
+
+        // Also exercise the store path with a fresh cell.
+        let cell = AtomicState::shared(State {
+            gain: 0.0,
+            mute: false,
+            solo: false,
+        });
+        cell.store(state);
+        let got = cell.load();
+        assert_eq!(got.gain.to_bits(), state.gain.to_bits());
+        assert_eq!(got.mute, state.mute);
+        assert_eq!(got.solo, state.solo);
+    }
+
+    #[test]
+    fn atomic_state_round_trips_all_flag_combinations() {
+        for mute in [false, true] {
+            for solo in [false, true] {
+                assert_round_trip(State {
+                    gain: 0.5,
+                    mute,
+                    solo,
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn atomic_state_round_trips_gain_values() {
+        for &gain in &[0.0f32, 1.0, 0.333, 2.5, f32::MIN_POSITIVE, f32::MAX] {
+            assert_round_trip(State {
+                gain,
+                mute: true,
+                solo: false,
+            });
+        }
+    }
+
+    #[test]
+    fn atomic_state_flags_do_not_corrupt_gain() {
+        // The flag bits live above the 32-bit gain, so setting them must never
+        // alter the recovered gain.
+        let base = State {
+            gain: 0.75,
+            mute: false,
+            solo: false,
+        };
+
+        let both = State {
+            gain: 0.75,
+            mute: true,
+            solo: true,
+        };
+
+        assert_eq!(
+            AtomicState::shared(base).load().gain.to_bits(),
+            AtomicState::shared(both).load().gain.to_bits()
+        );
+    }
 }

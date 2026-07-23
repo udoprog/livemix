@@ -82,6 +82,15 @@ impl Inner {
         self.notify.notify();
     }
 
+    /// Whether this client is the audio backend.
+    ///
+    /// The audio backend is the sole [`ClientNotify::EventFd`] client; observer
+    /// clients (web, persistence) use [`ClientNotify::Notify`].
+    #[inline]
+    pub(super) fn is_audio_backend(&self) -> bool {
+        matches!(self.notify, ClientNotify::EventFd(..))
+    }
+
     /// Update samples.
     #[inline]
     pub(crate) fn update_samples<'s>(

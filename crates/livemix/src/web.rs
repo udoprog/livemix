@@ -96,7 +96,8 @@ async fn handler(
                     }))?;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
-                    server.broadcast(api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }))?;
+                    server
+                        .broadcast(api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }))?;
                 }
                 ClientEvent::LinkUpdated(bus_id, link) => {
                     let ports = shared.shared_buses();

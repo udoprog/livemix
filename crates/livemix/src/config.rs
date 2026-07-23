@@ -72,19 +72,19 @@ pub(crate) struct Port {
 
 impl Port {
     pub(crate) fn to_shared(&self) -> shared::Port {
-        shared::Port {
-            direction: self.direction,
-            id: self.id,
-            order: self.order,
-            name: self.name.clone(),
-            channel: self.channel,
-            color: self.color,
-            state: shared::State {
+        shared::Port::from_state(
+            self.direction,
+            self.id,
+            self.order,
+            self.name.clone(),
+            self.channel,
+            self.color,
+            shared::State {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
             },
-        }
+        )
     }
 }
 
@@ -104,14 +104,14 @@ pub(crate) struct BusLink {
 impl BusLink {
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::BusLink {
-        shared::BusLink {
-            enabled: self.enabled,
-            state: shared::State {
+        shared::BusLink::new(
+            self.enabled,
+            shared::State {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
             },
-        }
+        )
     }
 }
 

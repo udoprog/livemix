@@ -123,13 +123,6 @@ impl IdSet {
     }
 }
 
-impl Default for IdSet {
-    #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl fmt::Debug for IdSet {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -4,372 +4,1470 @@
 use super::Locale;
 
 pub const ENTRIES: &[Locale] = &[
-    Locale { language: "aar", country: "ER" },
-    Locale { language: "afr", country: "NA" },
-    Locale { language: "afr", country: "ZA" },
-    Locale { language: "amh", country: "ET" },
-    Locale { language: "ara", country: "AE" },
-    Locale { language: "ara", country: "BH" },
-    Locale { language: "ara", country: "DJ" },
-    Locale { language: "ara", country: "DZ" },
-    Locale { language: "ara", country: "EG" },
-    Locale { language: "ara", country: "ER" },
-    Locale { language: "ara", country: "IL" },
-    Locale { language: "ara", country: "IQ" },
-    Locale { language: "ara", country: "JO" },
-    Locale { language: "ara", country: "KM" },
-    Locale { language: "ara", country: "KW" },
-    Locale { language: "ara", country: "LB" },
-    Locale { language: "ara", country: "LY" },
-    Locale { language: "ara", country: "MA" },
-    Locale { language: "ara", country: "MR" },
-    Locale { language: "ara", country: "OM" },
-    Locale { language: "ara", country: "PS" },
-    Locale { language: "ara", country: "QA" },
-    Locale { language: "ara", country: "SA" },
-    Locale { language: "ara", country: "SD" },
-    Locale { language: "ara", country: "SO" },
-    Locale { language: "ara", country: "SY" },
-    Locale { language: "ara", country: "TD" },
-    Locale { language: "ara", country: "TN" },
-    Locale { language: "ara", country: "YE" },
-    Locale { language: "aym", country: "BO" },
-    Locale { language: "aze", country: "AZ" },
-    Locale { language: "bel", country: "BY" },
-    Locale { language: "ben", country: "BD" },
-    Locale { language: "bis", country: "VU" },
-    Locale { language: "bos", country: "BA" },
-    Locale { language: "bos", country: "ME" },
-    Locale { language: "bul", country: "BG" },
-    Locale { language: "cat", country: "AD" },
-    Locale { language: "ces", country: "CZ" },
-    Locale { language: "cha", country: "GU" },
-    Locale { language: "cha", country: "MP" },
-    Locale { language: "dan", country: "DK" },
-    Locale { language: "deu", country: "AT" },
-    Locale { language: "deu", country: "BE" },
-    Locale { language: "deu", country: "CH" },
-    Locale { language: "deu", country: "DE" },
-    Locale { language: "deu", country: "LI" },
-    Locale { language: "deu", country: "LU" },
-    Locale { language: "deu", country: "VA" },
-    Locale { language: "div", country: "MV" },
-    Locale { language: "dzo", country: "BT" },
-    Locale { language: "ell", country: "CY" },
-    Locale { language: "ell", country: "GR" },
-    Locale { language: "eng", country: "AG" },
-    Locale { language: "eng", country: "AI" },
-    Locale { language: "eng", country: "AQ" },
-    Locale { language: "eng", country: "AS" },
-    Locale { language: "eng", country: "AU" },
-    Locale { language: "eng", country: "BB" },
-    Locale { language: "eng", country: "BM" },
-    Locale { language: "eng", country: "BS" },
-    Locale { language: "eng", country: "BW" },
-    Locale { language: "eng", country: "BZ" },
-    Locale { language: "eng", country: "CA" },
-    Locale { language: "eng", country: "CC" },
-    Locale { language: "eng", country: "CK" },
-    Locale { language: "eng", country: "CM" },
-    Locale { language: "eng", country: "CW" },
-    Locale { language: "eng", country: "CX" },
-    Locale { language: "eng", country: "DM" },
-    Locale { language: "eng", country: "ER" },
-    Locale { language: "eng", country: "FJ" },
-    Locale { language: "eng", country: "FK" },
-    Locale { language: "eng", country: "FM" },
-    Locale { language: "eng", country: "GB" },
-    Locale { language: "eng", country: "GD" },
-    Locale { language: "eng", country: "GG" },
-    Locale { language: "eng", country: "GH" },
-    Locale { language: "eng", country: "GI" },
-    Locale { language: "eng", country: "GM" },
-    Locale { language: "eng", country: "GS" },
-    Locale { language: "eng", country: "GU" },
-    Locale { language: "eng", country: "GY" },
-    Locale { language: "eng", country: "HK" },
-    Locale { language: "eng", country: "HM" },
-    Locale { language: "eng", country: "IE" },
-    Locale { language: "eng", country: "IM" },
-    Locale { language: "eng", country: "IN" },
-    Locale { language: "eng", country: "IO" },
-    Locale { language: "eng", country: "JE" },
-    Locale { language: "eng", country: "JM" },
-    Locale { language: "eng", country: "KE" },
-    Locale { language: "eng", country: "KI" },
-    Locale { language: "eng", country: "KN" },
-    Locale { language: "eng", country: "KY" },
-    Locale { language: "eng", country: "LC" },
-    Locale { language: "eng", country: "LR" },
-    Locale { language: "eng", country: "LS" },
-    Locale { language: "eng", country: "MF" },
-    Locale { language: "eng", country: "MH" },
-    Locale { language: "eng", country: "MP" },
-    Locale { language: "eng", country: "MS" },
-    Locale { language: "eng", country: "MT" },
-    Locale { language: "eng", country: "MU" },
-    Locale { language: "eng", country: "MW" },
-    Locale { language: "eng", country: "NA" },
-    Locale { language: "eng", country: "NF" },
-    Locale { language: "eng", country: "NG" },
-    Locale { language: "eng", country: "NR" },
-    Locale { language: "eng", country: "NU" },
-    Locale { language: "eng", country: "NZ" },
-    Locale { language: "eng", country: "PG" },
-    Locale { language: "eng", country: "PH" },
-    Locale { language: "eng", country: "PK" },
-    Locale { language: "eng", country: "PN" },
-    Locale { language: "eng", country: "PR" },
-    Locale { language: "eng", country: "PW" },
-    Locale { language: "eng", country: "RW" },
-    Locale { language: "eng", country: "SB" },
-    Locale { language: "eng", country: "SC" },
-    Locale { language: "eng", country: "SD" },
-    Locale { language: "eng", country: "SG" },
-    Locale { language: "eng", country: "SH" },
-    Locale { language: "eng", country: "SL" },
-    Locale { language: "eng", country: "SS" },
-    Locale { language: "eng", country: "SX" },
-    Locale { language: "eng", country: "SZ" },
-    Locale { language: "eng", country: "TC" },
-    Locale { language: "eng", country: "TK" },
-    Locale { language: "eng", country: "TO" },
-    Locale { language: "eng", country: "TT" },
-    Locale { language: "eng", country: "TV" },
-    Locale { language: "eng", country: "TZ" },
-    Locale { language: "eng", country: "UG" },
-    Locale { language: "eng", country: "UM" },
-    Locale { language: "eng", country: "US" },
-    Locale { language: "eng", country: "VC" },
-    Locale { language: "eng", country: "VG" },
-    Locale { language: "eng", country: "VI" },
-    Locale { language: "eng", country: "VU" },
-    Locale { language: "eng", country: "WS" },
-    Locale { language: "eng", country: "ZA" },
-    Locale { language: "eng", country: "ZM" },
-    Locale { language: "eng", country: "ZW" },
-    Locale { language: "est", country: "EE" },
-    Locale { language: "fao", country: "FO" },
-    Locale { language: "fas", country: "IR" },
-    Locale { language: "fij", country: "FJ" },
-    Locale { language: "fin", country: "FI" },
-    Locale { language: "fra", country: "BE" },
-    Locale { language: "fra", country: "BF" },
-    Locale { language: "fra", country: "BI" },
-    Locale { language: "fra", country: "BJ" },
-    Locale { language: "fra", country: "BL" },
-    Locale { language: "fra", country: "CA" },
-    Locale { language: "fra", country: "CD" },
-    Locale { language: "fra", country: "CF" },
-    Locale { language: "fra", country: "CG" },
-    Locale { language: "fra", country: "CH" },
-    Locale { language: "fra", country: "CI" },
-    Locale { language: "fra", country: "CM" },
-    Locale { language: "fra", country: "DJ" },
-    Locale { language: "fra", country: "FR" },
-    Locale { language: "fra", country: "GA" },
-    Locale { language: "fra", country: "GF" },
-    Locale { language: "fra", country: "GG" },
-    Locale { language: "fra", country: "GN" },
-    Locale { language: "fra", country: "GP" },
-    Locale { language: "fra", country: "GQ" },
-    Locale { language: "fra", country: "HT" },
-    Locale { language: "fra", country: "JE" },
-    Locale { language: "fra", country: "KM" },
-    Locale { language: "fra", country: "LB" },
-    Locale { language: "fra", country: "LU" },
-    Locale { language: "fra", country: "MC" },
-    Locale { language: "fra", country: "MF" },
-    Locale { language: "fra", country: "MG" },
-    Locale { language: "fra", country: "ML" },
-    Locale { language: "fra", country: "MQ" },
-    Locale { language: "fra", country: "NC" },
-    Locale { language: "fra", country: "NE" },
-    Locale { language: "fra", country: "PF" },
-    Locale { language: "fra", country: "PM" },
-    Locale { language: "fra", country: "RE" },
-    Locale { language: "fra", country: "RW" },
-    Locale { language: "fra", country: "SC" },
-    Locale { language: "fra", country: "SN" },
-    Locale { language: "fra", country: "TD" },
-    Locale { language: "fra", country: "TF" },
-    Locale { language: "fra", country: "TG" },
-    Locale { language: "fra", country: "VA" },
-    Locale { language: "fra", country: "VU" },
-    Locale { language: "fra", country: "WF" },
-    Locale { language: "fra", country: "YT" },
-    Locale { language: "ful", country: "BF" },
-    Locale { language: "ful", country: "GN" },
-    Locale { language: "gle", country: "IE" },
-    Locale { language: "glv", country: "IM" },
-    Locale { language: "grn", country: "AR" },
-    Locale { language: "grn", country: "PY" },
-    Locale { language: "hat", country: "HT" },
-    Locale { language: "heb", country: "IL" },
-    Locale { language: "hin", country: "IN" },
-    Locale { language: "hrv", country: "BA" },
-    Locale { language: "hrv", country: "HR" },
-    Locale { language: "hrv", country: "ME" },
-    Locale { language: "hun", country: "HU" },
-    Locale { language: "hye", country: "AM" },
-    Locale { language: "hye", country: "CY" },
-    Locale { language: "ind", country: "ID" },
-    Locale { language: "isl", country: "IS" },
-    Locale { language: "ita", country: "CH" },
-    Locale { language: "ita", country: "IT" },
-    Locale { language: "ita", country: "SM" },
-    Locale { language: "ita", country: "VA" },
-    Locale { language: "jpn", country: "JP" },
-    Locale { language: "kal", country: "GL" },
-    Locale { language: "kat", country: "GE" },
-    Locale { language: "kaz", country: "KZ" },
-    Locale { language: "khm", country: "KH" },
-    Locale { language: "kin", country: "RW" },
-    Locale { language: "kir", country: "KG" },
-    Locale { language: "kon", country: "CD" },
-    Locale { language: "kor", country: "KP" },
-    Locale { language: "kor", country: "KR" },
-    Locale { language: "kur", country: "IQ" },
-    Locale { language: "lao", country: "LA" },
-    Locale { language: "lat", country: "VA" },
-    Locale { language: "lav", country: "LV" },
-    Locale { language: "lin", country: "CD" },
-    Locale { language: "lin", country: "CG" },
-    Locale { language: "lit", country: "LT" },
-    Locale { language: "ltz", country: "LU" },
-    Locale { language: "lub", country: "CD" },
-    Locale { language: "mah", country: "MH" },
-    Locale { language: "mkd", country: "MK" },
-    Locale { language: "mlg", country: "MG" },
-    Locale { language: "mlt", country: "MT" },
-    Locale { language: "mon", country: "MN" },
-    Locale { language: "mri", country: "NZ" },
-    Locale { language: "msa", country: "BN" },
-    Locale { language: "msa", country: "MY" },
-    Locale { language: "msa", country: "SG" },
-    Locale { language: "mya", country: "MM" },
-    Locale { language: "nau", country: "NR" },
-    Locale { language: "nbl", country: "ZA" },
-    Locale { language: "nde", country: "ZW" },
-    Locale { language: "nep", country: "NP" },
-    Locale { language: "nld", country: "AW" },
-    Locale { language: "nld", country: "BE" },
-    Locale { language: "nld", country: "BQ" },
-    Locale { language: "nld", country: "CW" },
-    Locale { language: "nld", country: "MF" },
-    Locale { language: "nld", country: "NL" },
-    Locale { language: "nld", country: "SR" },
-    Locale { language: "nld", country: "SX" },
-    Locale { language: "nno", country: "BV" },
-    Locale { language: "nno", country: "NO" },
-    Locale { language: "nob", country: "BV" },
-    Locale { language: "nob", country: "NO" },
-    Locale { language: "nor", country: "BV" },
-    Locale { language: "nor", country: "NO" },
-    Locale { language: "nor", country: "SJ" },
-    Locale { language: "nya", country: "MW" },
-    Locale { language: "pan", country: "AW" },
-    Locale { language: "pan", country: "CW" },
-    Locale { language: "pol", country: "PL" },
-    Locale { language: "por", country: "AO" },
-    Locale { language: "por", country: "BR" },
-    Locale { language: "por", country: "CV" },
-    Locale { language: "por", country: "GQ" },
-    Locale { language: "por", country: "GW" },
-    Locale { language: "por", country: "MO" },
-    Locale { language: "por", country: "MZ" },
-    Locale { language: "por", country: "PT" },
-    Locale { language: "por", country: "ST" },
-    Locale { language: "por", country: "TL" },
-    Locale { language: "pus", country: "AF" },
-    Locale { language: "que", country: "BO" },
-    Locale { language: "roh", country: "CH" },
-    Locale { language: "ron", country: "MD" },
-    Locale { language: "ron", country: "RO" },
-    Locale { language: "run", country: "BI" },
-    Locale { language: "rus", country: "AQ" },
-    Locale { language: "rus", country: "BY" },
-    Locale { language: "rus", country: "KG" },
-    Locale { language: "rus", country: "KZ" },
-    Locale { language: "rus", country: "RU" },
-    Locale { language: "rus", country: "TJ" },
-    Locale { language: "rus", country: "TM" },
-    Locale { language: "rus", country: "UZ" },
-    Locale { language: "sag", country: "CF" },
-    Locale { language: "sin", country: "LK" },
-    Locale { language: "slk", country: "CZ" },
-    Locale { language: "slk", country: "SK" },
-    Locale { language: "slv", country: "SI" },
-    Locale { language: "smo", country: "AS" },
-    Locale { language: "smo", country: "WS" },
-    Locale { language: "sna", country: "ZW" },
-    Locale { language: "som", country: "SO" },
-    Locale { language: "sot", country: "LS" },
-    Locale { language: "sot", country: "ZA" },
-    Locale { language: "spa", country: "AR" },
-    Locale { language: "spa", country: "BO" },
-    Locale { language: "spa", country: "BZ" },
-    Locale { language: "spa", country: "CL" },
-    Locale { language: "spa", country: "CO" },
-    Locale { language: "spa", country: "CR" },
-    Locale { language: "spa", country: "CU" },
-    Locale { language: "spa", country: "DO" },
-    Locale { language: "spa", country: "EC" },
-    Locale { language: "spa", country: "EH" },
-    Locale { language: "spa", country: "ES" },
-    Locale { language: "spa", country: "GQ" },
-    Locale { language: "spa", country: "GT" },
-    Locale { language: "spa", country: "GU" },
-    Locale { language: "spa", country: "HN" },
-    Locale { language: "spa", country: "MX" },
-    Locale { language: "spa", country: "NI" },
-    Locale { language: "spa", country: "PA" },
-    Locale { language: "spa", country: "PE" },
-    Locale { language: "spa", country: "PR" },
-    Locale { language: "spa", country: "PY" },
-    Locale { language: "spa", country: "SV" },
-    Locale { language: "spa", country: "UY" },
-    Locale { language: "spa", country: "VE" },
-    Locale { language: "sqi", country: "AL" },
-    Locale { language: "sqi", country: "ME" },
-    Locale { language: "srp", country: "BA" },
-    Locale { language: "srp", country: "ME" },
-    Locale { language: "srp", country: "RS" },
-    Locale { language: "ssw", country: "SZ" },
-    Locale { language: "ssw", country: "ZA" },
-    Locale { language: "swa", country: "CD" },
-    Locale { language: "swa", country: "KE" },
-    Locale { language: "swa", country: "TZ" },
-    Locale { language: "swa", country: "UG" },
-    Locale { language: "swe", country: "AX" },
-    Locale { language: "swe", country: "FI" },
-    Locale { language: "swe", country: "SE" },
-    Locale { language: "tam", country: "LK" },
-    Locale { language: "tam", country: "SG" },
-    Locale { language: "tgk", country: "TJ" },
-    Locale { language: "tha", country: "TH" },
-    Locale { language: "tir", country: "ER" },
-    Locale { language: "ton", country: "TO" },
-    Locale { language: "tsn", country: "BW" },
-    Locale { language: "tsn", country: "ZA" },
-    Locale { language: "tso", country: "ZA" },
-    Locale { language: "tuk", country: "AF" },
-    Locale { language: "tuk", country: "TM" },
-    Locale { language: "tur", country: "CY" },
-    Locale { language: "tur", country: "TR" },
-    Locale { language: "ukr", country: "UA" },
-    Locale { language: "urd", country: "PK" },
-    Locale { language: "uzb", country: "AF" },
-    Locale { language: "uzb", country: "UZ" },
-    Locale { language: "ven", country: "ZA" },
-    Locale { language: "vie", country: "VN" },
-    Locale { language: "xho", country: "ZA" },
-    Locale { language: "zho", country: "CN" },
-    Locale { language: "zho", country: "HK" },
-    Locale { language: "zho", country: "MO" },
-    Locale { language: "zho", country: "SG" },
-    Locale { language: "zho", country: "TW" },
-    Locale { language: "zul", country: "ZA" },
+    Locale {
+        language: "aar",
+        country: "ER",
+    },
+    Locale {
+        language: "afr",
+        country: "NA",
+    },
+    Locale {
+        language: "afr",
+        country: "ZA",
+    },
+    Locale {
+        language: "amh",
+        country: "ET",
+    },
+    Locale {
+        language: "ara",
+        country: "AE",
+    },
+    Locale {
+        language: "ara",
+        country: "BH",
+    },
+    Locale {
+        language: "ara",
+        country: "DJ",
+    },
+    Locale {
+        language: "ara",
+        country: "DZ",
+    },
+    Locale {
+        language: "ara",
+        country: "EG",
+    },
+    Locale {
+        language: "ara",
+        country: "ER",
+    },
+    Locale {
+        language: "ara",
+        country: "IL",
+    },
+    Locale {
+        language: "ara",
+        country: "IQ",
+    },
+    Locale {
+        language: "ara",
+        country: "JO",
+    },
+    Locale {
+        language: "ara",
+        country: "KM",
+    },
+    Locale {
+        language: "ara",
+        country: "KW",
+    },
+    Locale {
+        language: "ara",
+        country: "LB",
+    },
+    Locale {
+        language: "ara",
+        country: "LY",
+    },
+    Locale {
+        language: "ara",
+        country: "MA",
+    },
+    Locale {
+        language: "ara",
+        country: "MR",
+    },
+    Locale {
+        language: "ara",
+        country: "OM",
+    },
+    Locale {
+        language: "ara",
+        country: "PS",
+    },
+    Locale {
+        language: "ara",
+        country: "QA",
+    },
+    Locale {
+        language: "ara",
+        country: "SA",
+    },
+    Locale {
+        language: "ara",
+        country: "SD",
+    },
+    Locale {
+        language: "ara",
+        country: "SO",
+    },
+    Locale {
+        language: "ara",
+        country: "SY",
+    },
+    Locale {
+        language: "ara",
+        country: "TD",
+    },
+    Locale {
+        language: "ara",
+        country: "TN",
+    },
+    Locale {
+        language: "ara",
+        country: "YE",
+    },
+    Locale {
+        language: "aym",
+        country: "BO",
+    },
+    Locale {
+        language: "aze",
+        country: "AZ",
+    },
+    Locale {
+        language: "bel",
+        country: "BY",
+    },
+    Locale {
+        language: "ben",
+        country: "BD",
+    },
+    Locale {
+        language: "bis",
+        country: "VU",
+    },
+    Locale {
+        language: "bos",
+        country: "BA",
+    },
+    Locale {
+        language: "bos",
+        country: "ME",
+    },
+    Locale {
+        language: "bul",
+        country: "BG",
+    },
+    Locale {
+        language: "cat",
+        country: "AD",
+    },
+    Locale {
+        language: "ces",
+        country: "CZ",
+    },
+    Locale {
+        language: "cha",
+        country: "GU",
+    },
+    Locale {
+        language: "cha",
+        country: "MP",
+    },
+    Locale {
+        language: "dan",
+        country: "DK",
+    },
+    Locale {
+        language: "deu",
+        country: "AT",
+    },
+    Locale {
+        language: "deu",
+        country: "BE",
+    },
+    Locale {
+        language: "deu",
+        country: "CH",
+    },
+    Locale {
+        language: "deu",
+        country: "DE",
+    },
+    Locale {
+        language: "deu",
+        country: "LI",
+    },
+    Locale {
+        language: "deu",
+        country: "LU",
+    },
+    Locale {
+        language: "deu",
+        country: "VA",
+    },
+    Locale {
+        language: "div",
+        country: "MV",
+    },
+    Locale {
+        language: "dzo",
+        country: "BT",
+    },
+    Locale {
+        language: "ell",
+        country: "CY",
+    },
+    Locale {
+        language: "ell",
+        country: "GR",
+    },
+    Locale {
+        language: "eng",
+        country: "AG",
+    },
+    Locale {
+        language: "eng",
+        country: "AI",
+    },
+    Locale {
+        language: "eng",
+        country: "AQ",
+    },
+    Locale {
+        language: "eng",
+        country: "AS",
+    },
+    Locale {
+        language: "eng",
+        country: "AU",
+    },
+    Locale {
+        language: "eng",
+        country: "BB",
+    },
+    Locale {
+        language: "eng",
+        country: "BM",
+    },
+    Locale {
+        language: "eng",
+        country: "BS",
+    },
+    Locale {
+        language: "eng",
+        country: "BW",
+    },
+    Locale {
+        language: "eng",
+        country: "BZ",
+    },
+    Locale {
+        language: "eng",
+        country: "CA",
+    },
+    Locale {
+        language: "eng",
+        country: "CC",
+    },
+    Locale {
+        language: "eng",
+        country: "CK",
+    },
+    Locale {
+        language: "eng",
+        country: "CM",
+    },
+    Locale {
+        language: "eng",
+        country: "CW",
+    },
+    Locale {
+        language: "eng",
+        country: "CX",
+    },
+    Locale {
+        language: "eng",
+        country: "DM",
+    },
+    Locale {
+        language: "eng",
+        country: "ER",
+    },
+    Locale {
+        language: "eng",
+        country: "FJ",
+    },
+    Locale {
+        language: "eng",
+        country: "FK",
+    },
+    Locale {
+        language: "eng",
+        country: "FM",
+    },
+    Locale {
+        language: "eng",
+        country: "GB",
+    },
+    Locale {
+        language: "eng",
+        country: "GD",
+    },
+    Locale {
+        language: "eng",
+        country: "GG",
+    },
+    Locale {
+        language: "eng",
+        country: "GH",
+    },
+    Locale {
+        language: "eng",
+        country: "GI",
+    },
+    Locale {
+        language: "eng",
+        country: "GM",
+    },
+    Locale {
+        language: "eng",
+        country: "GS",
+    },
+    Locale {
+        language: "eng",
+        country: "GU",
+    },
+    Locale {
+        language: "eng",
+        country: "GY",
+    },
+    Locale {
+        language: "eng",
+        country: "HK",
+    },
+    Locale {
+        language: "eng",
+        country: "HM",
+    },
+    Locale {
+        language: "eng",
+        country: "IE",
+    },
+    Locale {
+        language: "eng",
+        country: "IM",
+    },
+    Locale {
+        language: "eng",
+        country: "IN",
+    },
+    Locale {
+        language: "eng",
+        country: "IO",
+    },
+    Locale {
+        language: "eng",
+        country: "JE",
+    },
+    Locale {
+        language: "eng",
+        country: "JM",
+    },
+    Locale {
+        language: "eng",
+        country: "KE",
+    },
+    Locale {
+        language: "eng",
+        country: "KI",
+    },
+    Locale {
+        language: "eng",
+        country: "KN",
+    },
+    Locale {
+        language: "eng",
+        country: "KY",
+    },
+    Locale {
+        language: "eng",
+        country: "LC",
+    },
+    Locale {
+        language: "eng",
+        country: "LR",
+    },
+    Locale {
+        language: "eng",
+        country: "LS",
+    },
+    Locale {
+        language: "eng",
+        country: "MF",
+    },
+    Locale {
+        language: "eng",
+        country: "MH",
+    },
+    Locale {
+        language: "eng",
+        country: "MP",
+    },
+    Locale {
+        language: "eng",
+        country: "MS",
+    },
+    Locale {
+        language: "eng",
+        country: "MT",
+    },
+    Locale {
+        language: "eng",
+        country: "MU",
+    },
+    Locale {
+        language: "eng",
+        country: "MW",
+    },
+    Locale {
+        language: "eng",
+        country: "NA",
+    },
+    Locale {
+        language: "eng",
+        country: "NF",
+    },
+    Locale {
+        language: "eng",
+        country: "NG",
+    },
+    Locale {
+        language: "eng",
+        country: "NR",
+    },
+    Locale {
+        language: "eng",
+        country: "NU",
+    },
+    Locale {
+        language: "eng",
+        country: "NZ",
+    },
+    Locale {
+        language: "eng",
+        country: "PG",
+    },
+    Locale {
+        language: "eng",
+        country: "PH",
+    },
+    Locale {
+        language: "eng",
+        country: "PK",
+    },
+    Locale {
+        language: "eng",
+        country: "PN",
+    },
+    Locale {
+        language: "eng",
+        country: "PR",
+    },
+    Locale {
+        language: "eng",
+        country: "PW",
+    },
+    Locale {
+        language: "eng",
+        country: "RW",
+    },
+    Locale {
+        language: "eng",
+        country: "SB",
+    },
+    Locale {
+        language: "eng",
+        country: "SC",
+    },
+    Locale {
+        language: "eng",
+        country: "SD",
+    },
+    Locale {
+        language: "eng",
+        country: "SG",
+    },
+    Locale {
+        language: "eng",
+        country: "SH",
+    },
+    Locale {
+        language: "eng",
+        country: "SL",
+    },
+    Locale {
+        language: "eng",
+        country: "SS",
+    },
+    Locale {
+        language: "eng",
+        country: "SX",
+    },
+    Locale {
+        language: "eng",
+        country: "SZ",
+    },
+    Locale {
+        language: "eng",
+        country: "TC",
+    },
+    Locale {
+        language: "eng",
+        country: "TK",
+    },
+    Locale {
+        language: "eng",
+        country: "TO",
+    },
+    Locale {
+        language: "eng",
+        country: "TT",
+    },
+    Locale {
+        language: "eng",
+        country: "TV",
+    },
+    Locale {
+        language: "eng",
+        country: "TZ",
+    },
+    Locale {
+        language: "eng",
+        country: "UG",
+    },
+    Locale {
+        language: "eng",
+        country: "UM",
+    },
+    Locale {
+        language: "eng",
+        country: "US",
+    },
+    Locale {
+        language: "eng",
+        country: "VC",
+    },
+    Locale {
+        language: "eng",
+        country: "VG",
+    },
+    Locale {
+        language: "eng",
+        country: "VI",
+    },
+    Locale {
+        language: "eng",
+        country: "VU",
+    },
+    Locale {
+        language: "eng",
+        country: "WS",
+    },
+    Locale {
+        language: "eng",
+        country: "ZA",
+    },
+    Locale {
+        language: "eng",
+        country: "ZM",
+    },
+    Locale {
+        language: "eng",
+        country: "ZW",
+    },
+    Locale {
+        language: "est",
+        country: "EE",
+    },
+    Locale {
+        language: "fao",
+        country: "FO",
+    },
+    Locale {
+        language: "fas",
+        country: "IR",
+    },
+    Locale {
+        language: "fij",
+        country: "FJ",
+    },
+    Locale {
+        language: "fin",
+        country: "FI",
+    },
+    Locale {
+        language: "fra",
+        country: "BE",
+    },
+    Locale {
+        language: "fra",
+        country: "BF",
+    },
+    Locale {
+        language: "fra",
+        country: "BI",
+    },
+    Locale {
+        language: "fra",
+        country: "BJ",
+    },
+    Locale {
+        language: "fra",
+        country: "BL",
+    },
+    Locale {
+        language: "fra",
+        country: "CA",
+    },
+    Locale {
+        language: "fra",
+        country: "CD",
+    },
+    Locale {
+        language: "fra",
+        country: "CF",
+    },
+    Locale {
+        language: "fra",
+        country: "CG",
+    },
+    Locale {
+        language: "fra",
+        country: "CH",
+    },
+    Locale {
+        language: "fra",
+        country: "CI",
+    },
+    Locale {
+        language: "fra",
+        country: "CM",
+    },
+    Locale {
+        language: "fra",
+        country: "DJ",
+    },
+    Locale {
+        language: "fra",
+        country: "FR",
+    },
+    Locale {
+        language: "fra",
+        country: "GA",
+    },
+    Locale {
+        language: "fra",
+        country: "GF",
+    },
+    Locale {
+        language: "fra",
+        country: "GG",
+    },
+    Locale {
+        language: "fra",
+        country: "GN",
+    },
+    Locale {
+        language: "fra",
+        country: "GP",
+    },
+    Locale {
+        language: "fra",
+        country: "GQ",
+    },
+    Locale {
+        language: "fra",
+        country: "HT",
+    },
+    Locale {
+        language: "fra",
+        country: "JE",
+    },
+    Locale {
+        language: "fra",
+        country: "KM",
+    },
+    Locale {
+        language: "fra",
+        country: "LB",
+    },
+    Locale {
+        language: "fra",
+        country: "LU",
+    },
+    Locale {
+        language: "fra",
+        country: "MC",
+    },
+    Locale {
+        language: "fra",
+        country: "MF",
+    },
+    Locale {
+        language: "fra",
+        country: "MG",
+    },
+    Locale {
+        language: "fra",
+        country: "ML",
+    },
+    Locale {
+        language: "fra",
+        country: "MQ",
+    },
+    Locale {
+        language: "fra",
+        country: "NC",
+    },
+    Locale {
+        language: "fra",
+        country: "NE",
+    },
+    Locale {
+        language: "fra",
+        country: "PF",
+    },
+    Locale {
+        language: "fra",
+        country: "PM",
+    },
+    Locale {
+        language: "fra",
+        country: "RE",
+    },
+    Locale {
+        language: "fra",
+        country: "RW",
+    },
+    Locale {
+        language: "fra",
+        country: "SC",
+    },
+    Locale {
+        language: "fra",
+        country: "SN",
+    },
+    Locale {
+        language: "fra",
+        country: "TD",
+    },
+    Locale {
+        language: "fra",
+        country: "TF",
+    },
+    Locale {
+        language: "fra",
+        country: "TG",
+    },
+    Locale {
+        language: "fra",
+        country: "VA",
+    },
+    Locale {
+        language: "fra",
+        country: "VU",
+    },
+    Locale {
+        language: "fra",
+        country: "WF",
+    },
+    Locale {
+        language: "fra",
+        country: "YT",
+    },
+    Locale {
+        language: "ful",
+        country: "BF",
+    },
+    Locale {
+        language: "ful",
+        country: "GN",
+    },
+    Locale {
+        language: "gle",
+        country: "IE",
+    },
+    Locale {
+        language: "glv",
+        country: "IM",
+    },
+    Locale {
+        language: "grn",
+        country: "AR",
+    },
+    Locale {
+        language: "grn",
+        country: "PY",
+    },
+    Locale {
+        language: "hat",
+        country: "HT",
+    },
+    Locale {
+        language: "heb",
+        country: "IL",
+    },
+    Locale {
+        language: "hin",
+        country: "IN",
+    },
+    Locale {
+        language: "hrv",
+        country: "BA",
+    },
+    Locale {
+        language: "hrv",
+        country: "HR",
+    },
+    Locale {
+        language: "hrv",
+        country: "ME",
+    },
+    Locale {
+        language: "hun",
+        country: "HU",
+    },
+    Locale {
+        language: "hye",
+        country: "AM",
+    },
+    Locale {
+        language: "hye",
+        country: "CY",
+    },
+    Locale {
+        language: "ind",
+        country: "ID",
+    },
+    Locale {
+        language: "isl",
+        country: "IS",
+    },
+    Locale {
+        language: "ita",
+        country: "CH",
+    },
+    Locale {
+        language: "ita",
+        country: "IT",
+    },
+    Locale {
+        language: "ita",
+        country: "SM",
+    },
+    Locale {
+        language: "ita",
+        country: "VA",
+    },
+    Locale {
+        language: "jpn",
+        country: "JP",
+    },
+    Locale {
+        language: "kal",
+        country: "GL",
+    },
+    Locale {
+        language: "kat",
+        country: "GE",
+    },
+    Locale {
+        language: "kaz",
+        country: "KZ",
+    },
+    Locale {
+        language: "khm",
+        country: "KH",
+    },
+    Locale {
+        language: "kin",
+        country: "RW",
+    },
+    Locale {
+        language: "kir",
+        country: "KG",
+    },
+    Locale {
+        language: "kon",
+        country: "CD",
+    },
+    Locale {
+        language: "kor",
+        country: "KP",
+    },
+    Locale {
+        language: "kor",
+        country: "KR",
+    },
+    Locale {
+        language: "kur",
+        country: "IQ",
+    },
+    Locale {
+        language: "lao",
+        country: "LA",
+    },
+    Locale {
+        language: "lat",
+        country: "VA",
+    },
+    Locale {
+        language: "lav",
+        country: "LV",
+    },
+    Locale {
+        language: "lin",
+        country: "CD",
+    },
+    Locale {
+        language: "lin",
+        country: "CG",
+    },
+    Locale {
+        language: "lit",
+        country: "LT",
+    },
+    Locale {
+        language: "ltz",
+        country: "LU",
+    },
+    Locale {
+        language: "lub",
+        country: "CD",
+    },
+    Locale {
+        language: "mah",
+        country: "MH",
+    },
+    Locale {
+        language: "mkd",
+        country: "MK",
+    },
+    Locale {
+        language: "mlg",
+        country: "MG",
+    },
+    Locale {
+        language: "mlt",
+        country: "MT",
+    },
+    Locale {
+        language: "mon",
+        country: "MN",
+    },
+    Locale {
+        language: "mri",
+        country: "NZ",
+    },
+    Locale {
+        language: "msa",
+        country: "BN",
+    },
+    Locale {
+        language: "msa",
+        country: "MY",
+    },
+    Locale {
+        language: "msa",
+        country: "SG",
+    },
+    Locale {
+        language: "mya",
+        country: "MM",
+    },
+    Locale {
+        language: "nau",
+        country: "NR",
+    },
+    Locale {
+        language: "nbl",
+        country: "ZA",
+    },
+    Locale {
+        language: "nde",
+        country: "ZW",
+    },
+    Locale {
+        language: "nep",
+        country: "NP",
+    },
+    Locale {
+        language: "nld",
+        country: "AW",
+    },
+    Locale {
+        language: "nld",
+        country: "BE",
+    },
+    Locale {
+        language: "nld",
+        country: "BQ",
+    },
+    Locale {
+        language: "nld",
+        country: "CW",
+    },
+    Locale {
+        language: "nld",
+        country: "MF",
+    },
+    Locale {
+        language: "nld",
+        country: "NL",
+    },
+    Locale {
+        language: "nld",
+        country: "SR",
+    },
+    Locale {
+        language: "nld",
+        country: "SX",
+    },
+    Locale {
+        language: "nno",
+        country: "BV",
+    },
+    Locale {
+        language: "nno",
+        country: "NO",
+    },
+    Locale {
+        language: "nob",
+        country: "BV",
+    },
+    Locale {
+        language: "nob",
+        country: "NO",
+    },
+    Locale {
+        language: "nor",
+        country: "BV",
+    },
+    Locale {
+        language: "nor",
+        country: "NO",
+    },
+    Locale {
+        language: "nor",
+        country: "SJ",
+    },
+    Locale {
+        language: "nya",
+        country: "MW",
+    },
+    Locale {
+        language: "pan",
+        country: "AW",
+    },
+    Locale {
+        language: "pan",
+        country: "CW",
+    },
+    Locale {
+        language: "pol",
+        country: "PL",
+    },
+    Locale {
+        language: "por",
+        country: "AO",
+    },
+    Locale {
+        language: "por",
+        country: "BR",
+    },
+    Locale {
+        language: "por",
+        country: "CV",
+    },
+    Locale {
+        language: "por",
+        country: "GQ",
+    },
+    Locale {
+        language: "por",
+        country: "GW",
+    },
+    Locale {
+        language: "por",
+        country: "MO",
+    },
+    Locale {
+        language: "por",
+        country: "MZ",
+    },
+    Locale {
+        language: "por",
+        country: "PT",
+    },
+    Locale {
+        language: "por",
+        country: "ST",
+    },
+    Locale {
+        language: "por",
+        country: "TL",
+    },
+    Locale {
+        language: "pus",
+        country: "AF",
+    },
+    Locale {
+        language: "que",
+        country: "BO",
+    },
+    Locale {
+        language: "roh",
+        country: "CH",
+    },
+    Locale {
+        language: "ron",
+        country: "MD",
+    },
+    Locale {
+        language: "ron",
+        country: "RO",
+    },
+    Locale {
+        language: "run",
+        country: "BI",
+    },
+    Locale {
+        language: "rus",
+        country: "AQ",
+    },
+    Locale {
+        language: "rus",
+        country: "BY",
+    },
+    Locale {
+        language: "rus",
+        country: "KG",
+    },
+    Locale {
+        language: "rus",
+        country: "KZ",
+    },
+    Locale {
+        language: "rus",
+        country: "RU",
+    },
+    Locale {
+        language: "rus",
+        country: "TJ",
+    },
+    Locale {
+        language: "rus",
+        country: "TM",
+    },
+    Locale {
+        language: "rus",
+        country: "UZ",
+    },
+    Locale {
+        language: "sag",
+        country: "CF",
+    },
+    Locale {
+        language: "sin",
+        country: "LK",
+    },
+    Locale {
+        language: "slk",
+        country: "CZ",
+    },
+    Locale {
+        language: "slk",
+        country: "SK",
+    },
+    Locale {
+        language: "slv",
+        country: "SI",
+    },
+    Locale {
+        language: "smo",
+        country: "AS",
+    },
+    Locale {
+        language: "smo",
+        country: "WS",
+    },
+    Locale {
+        language: "sna",
+        country: "ZW",
+    },
+    Locale {
+        language: "som",
+        country: "SO",
+    },
+    Locale {
+        language: "sot",
+        country: "LS",
+    },
+    Locale {
+        language: "sot",
+        country: "ZA",
+    },
+    Locale {
+        language: "spa",
+        country: "AR",
+    },
+    Locale {
+        language: "spa",
+        country: "BO",
+    },
+    Locale {
+        language: "spa",
+        country: "BZ",
+    },
+    Locale {
+        language: "spa",
+        country: "CL",
+    },
+    Locale {
+        language: "spa",
+        country: "CO",
+    },
+    Locale {
+        language: "spa",
+        country: "CR",
+    },
+    Locale {
+        language: "spa",
+        country: "CU",
+    },
+    Locale {
+        language: "spa",
+        country: "DO",
+    },
+    Locale {
+        language: "spa",
+        country: "EC",
+    },
+    Locale {
+        language: "spa",
+        country: "EH",
+    },
+    Locale {
+        language: "spa",
+        country: "ES",
+    },
+    Locale {
+        language: "spa",
+        country: "GQ",
+    },
+    Locale {
+        language: "spa",
+        country: "GT",
+    },
+    Locale {
+        language: "spa",
+        country: "GU",
+    },
+    Locale {
+        language: "spa",
+        country: "HN",
+    },
+    Locale {
+        language: "spa",
+        country: "MX",
+    },
+    Locale {
+        language: "spa",
+        country: "NI",
+    },
+    Locale {
+        language: "spa",
+        country: "PA",
+    },
+    Locale {
+        language: "spa",
+        country: "PE",
+    },
+    Locale {
+        language: "spa",
+        country: "PR",
+    },
+    Locale {
+        language: "spa",
+        country: "PY",
+    },
+    Locale {
+        language: "spa",
+        country: "SV",
+    },
+    Locale {
+        language: "spa",
+        country: "UY",
+    },
+    Locale {
+        language: "spa",
+        country: "VE",
+    },
+    Locale {
+        language: "sqi",
+        country: "AL",
+    },
+    Locale {
+        language: "sqi",
+        country: "ME",
+    },
+    Locale {
+        language: "srp",
+        country: "BA",
+    },
+    Locale {
+        language: "srp",
+        country: "ME",
+    },
+    Locale {
+        language: "srp",
+        country: "RS",
+    },
+    Locale {
+        language: "ssw",
+        country: "SZ",
+    },
+    Locale {
+        language: "ssw",
+        country: "ZA",
+    },
+    Locale {
+        language: "swa",
+        country: "CD",
+    },
+    Locale {
+        language: "swa",
+        country: "KE",
+    },
+    Locale {
+        language: "swa",
+        country: "TZ",
+    },
+    Locale {
+        language: "swa",
+        country: "UG",
+    },
+    Locale {
+        language: "swe",
+        country: "AX",
+    },
+    Locale {
+        language: "swe",
+        country: "FI",
+    },
+    Locale {
+        language: "swe",
+        country: "SE",
+    },
+    Locale {
+        language: "tam",
+        country: "LK",
+    },
+    Locale {
+        language: "tam",
+        country: "SG",
+    },
+    Locale {
+        language: "tgk",
+        country: "TJ",
+    },
+    Locale {
+        language: "tha",
+        country: "TH",
+    },
+    Locale {
+        language: "tir",
+        country: "ER",
+    },
+    Locale {
+        language: "ton",
+        country: "TO",
+    },
+    Locale {
+        language: "tsn",
+        country: "BW",
+    },
+    Locale {
+        language: "tsn",
+        country: "ZA",
+    },
+    Locale {
+        language: "tso",
+        country: "ZA",
+    },
+    Locale {
+        language: "tuk",
+        country: "AF",
+    },
+    Locale {
+        language: "tuk",
+        country: "TM",
+    },
+    Locale {
+        language: "tur",
+        country: "CY",
+    },
+    Locale {
+        language: "tur",
+        country: "TR",
+    },
+    Locale {
+        language: "ukr",
+        country: "UA",
+    },
+    Locale {
+        language: "urd",
+        country: "PK",
+    },
+    Locale {
+        language: "uzb",
+        country: "AF",
+    },
+    Locale {
+        language: "uzb",
+        country: "UZ",
+    },
+    Locale {
+        language: "ven",
+        country: "ZA",
+    },
+    Locale {
+        language: "vie",
+        country: "VN",
+    },
+    Locale {
+        language: "xho",
+        country: "ZA",
+    },
+    Locale {
+        language: "zho",
+        country: "CN",
+    },
+    Locale {
+        language: "zho",
+        country: "HK",
+    },
+    Locale {
+        language: "zho",
+        country: "MO",
+    },
+    Locale {
+        language: "zho",
+        country: "SG",
+    },
+    Locale {
+        language: "zho",
+        country: "TW",
+    },
+    Locale {
+        language: "zul",
+        country: "ZA",
+    },
 ];
 
 pub static BY_KEY: phf::Map<&'static str, usize> = ::phf::Map {

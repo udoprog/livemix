@@ -77,7 +77,10 @@ where
         };
 
         let config = match &db {
-            Some(db) => db.load().await.context("loading configuration from database")?,
+            Some(db) => db
+                .load()
+                .await
+                .context("loading configuration from database")?,
             None => Config::new(),
         };
 

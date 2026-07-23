@@ -299,10 +299,10 @@ impl ClientNode {
 
                         if signaled {
                             stats.signal_ok += 1;
-                            stats.signal_ok_set.set(a.peer_id);
+                            stats.signal_ok_set.insert(a.peer_id);
                         } else {
                             stats.signal_error += 1;
-                            stats.signal_error_set.set(a.peer_id);
+                            stats.signal_error_set.insert(a.peer_id);
                         }
                     }
                 }

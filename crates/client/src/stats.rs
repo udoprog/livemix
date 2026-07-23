@@ -1,18 +1,18 @@
 use core::mem;
 use core::time::Duration;
 
-use protocol::ids::IdSet;
+use std::collections::HashSet;
 
 /// Efficiently collected processing statistics.
 #[derive(Debug, Default)]
 pub struct Stats {
     pub non_ready: usize,
-    pub non_ready_set: IdSet,
+    pub non_ready_set: HashSet<u32>,
     pub not_self_triggered: usize,
     pub signal_error: usize,
-    pub signal_error_set: IdSet,
+    pub signal_error_set: HashSet<u32>,
     pub signal_ok: usize,
-    pub signal_ok_set: IdSet,
+    pub signal_ok_set: HashSet<u32>,
     pub wrong_format: usize,
     pub duration_underwrites: usize,
     pub timing_sum: u64,
@@ -23,12 +23,15 @@ impl Stats {
     /// Merge this statistics with another.
     pub fn merge(&mut self, other: &mut Self) {
         self.non_ready += mem::take(&mut other.non_ready);
-        self.non_ready_set |= mem::take(&mut other.non_ready_set);
+        self.non_ready_set
+            .extend(mem::take(&mut other.non_ready_set));
         self.not_self_triggered += mem::take(&mut other.not_self_triggered);
         self.signal_error += mem::take(&mut other.signal_error);
-        self.signal_error_set |= mem::take(&mut other.signal_error_set);
+        self.signal_error_set
+            .extend(mem::take(&mut other.signal_error_set));
         self.signal_ok += mem::take(&mut other.signal_ok);
-        self.signal_ok_set |= mem::take(&mut other.signal_ok_set);
+        self.signal_ok_set
+            .extend(mem::take(&mut other.signal_ok_set));
         self.wrong_format += mem::take(&mut other.wrong_format);
         self.duration_underwrites += mem::take(&mut other.duration_underwrites);
         self.timing_sum += mem::take(&mut other.timing_sum);
