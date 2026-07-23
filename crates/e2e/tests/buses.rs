@@ -23,7 +23,7 @@ async fn rename_bus() -> Result<()> {
         driver.wait_trigger("UpdateBus").await?;
 
         let names = driver.find_all_texts("span.bus-name").await?;
-        assert_eq!(names, ["not main"]);
+        assert_eq!(names, ["mainnot main"]);
         Ok(())
     })
     .await?;

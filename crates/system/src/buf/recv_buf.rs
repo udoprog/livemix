@@ -30,7 +30,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x7f7f7f7f);
     ///
@@ -44,7 +44,7 @@ impl RecvBuf {
     ///
     /// assert_eq!(buf.len(), 8);
     /// assert_eq!(buf.remaining_bytes(), 8);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub const fn new() -> Self {
@@ -61,7 +61,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x7f7f7f7f);
     ///
@@ -75,7 +75,7 @@ impl RecvBuf {
     ///
     /// assert_eq!(buf.len(), 8);
     /// assert_eq!(buf.remaining_bytes(), 8);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn len(&self) -> usize {
@@ -87,7 +87,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x7f7f7f7f);
     ///
@@ -102,7 +102,7 @@ impl RecvBuf {
     /// assert!(!buf.is_empty());
     /// assert_eq!(buf.len(), 8);
     /// assert_eq!(buf.remaining_bytes(), 8);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -114,7 +114,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x7f7f7f7f);
     ///
@@ -128,7 +128,7 @@ impl RecvBuf {
     ///
     /// assert_eq!(buf.len(), 8);
     /// assert_eq!(buf.remaining_bytes(), 8);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn remaining_bytes(&self) -> usize {
@@ -140,7 +140,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x7f7f7f7f);
     ///
@@ -160,7 +160,7 @@ impl RecvBuf {
     /// assert!(buf.is_empty());
     /// assert_eq!(buf.len(), 0);
     /// assert_eq!(buf.remaining_bytes(), 0);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn clear(&mut self) {
@@ -173,7 +173,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x123456789abcdef0);
     ///
@@ -187,7 +187,7 @@ impl RecvBuf {
     ///
     /// assert_eq!(buf.len(), 8);
     /// assert_eq!(buf.as_bytes(), &expected[..]);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
@@ -210,7 +210,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let expected = [1, 2, 3, 4, 5, 6, 7, 8];
     ///
@@ -232,7 +232,7 @@ impl RecvBuf {
     /// }
     ///
     /// assert_eq!(buf.as_bytes(), &expected[..]);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn as_bytes_mut(&mut self) -> Result<&mut [u8], AllocError> {
@@ -274,7 +274,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let mut buf = RecvBuf::new();
     /// assert!(buf.as_bytes_mut()?.len() > 0);
@@ -299,7 +299,7 @@ impl RecvBuf {
     ///
     /// assert!(buf.read_bytes(16).is_none());
     /// assert_eq!(buf.read_bytes(8), Some(&expected[..]));
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn read_bytes(&mut self, len: usize) -> Option<&[u8]> {
@@ -328,7 +328,7 @@ impl RecvBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::RecvBuf;
+    /// use system::RecvBuf;
     ///
     /// let mut buf = RecvBuf::new();
     /// assert!(buf.as_bytes_mut()?.len() > 0);
@@ -352,7 +352,7 @@ impl RecvBuf {
     ///
     /// assert_eq!(buf.as_bytes(), &expected[..]);
     /// assert_eq!(buf.read_bytes(8), Some(&expected[..]));
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub unsafe fn advance_written_bytes(&mut self, n: usize) {

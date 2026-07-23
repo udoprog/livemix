@@ -1,4 +1,4 @@
-use pod::{ChoiceType, Error, Readable, Type, Writable};
+use pod::{ChoiceType, Error, Type};
 
 macro_rules! roundtrip {
     ($ty:ident $($tt:tt)*) => {{

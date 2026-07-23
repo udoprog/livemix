@@ -39,8 +39,8 @@ CREATE TABLE control_targets (
     kind INTEGER NOT NULL,
     port_id INTEGER REFERENCES ports (id) ON DELETE CASCADE,
     bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE,
-    from_port INTEGER,
-    to_port INTEGER
+    from_port INTEGER REFERENCES ports (id) ON DELETE CASCADE,
+    to_port INTEGER REFERENCES ports (id) ON DELETE CASCADE
 ) STRICT;
 
 CREATE TABLE graph_links (

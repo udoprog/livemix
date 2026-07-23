@@ -27,7 +27,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let expected = u64::to_ne_bytes(0x7f7f7f77f7f7f7ffu64);
     ///
@@ -36,7 +36,7 @@ impl SendBuf {
     /// buf.push_bytes(&0x7f7f7f77f7f7f7ffu64)?;
     /// assert_eq!(buf.len(), 8);
     /// assert_eq!(buf.as_bytes(), expected);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub const fn new() -> Self {
@@ -53,7 +53,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert!(buf.is_empty());
@@ -62,7 +62,7 @@ impl SendBuf {
     ///
     /// let expected = 42u64.to_ne_bytes();
     /// assert_eq!(buf.as_bytes(), &expected[..]);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn len(&self) -> usize {
@@ -74,7 +74,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert!(buf.is_empty());
@@ -83,7 +83,7 @@ impl SendBuf {
     ///
     /// let expected = 42u64.to_ne_bytes();
     /// assert_eq!(buf.as_bytes(), &expected[..]);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -95,7 +95,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert_eq!(buf.len(), 0);
@@ -105,7 +105,7 @@ impl SendBuf {
     /// let expected = 42u64.to_ne_bytes();
     /// assert_eq!(buf.remaining_bytes(), 8);
     /// assert_eq!(buf.as_bytes(), expected);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn remaining_bytes(&self) -> usize {
@@ -117,7 +117,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert!(buf.is_empty());
@@ -125,7 +125,7 @@ impl SendBuf {
     /// assert_eq!(buf.len(), 16);
     /// buf.clear();
     /// assert!(buf.is_empty());
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn clear(&mut self) {
@@ -138,7 +138,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert_eq!(buf.len(), 0);
@@ -148,7 +148,7 @@ impl SendBuf {
     /// let expected = 42u64.to_ne_bytes();
     /// assert_eq!(buf.remaining_bytes(), 8);
     /// assert_eq!(buf.as_bytes(), expected);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
@@ -161,13 +161,13 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert!(buf.is_empty());
     /// buf.extend_from_words(&[1u64, 2, 3, 4]);
     /// assert_eq!(buf.len(), 32);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn extend_from_words<T>(&mut self, words: &[T]) -> Result<(), AllocError>
@@ -198,7 +198,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let mut buf = SendBuf::new();
     /// assert_eq!(buf.len(), 0);
@@ -207,7 +207,7 @@ impl SendBuf {
     ///
     /// let expected = 42u64.to_ne_bytes();
     /// assert_eq!(buf.as_bytes(), expected);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub fn push_bytes<T>(&mut self, value: &T) -> Result<(), AllocError>
@@ -255,7 +255,7 @@ impl SendBuf {
     /// # Examples
     ///
     /// ```
-    /// use protocol::buf::SendBuf;
+    /// use system::SendBuf;
     ///
     /// let expected = 0x7f7f7f7fu64;
     /// let bytes = u64::to_ne_bytes(expected);
@@ -270,7 +270,7 @@ impl SendBuf {
     /// }
     ///
     /// assert_eq!(buf.as_bytes(), &bytes[1..]);
-    /// # Ok::<_, protocol::buf::AllocError>(())
+    /// # Ok::<_, system::AllocError>(())
     /// ```
     #[inline]
     pub unsafe fn advance_read_bytes(&mut self, n: usize) {
