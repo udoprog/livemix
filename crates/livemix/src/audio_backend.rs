@@ -170,6 +170,7 @@ where
                 timings: VecDeque::new(),
                 graph: GraphLinkReconciler::default(),
                 spectrum: SpectrumEngine::new(),
+                graph_rate: 0,
             },
             shutdown_token,
             notify_token,
@@ -223,6 +224,10 @@ where
                     let node = self.stream.node(node)?;
                     alloc.reset();
                     self.inner.process(alloc, node).context("Processing node")?;
+
+                    // Publish the negotiated sample rate so the web layer can
+                    // label spectrum frequencies. Cheap relaxed store per cycle.
+                    self.client.shared().set_graph_rate(self.inner.graph_rate);
 
                     let timings = &self.inner.timings;
 
@@ -636,6 +641,9 @@ struct Processor {
     graph: GraphLinkReconciler,
     // Shared FFT machinery reused across every analyzed target.
     spectrum: SpectrumEngine,
+    // The graph's negotiated sample rate (Hz) as of the last processed cycle,
+    // published to shared state so the UI can label spectrum frequencies.
+    graph_rate: u32,
 }
 
 /// Desired persistent graph link, mirrored from client events.
@@ -1084,6 +1092,7 @@ impl Processor {
         // The graph's negotiated sample rate. In PipeWire the clock rate is a
         // fraction of seconds per sample, so its denominator is the rate in Hz.
         let graph_rate = clock.rate.denom;
+        self.graph_rate = graph_rate;
 
         // The wall-clock time this cycle represents, derived from the driver
         // clock's cycle duration (in samples) and rate (seconds per sample).

@@ -19,7 +19,7 @@ use yew_router::prelude::*;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale};
 use crate::state::{Entry, GlobalTimings};
-use crate::ui::{ContextMenu, ErrorBox, LanguageSelector};
+use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, WindowManager};
 
 use self::components::{Buses, GraphLinks, Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
@@ -464,7 +464,10 @@ impl Component for App {
                 true
             }
             Msg::Spectra(Ok(packet)) => {
-                let api::SpectraBody { spectra } = match packet.decode_event() {
+                let api::SpectraBody {
+                    sample_rate,
+                    spectra,
+                } = match packet.decode_event() {
                     Ok(body) => body,
                     Err(error) => {
                         self.error =
@@ -476,7 +479,7 @@ impl Component for App {
                 self.samples
                     .samples()
                     .borrow_mut()
-                    .replace_spectra(&spectra);
+                    .replace_spectra(sample_rate, &spectra);
 
                 if self.ready {
                     self.samples.bump();
@@ -598,7 +601,7 @@ impl Component for App {
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         <BrowserRouter>
-                            <section class="container rows">
+                            <section class="container">
                                 <nav>
                                     <section class="nav-items">
                                         <NavLink to={Route::Mix}>{self.l10n.text("nav-mix")}</NavLink>
@@ -622,7 +625,11 @@ impl Component for App {
                                     />
                                 </div>
 
-                                <Switch<Route> render={switch} />
+                                <main class="app-main rows">
+                                    <Switch<Route> render={switch} />
+                                </main>
+
+                                <WindowManager onwebsocketerror={ctx.link().callback(Msg::WebSocketError)} />
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>

@@ -1480,9 +1480,13 @@ pub struct SamplesBody {
 ///
 /// Each entry pairs a target with its per-bin magnitudes, from DC up to (but not
 /// including) the Nyquist frequency. The number of bins is fixed by the audio
-/// engine's FFT size; the client scales each bin for display.
+/// engine's FFT size; the client scales each bin for display. `sample_rate`
+/// gives the graph's sample rate in Hz so the client can label each bin's
+/// frequency (`freq(k) = k * sample_rate / (2 * bins.len())`).
 #[derive(Debug, Encode, Decode)]
 pub struct SpectraBody {
+    /// The graph's negotiated sample rate in Hz, or `0` if not yet known.
+    pub sample_rate: u32,
     /// The spectra collected this frame, one entry per analyzed target.
     pub spectra: Vec<(SampleTarget, Vec<f32>)>,
 }

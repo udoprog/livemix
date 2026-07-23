@@ -2,7 +2,7 @@ use api::{Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ControlGroups, Levels, SampleSource, Spectrum};
+use crate::components::{ControlGroups, Levels, SampleSource};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -261,7 +261,7 @@ impl Component for Slider {
                 <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
                 <span class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</span>
-                <span class={analyze_classes} data-test="analyze" title="Toggle spectrum analysis" onclick={onanalyze}>{"FFT"}</span>
+                <span class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>{"RTA"}</span>
 
                 {for ctx.props().control_target.map(|target| {
                     html! {
@@ -270,10 +270,6 @@ impl Component for Slider {
                 })}
 
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
-
-                if analyze {
-                    <Spectrum sample_source={ctx.props().sample_source} />
-                }
 
                 <section class="columns knob">
                     <Levels class="slider-adjust" sample_source={ctx.props().sample_source} />

@@ -185,6 +185,9 @@ impl ControlGroups {
 pub(crate) struct Samples {
     data: HashMap<SampleTarget, f32>,
     spectra: HashMap<SampleTarget, Vec<f32>>,
+    /// The graph's sample rate in Hz as of the latest spectra frame, used to
+    /// label spectrum bin frequencies. Zero until the first frame arrives.
+    sample_rate: u32,
 }
 
 impl Samples {
@@ -192,6 +195,7 @@ impl Samples {
         Self {
             data: HashMap::new(),
             spectra: HashMap::new(),
+            sample_rate: 0,
         }
     }
 
@@ -211,9 +215,16 @@ impl Samples {
         *s
     }
 
-    /// Replace the per-target spectrum magnitudes for the targets in `spectra`.
+    /// Replace the per-target spectrum magnitudes for the targets in `spectra`,
+    /// recording the graph sample rate the frame was measured at.
     #[inline]
-    pub(crate) fn replace_spectra(&mut self, spectra: &[(SampleTarget, Vec<f32>)]) {
+    pub(crate) fn replace_spectra(
+        &mut self,
+        sample_rate: u32,
+        spectra: &[(SampleTarget, Vec<f32>)],
+    ) {
+        self.sample_rate = sample_rate;
+
         for (id, bins) in spectra {
             self.spectra.insert(*id, bins.clone());
         }
@@ -223,6 +234,13 @@ impl Samples {
     #[inline]
     pub(crate) fn spectrum(&self, id: SampleTarget) -> Option<&[f32]> {
         self.spectra.get(&id).map(Vec::as_slice)
+    }
+
+    /// The graph sample rate (Hz) of the latest spectra frame, or `0` if none
+    /// has arrived yet.
+    #[inline]
+    pub(crate) fn sample_rate(&self) -> u32 {
+        self.sample_rate
     }
 }
 

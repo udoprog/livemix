@@ -1,0 +1,190 @@
+@use 'sass:color';
+@use 'variables' as *;
+
+// Top-right dock: a right-hand grid column that holds docked panels and
+// collapses to nothing when empty.
+.window-dock {
+    grid-area: dock;
+    align-self: start;
+    justify-self: end;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0.5em;
+    max-height: 100%;
+    overflow: auto;
+    z-index: 500;
+}
+
+.window {
+    display: flex;
+    flex-direction: column;
+    background: $input-background;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+
+    &-floating {
+        // Positioned against the viewport; left/top are set inline as the user
+        // drags. Sits above the dock and page content.
+        position: fixed;
+        z-index: 950;
+    }
+}
+
+.window-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0.25em 0.5em;
+    background: color.scale($input-background, $lightness: -25%);
+    border-bottom: 1px solid $table-border;
+    font-size: 12px;
+    font-weight: bold;
+    user-select: none;
+
+    .window-floating & {
+        cursor: grab;
+    }
+}
+
+.window-title-text {
+    flex: 1;
+    color: $heading-color;
+}
+
+.window-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25em;
+}
+
+.window-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5em;
+    height: 1.5em;
+    border-radius: $border-radius;
+    cursor: pointer;
+    opacity: 0.7;
+
+    &:hover {
+        opacity: 1;
+        background: rgba(255, 255, 255, 0.1);
+    }
+}
+
+.window-body {
+    padding: 0.5em;
+}
+
+// Full-viewport transparent overlay active only while a window is being
+// dragged, so pointer movement is captured no matter what it passes over.
+.window-drag-catcher {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    cursor: grabbing;
+    background: transparent;
+}
+
+// --- RTA panel -------------------------------------------------------------
+
+.rta {
+    position: relative;
+    width: 380px;
+    max-width: 80vw;
+}
+
+.rta-plot {
+    display: block;
+    width: 100%;
+    height: 220px;
+    background: color.scale($input-background, $lightness: -40%);
+    border-radius: $border-radius;
+}
+
+.rta-grid {
+    stroke: rgba(255, 255, 255, 0.12);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.rta-grid-label {
+    fill: rgba(255, 255, 255, 0.45);
+    font-size: 11px;
+}
+
+.rta-trace {
+    fill: none;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.rta-cursor {
+    stroke: rgba(255, 255, 255, 0.55);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    vector-effect: non-scaling-stroke;
+}
+
+.rta-readout {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    max-width: 75%;
+    padding: 0.35em 0.5em;
+    background: rgba(0, 0, 0, 0.65);
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    font-size: 11px;
+    pointer-events: none;
+
+    &-idle {
+        color: rgba(255, 255, 255, 0.5);
+        font-style: italic;
+    }
+}
+
+.rta-readout-freq {
+    font-weight: bold;
+    margin-bottom: 0.2em;
+    color: $heading-color;
+}
+
+.rta-readout-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.rta-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex: none;
+}
+
+.rta-readout-name {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rta-readout-db {
+    font-variant-numeric: tabular-nums;
+}
+
+.rta-empty {
+    padding: 2em 1em;
+    width: 260px;
+    max-width: 70vw;
+    text-align: center;
+    color: rgba(255, 255, 255, 0.5);
+}

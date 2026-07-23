@@ -312,6 +312,7 @@ async fn handler(
                     // free.
                     if client.take_spectra(&mut spectra) {
                         server.broadcast(api::SpectraBody {
+                            sample_rate: client.shared().graph_rate(),
                             spectra: spectra
                                 .iter()
                                 .map(|(t, bins)| (t, bins.to_vec()))

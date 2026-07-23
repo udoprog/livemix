@@ -26,7 +26,10 @@ mod nav_extra;
 pub(crate) use self::nav_extra::NavExtra;
 
 mod visuals;
-pub(crate) use self::visuals::{Levels, LineLevels, SampleSource, Spectrum};
+pub(crate) use self::visuals::{Levels, LineLevels, SampleSource};
+
+mod rta;
+pub(crate) use self::rta::Rta;
 
 mod control_groups;
 pub(crate) use self::control_groups::ControlGroups;

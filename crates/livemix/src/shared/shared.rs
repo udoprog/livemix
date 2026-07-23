@@ -112,6 +112,7 @@ impl Shared {
                     min: 0,
                     max: 0,
                 }),
+                graph_rate: AtomicU32::new(0),
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
                 control_groups: RwLock::new(control_groups),
@@ -260,6 +261,20 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn get_timings(&self) -> Timings {
         *self.inner.timings.lock()
+    }
+
+    /// Publish the graph's negotiated sample rate (Hz). Called by the audio
+    /// backend each cycle; a relaxed store is enough as the value is advisory.
+    #[inline]
+    pub(crate) fn set_graph_rate(&self, rate: u32) {
+        self.inner.graph_rate.store(rate, Ordering::Relaxed);
+    }
+
+    /// The graph's negotiated sample rate (Hz), or `0` before the graph has
+    /// started.
+    #[inline]
+    pub(crate) fn graph_rate(&self) -> u32 {
+        self.inner.graph_rate.load(Ordering::Relaxed)
     }
 
     /// Set the volume for a port.
@@ -716,6 +731,10 @@ impl<'a> SharedState<'a> {
 
 pub(super) struct Inner {
     timings: Mutex<Timings>,
+    // The graph's negotiated sample rate in Hz, published by the audio backend
+    // each cycle. Zero until the graph has started. Read by the web layer so the
+    // UI can label spectrum frequencies.
+    graph_rate: AtomicU32,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
     // Control groups.
