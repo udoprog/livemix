@@ -22,7 +22,7 @@ mod buffer;
 use self::buffer::Buffers;
 
 mod client_node;
-pub use self::client_node::{ClientNode, ClientNodeId, ClientNodes};
+pub use self::client_node::{Clock, ClientNode, ClientNodeId, ClientNodes};
 
 mod direction;
 pub use self::direction::Direction;

@@ -18,5 +18,7 @@ pub(crate) use db::Db;
 mod gain_sampler;
 pub(crate) use gain_sampler::GainSampler;
 
+mod gain_smoother;
+
 mod application;
 pub use self::application::Application;

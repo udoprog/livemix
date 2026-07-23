@@ -23,6 +23,38 @@ use crate::ptr::{atomic, volatile};
 use crate::utils;
 use crate::{LocalId, Parameters, PeerActivation, PortId, Ports, Stats};
 
+/// The driver clock timing for a single processing cycle.
+///
+/// In PipeWire the graph runs at a single negotiated clock: `duration` is the
+/// number of samples in the current cycle and `rate` is the clock rate
+/// expressed as a fraction of *seconds per sample* (e.g. `1 / 48000`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    /// Clock rate as a fraction of seconds per sample (`num / denom`).
+    pub rate: ffi::Fraction,
+    /// Duration of the current cycle, in samples.
+    pub duration: u64,
+}
+
+impl Clock {
+    /// The wall-clock time that this cycle represents, in nanoseconds.
+    ///
+    /// This is `duration * rate` scaled to nanoseconds. Returns `None` if the
+    /// clock rate has not been configured yet (a zero denominator).
+    pub fn nanos(&self) -> Option<u64> {
+        if self.rate.denom == 0 {
+            return None;
+        }
+
+        Some(
+            self.duration
+                .saturating_mul(u64::from(self.rate.num))
+                .saturating_mul(1_000_000_000)
+                / u64::from(self.rate.denom),
+        )
+    }
+}
+
 /// Collection of data related to client nodes.
 pub struct ClientNodes {
     data: Slab<ClientNode>,
@@ -199,9 +231,19 @@ impl ClientNode {
     }
 
     pub fn duration(&self) -> Option<u64> {
+        Some(self.clock()?.duration)
+    }
+
+    /// The driver clock for the current processing cycle.
+    ///
+    /// This reads both the cycle `duration` (in samples) *and* the clock `rate`
+    /// (seconds per sample) so that the wall-clock time a process call
+    /// represents can be derived through [`Clock::nanos`].
+    pub fn clock(&self) -> Option<Clock> {
         let io_position = self.io_position.as_ref()?;
-        let driver_id = unsafe { volatile!(io_position, clock.id).read() };
-        Some(unsafe { volatile!(io_position, clock.duration).read() })
+        let rate = unsafe { volatile!(io_position, clock.rate).read() };
+        let duration = unsafe { volatile!(io_position, clock.duration).read() };
+        Some(Clock { rate, duration })
     }
 
     /// Start processing for this node.

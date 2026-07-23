@@ -24,11 +24,15 @@ use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc::Sender;
 
 use crate::SharedClient;
+use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::shared::{ClientEvent, Sampling, Timings};
 
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
 const WANTED_DEFAULT_RATE: u32 = 48000;
+// Fallback wall-clock time of a process cycle, used when the driver clock rate
+// is not yet available so gains still converge instead of stalling.
+const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
 
 struct Output<'a> {
     port_id: PortId,
@@ -41,7 +45,7 @@ struct Output<'a> {
 #[derive(Default, Clone)]
 pub struct PortData {
     uuid: ApiPortId,
-    gain: f32,
+    gain: GainSmoother,
     mute: bool,
     solo: bool,
     /// Samples collected.
@@ -53,7 +57,7 @@ pub struct PortData {
 impl PortData {
     fn clear(&mut self) {
         self.uuid = ApiPortId::EMPTY;
-        self.gain = 1.0;
+        self.gain.reset(1.0);
         self.mute = false;
         self.solo = false;
         self.samples.clear();
@@ -468,7 +472,7 @@ impl BusId {
 struct BusLink {
     from: ApiPortId,
     to: ApiPortId,
-    gain: f32,
+    gain: GainSmoother,
     mute: bool,
     solo: bool,
     /// Samples collected.
@@ -480,7 +484,7 @@ impl Default for BusLink {
         Self {
             from: ApiPortId::EMPTY,
             to: ApiPortId::EMPTY,
-            gain: 1.0,
+            gain: GainSmoother::new(1.0),
             mute: false,
             solo: false,
             samples: Vec::new(),
@@ -652,7 +656,16 @@ struct Processor {
 }
 
 impl Processor {
-    fn format_matches(&self, port: &Port) -> bool {
+    /// Whether the negotiated format on `port` is one we can process this
+    /// cycle. `graph_rate` is the driver clock's sample rate (`rate.denom`).
+    ///
+    /// The port's format rate must equal the graph rate: in PipeWire the whole
+    /// graph runs on a single negotiated clock, and rate conversion is the job
+    /// of dedicated adapter nodes at the graph boundary, not a DSP node like
+    /// this one. A disagreement means formats are mid-renegotiation (or a bug),
+    /// so we skip the port until they reconcile rather than play it back at the
+    /// wrong pitch.
+    fn format_matches(&self, port: &Port, graph_rate: u32) -> bool {
         let datas = match port.direction {
             Direction::Input => &self.input_data,
             Direction::Output => &self.output_data,
@@ -666,6 +679,16 @@ impl Processor {
             || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
             || f.rate == 0
         {
+            return false;
+        }
+
+        if graph_rate != 0 && f.rate != graph_rate {
+            tracing::warn!(
+                port = ?port.id,
+                port_rate = f.rate,
+                graph_rate,
+                "Port format rate disagrees with graph clock rate, skipping port"
+            );
             return false;
         }
 
@@ -710,7 +733,7 @@ impl Processor {
         }
 
         let input_gain = if let Some(d) = self.input_data.get(port.id.index()) {
-            d.gain
+            d.gain.current()
         } else {
             1.0
         };
@@ -727,7 +750,7 @@ impl Processor {
                     let (bus_gain, bus_link) =
                         match bus.links.get_mut(port.id.index(), output_id.index()) {
                             Some(d) if d.mute => (0.0, Some(d)),
-                            Some(d) => (d.gain, Some(d)),
+                            Some(d) => (d.gain.current(), Some(d)),
                             // Since we don't want to blow people's eardrums off, IF
                             // we don't have a port setting, we assume that the
                             // channel is quiet.
@@ -842,7 +865,22 @@ impl Processor {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self, node))]
+    /// Advance every gain smoother by the wall-clock time of a single process
+    /// cycle. Called exactly once per cycle so gain changes ramp instead of
+    /// stepping, avoiding audible clicks.
+    fn advance_gains(&mut self, cycle_nanos: u64) {
+        for d in self.input_data.iter_mut().chain(&mut self.output_data) {
+            d.gain.advance(cycle_nanos);
+        }
+
+        for bus in &mut self.bus_data {
+            for link in bus.links.iter_mut() {
+                link.gain.advance(cycle_nanos);
+            }
+        }
+    }
+
+    #[tracing::instrument(skip(self, alloc, node))]
     fn process(&mut self, alloc: &bumpalo::Bump, node: &ClientNode) -> Result<()> {
         let mut outputs = bumpalo::collections::Vec::with_capacity_in(
             node.ports.output_ports().size_hint().1.unwrap_or_default(),
@@ -861,11 +899,21 @@ impl Processor {
             }
         }
 
-        let Some(duration) = node.duration() else {
-            bail!("Clock duration is not configured on node")
+        let Some(clock) = node.clock() else {
+            bail!("Clock is not configured on node")
         };
 
-        self.duration = duration;
+        self.duration = clock.duration;
+
+        // The graph's negotiated sample rate. In PipeWire the clock rate is a
+        // fraction of seconds per sample, so its denominator is the rate in Hz.
+        let graph_rate = clock.rate.denom;
+
+        // The wall-clock time this cycle represents, derived from the driver
+        // clock's cycle duration (in samples) and rate (seconds per sample).
+        // Used to advance the gain smoothers by exactly one cycle.
+        let cycle_nanos = clock.nanos().unwrap_or(FALLBACK_CYCLE_NANOS);
+        self.advance_gains(cycle_nanos);
 
         for port in node.ports.output_ports() {
             outputs.push(Output {
@@ -875,11 +923,11 @@ impl Processor {
                 gain: self
                     .output_data
                     .get(port.id.index())
-                    .map(|d| d.gain)
+                    .map(|d| d.gain.current())
                     .unwrap_or(1.0),
             });
 
-            if !self.format_matches(port) {
+            if !self.format_matches(port, graph_rate) {
                 if let Some(d) = self.output_data.get_mut(port.id.index()) {
                     d.samples.clear();
                 }
@@ -891,7 +939,7 @@ impl Processor {
         }
 
         for port in node.ports.input_ports() {
-            if !self.format_matches(port) {
+            if !self.format_matches(port, graph_rate) {
                 if let Some(d) = self.input_data.get_mut(port.id.index()) {
                     d.samples.clear();
                 }
@@ -1023,6 +1071,10 @@ impl Processor {
                         continue;
                     };
 
+                    // A freshly seen port should adopt its gain immediately; an
+                    // update to an existing port should ramp to it.
+                    let is_new = !self.to_port.contains_key(&uuid);
+
                     let local_id = if let Some((_, local_id)) = self.to_port.get(&uuid).copied() {
                         let port = node.ports.get_mut(api_direction(p.direction), local_id)?;
 
@@ -1070,7 +1122,13 @@ impl Processor {
 
                     if let Some(data) = datas.get_mut(local_id.index()) {
                         data.uuid = p.id;
-                        data.gain = p.state.gain;
+
+                        if is_new {
+                            data.gain.reset(p.state.gain);
+                        } else {
+                            data.gain.set_target(p.state.gain);
+                        }
+
                         data.mute = p.state.mute;
                         data.solo = p.state.solo;
 
@@ -1203,7 +1261,7 @@ impl Processor {
                     ) {
                         data.from = link.from;
                         data.to = link.to;
-                        data.gain = d.state.gain;
+                        data.gain.set_target(d.state.gain);
                         data.mute = d.state.mute;
                         data.solo = d.state.solo;
                         d.enabled
