@@ -514,6 +514,43 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::SetPortMeter => {
+                let Some(request) = incoming.read::<api::SetPortMeterRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_port_meter_insertion(request.port_id, request.meter);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetLinkMeter => {
+                let Some(request) = incoming.read::<api::SetLinkMeterRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_link_meter_insertion(
+                    request.bus_id,
+                    request.link,
+                    request.meter,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetLinkInsertion => {
+                let Some(request) = incoming.read::<api::SetLinkInsertionRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_link_insertion(
+                    request.bus_id,
+                    request.link,
+                    request.insertion,
+                );
+
+                outgoing.write(api::Empty);
+            }
             api::Request::CreateControlGroup => {
                 let Some(request) = incoming.read::<api::CreateControlGroupRequest>() else {
                     return Ok(());

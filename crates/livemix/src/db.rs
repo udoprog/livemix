@@ -12,7 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
+    PortId,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -47,7 +48,7 @@ const TARGET_BUS_LINK: i64 = 1;
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
-    #[sql = "SELECT id, direction, ord, channel, color, name, gain, mute, solo, analyze FROM ports"]
+    #[sql = "SELECT id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -61,12 +62,26 @@ struct Read {
             i64,
             i64,
             i64,
+            Insertion,
         ),
     >,
     #[sql = "SELECT id, name, ord, gain, analyze FROM buses"]
     select_buses: TypedStatement<(), (BusId, String, i64, f64, i64)>,
-    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo FROM bus_links"]
-    select_bus_links: TypedStatement<(), (BusId, PortId, PortId, i64, f64, i64, i64)>,
+    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion FROM bus_links"]
+    select_bus_links: TypedStatement<
+        (),
+        (
+            BusId,
+            PortId,
+            PortId,
+            i64,
+            f64,
+            i64,
+            i64,
+            Insertion,
+            Insertion,
+        ),
+    >,
     #[sql = "SELECT id FROM control_groups"]
     select_groups: TypedStatement<(), (ControlGroupId,)>,
     #[sql = "SELECT group_id, kind, port_id, bus_id, from_port, to_port FROM control_targets"]
@@ -100,12 +115,13 @@ struct Read {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    #[sql = "INSERT INTO ports (id, direction, ord, channel, color, name, gain, mute, solo, analyze)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
     #[sql = "color = excluded.color, name = excluded.name, gain = excluded.gain,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
+    #[sql = "meter = excluded.meter"]
     upsert_port: TypedStatement<
         (
             PortId,
@@ -118,6 +134,7 @@ struct Write {
             bool,
             bool,
             bool,
+            Insertion,
         ),
         (),
     >,
@@ -137,11 +154,25 @@ struct Write {
     #[sql = "UPDATE buses SET ord = ? WHERE id = ?"]
     update_bus_order: TypedStatement<(i64, BusId), ()>,
 
-    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, mute, solo)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, from_port, to_port) DO UPDATE SET"]
-    #[sql = "enabled = excluded.enabled, gain = excluded.gain, mute = excluded.mute, solo = excluded.solo"]
-    upsert_bus_link: TypedStatement<(BusId, PortId, PortId, bool, f64, bool, bool), ()>,
+    #[sql = "enabled = excluded.enabled, gain = excluded.gain, mute = excluded.mute,"]
+    #[sql = "solo = excluded.solo, meter = excluded.meter, insertion = excluded.insertion"]
+    upsert_bus_link: TypedStatement<
+        (
+            BusId,
+            PortId,
+            PortId,
+            bool,
+            f64,
+            bool,
+            bool,
+            Insertion,
+            Insertion,
+        ),
+        (),
+    >,
 
     #[sql = "INSERT INTO control_groups (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     insert_control_group: TypedStatement<(ControlGroupId,), ()>,
@@ -208,6 +239,7 @@ enum Op {
         mute: bool,
         solo: bool,
         analyze: bool,
+        meter: Insertion,
     },
     RemovePort(PortId),
     SetPortOrder(PortId, i64),
@@ -228,6 +260,8 @@ enum Op {
         gain: f64,
         mute: bool,
         solo: bool,
+        meter: Insertion,
+        insertion: Insertion,
     },
     AssignTarget(ControlGroupId, ControlTarget),
     UnassignTarget(ControlGroupId, ControlTarget),
@@ -350,6 +384,7 @@ impl Db {
                             mute: p.state.mute,
                             solo: p.state.solo,
                             analyze: p.analyze,
+                            meter: p.meter_insertion,
                         });
                     }
                 }
@@ -380,6 +415,8 @@ impl Db {
                             gain: bl.state.gain as f64,
                             mute: bl.state.mute,
                             solo: bl.state.solo,
+                            meter: bl.meter_insertion,
+                            insertion: bl.insertion,
                         });
                     }
                 }
@@ -448,6 +485,7 @@ impl Db {
                     mute: p.state.mute,
                     solo: p.state.solo,
                     analyze: p.analyze,
+                    meter: p.meter_insertion,
                 });
             }
 
@@ -465,6 +503,8 @@ impl Db {
                         gain: bl.state.gain as f64,
                         mute: bl.state.mute,
                         solo: bl.state.solo,
+                        meter: bl.meter_insertion,
+                        insertion: bl.insertion,
                     });
                 }
             }
@@ -568,9 +608,10 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 mute,
                 solo,
                 analyze,
+                meter,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, channel, color, name, gain, mute, solo, analyze,
+                    id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter,
                 ))?;
             }
             Op::RemovePort(id) => {
@@ -605,9 +646,12 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 gain,
                 mute,
                 solo,
+                meter,
+                insertion,
             } => {
-                w.upsert_bus_link
-                    .execute((bus_id, from, to, enabled, gain, mute, solo))?;
+                w.upsert_bus_link.execute((
+                    bus_id, from, to, enabled, gain, mute, solo, meter, insertion,
+                ))?;
             }
             Op::AssignTarget(group_id, target) => {
                 w.insert_control_group.execute((group_id,))?;
@@ -706,7 +750,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((id, direction, ord, channel, color, name, gain, mute, solo, analyze)) =
+    while let Some((id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter)) =
         q.next()?
     {
         ports.push(Port {
@@ -720,6 +764,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             mute: mute != 0,
             solo: solo != 0,
             analyze: analyze != 0,
+            meter,
         });
     }
 
@@ -742,7 +787,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_links.query()?;
 
-    while let Some((bus_id, from, to, enabled, gain, mute, solo)) = q.next()? {
+    while let Some((bus_id, from, to, enabled, gain, mute, solo, meter, insertion)) = q.next()? {
         if let Some(bus) = buses.get_mut(&bus_id) {
             bus.links.insert(
                 Link::new(from, to),
@@ -751,6 +796,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
                     gain: gain as f32,
                     mute: mute != 0,
                     solo: solo != 0,
+                    meter,
+                    insertion,
                 },
             );
         }
@@ -881,6 +928,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn insertion_columns_default_to_post_fader() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        let db = Db::open(&path)?;
+
+        // Insert rows without mentioning the insertion columns, so the schema's
+        // column DEFAULT is what ends up stored.
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute("INSERT INTO ports (id, direction) VALUES (1, 'in')")?;
+            c.execute("INSERT INTO ports (id, direction) VALUES (2, 'out')")?;
+            c.execute("INSERT INTO buses (id) VALUES (1)")?;
+            c.execute("INSERT INTO bus_links (bus_id, from_port, to_port) VALUES (1, 1, 2)")?;
+        }
+
+        let config = db.load().await?;
+
+        let p = config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(1))
+            .expect("port persisted");
+        assert_eq!(p.meter, Insertion::PostFader);
+
+        let bl = config.buses[&BusId::new(1)]
+            .links
+            .values()
+            .next()
+            .expect("link persisted");
+        assert_eq!(bl.meter, Insertion::PostFader);
+        assert_eq!(bl.insertion, Insertion::PostFader);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn port_roundtrips_through_sql() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let db = Db::open(dir.path().join("config.db"))?;
@@ -900,6 +983,7 @@ mod tests {
                     mute: true,
                     solo: false,
                     analyze: true,
+                    meter: Insertion::PreFader,
                 }],
             )?;
         }
@@ -918,6 +1002,7 @@ mod tests {
         assert!(p.mute);
         assert!(!p.solo);
         assert!(p.analyze);
+        assert_eq!(p.meter, Insertion::PreFader);
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
         Ok(())
     }
@@ -949,6 +1034,7 @@ mod tests {
                     mute: false,
                     solo: false,
                     analyze: false,
+                    meter: Insertion::PostFader,
                 }],
             )?;
             apply_ops(&mut w, vec![Op::AssignTarget(group, target)])?;
@@ -992,6 +1078,7 @@ mod tests {
             mute: false,
             solo: false,
             analyze: false,
+            meter: Insertion::PostFader,
         };
 
         {
@@ -1016,6 +1103,8 @@ mod tests {
                         gain: 1.0,
                         mute: false,
                         solo: false,
+                        meter: Insertion::PostFader,
+                        insertion: Insertion::PostFader,
                     },
                     Op::AssignTarget(
                         ControlGroupId::new(5),

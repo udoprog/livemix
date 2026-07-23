@@ -6,8 +6,8 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
-    SampleTarget,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
+    PortId, SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -426,6 +426,26 @@ impl<'a> SharedState<'a> {
         self.inner.notify(ClientEvent::BusUpdated(bus_id));
     }
 
+    /// Set where a port's meter (and analyzer) taps its signal.
+    ///
+    /// Reuses `PortUpdated` so the change reaches the audio backend, the web
+    /// observers and persistence alike.
+    pub(crate) fn set_port_meter_insertion(&self, port_id: PortId, meter: Insertion) {
+        let mut ports = self.inner.ports.lock();
+
+        let Some(port) = ports.get_mut(&port_id) else {
+            return;
+        };
+
+        if port.meter_insertion == meter {
+            return;
+        }
+
+        port.meter_insertion = meter;
+        drop(ports);
+        self.inner.notify(ClientEvent::PortUpdated(port_id));
+    }
+
     /// Reorder the given port.
     pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
@@ -576,6 +596,17 @@ impl<'a> SharedState<'a> {
         data.control.store(data.state);
 
         self.inner.notify(ClientEvent::LinkUpdated(bus_id, link));
+    }
+
+    /// Set where a bus link's meter (and analyzer) taps its signal.
+    pub(crate) fn set_link_meter_insertion(&self, bus_id: BusId, link: Link, meter: Insertion) {
+        self.update_link(bus_id, link, |l| l.meter_insertion = meter);
+    }
+
+    /// Set where a bus route injects the source signal, relative to the source
+    /// fader.
+    pub(crate) fn set_link_insertion(&self, bus_id: BusId, link: Link, insertion: Insertion) {
+        self.update_link(bus_id, link, |l| l.insertion = insertion);
     }
 
     /// Create a new control group with the given target in it.
@@ -827,6 +858,10 @@ pub struct BusLink {
     pub(crate) enabled: bool,
     /// The state of the bus link.
     pub(crate) state: State,
+    /// Where this link's meter (and analyzer) taps its signal.
+    pub(crate) meter_insertion: Insertion,
+    /// Where this route injects the source signal, relative to the source fader.
+    pub(crate) insertion: Insertion,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free meter level written by the audio backend.
@@ -840,9 +875,16 @@ impl BusLink {
     /// Construct a bus link from its enabled flag and state, seeding the
     /// lock-free control mirror.
     #[inline]
-    pub(crate) fn new(enabled: bool, state: State) -> Self {
+    pub(crate) fn new(
+        enabled: bool,
+        state: State,
+        meter_insertion: Insertion,
+        insertion: Insertion,
+    ) -> Self {
         Self {
             enabled,
+            meter_insertion,
+            insertion,
             control: AtomicState::shared(state),
             meter: AtomicMeter::shared(0.0),
             spectrum: AtomicSpectrum::shared(),
@@ -861,6 +903,8 @@ impl Default for BusLink {
                 mute: false,
                 solo: false,
             },
+            Insertion::default(),
+            Insertion::default(),
         )
     }
 }
@@ -1065,6 +1109,8 @@ pub struct Port {
     pub(crate) state: State,
     /// Whether frequency-domain analysis is enabled for this port.
     pub(crate) analyze: bool,
+    /// Where this port's meter (and analyzer) taps its signal.
+    pub(crate) meter_insertion: Insertion,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free meter level written by the audio backend.
@@ -1097,6 +1143,7 @@ impl Port {
                 solo: false,
             },
             false,
+            Insertion::default(),
         )
     }
 
@@ -1112,6 +1159,7 @@ impl Port {
         color: Color,
         state: State,
         analyze: bool,
+        meter_insertion: Insertion,
     ) -> Self {
         Self {
             direction,
@@ -1121,6 +1169,7 @@ impl Port {
             channel,
             color,
             analyze,
+            meter_insertion,
             control: AtomicState::shared(state),
             meter: AtomicMeter::shared(0.0),
             spectrum: AtomicSpectrum::shared(),

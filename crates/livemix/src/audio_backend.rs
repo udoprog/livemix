@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
-use api::{BusId as ApiBusId, GraphLinkId, PortId as ApiPortId};
+use api::{BusId as ApiBusId, GraphLinkId, Insertion, PortId as ApiPortId};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{
@@ -27,6 +27,7 @@ use tokio::io::unix::AsyncFd;
 
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
+use crate::input_ring::InputRing;
 use crate::meter::PeakMeter;
 use crate::shared::{
     AtomicMeter, AtomicSpectrum, AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings,
@@ -63,12 +64,18 @@ pub struct PortData {
     meter: PeakMeter,
     /// Lock-free cell the meter level is published to for the UI.
     meter_cell: Option<Arc<AtomicMeter>>,
+    /// Where this port's meter (and analyzer) taps its signal.
+    meter_insertion: Insertion,
     /// Whether frequency-domain analysis is enabled for this port.
     analyze: bool,
     /// Sliding sample window fed into the FFT when analysis is enabled.
     spectrum_ring: SpectrumRing,
     /// Lock-free cell the spectrum magnitudes are published to for the UI.
     spectrum_cell: Option<Arc<AtomicSpectrum>>,
+    /// Carries input samples across cycles so a source delivering more than one
+    /// `duration` per cycle is drained losslessly instead of truncated. Only
+    /// used for input ports.
+    input_ring: InputRing,
     /// The audio format associated with the port.
     format: Option<object::AudioFormat>,
 }
@@ -82,9 +89,11 @@ impl PortData {
         self.control = None;
         self.meter = PeakMeter::default();
         self.meter_cell = None;
+        self.meter_insertion = Insertion::default();
         self.analyze = false;
         self.spectrum_ring.reset();
         self.spectrum_cell = None;
+        self.input_ring.reset();
     }
 }
 
@@ -167,6 +176,8 @@ where
                 input_queue: VecDeque::new(),
                 output_queue: VecDeque::new(),
                 input_mix: Vec::new(),
+                input_accum: Vec::new(),
+                scaled_mix: Vec::new(),
                 timings: VecDeque::new(),
                 graph: GraphLinkReconciler::default(),
                 spectrum: SpectrumEngine::new(),
@@ -458,6 +469,10 @@ struct BusLink {
     meter: PeakMeter,
     /// Lock-free cell the meter level is published to for the UI.
     meter_cell: Option<Arc<AtomicMeter>>,
+    /// Where this link's meter (and analyzer) taps its signal.
+    meter_insertion: Insertion,
+    /// Where this route injects the source signal, relative to the source fader.
+    insertion: Insertion,
     /// Sliding sample window fed into the FFT when the owning bus has analysis
     /// enabled.
     spectrum_ring: SpectrumRing,
@@ -476,6 +491,8 @@ impl Default for BusLink {
             control: None,
             meter: PeakMeter::default(),
             meter_cell: None,
+            meter_insertion: Insertion::default(),
+            insertion: Insertion::default(),
             spectrum_ring: SpectrumRing::default(),
             spectrum_cell: None,
         }
@@ -633,8 +650,15 @@ struct Processor {
     input_queue: VecDeque<PortId>,
     // Output queue being processed.
     output_queue: VecDeque<PortId>,
-    // Buffer used to sum all input channels when mixing.
+    // Buffer holding the exactly-`duration`-long block drained from an input
+    // port's ring each cycle; fed to routing, metering and analysis.
     input_mix: Vec<f32>,
+    // Scratch that sums all of an input port's mixes before the summed block is
+    // pushed into the port's ring.
+    input_accum: Vec<f32>,
+    // Scratch holding a gain-scaled copy of `input_mix`, used to feed post-fader
+    // meters and analyzers.
+    scaled_mix: Vec<f32>,
     // Collected timings.
     timings: VecDeque<u64>,
     // Reconciles persistent graph links against the live PipeWire graph.
@@ -733,9 +757,16 @@ impl Processor {
     }
 
     fn handle_input(&mut self, port: &Port, outputs: &mut [Output<'_>]) -> Result<()> {
-        self.input_mix.clear();
+        // Sum every mix on this port into the accumulator. Its length is
+        // producer-controlled and can exceed one cycle's `duration`.
+        self.input_accum.clear();
+
+        // Whether the port is actually being fed this cycle. A fully
+        // disconnected port has no mixes and is silent by nature, not underrun.
+        let mut connected = false;
 
         for mix in port.mixes() {
+            connected = true;
             let ib = mix.next_input()?;
 
             let buffer = ib.buffer();
@@ -752,14 +783,14 @@ impl Processor {
             let input_region = input_region.cast_array::<f32>()?;
             let input = input_region.as_slice();
 
-            if self.input_mix.is_empty() {
-                self.input_mix.extend_from_slice(input);
+            if self.input_accum.is_empty() {
+                self.input_accum.extend_from_slice(input);
             } else {
-                if self.input_mix.len() < input.len() {
-                    self.input_mix.resize(input.len(), 0.0);
+                if self.input_accum.len() < input.len() {
+                    self.input_accum.resize(input.len(), 0.0);
                 }
 
-                for (o, s) in self.input_mix.iter_mut().zip(input) {
+                for (o, s) in self.input_accum.iter_mut().zip(input) {
                     *o += *s;
                 }
             }
@@ -769,8 +800,37 @@ impl Processor {
             }
         }
 
-        // Peak of this port's mixed input, fed into the meter envelopes (the
-        // input port's and each bus link it routes to).
+        // Absorb the freshly-arrived block into the port's ring and drain
+        // exactly one cycle's worth. Surplus is carried across to later cycles
+        // (no data loss); a starved ring underruns and its shortfall is treated
+        // as silence — which also drives a disconnected port's meter and
+        // analyzer toward zero, since an empty mix produces a silent block.
+        let duration = self.duration as usize;
+        self.input_mix.clear();
+        self.input_mix.resize(duration, 0.0);
+
+        if let Some(d) = self.input_data.get_mut(port.id.index()) {
+            if d.input_ring.push(&self.input_accum) > 0 {
+                self.stats.input_overruns += 1;
+            }
+
+            let got = d.input_ring.drain(&mut self.input_mix);
+
+            if got < duration {
+                for s in self.input_mix[got..].iter_mut() {
+                    *s = 0.0;
+                }
+
+                // Only a connected-but-starved source is an underrun; an idle
+                // (disconnected) port is simply silent.
+                if connected {
+                    self.stats.input_underruns += 1;
+                }
+            }
+        }
+
+        // Peak of this port's drained input block, fed (pre-fader) into the
+        // meter envelopes; post-fader taps scale it by the relevant gain below.
         let input_peak = self
             .input_mix
             .iter()
@@ -796,24 +856,50 @@ impl Processor {
                 let iter = bus.routes.iter_outputs(port.id.index());
 
                 for output_id in iter {
-                    let (bus_start, bus_end, bus_link) =
-                        match bus.links.get_mut(port.id.index(), output_id.index()) {
-                            Some(d) if d.mute => (0.0, 0.0, Some(d)),
-                            Some(d) => (d.gain.previous(), d.gain.current(), Some(d)),
-                            // Since we don't want to blow people's eardrums off, IF
-                            // we don't have a port setting, we assume that the
-                            // channel is quiet.
-                            None => (0.0, 0.0, None),
+                    let mut bus_start = 0.0;
+                    let mut bus_end = 0.0;
+                    // Missing link settings default to post-fader and silence, so
+                    // we never blow eardrums off on an unconfigured route.
+                    let mut route_post = true;
+
+                    if let Some(d) = bus.links.get_mut(port.id.index(), output_id.index()) {
+                        route_post = d.insertion.is_post_fader();
+
+                        if !d.mute {
+                            bus_start = d.gain.previous();
+                            bus_end = d.gain.current();
+                        }
+
+                        // A pre-fader route taps the source ahead of the input
+                        // port's fader; a post-fader route includes it.
+                        let route_gain = if route_post { input_end.abs() } else { 1.0 };
+                        let base_peak = input_peak * route_gain;
+
+                        // The link meter applies the link's own fader when
+                        // post-fader (so a muted post-fader link reads zero).
+                        let meter_gain = if d.meter_insertion.is_post_fader() {
+                            bus_end.abs()
+                        } else {
+                            1.0
                         };
 
-                    if let Some(d) = bus_link {
-                        d.meter.attack(input_peak);
+                        d.meter.attack(base_peak * meter_gain);
 
-                        // Feed this route's (pre-fader) input into its spectrum
-                        // window only when the bus opts in, keeping the FFT cost
-                        // strictly proportional to what is being analyzed.
+                        // Feed this route's signal into its spectrum window only
+                        // when the bus opts in, keeping the FFT cost strictly
+                        // proportional to what is being analyzed. The analyzer
+                        // tracks the meter's insertion point.
                         if bus.analyze {
-                            d.spectrum_ring.push(&self.input_mix);
+                            let scale = route_gain * meter_gain;
+
+                            if scale != 1.0 {
+                                self.scaled_mix.clear();
+                                self.scaled_mix
+                                    .extend(self.input_mix.iter().map(|s| *s * scale));
+                                d.spectrum_ring.push(&self.scaled_mix);
+                            } else {
+                                d.spectrum_ring.push(&self.input_mix);
+                            }
                         }
                     }
 
@@ -825,10 +911,18 @@ impl Processor {
                         continue;
                     };
 
+                    // A pre-fader route bypasses the input port's fader in the
+                    // routed audio too.
+                    let (route_start, route_end) = if route_post {
+                        (input_start, input_end)
+                    } else {
+                        (1.0, 1.0)
+                    };
+
                     // Premultiply all the relevant gains at the block's start and
                     // end; the per-sample value is interpolated between them.
-                    let gain_start = input_start * bus_start * output.gain_start;
-                    let gain_end = input_end * bus_end * output.gain_end;
+                    let gain_start = route_start * bus_start * output.gain_start;
+                    let gain_end = route_end * bus_end * output.gain_end;
                     let gain_step = (gain_end - gain_start) / ramp_len;
 
                     let output_buffer = ob.buffer();
@@ -874,13 +968,27 @@ impl Processor {
             }
         };
 
-        // The input port meter shows the (pre-fader) input signal, whether or
-        // not the port is muted.
+        // The input port meter shows the input signal (after the fader when
+        // post-fader, before it when pre-fader) regardless of mute. The analyzer
+        // tracks the same insertion point.
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
-            d.meter.attack(input_peak);
+            let meter_gain = if d.meter_insertion.is_post_fader() {
+                input_end.abs()
+            } else {
+                1.0
+            };
+
+            d.meter.attack(input_peak * meter_gain);
 
             if d.analyze {
-                d.spectrum_ring.push(&self.input_mix);
+                if meter_gain != 1.0 {
+                    self.scaled_mix.clear();
+                    self.scaled_mix
+                        .extend(self.input_mix.iter().map(|s| *s * meter_gain));
+                    d.spectrum_ring.push(&self.scaled_mix);
+                } else {
+                    d.spectrum_ring.push(&self.input_mix);
+                }
             }
         }
 
@@ -1323,6 +1431,8 @@ impl Processor {
                         // And the spectrum cell + analysis toggle.
                         data.analyze = p.analyze;
                         data.spectrum_cell = Some(p.spectrum.clone());
+                        // Where this port's meter and analyzer tap their signal.
+                        data.meter_insertion = p.meter_insertion;
 
                         if is_new {
                             data.gain.reset(p.state.gain);
@@ -1464,6 +1574,8 @@ impl Processor {
                         data.control = Some(d.control.clone());
                         data.meter_cell = Some(d.meter.clone());
                         data.spectrum_cell = Some(d.spectrum.clone());
+                        data.meter_insertion = d.meter_insertion;
+                        data.insertion = d.insertion;
                         data.mute = d.state.mute;
                         data.solo = d.state.solo;
                         d.enabled

@@ -92,6 +92,24 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortMeter;
+    impl Endpoint for SetPortMeter {
+        impl Request for SetPortMeterRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetLinkMeter;
+    impl Endpoint for SetLinkMeter {
+        impl Request for SetLinkMeterRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetLinkInsertion;
+    impl Endpoint for SetLinkInsertion {
+        impl Request for SetLinkInsertionRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type AddGraphLink;
     impl Endpoint for AddGraphLink {
         impl<'de> Request for AddGraphLinkRequest<'de>;
@@ -382,6 +400,95 @@ impl FromStr for Direction {
             "out" => Ok(Direction::Output),
             _ => Err(()),
         }
+    }
+}
+
+/// Where a meter taps its signal, or where a bus route injects, relative to the
+/// fader.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
+/// `Unknown` sentinel is encoded as `0`, `PreFader` as `1` and `PostFader` as
+/// `2`. Both `Unknown` and `PostFader` behave as post-fader at runtime (see
+/// [`Insertion::is_post_fader`]), so a defaulted or unrecognized value falls
+/// back to the safe post-fader default.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Insertion {
+    /// Unknown/unspecified; encoded as `0` and treated as post-fader.
+    #[musli(Text, name = "unknown")]
+    Unknown,
+    /// Tap or inject the signal before the fader.
+    #[musli(Text, name = "pre")]
+    PreFader,
+    /// Tap or inject the signal after the fader.
+    #[default]
+    #[musli(Text, name = "post")]
+    PostFader,
+}
+
+impl Insertion {
+    /// Whether this insertion point is post-fader.
+    ///
+    /// Both `PostFader` and the `Unknown` sentinel count as post-fader, matching
+    /// the default behavior applied to existing rows.
+    #[inline]
+    pub fn is_post_fader(self) -> bool {
+        !matches!(self, Insertion::PreFader)
+    }
+
+    /// A short, stable string for the insertion point.
+    #[inline]
+    pub fn short(self) -> &'static str {
+        match self {
+            Insertion::Unknown => "unknown",
+            Insertion::PreFader => "pre",
+            Insertion::PostFader => "post",
+        }
+    }
+}
+
+impl FromStr for Insertion {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "pre" => Ok(Insertion::PreFader),
+            "post" => Ok(Insertion::PostFader),
+            "unknown" => Ok(Insertion::Unknown),
+            _ => Err(()),
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for Insertion {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+
+        Ok(match value {
+            1 => Insertion::PreFader,
+            2 => Insertion::PostFader,
+            // Unknown, and any future/corrupt discriminant, decodes to the
+            // post-fader-behaving sentinel rather than failing the load.
+            _ => Insertion::Unknown,
+        })
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for Insertion {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        let value: i64 = match self {
+            Insertion::Unknown => 0,
+            Insertion::PreFader => 1,
+            Insertion::PostFader => 2,
+        };
+
+        value.bind_value(stmt, index)
     }
 }
 
@@ -1239,6 +1346,37 @@ pub struct SetBusAnalyzeRequest {
     pub bus_id: BusId,
     /// Whether spectrum analysis should be enabled.
     pub analyze: bool,
+}
+
+/// Set the pre/post-fader tap point for a port's meter (and its analyzer).
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortMeterRequest {
+    /// The port to update.
+    pub port_id: PortId,
+    /// Where the port meter (and spectrum) taps its signal.
+    pub meter: Insertion,
+}
+
+/// Set the pre/post-fader tap point for a bus link's meter (and its analyzer).
+#[derive(Debug, Encode, Decode)]
+pub struct SetLinkMeterRequest {
+    /// The bus the link belongs to.
+    pub bus_id: BusId,
+    /// The link to update.
+    pub link: Link,
+    /// Where the link meter (and spectrum) taps its signal.
+    pub meter: Insertion,
+}
+
+/// Set the pre/post-fader injection point for a bus route.
+#[derive(Debug, Encode, Decode)]
+pub struct SetLinkInsertionRequest {
+    /// The bus the link belongs to.
+    pub bus_id: BusId,
+    /// The link to update.
+    pub link: Link,
+    /// Where the route injects its signal into the destination.
+    pub insertion: Insertion,
 }
 
 /// A link has been removed.

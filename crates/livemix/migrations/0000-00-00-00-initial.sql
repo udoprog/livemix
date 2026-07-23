@@ -8,7 +8,10 @@ CREATE TABLE ports (
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
     solo INTEGER NOT NULL DEFAULT 0,
-    analyze INTEGER NOT NULL DEFAULT 0
+    analyze INTEGER NOT NULL DEFAULT 0,
+    -- Where the meter (and analyzer) taps its signal: 0 = Unknown, 1 = pre-fader,
+    -- 2 = post-fader. Both Unknown and post-fader behave as post-fader.
+    meter INTEGER NOT NULL DEFAULT 2
 ) STRICT;
 
 CREATE TABLE buses (
@@ -27,6 +30,11 @@ CREATE TABLE bus_links (
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
     solo INTEGER NOT NULL DEFAULT 0,
+    -- Where the link's meter (and analyzer) taps its signal (see `ports.meter`).
+    meter INTEGER NOT NULL DEFAULT 2,
+    -- Where the route injects the source signal, relative to the source fader:
+    -- 0 = Unknown, 1 = pre-fader, 2 = post-fader.
+    insertion INTEGER NOT NULL DEFAULT 2,
     PRIMARY KEY (bus_id, from_port, to_port)
 ) STRICT;
 

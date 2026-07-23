@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
+    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
+    PortId,
 };
 
 use crate::shared;
@@ -76,6 +77,8 @@ pub(crate) struct Port {
     pub(crate) solo: bool,
     /// Whether frequency-domain analysis is enabled for the port.
     pub(crate) analyze: bool,
+    /// Where the port's meter (and analyzer) taps its signal.
+    pub(crate) meter: Insertion,
 }
 
 impl Port {
@@ -93,6 +96,7 @@ impl Port {
                 solo: self.solo,
             },
             self.analyze,
+            self.meter,
         )
     }
 }
@@ -108,6 +112,10 @@ pub(crate) struct BusLink {
     pub(crate) mute: bool,
     /// If the port is soloed.
     pub(crate) solo: bool,
+    /// Where the link's meter (and analyzer) taps its signal.
+    pub(crate) meter: Insertion,
+    /// Where this route injects the source signal, relative to the source fader.
+    pub(crate) insertion: Insertion,
 }
 
 impl BusLink {
@@ -120,6 +128,8 @@ impl BusLink {
                 mute: self.mute,
                 solo: self.solo,
             },
+            self.meter,
+            self.insertion,
         )
     }
 }

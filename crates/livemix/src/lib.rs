@@ -27,5 +27,7 @@ mod meter;
 
 mod spectrum;
 
+mod input_ring;
+
 mod application;
 pub use self::application::Application;
