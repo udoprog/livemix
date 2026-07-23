@@ -8,11 +8,13 @@
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
     BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Link, PortId,
 };
+use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 use tokio::task::spawn_blocking;
 
@@ -20,74 +22,22 @@ use crate::SharedClient;
 use crate::config::{Bus, BusLink, Config, ControlGroup, GraphLink, Port};
 use crate::shared::ClientEvent;
 
-/// Schema for the configuration database. Applied once on open before the pool
-/// prepares its statements; `IF NOT EXISTS` keeps it idempotent.
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS ports (
-    id INTEGER PRIMARY KEY,
-    direction TEXT NOT NULL,
-    ord INTEGER NOT NULL DEFAULT 0,
-    channel TEXT NOT NULL DEFAULT 'UNKNOWN',
-    color TEXT NOT NULL DEFAULT '#000000',
-    name TEXT NOT NULL DEFAULT '',
-    gain REAL NOT NULL DEFAULT 1.0,
-    mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0,
-    analyze INTEGER NOT NULL DEFAULT 0
+/// Bootstraps the bookkeeping table that records which migrations have run. Run
+/// first, before any migration; `IF NOT EXISTS` keeps it idempotent.
+const MIGRATIONS_INIT: &str = r#"
+CREATE TABLE IF NOT EXISTS migrations (
+    id         TEXT PRIMARY KEY,
+    applied_at INTEGER NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS buses (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL DEFAULT '',
-    ord INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0,
-    analyze INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS bus_links (
-    bus_id INTEGER NOT NULL,
-    from_port INTEGER NOT NULL,
-    to_port INTEGER NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0,
-    mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (bus_id, from_port, to_port)
-);
-
-CREATE TABLE IF NOT EXISTS control_groups (
-    id INTEGER PRIMARY KEY
-);
-
-CREATE TABLE IF NOT EXISTS control_targets (
-    group_id INTEGER NOT NULL,
-    kind INTEGER NOT NULL,
-    port_id INTEGER,
-    bus_id INTEGER,
-    from_port INTEGER,
-    to_port INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS graph_links (
-    id INTEGER PRIMARY KEY,
-    port_id INTEGER NOT NULL,
-    direction TEXT NOT NULL,
-    node_name TEXT NOT NULL,
-    port_name TEXT NOT NULL,
-    object_path TEXT,
-    enabled INTEGER NOT NULL DEFAULT 1
-);
-
-CREATE INDEX IF NOT EXISTS graph_links_port ON graph_links (port_id);
 "#;
 
-/// Additive column migrations applied on open, each ignored if it fails because
-/// the column already exists. New columns must also appear in [`SCHEMA`] so
-/// freshly created databases have them.
-const MIGRATIONS: &[&str] = &[
-    "ALTER TABLE ports ADD COLUMN analyze INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE buses ADD COLUMN analyze INTEGER NOT NULL DEFAULT 0",
-];
+/// The migration files embedded from `crates/livemix/migrations`, each a plain
+/// `.sql` script. They are applied in ascending filename order, so new
+/// migrations must sort after every existing one (the `YYYY-MM-DD-NN-` prefix
+/// convention takes care of this).
+#[derive(RustEmbed)]
+#[folder = "migrations"]
+struct Migrations;
 
 /// Kind discriminant for a [`ControlTarget`] stored in `control_targets.kind`.
 const TARGET_PORT: i64 = 0;
@@ -305,7 +255,7 @@ impl Db {
     pub(crate) fn open(path: impl AsRef<Path>) -> Result<Db> {
         let path = path.as_ref();
 
-        // Ensure the schema exists before the pool prepares its statements
+        // Bring the schema up to date before the pool prepares its statements
         // against it.
         {
             let c = OpenOptions::new()
@@ -315,21 +265,17 @@ impl Db {
                 .open(path)
                 .with_context(|| format!("Opening configuration database at {}", path.display()))?;
 
-            c.execute(SCHEMA).context("Applying configuration schema")?;
-
-            // Additive migrations for databases created before a column
-            // existed. SQLite has no `ADD COLUMN IF NOT EXISTS`, so each is run
-            // independently and a failure (the column already exists) is
-            // ignored.
-            for migration in MIGRATIONS {
-                let _ = c.execute(migration);
-            }
+            do_migrations(&c).context("Running migrations")?;
         }
 
         let mut options = OpenOptions::new();
         options.no_mutex();
 
+        // Every pooled connection enforces foreign keys and uses WAL; see
+        // [`configure_connection`].
         let pool: Pool<Read, Write> = PoolBuilder::new(options, 4)
+            .with_write_setup(configure_connection)
+            .with_read_setup(configure_connection)
             .open(path)
             .with_context(|| format!("Building connection pool for {}", path.display()))?;
 
@@ -532,6 +478,79 @@ impl Db {
         spawn_blocking(move || apply_ops(&mut w, ops)).await??;
         Ok(())
     }
+}
+
+/// Apply every embedded migration that has not run yet, in filename order,
+/// recording each in the `migrations` table so it runs exactly once across the
+/// lifetime of a database.
+fn do_migrations(c: &sqll::Connection) -> Result<()> {
+    c.execute(MIGRATIONS_INIT)
+        .context("Creating migrations table")?;
+
+    let mut select = c.prepare("SELECT 1 FROM migrations WHERE id = ?")?;
+    let mut insert = c.prepare("INSERT INTO migrations (id, applied_at) VALUES (?, ?)")?;
+
+    // Filenames sort chronologically thanks to the date-prefixed naming, which
+    // is the order the migrations must apply in.
+    let mut ids: Vec<_> = Migrations::iter().collect();
+    ids.sort();
+
+    for file in ids {
+        let id = file.as_ref();
+
+        let result: Result<()> = (|| {
+            select.reset()?;
+            select.bind(id)?;
+
+            if select.next::<i64>()?.is_some() {
+                tracing::debug!(id, "Migration already applied");
+                return Ok(());
+            }
+
+            let asset =
+                Migrations::get(id).with_context(|| format!("Migration file not found: {id}"))?;
+
+            let sql = std::str::from_utf8(asset.data.as_ref())
+                .with_context(|| format!("Migration {id} is not valid UTF-8"))?;
+
+            c.execute(sql)
+                .with_context(|| format!("Executing migration {id}"))?;
+
+            let applied_at = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+
+            insert.reset()?;
+            insert
+                .execute((id, applied_at))
+                .with_context(|| format!("Recording migration {id}"))?;
+
+            tracing::info!(id, "Migration applied");
+            Ok(())
+        })();
+
+        result.with_context(|| format!("Migration {id}"))?;
+    }
+
+    Ok(())
+}
+
+/// Per-connection PRAGMA setup, run on every pooled connection.
+///
+/// `foreign_keys` is off by default in SQLite and is per-connection, so it must
+/// be turned on everywhere for the schema's `ON DELETE CASCADE` rules to fire.
+/// The remaining PRAGMAs put the database in WAL mode with the companion
+/// `synchronous = NORMAL` setting: `journal_mode` persists in the database
+/// header (so it only actually changes on the first connection to set it),
+/// while `synchronous` and `busy_timeout` are per-connection and reset to their
+/// defaults on every open, so they are set unconditionally.
+fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
+    c.execute("PRAGMA foreign_keys = ON;")?;
+    c.execute("PRAGMA journal_mode = WAL;")?;
+    c.execute("PRAGMA synchronous = NORMAL;")?;
+    c.execute("PRAGMA busy_timeout = 5000;")?;
+    Ok(())
 }
 
 /// Apply a batch of ops to the write connection.
@@ -830,6 +849,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migrations_are_recorded_and_idempotent() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        let applied = || -> Result<Vec<String>> {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            let mut q = c.prepare("SELECT id FROM migrations ORDER BY id")?;
+            let mut ids = Vec::new();
+            while let Some(id) = q.next::<String>()? {
+                ids.push(id);
+            }
+            Ok(ids)
+        };
+
+        // A fresh open applies and records every embedded migration.
+        let db = Db::open(&path)?;
+        drop(db);
+
+        let mut embedded: Vec<String> = Migrations::iter().map(|id| id.to_string()).collect();
+        embedded.sort();
+        assert!(!embedded.is_empty(), "there is at least one migration");
+        assert_eq!(applied()?, embedded);
+
+        // Re-opening neither re-runs nor duplicates them.
+        let db = Db::open(&path)?;
+        drop(db);
+        assert_eq!(applied()?, embedded);
+
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn port_roundtrips_through_sql() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let db = Db::open(dir.path().join("config.db"))?;
@@ -883,6 +934,23 @@ mod tests {
 
         {
             let mut w = db.pool.clone().exclusive().await?;
+            // The target references a port, so it must exist first — foreign
+            // keys now enforce this.
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertPort {
+                    id: PortId::new(99),
+                    direction: "in".to_owned(),
+                    ord: 0,
+                    channel: "FL".to_owned(),
+                    color: "#000000".to_owned(),
+                    name: String::new(),
+                    gain: 1.0,
+                    mute: false,
+                    solo: false,
+                    analyze: false,
+                }],
+            )?;
             apply_ops(&mut w, vec![Op::AssignTarget(group, target)])?;
             // Assigning the same target twice must not duplicate it.
             apply_ops(&mut w, vec![Op::AssignTarget(group, target)])?;
@@ -905,6 +973,93 @@ mod tests {
 
         let config = db.load().await?;
         assert!(config.control_groups.iter().all(|g| g.id != group));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_a_port_cascades_to_dependents() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+
+        let port = |id: u64| Op::UpsertPort {
+            id: PortId::new(id),
+            direction: "in".to_owned(),
+            ord: 0,
+            channel: "FL".to_owned(),
+            color: "#000000".to_owned(),
+            name: String::new(),
+            gain: 1.0,
+            mute: false,
+            solo: false,
+            analyze: false,
+        };
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertBus {
+                        id: BusId::new(1),
+                        name: String::new(),
+                        ord: 0,
+                        gain: 1.0,
+                        analyze: false,
+                    },
+                    port(10),
+                    port(20),
+                    Op::UpsertLink {
+                        bus_id: BusId::new(1),
+                        from: PortId::new(10),
+                        to: PortId::new(20),
+                        enabled: true,
+                        gain: 1.0,
+                        mute: false,
+                        solo: false,
+                    },
+                    Op::AssignTarget(
+                        ControlGroupId::new(5),
+                        ControlTarget::Port {
+                            id: PortId::new(10),
+                        },
+                    ),
+                    Op::UpsertGraphLink {
+                        id: GraphLinkId::new(1),
+                        port: PortId::new(10),
+                        direction: "in".to_owned(),
+                        node_name: "node".to_owned(),
+                        port_name: "port".to_owned(),
+                        object_path: None,
+                        enabled: true,
+                    },
+                ],
+            )?;
+        }
+
+        let config = db.load().await?;
+        assert_eq!(config.buses[&BusId::new(1)].links.len(), 1);
+        assert_eq!(config.control_groups.len(), 1);
+        assert_eq!(config.graph_links.len(), 1);
+
+        // Removing port 10 cascades through the foreign keys to the bus link,
+        // control target and graph link that reference it. The bus link and
+        // control target have no manual cleanup on `RemovePort`, so their
+        // removal is the cascade at work.
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, vec![Op::RemovePort(PortId::new(10))])?;
+        }
+
+        let config = db.load().await?;
+        assert!(
+            config.buses[&BusId::new(1)].links.is_empty(),
+            "bus link cascaded"
+        );
+        assert!(config.control_groups.is_empty(), "control target cascaded");
+        assert!(config.graph_links.is_empty(), "graph link cascaded");
+        assert_eq!(config.ports.len(), 1, "the unrelated port remains");
+        assert_eq!(config.buses.len(), 1, "the bus remains");
+
         Ok(())
     }
 }
