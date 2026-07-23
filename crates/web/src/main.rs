@@ -57,6 +57,7 @@ enum Msg {
     ConnectionUpdate(ws::State),
     StateUpdate(Result<ws::Packet<api::State>, ws::Error>),
     OutputSamples(Result<ws::Packet<api::Samples>, ws::Error>),
+    Spectra(Result<ws::Packet<api::Spectra>, ws::Error>),
     /// An error a component could not handle, routed here through [`ErrorSink`].
     Error(Error),
     ClearError,
@@ -78,6 +79,8 @@ struct App {
     state_update: ws::Listener,
     #[allow(dead_code)]
     output_samples: ws::Listener,
+    #[allow(dead_code)]
+    spectra: ws::Listener,
     open: bool,
     ready: bool,
     bump_when_ready: bool,
@@ -112,6 +115,10 @@ impl Component for App {
             .handle()
             .on_broadcast(ctx.link().callback(Msg::OutputSamples));
 
+        let spectra = service
+            .handle()
+            .on_broadcast(ctx.link().callback(Msg::Spectra));
+
         let (state_current, state_listener) = service
             .handle()
             .on_state_change(ctx.link().callback(Msg::ConnectionUpdate));
@@ -123,6 +130,7 @@ impl Component for App {
             state_listener,
             state_update,
             output_samples,
+            spectra,
             open: matches!(state_current, ws::State::Open),
             ready: false,
             bump_when_ready: false,
@@ -198,6 +206,7 @@ impl Component for App {
                         gain,
                         mute,
                         solo,
+                        analyze,
                     }) => match self.global.ports().borrow_mut().entry(port_id) {
                         Entry::Occupied(e) => {
                             let port = e.into_mut();
@@ -206,6 +215,7 @@ impl Component for App {
                             port.name = name.to_owned();
                             port.channel = channel;
                             port.color = color;
+                            port.analyze = analyze;
                             port.slider.gain = gain;
                             port.slider.mute = mute;
                             port.slider.solo = solo;
@@ -218,6 +228,7 @@ impl Component for App {
                                 name: name.to_owned(),
                                 channel,
                                 color,
+                                analyze,
                                 slider: BusLink {
                                     enabled: true,
                                     gain,
@@ -232,17 +243,23 @@ impl Component for App {
                         order,
                         name,
                         gain,
+                        analyze,
                     }) => match self.global.buses().borrow_mut().entry(bus_id) {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
-                            if b.gain == gain && b.name == name && b.order == order {
+                            if b.gain == gain
+                                && b.name == name
+                                && b.order == order
+                                && b.analyze == analyze
+                            {
                                 return false;
                             }
 
                             b.name = name.clone();
                             b.gain = gain;
                             b.order = order;
+                            b.analyze = analyze;
                         }
                         Entry::Vacant(e) => {
                             e.insert(state::Bus {
@@ -250,6 +267,7 @@ impl Component for App {
                                 order,
                                 name: name.clone(),
                                 gain,
+                                analyze,
                                 links: HashMap::new(),
                             });
                         }
@@ -432,6 +450,33 @@ impl Component for App {
                 };
 
                 self.samples.samples().borrow_mut().replace(&samples);
+
+                if self.ready {
+                    self.samples.bump();
+                    true
+                } else {
+                    self.bump_when_ready = true;
+                    false
+                }
+            }
+            Msg::Spectra(Err(error)) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::Spectra(Ok(packet)) => {
+                let api::SpectraBody { spectra } = match packet.decode_event() {
+                    Ok(body) => body,
+                    Err(error) => {
+                        self.error =
+                            Some(RcError::from(Error::new(Message::DecodingSamples, error)));
+                        return true;
+                    }
+                };
+
+                self.samples
+                    .samples()
+                    .borrow_mut()
+                    .replace_spectra(&spectra);
 
                 if self.ready {
                     self.samples.bump();

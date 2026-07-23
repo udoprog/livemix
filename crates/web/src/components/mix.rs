@@ -24,6 +24,8 @@ pub(crate) enum Msg {
     SelectBus(BusId),
     SelectIO,
     UpdateState(ControlTarget, MixPortState),
+    SetPortAnalyze(PortId, bool),
+    SetBusAnalyze(BusId, bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -41,6 +43,7 @@ pub(crate) struct Mix {
     _ws_handle: ContextHandle<ws::Handle>,
     navigator: Navigator,
     update_state: ws::Request,
+    set_analyze: ws::Request,
 }
 
 impl Component for Mix {
@@ -68,6 +71,7 @@ impl Component for Mix {
             _ws_handle,
             navigator,
             update_state: ws::Request::default(),
+            set_analyze: ws::Request::default(),
         }
     }
 
@@ -116,6 +120,30 @@ impl Component for Mix {
                 };
 
                 self.update_state = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetPortAnalyze(port_id, analyze) => {
+                let req = api::SetPortAnalyzeRequest { port_id, analyze };
+
+                self.set_analyze = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetBusAnalyze(bus_id, analyze) => {
+                let req = api::SetBusAnalyzeRequest { bus_id, analyze };
+
+                self.set_analyze = self
                     .ws
                     .request()
                     .body(req)
@@ -180,6 +208,7 @@ impl Component for Mix {
                             let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { gain, ..base }));
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { solo, ..base }));
+                            let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
 
                             let from;
                             let from_color;
@@ -218,6 +247,8 @@ impl Component for Mix {
                                     mute={p.slider.mute}
                                     {onsolo}
                                     solo={p.slider.solo}
+                                    {onanalyze}
+                                    analyze={p.analyze}
                                     {control_target} />
                             })
                         })}
@@ -280,6 +311,7 @@ impl Component for Mix {
                             let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { gain, ..base }));
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { solo, ..base }));
+                            let onanalyze = ctx.link().callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
 
                             let control_target = Some(ControlTarget::BusLink { id: bus_id, link });
 
@@ -298,6 +330,8 @@ impl Component for Mix {
                                     mute={state.mute}
                                     {onsolo}
                                     solo={state.solo}
+                                    {onanalyze}
+                                    analyze={bus.analyze}
                                     {control_target} />
                             })
                         })}

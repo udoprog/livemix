@@ -43,6 +43,7 @@ impl Config {
                 name: String::from("main"),
                 order: 0,
                 gain: 1.0,
+                analyze: false,
                 links: BTreeMap::new(),
             },
         );
@@ -73,6 +74,8 @@ pub(crate) struct Port {
     pub(crate) mute: bool,
     /// If the port is soloed.
     pub(crate) solo: bool,
+    /// Whether frequency-domain analysis is enabled for the port.
+    pub(crate) analyze: bool,
 }
 
 impl Port {
@@ -89,6 +92,7 @@ impl Port {
                 mute: self.mute,
                 solo: self.solo,
             },
+            self.analyze,
         )
     }
 }
@@ -130,6 +134,8 @@ pub(crate) struct Bus {
     pub(crate) order: u32,
     /// Master gain on the bus.
     pub(crate) gain: f32,
+    /// Whether frequency-domain analysis is enabled for the bus's links.
+    pub(crate) analyze: bool,
     /// Links.
     pub(crate) links: BTreeMap<Link, BusLink>,
 }

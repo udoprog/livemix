@@ -32,14 +32,16 @@ CREATE TABLE IF NOT EXISTS ports (
     name TEXT NOT NULL DEFAULT '',
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0
+    solo INTEGER NOT NULL DEFAULT 0,
+    analyze INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS buses (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL DEFAULT '',
     ord INTEGER NOT NULL DEFAULT 0,
-    gain REAL NOT NULL DEFAULT 1.0
+    gain REAL NOT NULL DEFAULT 1.0,
+    analyze INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS bus_links (
@@ -79,6 +81,14 @@ CREATE TABLE IF NOT EXISTS graph_links (
 CREATE INDEX IF NOT EXISTS graph_links_port ON graph_links (port_id);
 "#;
 
+/// Additive column migrations applied on open, each ignored if it fails because
+/// the column already exists. New columns must also appear in [`SCHEMA`] so
+/// freshly created databases have them.
+const MIGRATIONS: &[&str] = &[
+    "ALTER TABLE ports ADD COLUMN analyze INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE buses ADD COLUMN analyze INTEGER NOT NULL DEFAULT 0",
+];
+
 /// Kind discriminant for a [`ControlTarget`] stored in `control_targets.kind`.
 const TARGET_PORT: i64 = 0;
 const TARGET_BUS_LINK: i64 = 1;
@@ -87,10 +97,24 @@ const TARGET_BUS_LINK: i64 = 1;
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
-    #[sql = "SELECT id, direction, ord, channel, color, name, gain, mute, solo FROM ports"]
-    select_ports: TypedStatement<(), (PortId, String, i64, String, String, String, f64, i64, i64)>,
-    #[sql = "SELECT id, name, ord, gain FROM buses"]
-    select_buses: TypedStatement<(), (BusId, String, i64, f64)>,
+    #[sql = "SELECT id, direction, ord, channel, color, name, gain, mute, solo, analyze FROM ports"]
+    select_ports: TypedStatement<
+        (),
+        (
+            PortId,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            f64,
+            i64,
+            i64,
+            i64,
+        ),
+    >,
+    #[sql = "SELECT id, name, ord, gain, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, String, i64, f64, i64)>,
     #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo FROM bus_links"]
     select_bus_links: TypedStatement<(), (BusId, PortId, PortId, i64, f64, i64, i64)>,
     #[sql = "SELECT id FROM control_groups"]
@@ -126,21 +150,36 @@ struct Read {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    #[sql = "INSERT INTO ports (id, direction, ord, channel, color, name, gain, mute, solo)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, channel, color, name, gain, mute, solo, analyze)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
     #[sql = "color = excluded.color, name = excluded.name, gain = excluded.gain,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo"]
-    upsert_port: TypedStatement<(PortId, String, i64, String, String, String, f64, bool, bool), ()>,
+    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze"]
+    upsert_port: TypedStatement<
+        (
+            PortId,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            f64,
+            bool,
+            bool,
+            bool,
+        ),
+        (),
+    >,
     #[sql = "DELETE FROM ports WHERE id = ?"]
     delete_port: TypedStatement<(PortId,), ()>,
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
     update_port_order: TypedStatement<(i64, PortId), ()>,
 
-    #[sql = "INSERT INTO buses (id, name, ord, gain) VALUES (?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord, gain = excluded.gain"]
-    upsert_bus: TypedStatement<(BusId, String, i64, f64), ()>,
+    #[sql = "INSERT INTO buses (id, name, ord, gain, analyze) VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord,"]
+    #[sql = "gain = excluded.gain, analyze = excluded.analyze"]
+    upsert_bus: TypedStatement<(BusId, String, i64, f64, bool), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_links WHERE bus_id = ?"]
@@ -218,6 +257,7 @@ enum Op {
         gain: f64,
         mute: bool,
         solo: bool,
+        analyze: bool,
     },
     RemovePort(PortId),
     SetPortOrder(PortId, i64),
@@ -226,6 +266,7 @@ enum Op {
         name: String,
         ord: i64,
         gain: f64,
+        analyze: bool,
     },
     RemoveBus(BusId),
     SetBusOrder(BusId, i64),
@@ -275,6 +316,14 @@ impl Db {
                 .with_context(|| format!("Opening configuration database at {}", path.display()))?;
 
             c.execute(SCHEMA).context("Applying configuration schema")?;
+
+            // Additive migrations for databases created before a column
+            // existed. SQLite has no `ADD COLUMN IF NOT EXISTS`, so each is run
+            // independently and a failure (the column already exists) is
+            // ignored.
+            for migration in MIGRATIONS {
+                let _ = c.execute(migration);
+            }
         }
 
         let mut options = OpenOptions::new();
@@ -306,17 +355,25 @@ impl Db {
 
     /// Persist the buses of a freshly created default configuration.
     async fn persist_initial(&self, config: &Config) -> Result<()> {
-        let buses: Vec<(BusId, String, i64, f64)> = config
+        let buses: Vec<(BusId, String, i64, f64, bool)> = config
             .buses
             .values()
-            .map(|b| (b.id, b.name.clone(), b.order as i64, b.gain as f64))
+            .map(|b| {
+                (
+                    b.id,
+                    b.name.clone(),
+                    b.order as i64,
+                    b.gain as f64,
+                    b.analyze,
+                )
+            })
             .collect();
 
         let mut w = self.pool.clone().exclusive().await?;
 
         spawn_blocking(move || {
-            for (id, name, ord, gain) in buses {
-                w.upsert_bus.execute((id, name, ord, gain))?;
+            for (id, name, ord, gain, analyze) in buses {
+                w.upsert_bus.execute((id, name, ord, gain, analyze))?;
             }
             Ok::<_, anyhow::Error>(())
         })
@@ -346,6 +403,7 @@ impl Db {
                             gain: p.state.gain as f64,
                             mute: p.state.mute,
                             solo: p.state.solo,
+                            analyze: p.analyze,
                         });
                     }
                 }
@@ -359,6 +417,7 @@ impl Db {
                             name: b.name.clone(),
                             ord: b.order as i64,
                             gain: b.gain as f64,
+                            analyze: b.analyze,
                         });
                     }
                 }
@@ -442,6 +501,7 @@ impl Db {
                     gain: p.state.gain as f64,
                     mute: p.state.mute,
                     solo: p.state.solo,
+                    analyze: p.analyze,
                 });
             }
 
@@ -488,9 +548,11 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 gain,
                 mute,
                 solo,
+                analyze,
             } => {
-                w.upsert_port
-                    .execute((id, direction, ord, channel, color, name, gain, mute, solo))?;
+                w.upsert_port.execute((
+                    id, direction, ord, channel, color, name, gain, mute, solo, analyze,
+                ))?;
             }
             Op::RemovePort(id) => {
                 w.delete_port.execute((id,))?;
@@ -505,8 +567,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 name,
                 ord,
                 gain,
+                analyze,
             } => {
-                w.upsert_bus.execute((id, name, ord, gain))?;
+                w.upsert_bus.execute((id, name, ord, gain, analyze))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -624,7 +687,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((id, direction, ord, channel, color, name, gain, mute, solo)) = q.next()? {
+    while let Some((id, direction, ord, channel, color, name, gain, mute, solo, analyze)) =
+        q.next()?
+    {
         ports.push(Port {
             direction: Direction::from_str(&direction).unwrap_or(Direction::Input),
             id,
@@ -635,13 +700,14 @@ fn load_all(r: &mut Read) -> Result<Config> {
             gain: gain as f32,
             mute: mute != 0,
             solo: solo != 0,
+            analyze: analyze != 0,
         });
     }
 
     let mut buses = std::collections::BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, name, ord, gain)) = q.next()? {
+    while let Some((id, name, ord, gain, analyze)) = q.next()? {
         buses.insert(
             id,
             Bus {
@@ -649,6 +715,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 name,
                 order: ord as u32,
                 gain: gain as f32,
+                analyze: analyze != 0,
                 links: std::collections::BTreeMap::new(),
             },
         );
@@ -781,6 +848,7 @@ mod tests {
                     gain: 0.5,
                     mute: true,
                     solo: false,
+                    analyze: true,
                 }],
             )?;
         }
@@ -798,6 +866,7 @@ mod tests {
         assert_eq!(p.order, 3);
         assert!(p.mute);
         assert!(!p.solo);
+        assert!(p.analyze);
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
         Ok(())
     }

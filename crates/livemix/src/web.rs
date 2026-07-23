@@ -14,7 +14,7 @@ use tower_http::cors::{AllowMethods, AllowOrigin, CorsLayer};
 use tracing::Instrument;
 
 use crate::shared::ClientEvent;
-use crate::{Shared, SharedClient};
+use crate::{Shared, SharedClient, SpectraFrame};
 
 pub(crate) fn common_routes(router: Router, shared: Shared) -> Router {
     router.route("/ws", any(handler).with_state(shared))
@@ -74,6 +74,7 @@ async fn handler(
                         gain: p.state.gain,
                         mute: p.state.mute,
                         solo: p.state.solo,
+                        analyze: p.analyze,
                     }))?;
                 }
                 ClientEvent::PortRemoved(port_id) => {
@@ -93,6 +94,7 @@ async fn handler(
                         order: bus.order,
                         name: bus.name.clone(),
                         gain: bus.gain,
+                        analyze: bus.analyze,
                     }))?;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
@@ -236,6 +238,7 @@ async fn handler(
                     gain: p.state.gain,
                     mute: p.state.mute,
                     solo: p.state.solo,
+                    analyze: p.analyze,
                 }))?;
             }
 
@@ -274,6 +277,7 @@ async fn handler(
         server.broadcast(api::StateEvent::Started)?;
 
         let mut samples = Vec::new();
+        let mut spectra = SpectraFrame::default();
         let mut timings = time::interval(Duration::from_secs(1));
 
         loop {
@@ -299,6 +303,21 @@ async fn handler(
                     server.broadcast(api::SamplesBody {
                         samples: samples.clone(),
                     })?;
+                }
+                _ = client.spectra_notified() => {
+                    // Swap the latest frame out of the client's exchange and,
+                    // only if one was pending, encode it for the socket. The
+                    // owned `Vec` here is the single unavoidable copy at the
+                    // wire boundary; everything upstream of it is allocation
+                    // free.
+                    if client.take_spectra(&mut spectra) {
+                        server.broadcast(api::SpectraBody {
+                            spectra: spectra
+                                .iter()
+                                .map(|(t, bins)| (t, bins.to_vec()))
+                                .collect(),
+                        })?;
+                    }
                 }
                 result = server.run() => {
                     result?;
@@ -469,6 +488,28 @@ impl ws::Handler for MyHandler {
                     .update_link(request.bus_id, request.link, move |p| {
                         p.enabled = request.enabled;
                     });
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortAnalyze => {
+                let Some(request) = incoming.read::<api::SetPortAnalyzeRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_port_analyze(request.port_id, request.analyze);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusAnalyze => {
+                let Some(request) = incoming.read::<api::SetBusAnalyzeRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_bus_analyze(request.bus_id, request.analyze);
 
                 outgoing.write(api::Empty);
             }

@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 
 use crate::config::{self, Config};
 
+use super::spectra::SpectraFrame;
 use super::{ClientEvent, ClientNotify, SharedClient, client};
 
 #[derive(Default)]
@@ -80,6 +81,7 @@ impl Shared {
                 order: b.order,
                 name: b.name.clone(),
                 gain: b.gain,
+                analyze: b.analyze,
                 links: HashMap::new(),
             };
 
@@ -239,6 +241,15 @@ impl<'a> SharedState<'a> {
     }
 
     #[inline]
+    pub(crate) fn update_client_spectra(&self, source: &SpectraFrame) {
+        self.inner.clients.lock().iter().for_each(|(_, client)| {
+            if let Some(client) = client.upgrade() {
+                client.publish_spectra(source);
+            }
+        });
+    }
+
+    #[inline]
     pub(crate) fn update_timings(&self, update: Timings) {
         if let Some(mut timings) = self.inner.timings.try_lock() {
             *timings = update;
@@ -361,6 +372,43 @@ impl<'a> SharedState<'a> {
         if edit(port) {
             self.inner.notify(ClientEvent::PortUpdated(port_id));
         }
+    }
+
+    /// Enable or disable spectrum analysis for a port.
+    ///
+    /// Reuses the `PortUpdated` event so the change reaches the audio backend
+    /// (which toggles its analyzer), the web observers and persistence alike.
+    pub(crate) fn set_port_analyze(&self, port_id: PortId, analyze: bool) {
+        let mut ports = self.inner.ports.lock();
+
+        let Some(port) = ports.get_mut(&port_id) else {
+            return;
+        };
+
+        if port.analyze == analyze {
+            return;
+        }
+
+        port.analyze = analyze;
+        drop(ports);
+        self.inner.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Enable or disable spectrum analysis for a bus (all of its links).
+    pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
+        let mut buses = self.inner.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        if bus.analyze == analyze {
+            return;
+        }
+
+        bus.analyze = analyze;
+        drop(buses);
+        self.inner.notify(ClientEvent::BusUpdated(bus_id));
     }
 
     /// Reorder the given port.
@@ -764,6 +812,9 @@ pub struct BusLink {
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
+    /// Latest spectrum magnitudes written by the audio backend when the owning
+    /// bus has analysis enabled.
+    pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
 impl BusLink {
@@ -775,6 +826,7 @@ impl BusLink {
             enabled,
             control: AtomicState::shared(state),
             meter: AtomicMeter::shared(0.0),
+            spectrum: AtomicSpectrum::shared(),
             state,
         }
     }
@@ -804,6 +856,8 @@ pub struct Bus {
     pub(crate) name: String,
     /// Master gain set on the bus.
     pub(crate) gain: f32,
+    /// Whether frequency-domain analysis is enabled for this bus's links.
+    pub(crate) analyze: bool,
     /// Bus port settings.
     pub(crate) links: HashMap<Link, BusLink>,
 }
@@ -816,6 +870,7 @@ impl Bus {
             order,
             name,
             gain: 1.0,
+            analyze: false,
             links: HashMap::new(),
         }
     }
@@ -892,6 +947,54 @@ impl AtomicState {
     }
 }
 
+/// A near-lock-free store of the latest spectrum magnitudes for a single
+/// target.
+///
+/// The audio backend computes a windowed FFT inline while processing and stores
+/// the per-bin magnitudes here; the spectrum broadcaster reads them at UI frame
+/// rate. Unlike a meter level, a spectrum is a small array rather than a scalar,
+/// so it is guarded by a mutex — but the audio thread only ever `try_lock`s and
+/// skips the (rare) frame where the reader holds the lock, so it never blocks.
+pub struct AtomicSpectrum {
+    bins: Mutex<Box<[f32]>>,
+}
+
+impl std::fmt::Debug for AtomicSpectrum {
+    #[inline]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AtomicSpectrum").finish_non_exhaustive()
+    }
+}
+
+impl AtomicSpectrum {
+    /// Create a new shared spectrum cell, sized to the engine's bin count and
+    /// initialized to silence.
+    #[inline]
+    pub(crate) fn shared() -> Arc<Self> {
+        Arc::new(Self {
+            bins: Mutex::new(vec![0.0; crate::spectrum::BINS].into_boxed_slice()),
+        })
+    }
+
+    /// Store the latest magnitudes. Skips the update if the reader currently
+    /// holds the lock, so the audio thread never blocks on it.
+    #[inline]
+    pub(crate) fn store(&self, mags: &[f32]) {
+        if let Some(mut bins) = self.bins.try_lock() {
+            let n = bins.len().min(mags.len());
+            bins[..n].copy_from_slice(&mags[..n]);
+        }
+    }
+
+    /// Append the latest magnitudes onto `out`, returning the number appended.
+    #[inline]
+    pub(crate) fn extend_into(&self, out: &mut Vec<f32>) -> usize {
+        let bins = self.bins.lock();
+        out.extend_from_slice(&bins);
+        bins.len()
+    }
+}
+
 /// A lock-free meter level for a single target.
 ///
 /// The audio backend computes a peak-meter envelope inline while processing and
@@ -941,10 +1044,15 @@ pub struct Port {
     pub(crate) color: Color,
     /// The port state.
     pub(crate) state: State,
+    /// Whether frequency-domain analysis is enabled for this port.
+    pub(crate) analyze: bool,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
+    /// Latest spectrum magnitudes written by the audio backend when analysis is
+    /// enabled.
+    pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
 impl Port {
@@ -969,6 +1077,7 @@ impl Port {
                 mute: false,
                 solo: false,
             },
+            false,
         )
     }
 
@@ -983,6 +1092,7 @@ impl Port {
         channel: Channel,
         color: Color,
         state: State,
+        analyze: bool,
     ) -> Self {
         Self {
             direction,
@@ -991,8 +1101,10 @@ impl Port {
             name,
             channel,
             color,
+            analyze,
             control: AtomicState::shared(state),
             meter: AtomicMeter::shared(0.0),
+            spectrum: AtomicSpectrum::shared(),
             state,
         }
     }

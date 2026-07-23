@@ -2,7 +2,7 @@ use api::{Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ControlGroups, Levels, SampleSource};
+use crate::components::{ControlGroups, Levels, SampleSource, Spectrum};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -34,12 +34,18 @@ pub(crate) struct Props {
     pub(crate) mute: bool,
     #[prop_or_default]
     pub(crate) solo: bool,
+    /// Whether spectrum analysis is enabled for this slider's target.
+    #[prop_or_default]
+    pub(crate) analyze: bool,
     #[prop_or_default]
     pub(crate) ongain: Callback<f32>,
     #[prop_or_default]
     pub(crate) onmute: Callback<bool>,
     #[prop_or_default]
     pub(crate) onsolo: Callback<bool>,
+    /// Fired when the analysis toggle is clicked, with the desired state.
+    #[prop_or_default]
+    pub(crate) onanalyze: Callback<bool>,
     #[prop_or_default]
     pub(crate) control_target: Option<ControlTarget>,
 }
@@ -89,6 +95,7 @@ impl Component for Slider {
             || ctx.props().sample_source != old.sample_source
             || ctx.props().mute != old.mute
             || ctx.props().solo != old.solo
+            || ctx.props().analyze != old.analyze
     }
 
     #[inline]
@@ -169,12 +176,15 @@ impl Component for Slider {
 
         let mute = ctx.props().mute;
         let solo = ctx.props().solo;
+        let analyze = ctx.props().analyze;
 
         let mute_classes = classes!("slider-mute", mute.then_some("active"));
         let solo_classes = classes!("slider-solo", solo.then_some("active"));
+        let analyze_classes = classes!("slider-analyze", analyze.then_some("active"));
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
+        let onanalyze = ctx.props().onanalyze.reform(move |_: MouseEvent| !analyze);
 
         // Generate data-test attributes for slider root based on control target
         let data_target_type = match ctx.props().control_target {
@@ -251,6 +261,7 @@ impl Component for Slider {
                 <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
                 <span class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</span>
                 <span class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</span>
+                <span class={analyze_classes} data-test="analyze" title="Toggle spectrum analysis" onclick={onanalyze}>{"FFT"}</span>
 
                 {for ctx.props().control_target.map(|target| {
                     html! {
@@ -259,6 +270,10 @@ impl Component for Slider {
                 })}
 
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
+
+                if analyze {
+                    <Spectrum sample_source={ctx.props().sample_source} />
+                }
 
                 <section class="columns knob">
                     <Levels class="slider-adjust" sample_source={ctx.props().sample_source} />

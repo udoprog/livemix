@@ -80,6 +80,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortAnalyze;
+    impl Endpoint for SetPortAnalyze {
+        impl Request for SetPortAnalyzeRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetBusAnalyze;
+    impl Endpoint for SetBusAnalyze {
+        impl Request for SetBusAnalyzeRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type AddGraphLink;
     impl Endpoint for AddGraphLink {
         impl<'de> Request for AddGraphLinkRequest<'de>;
@@ -124,6 +136,11 @@ api::define! {
     pub type Samples;
     impl Broadcast for Samples {
         impl Event for SamplesBody;
+    }
+
+    pub type Spectra;
+    impl Broadcast for Spectra {
+        impl Event for SpectraBody;
     }
 }
 
@@ -1038,6 +1055,8 @@ pub struct PortUpdatedEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+    /// Whether frequency-domain (spectrum) analysis is enabled for the port.
+    pub analyze: bool,
 }
 
 /// Bus port state update.
@@ -1075,6 +1094,9 @@ pub struct BusUpdatedEvent {
     pub name: String,
     /// The gain of the bus.
     pub gain: f32,
+    /// Whether frequency-domain (spectrum) analysis is enabled for the bus's
+    /// links.
+    pub analyze: bool,
 }
 
 /// Remove a bus.
@@ -1199,6 +1221,24 @@ pub struct EnableLinkRequest {
     pub link: Link,
     /// Whether the link is enabled or not.
     pub enabled: bool,
+}
+
+/// Enable or disable spectrum analysis for a port.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortAnalyzeRequest {
+    /// The port to update.
+    pub port_id: PortId,
+    /// Whether spectrum analysis should be enabled.
+    pub analyze: bool,
+}
+
+/// Enable or disable spectrum analysis for a bus (all of its links).
+#[derive(Debug, Encode, Decode)]
+pub struct SetBusAnalyzeRequest {
+    /// The bus to update.
+    pub bus_id: BusId,
+    /// Whether spectrum analysis should be enabled.
+    pub analyze: bool,
 }
 
 /// A link has been removed.
@@ -1433,4 +1473,16 @@ impl StateEvent {
 pub struct SamplesBody {
     /// Samples collected.
     pub samples: Vec<(SampleTarget, f32)>,
+}
+
+/// A frame of frequency-domain (spectrum) magnitudes for the targets that have
+/// analysis enabled.
+///
+/// Each entry pairs a target with its per-bin magnitudes, from DC up to (but not
+/// including) the Nyquist frequency. The number of bins is fixed by the audio
+/// engine's FFT size; the client scales each bin for display.
+#[derive(Debug, Encode, Decode)]
+pub struct SpectraBody {
+    /// The spectra collected this frame, one entry per analyzed target.
+    pub spectra: Vec<(SampleTarget, Vec<f32>)>,
 }

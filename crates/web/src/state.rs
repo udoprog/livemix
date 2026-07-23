@@ -14,6 +14,8 @@ pub(crate) struct Bus {
     pub(crate) order: u32,
     pub(crate) name: String,
     pub(crate) gain: f32,
+    /// Whether spectrum analysis is enabled for this bus's links.
+    pub(crate) analyze: bool,
     pub(crate) links: HashMap<Link, BusLink>,
 }
 
@@ -31,6 +33,8 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The color of the port.
     pub(crate) color: Color,
+    /// Whether spectrum analysis is enabled for this port.
+    pub(crate) analyze: bool,
     /// The knob associated with the port.
     pub(crate) slider: BusLink,
 }
@@ -180,12 +184,14 @@ impl ControlGroups {
 #[derive(Debug)]
 pub(crate) struct Samples {
     data: HashMap<SampleTarget, f32>,
+    spectra: HashMap<SampleTarget, Vec<f32>>,
 }
 
 impl Samples {
     fn new() -> Self {
         Self {
             data: HashMap::new(),
+            spectra: HashMap::new(),
         }
     }
 
@@ -203,6 +209,20 @@ impl Samples {
         };
 
         *s
+    }
+
+    /// Replace the per-target spectrum magnitudes for the targets in `spectra`.
+    #[inline]
+    pub(crate) fn replace_spectra(&mut self, spectra: &[(SampleTarget, Vec<f32>)]) {
+        for (id, bins) in spectra {
+            self.spectra.insert(*id, bins.clone());
+        }
+    }
+
+    /// Get the latest spectrum magnitudes for a target, if any.
+    #[inline]
+    pub(crate) fn spectrum(&self, id: SampleTarget) -> Option<&[f32]> {
+        self.spectra.get(&id).map(Vec::as_slice)
     }
 }
 

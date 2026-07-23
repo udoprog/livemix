@@ -9,6 +9,7 @@ use system::EventFd;
 use tokio::sync::Notify;
 
 use super::shared::ExternalPort;
+use super::spectra::{SpectraExchange, SpectraFrame};
 use super::{SharedState, shared};
 
 pub(super) enum ClientNotify {
@@ -89,6 +90,9 @@ pub(super) struct Inner {
     sampling: Mutex<ClientSampling>,
     // Notification send when samples have been updated.
     samples_notify: Notify,
+    // Double-buffered spectrum frames sampled from the audio backend's
+    // per-target cells.
+    spectra: SpectraExchange,
 }
 
 impl Inner {
@@ -144,6 +148,15 @@ impl Inner {
 
         self.samples_notify.notify_one();
     }
+
+    /// Publish the latest spectrum frame and wake the client.
+    ///
+    /// Copies `source` into the client's private staging buffer and swaps it
+    /// into the read slot; neither allocates after warmup.
+    #[inline]
+    pub(crate) fn publish_spectra(&self, source: &SpectraFrame) {
+        self.spectra.publish(source);
+    }
 }
 
 impl Drop for Inner {
@@ -172,6 +185,7 @@ impl SharedClient {
                 state_dirty: AtomicBool::new(false),
                 sampling: Mutex::new(ClientSampling::default()),
                 samples_notify: Notify::new(),
+                spectra: SpectraExchange::default(),
             }),
         }
     }
@@ -193,6 +207,19 @@ impl SharedClient {
     pub(crate) fn take_samples(&self, samples: &mut Vec<(SampleTarget, f32)>) {
         let mut sampling = self.inner.sampling.lock();
         samples.extend(sampling.samples.drain(..));
+    }
+
+    /// Get a notification for when spectra have been updated.
+    #[inline]
+    pub(crate) async fn spectra_notified(&self) {
+        self.inner.spectra.notified().await;
+    }
+
+    /// Take the latest spectrum frame into `out`, returning whether a fresh
+    /// frame was available. Reuses `out`'s buffers, so it does not allocate.
+    #[inline]
+    pub(crate) fn take_spectra(&self, out: &mut SpectraFrame) -> bool {
+        self.inner.spectra.take(out)
     }
 
     /// Initialize client with events.

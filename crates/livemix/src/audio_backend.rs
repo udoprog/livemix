@@ -28,7 +28,10 @@ use tokio::io::unix::AsyncFd;
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
-use crate::shared::{AtomicMeter, AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings};
+use crate::shared::{
+    AtomicMeter, AtomicSpectrum, AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings,
+};
+use crate::spectrum::{SpectrumEngine, SpectrumRing};
 
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -60,6 +63,12 @@ pub struct PortData {
     meter: PeakMeter,
     /// Lock-free cell the meter level is published to for the UI.
     meter_cell: Option<Arc<AtomicMeter>>,
+    /// Whether frequency-domain analysis is enabled for this port.
+    analyze: bool,
+    /// Sliding sample window fed into the FFT when analysis is enabled.
+    spectrum_ring: SpectrumRing,
+    /// Lock-free cell the spectrum magnitudes are published to for the UI.
+    spectrum_cell: Option<Arc<AtomicSpectrum>>,
     /// The audio format associated with the port.
     format: Option<object::AudioFormat>,
 }
@@ -73,6 +82,9 @@ impl PortData {
         self.control = None;
         self.meter = PeakMeter::default();
         self.meter_cell = None;
+        self.analyze = false;
+        self.spectrum_ring.reset();
+        self.spectrum_cell = None;
     }
 }
 
@@ -157,6 +169,7 @@ where
                 input_mix: Vec::new(),
                 timings: VecDeque::new(),
                 graph: GraphLinkReconciler::default(),
+                spectrum: SpectrumEngine::new(),
             },
             shutdown_token,
             notify_token,
@@ -440,6 +453,11 @@ struct BusLink {
     meter: PeakMeter,
     /// Lock-free cell the meter level is published to for the UI.
     meter_cell: Option<Arc<AtomicMeter>>,
+    /// Sliding sample window fed into the FFT when the owning bus has analysis
+    /// enabled.
+    spectrum_ring: SpectrumRing,
+    /// Lock-free cell the spectrum magnitudes are published to for the UI.
+    spectrum_cell: Option<Arc<AtomicSpectrum>>,
 }
 
 impl Default for BusLink {
@@ -453,6 +471,8 @@ impl Default for BusLink {
             control: None,
             meter: PeakMeter::default(),
             meter_cell: None,
+            spectrum_ring: SpectrumRing::default(),
+            spectrum_cell: None,
         }
     }
 }
@@ -589,6 +609,8 @@ struct BusData {
     routes: Matrix<u64>,
     // Master gain on the bus.
     gain: f32,
+    // Whether frequency-domain analysis is enabled for this bus's links.
+    analyze: bool,
     // The state of input ports associated with the bus.
     links: Matrix<BusLink>,
 }
@@ -612,6 +634,8 @@ struct Processor {
     timings: VecDeque<u64>,
     // Reconciles persistent graph links against the live PipeWire graph.
     graph: GraphLinkReconciler,
+    // Shared FFT machinery reused across every analyzed target.
+    spectrum: SpectrumEngine,
 }
 
 /// Desired persistent graph link, mirrored from client events.
@@ -776,6 +800,13 @@ impl Processor {
 
                     if let Some(d) = bus_link {
                         d.meter.attack(input_peak);
+
+                        // Feed this route's (pre-fader) input into its spectrum
+                        // window only when the bus opts in, keeping the FFT cost
+                        // strictly proportional to what is being analyzed.
+                        if bus.analyze {
+                            d.spectrum_ring.push(&self.input_mix);
+                        }
                     }
 
                     let Some(output) = outputs.get_mut(output_id.index()) else {
@@ -839,6 +870,10 @@ impl Processor {
         // not the port is muted.
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
             d.meter.attack(input_peak);
+
+            if d.analyze {
+                d.spectrum_ring.push(&self.input_mix);
+            }
         }
 
         Ok(())
@@ -874,6 +909,10 @@ impl Processor {
 
         if let Some(d) = self.output_data.get_mut(output.port_id.index()) {
             d.meter.attack(output_peak);
+
+            if d.analyze {
+                d.spectrum_ring.push(output_region.as_slice());
+            }
         }
 
         if let Some(PortData { mute: true, .. }) = self.output_data.get(output.port_id.index()) {
@@ -962,6 +1001,56 @@ impl Processor {
             for link in bus.links.iter() {
                 if let Some(cell) = &link.meter_cell {
                     cell.store(link.meter.level());
+                }
+            }
+        }
+    }
+
+    /// Run the FFT for any analyzed target whose window has advanced by a hop,
+    /// publishing the magnitudes to its shared cell.
+    ///
+    /// The comparatively expensive transform is confined to this once-per-cycle
+    /// pass (the hot path only accumulates samples), and it runs only for
+    /// targets that opted in, so a mix with no analyzers enabled pays nothing
+    /// beyond the branch. The engine's scratch buffers are reused across every
+    /// target, so no allocation happens here.
+    fn compute_spectra(&mut self) {
+        // Destructure so the engine and the per-target data can be borrowed
+        // disjointly and mutably at the same time.
+        let Processor {
+            spectrum,
+            input_data,
+            output_data,
+            bus_data,
+            ..
+        } = self;
+
+        for d in input_data.iter_mut().chain(output_data.iter_mut()) {
+            if !d.analyze {
+                continue;
+            }
+
+            if d.spectrum_ring.take_ready() {
+                let mags = spectrum.analyze(&d.spectrum_ring);
+
+                if let Some(cell) = &d.spectrum_cell {
+                    cell.store(mags);
+                }
+            }
+        }
+
+        for bus in bus_data.iter_mut() {
+            if !bus.analyze {
+                continue;
+            }
+
+            for link in bus.links.iter_mut() {
+                if link.spectrum_ring.take_ready() {
+                    let mags = spectrum.analyze(&link.spectrum_ring);
+
+                    if let Some(cell) = &link.spectrum_cell {
+                        cell.store(mags);
+                    }
                 }
             }
         }
@@ -1115,6 +1204,10 @@ impl Processor {
         // processing) to their shared cells for the UI to read.
         self.publish_meters();
 
+        // Run any due FFTs and publish the resulting spectra. Skipped entirely
+        // for targets without analysis enabled.
+        self.compute_spectra();
+
         if let Some(timing) = node.end_process(&mut self.stats)? {
             self.timings.push_back(timing);
 
@@ -1218,6 +1311,9 @@ impl Processor {
                         data.control = Some(p.control.clone());
                         // And the meter cell the level is published to.
                         data.meter_cell = Some(p.meter.clone());
+                        // And the spectrum cell + analysis toggle.
+                        data.analyze = p.analyze;
+                        data.spectrum_cell = Some(p.spectrum.clone());
 
                         if is_new {
                             data.gain.reset(p.state.gain);
@@ -1259,6 +1355,7 @@ impl Processor {
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let gain;
+                    let analyze;
 
                     {
                         let shared = client.shared();
@@ -1269,6 +1366,7 @@ impl Processor {
                         };
 
                         gain = bus.gain;
+                        analyze = bus.analyze;
                     }
 
                     if let Some(id) = self.to_bus.get(&bus_id) {
@@ -1277,6 +1375,7 @@ impl Processor {
                         };
 
                         d.gain = gain;
+                        d.analyze = analyze;
                         continue;
                     }
 
@@ -1286,6 +1385,7 @@ impl Processor {
                         id: bus_id,
                         routes: Matrix::new(),
                         gain,
+                        analyze,
                         links: Matrix::new(),
                     });
 
@@ -1354,6 +1454,7 @@ impl Processor {
                         // polled from it each process cycle.
                         data.control = Some(d.control.clone());
                         data.meter_cell = Some(d.meter.clone());
+                        data.spectrum_cell = Some(d.spectrum.clone());
                         data.mute = d.state.mute;
                         data.solo = d.state.solo;
                         d.enabled

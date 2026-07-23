@@ -9,7 +9,7 @@ use system::EventFd;
 use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
 
-use crate::{AudioBackend, Config, Db, GainSampler, Shared};
+use crate::{AudioBackend, Config, Db, GainSampler, Shared, SpectrumSampler};
 
 pub struct Application<F = Pending<()>> {
     config_path: Option<PathBuf>,
@@ -142,6 +142,7 @@ where
         let mut shutdown = pin!(self.shutdown);
 
         let mut resampler = GainSampler::new(shared.clone());
+        let mut spectrum_sampler = SpectrumSampler::new(shared.clone());
 
         loop {
             tokio::select! {
@@ -163,6 +164,8 @@ where
                     }
                 }
                 _ = resampler.work() => {
+                }
+                _ = spectrum_sampler.work() => {
                 }
                 result = serve.as_mut() => {
                     tracing::info!("Web frontend shut down");
