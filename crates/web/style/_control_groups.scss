@@ -1,145 +1,135 @@
 @use 'variables' as *;
 
-.control-group-section {
-    display: inline-block;
-    position: relative;
-    text-align: center;
-}
+control-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: start;
+    gap: 0.25em;
 
-.control-group-badge {
-    cursor: pointer;
-    user-select: none;
-    font-size: calc($font-size / 2);
-    padding: 0 0.25em;
-    border-radius: $border-radius;
-    color: $light-text-color;
-    font-weight: bold;
-    margin-left: 0.25em;
-    display: inline-block;
-}
+    .menu-backdrop {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 1000;
+        background: transparent;
+    }
 
-.control-group-button {
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    padding: 0.125em;
-    margin-left: 0.25em;
-    font-size: 0.75rem;
-    opacity: 0.6;
-    color: $text-color;
-}
+    .menu {
+        position: fixed;
+        inset: 0 auto auto 0;
 
-.control-group-button:hover {
-    opacity: 1;
-}
+        --menu-anchor-x: 0px;
+        --menu-anchor-y: 0px;
+        --menu-offset-x: 0px;
+        --menu-offset-y: 4px;
 
-.control-group-menu-backdrop {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 1000;
-    background: transparent;
-}
+        // Viewport-aware positioning using CSS custom properties.
+        //
+        // See <https://mionskowski.pl/posts/positioning-a-context-menu-using-pure-css/>
+        transform: translate(min(calc(var(--menu-anchor-x) + var(--menu-offset-x)), calc(100vw - 100%)),
+                min(calc(var(--menu-anchor-y) + var(--menu-offset-y)), calc(100vh - 100%)));
 
-.control-group-menu {
-    position: fixed;
-    inset: 0 auto auto 0;
+        padding: $padding;
+        display: flex;
+        flex-direction: column;
+        gap: $gap;
 
-    --menu-anchor-x: 0px;
-    --menu-anchor-y: 0px;
-    --menu-offset-x: 0px;
-    --menu-offset-y: 4px;
+        background: $input-background;
+        border: 1px solid $table-border;
+        border-radius: $border-radius;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        min-width: 180px;
+        max-height: calc(100vh - 8px);
+        overflow-y: auto;
+        z-index: 1001;
+    }
 
-    // Viewport-aware positioning using CSS custom properties.
-    //
-    // See <https://mionskowski.pl/posts/positioning-a-context-menu-using-pure-css/>
-    transform: translate(min(calc(var(--menu-anchor-x) + var(--menu-offset-x)), calc(100vw - 100%)),
-            min(calc(var(--menu-anchor-y) + var(--menu-offset-y)), calc(100vh - 100%)));
+    .menu-header {
+        font-weight: bold;
+    }
 
-    background: $input-background;
-    border: 1px solid $table-border;
-    border-radius: $border-radius;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-    min-width: 180px;
-    max-height: calc(100vh - 8px);
-    overflow-y: auto;
-    z-index: 1001;
-}
+    .menu-subtitle {
+        color: $light-text-color;
+    }
 
-.control-group-menu-header {
-    font-size: round(calc($font-size * 0.8));
-    font-weight: bold;
-    padding: calc($input-padding / 2);
-}
+    .menu-item {
+        display: flex;
+        flex-direction: column;
+        gap: $gap;
 
-.control-group-menu-subtitle {
-    font-size: round(calc($font-size * 0.6));
-    color: $light-text-color;
-    padding: calc($input-padding / 2);
-}
-
-.control-group-menu-item {
-    padding: calc($input-padding / 2);
-    border-bottom: 1px solid $table-border;
-    color: $text-color;
-
-    &.clickable {
-        cursor: pointer;
-
-        &:hover {
-            background: $alternate-color;
+        &.clickable {
+            &:hover {
+                background: $alternate-color;
+            }
         }
     }
-}
 
-.control-group-menu-item:last-child {
-    border-bottom: none;
-}
+    .group {
+        display: flex;
+        flex-direction: row;
+        gap: 0.25em;
+        height: $input-height;
+    }
 
-.control-group-member-preview {
-    display: flex;
-    align-items: center;
-    gap: 0.125em;
-    flex-wrap: wrap;
-}
+    .member-tokens {
+        display: flex;
+        flex: 1;
+        align-items: center;
+        flex-wrap: wrap;
+    }
 
-.control-group-member-tokens {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    flex-wrap: wrap;
-}
+    .badge {
+        cursor: pointer;
+        user-select: none;
+        width: $input-height;
+        height: $input-height;
+        border-radius: $border-radius;
+        color: $light-text-color;
+        font-weight: bold;
+        display: inline-block;
+    }
 
-.control-group-member-token {
-    user-select: none;
-    display: inline-block;
-    font-size: 0.6rem;
-    padding: 0.125em 0.25em;
-    border-radius: 2px;
-    font-weight: bold;
-    color: $light-text-color;
-    min-width: 1em;
-    text-align: center;
-}
+    .button:hover {
+        opacity: 1;
+    }
 
-.control-group-port-token {
-    background: $primary-color;
-}
+    .member-preview {
+        display: flex;
+        align-items: center;
+        gap: 0.125em;
+        flex-wrap: wrap;
+    }
 
-.control-group-bus-token {
-    background: $warning-color;
-}
+    .member-token {
+        user-select: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.125em 0.25em;
+        height: $input-height;
+        border-radius: 2px;
+        font-weight: bold;
+        color: $light-text-color;
+        text-align: center;
+    }
 
-.control-group-overflow-token {
-    background: $table-border;
-    color: $text-color;
-}
+    .port-token {
+        background: $primary-color;
+    }
 
-.control-group-checkmark {
-    font-size: 80%;
-    color: $success-color;
-    font-weight: bold;
-    text-align: center;
+    .bus-token {
+        background: $warning-color;
+    }
+
+    .overflow-token {
+        background: $table-border;
+        color: $text-color;
+    }
+
+    .icon.check {
+        --icon-color: #{$success-color};
+    }
 }

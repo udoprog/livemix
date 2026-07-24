@@ -2,39 +2,32 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-@mixin slider-knob-style($width) {
-    $height: round(calc(($width * $slider-base-height) / $slider-base-width));
-    $thumb-height: round(calc($height * $thumb-factor));
-    $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
-
-    height: $height;
-    width: $width;
-
-    &::-webkit-slider-thumb {
-        width: $thumb-width;
-        height: $thumb-height;
-    }
-
-    &::-moz-range-thumb {
-        width: $thumb-width;
-        height: $thumb-height;
-    }
-}
-
-@mixin slider-sizes($slider) {
-    $slider-width: map.get($slider, slider-width);
-    $slider-gap: map.get($slider, slider-gap);
-    $font-size: map.get($slider, font-size);
-    $border-radius: map.get($slider, border-radius);
+slider {
+    font-size: $font-size-sm;
+    border-radius: $border-radius;
+    gap: $gap;
+    width: $slider-width;
 
     $slider-knob-width: $slider-width * 0.9;
     $slider-levels-width: $slider-width - $slider-knob-width;
 
-    width: $slider-width;
-    gap: $slider-gap;
-
     input[type=range].gain {
-        @include slider-knob-style($slider-knob-width);
+        $height: round(calc(($slider-width * $slider-base-height) / $slider-base-width));
+        $thumb-height: round(calc($height * $thumb-factor));
+        $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
+
+        height: $height;
+        width: $slider-width;
+
+        &::-webkit-slider-thumb {
+            width: $thumb-width;
+            height: $thumb-height;
+        }
+
+        &::-moz-range-thumb {
+            width: $thumb-width;
+            height: $thumb-height;
+        }
     }
 
     .levels {
@@ -42,23 +35,38 @@
     }
 
     ports {
+        display: flex;
+        flex-direction: column;
+        padding: 0.125em;
+        gap: 0.125em;
         border-radius: $border-radius;
-        font-size: calc($font-size * 0.75);
+        font-size: 0.75em;
+        background-color: $input-background;
+        align-items: center;
 
         .connect {
-            font-size: $font-size;
-            padding-top: calc($slider-gap / 2);
-            padding-bottom: calc($slider-gap / 2);
+            padding: 0.125em;
+            height: 1em;
         }
 
         .port-color {
-            padding-top: calc($slider-gap / 2);
-            padding-bottom: calc($slider-gap / 2);
+            padding: 0.125em;
+
+            &:not(.to) {
+                border-bottom-width: 6px;
+                border-bottom-style: solid;
+                border-bottom-color: #00000000;
+            }
+
+            &.to {
+                border-top-width: 6px;
+                border-top-style: solid;
+                border-top-color: #00000000;
+            }
         }
     }
 
     channel, config, analyze {
-        font-size: $font-size;
         border-radius: $border-radius;
         padding-top: $border-radius;
         padding-bottom: $border-radius;
@@ -66,32 +74,9 @@
     }
 
     mute, solo {
-        font-size: $font-size;
         border-radius: $border-radius;
         height: $slider-width;
         user-select: none;
-    }
-
-    .gain-value {
-        font-size: calc($font-size * 0.9);
-    }
-}
-
-@include until($desktop) {
-    slider {
-        @include slider-sizes($mobile-slider);
-    }
-}
-
-@include from($desktop) {
-    slider {
-        @include slider-sizes($desktop-slider);
-    }
-}
-
-@include from($desktop-wide) {
-    slider {
-        @include slider-sizes($desktop-wide-slider);
     }
 }
 
@@ -185,45 +170,11 @@ levels {
     }
 }
 
-.port-color {
-    &:not(.to) {
-        border-bottom-width: 6px;
-        border-bottom-style: solid;
-        border-bottom-color: #00000000;
-    }
-
-    &.to {
-        border-top-width: 6px;
-        border-top-style: solid;
-        border-top-color: #00000000;
-    }
-}
-
 workspace {
     display: grid;
     grid-template-rows: 1fr auto;
     gap: $gap;
     padding: $padding;
-
-    ports {
-        @include block-variant($ports-color, ports);
-
-        color: $light-text-color;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: bold;
-        user-select: none;
-
-        .invisible {
-            opacity: 0;
-        }
-
-        .port-color {
-            text-align: center;
-            width: 100%;
-        }
-    }
 
     channel, config, analyze {
         @include block-variant($button-color, slider-channel);
@@ -262,6 +213,8 @@ workspace {
     }
 
     .knob {
+        display: flex;
+        flex-direction: row;
         background-color: $input-background;
     }
 

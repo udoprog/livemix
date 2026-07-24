@@ -176,7 +176,7 @@ impl Component for Ports {
             let length = ports.len();
 
             inner.push(html! {
-                <div class="rows fill gap-sm">
+                <div class="rows fill">
                     <h4>{direction.long()}</h4>
 
                     {for ports.values().filter(|p| p.direction == direction).enumerate().map(|(index, port)| {
@@ -218,7 +218,7 @@ impl Component for Ports {
                             let onedit2 = onedit.reform(|_: MouseEvent| ());
 
                             left = html! {
-                                <section class="rows gap-sm">
+                                <section class="rows">
                                     <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
                                     <ControlGroups target={ControlTarget::Port { id: port_id }} onwebsocketerror={ctx.props().onwebsocketerror.clone()} />
                                 </section>
@@ -228,7 +228,7 @@ impl Component for Ports {
                                 <>
                                     <section class="table-fill"></section>
                                     <section class="table-cell">
-                                        <section class="columns gap-xs">
+                                        <section class="columns">
                                             <section class="btn-group">
                                                 <PortButtons {direction} port_id={port.id} {onedit} {onremove} />
                                             </section>
@@ -241,8 +241,8 @@ impl Component for Ports {
 
                         html! {
                             <>
-                                <div key={port.id} class="port columns gap-sm table">
-                                    <section class="table-cell rows">
+                                <div key={port.id} class="port columns">
+                                    <section class="rows">
                                         {left}
                                     </section>
                                     {right}
@@ -267,7 +267,7 @@ impl Component for Ports {
         }
 
         html! {
-            <div class="columns gap page">
+            <div class="page">
                 {inner}
             </div>
         }
@@ -302,9 +302,13 @@ fn PortButtons(props: &PortButtonProps) -> Html {
 
         return html! {
             <>
-            <div class="btn btn-sm btn-input">{"Remove ?"}</div>
-            <div class="btn btn-sm btn-danger" onclick={onconfirm} title="Confirm">{"✔"}</div>
-            <div class="btn btn-sm btn-primary" onclick={oncancel} title="Cancel">{"🗙"}</div>
+            <div class="btn btn-input">{"Remove ?"}</div>
+                <div class="btn btn-danger" onclick={onconfirm} title="Confirm">
+                    <span class="icon trash"></span>
+                </div>
+                <div class="btn btn-primary" onclick={oncancel} title="Cancel">
+                    <span class="icon x-mark"></span>
+                </div>
             </>
         };
     }
@@ -316,9 +320,18 @@ fn PortButtons(props: &PortButtonProps) -> Html {
 
     html! {
         <>
-        <span class="btn btn-sm" onclick={onedit} title="Edit port">{"Edit ✎"}</span>
-        <div class="btn btn-sm" onclick={onremove} title="Remove port (requires confirmation)">{"Remove"}</div>
-        <ButtonLink to={Route::PortRouting { direction, port_id: port_id }} class={"btn-sm"} title="See routes for port">{"Routes ⟗"}</ButtonLink>
+        <span class="btn" onclick={onedit} title="Edit port">
+            <span class="icon pencil"></span>
+            <span>{"Edit"}</span>
+        </span>
+        <div class="btn" onclick={onremove} title="Remove port (requires confirmation)">
+            <span class="icon trash"></span>
+            <span>{"Remove"}</span>
+        </div>
+        <ButtonLink to={Route::PortRouting { direction, port_id: port_id }} title="See routes for port">
+            <span class="icon link"></span>
+            <span>{"Routes"}</span>
+        </ButtonLink>
         </>
     }
 }
@@ -422,22 +435,22 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
     let value = value.borrow();
 
     html!(
-        <section class="rows gap-xs">
-            <section class="columns gap-xs">
+        <section class="rows">
+            <section class="columns">
             <section class="inline-form fill">
-                <input class="input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
-                <span class="btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
-                <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
+                <input class="input fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
+                <span class="btn btn-primary" onclick={onsave}>{"Save"}</span>
+                <span class="btn" onclick={oncancel}>{"Cancel"}</span>
             </section>
             {onreorder}
             </section>
             <section class="inline-form">
-                <span class="btn btn-xs btn-input disabled inline-label">{"Channel:"}</span>
-                <ChannelSelect class="btn btn-xs btn-channel" value={value.channel} onchange={onchangechannel} />
+                <span class="btn btn-input disabled inline-label">{"Channel:"}</span>
+                <ChannelSelect class="btn btn-channel" value={value.channel} onchange={onchangechannel} />
             </section>
             <section class="inline-form">
-                <span class="btn btn-xs btn-input disabled inline-label">{"Color:"}</span>
-                <input class="input input-xs" type="color" onchange={onchangecolor} value={value.color.to_string()} />
+                <span class="btn btn-input disabled inline-label">{"Color:"}</span>
+                <input class="input" type="color" onchange={onchangecolor} value={value.color.to_string()} />
             </section>
         </section>
     )
@@ -456,25 +469,26 @@ pub(crate) fn ReorderPort(props: &ReorderPortProps) -> Html {
     let onreorder = |number: i32| props.onreorder.reform(move |_| number);
 
     let up = {
-        let class = classes!(
-            "btn",
-            "btn-sm",
-            "btn-symbol",
-            (props.index == 0).then_some("disabled")
-        );
+        let class = classes!("btn", (props.index == 0).then_some("disabled"));
         let onclick = onreorder(-1);
-        html!(<span {class} {onclick}>{"🠉"}</span>)
+        html! {
+            <span {class} {onclick}>
+                <span class="icon arrow-up"></span>
+            </span>
+        }
     };
 
     let down = {
         let class = classes!(
             "btn",
-            "btn-sm",
-            "btn-symbol",
             (props.index.saturating_add(1) >= props.length).then_some("disabled")
         );
         let onclick = onreorder(1);
-        html!(<span {class} {onclick}>{"🠋"}</span>)
+        html! {
+            <span {class} {onclick}>
+                <span class="icon arrow-down"></span>
+            </span>
+        }
     };
 
     html! {
@@ -541,7 +555,7 @@ pub(crate) fn AddPort(props: &AddPortProps) -> Html {
         });
 
         html! {
-            <button class="btn btn-sm btn-primary" {onclick}>{"+port"}</button>
+            <button class="btn btn-primary" {onclick}>{"+port"}</button>
         }
     }
 }
@@ -700,7 +714,6 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
             Element::Aux => {
                 let class = classes!(
                     "btn",
-                    "btn-xs",
                     (matches!(props.value, Channel::Aux(..))).then_some("active"),
                     "disabled",
                 );
@@ -734,7 +747,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 html.push(html! {
                     <>
                         <section {class}>{"Aux:"}</section>
-                        <input class="input input-xs input-narrow" type="text" {onkeydown} {oninput} {value} />
+                        <input class="input input-narrow" type="text" {onkeydown} {oninput} {value} />
                     </>
                 });
             }

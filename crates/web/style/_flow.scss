@@ -3,13 +3,10 @@
 
 .columns, .rows {
     display: flex;
+    gap: $gap;
 
     .fill {
         flex: 1;
-    }
-
-    &.gap {
-        @include sizes(gap, $padding);
     }
 
     &-center {
@@ -23,4 +20,5 @@
 
 .columns {
     flex-direction: row;
+    align-items: center;
 }

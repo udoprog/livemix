@@ -36,14 +36,13 @@ $size-default: inherit;
 $padding: 16px;
 $height-scale: 1.2;
 $font-size: 18px;
+$font-size-sm: 12px;
 $border-radius: 5px;
 $levels-size: 100px;
 $input-height: 32px;
+$input-height-touch: 48px;
 $gap: 10px;
-
-$mobile-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
-$desktop-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
-$desktop-wide-slider: (font-size: 12px, border-radius: 8px, slider-gap: 10px, slider-width: 64px);
+$slider-width: 64px;
 
 $mobile: 768px;
 $desktop: 1024px;

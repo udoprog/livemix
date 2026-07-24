@@ -283,11 +283,7 @@ impl GraphLinks {
                     .unwrap_or_else(|| gl.node_name.clone());
                 let external = format!("{node} [{}] : {}", rl.node_id, gl.port_name);
                 let status = if rl.active { "active" } else { "pending" };
-                let status_class = if rl.active {
-                    "btn btn-xs btn-primary"
-                } else {
-                    "btn btn-xs"
-                };
+                let status_class = if rl.active { "btn btn-primary" } else { "btn" };
 
                 // Order the endpoints in signal-flow direction.
                 let (from, to) = match direction {
@@ -296,7 +292,7 @@ impl GraphLinks {
                 };
 
                 Some(html! {
-                    <li class="columns gap-xs columns-center">
+                    <li class="columns columns-center">
                         <span>{from}</span>
                         <span class="icon arrow-right" />
                         <span>{to}</span>
@@ -309,7 +305,7 @@ impl GraphLinks {
         if entries.is_empty() {
             html! { <span class="btn btn-warning">{"No live links"}</span> }
         } else {
-            html! { <ul class="rows gap-xs">{for entries}</ul> }
+            html! { <ul class="rows">{for entries}</ul> }
         }
     }
 
@@ -331,7 +327,7 @@ impl GraphLinks {
     ) -> Html {
         if rows.is_empty() || cols.is_empty() {
             return html! {
-                <div class="rows gap-xs page">
+                <div class="page">
                     <h4>{title}</h4>
                     <span class="btn btn-warning">{"No ports available"}</span>
                 </div>
@@ -468,7 +464,7 @@ impl GraphLinks {
 
             items.push(html! {
                 <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1;")}>
-                    <section class="rows gap-xs">
+                    <section class="rows">
                         <span>{name.clone()}</span>
                         <LineLevels class="vertical-adjust" target={SampleTarget::Port { id: *port_id }} />
                     </section>
@@ -525,7 +521,7 @@ impl GraphLinks {
         }
 
         html! {
-            <div class="rows gap-xs page">
+            <div class="page">
                 <h4>{title}</h4>
                 <div class="graph-matrix" style={format!("grid-template-columns: {template_columns};")}>
                     {for items.into_iter()}

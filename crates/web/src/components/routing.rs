@@ -131,7 +131,7 @@ impl Component for Routing {
             let bus_id = bus.id;
 
             let content = html! {
-                <div class="rows gap-xs page">
+                <div class="rows">
                     <h4><TextLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</TextLink></h4>
 
                     <section class="table table-routing">
@@ -147,7 +147,7 @@ impl Component for Routing {
 
                                 Some(html! {
                                     <section class="table-cell column-header">
-                                        <section class="rows gap-xs">
+                                        <section class="rows">
                                             <TextLink
                                                 to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
                                                 class="port-color"
@@ -173,7 +173,7 @@ impl Component for Routing {
                             Some(html! {
                                 <section class="table-row">
                                     <section class="table-cell row-header">
-                                        <section class="rows gap-xs">
+                                        <section class="rows">
                                             <TextLink
                                                 to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
                                                 class="port-color"
@@ -220,7 +220,9 @@ impl Component for Routing {
         });
 
         html! {
-            {for buses}
+            <div class="page">
+                {for buses}
+            </div>
         }
     }
 }

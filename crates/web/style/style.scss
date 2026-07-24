@@ -33,9 +33,6 @@ html {
 }
 
 body {
-    // The shell fills the viewport and the main content scrolls inside its own
-    // grid cell, so the window-manager dock can be pinned to the top-right of
-    // the viewport rather than the far edge of a horizontally-growing page.
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -58,7 +55,7 @@ h1,
 h2,
 h3,
 h4 {
-    font-size: 1.5em;
+    font-size: 1.6em;
     margin: 0;
     padding: 0;
 }
@@ -100,10 +97,13 @@ main {
 }
 
 .page {
-    padding: 1em;
     width: 1024px;
     margin-left: auto;
     margin-right: auto;
+    display: flex;
+    flex-direction: column;
+    padding: $gap;
+    gap: $gap;
 }
 
 .link {
@@ -120,23 +120,14 @@ main {
     display: flex;
     flex-direction: row;
 
-    & > .btn {
-        border-radius: 0;
-        border-width: 0;
+    > :not(:first-child) {
+        border-top-left-radius: 0 !important;
+        border-bottom-left-radius: 0 !important;
     }
 
-    & > :first-child {
-        border-top-left-radius: $border-radius !important;
-        border-bottom-left-radius: $border-radius !important;
-    }
-
-    & > :last-child {
-        border-top-right-radius: $border-radius !important;
-        border-bottom-right-radius: $border-radius !important;
-    }
-
-    & > :not(:last-child) {
-        border-right-width: 0;
+    > :not(:last-child) {
+        border-top-right-radius: 0 !important;
+        border-bottom-right-radius: 0 !important;
     }
 }
 
@@ -145,8 +136,6 @@ main {
     align-items: center;
     justify-content: center;
 
-    padding: $padding;
-
     border-width: 0;
     border-style: solid;
     border-radius: $border-radius;
@@ -154,32 +143,42 @@ main {
     text-align: center;
     overflow: hidden;
 
-    min-height: $input-height;
-
     -moz-box-sizing: border-box;
     -webkit-box-sizing: border-box;
     box-sizing: border-box;
     user-select: none;
     text-wrap: nowrap;
 
+    height: $input-height;
+    min-height: 0;
+    padding: 0.5rem;
+
+    > .icon:not(:last-child) {
+        margin-right: 0.5rem;
+    }
+
     &-symbol {
         font-weight: bold;
         width: 2.6em;
+    }
+
+    &.disabled {
+        opacity: 0.5;
     }
 
     &:not(.disabled) {
         cursor: pointer;
     }
 
-    @include sizes(height, $input-height, $height-scale);
-    @include sizes(line-height, $input-height, $height-scale);
-    @include font-sizes();
-    @include input-padding();
     @include block-variant($button-color, btn, $hover: true);
     @include block-variants(btn, $hover: true);
 
     &-input {
         background-color: $input-background;
+    }
+
+    @include on-mobile {
+        height: $input-height-touch;
     }
 }
 
@@ -187,8 +186,6 @@ main {
     display: block;
 
     @include color-variants();
-    @include sizes(line-height, $input-height, $height-scale);
-    @include font-sizes();
 
     padding-left: $input-padding;
     padding-right: $input-padding;
@@ -197,7 +194,6 @@ main {
 
 .text {
     @include color-variants();
-    @include font-sizes();
 }
 
 nav {
@@ -210,7 +206,6 @@ nav {
         display: table;
         width: fit-content;
         font-weight: bold;
-        font-size: 14px;
     }
 
     .nav-item {
@@ -223,22 +218,19 @@ nav {
 
     .nav-extra {
         font-weight: bold;
-        font-size: 12px;
         vertical-align: middle;
     }
 }
 
-#status {
+status {
     grid-area: status;
     display: flex;
     align-items: center;
     flex-direction: row;
     gap: 0.5em;
-    padding: 0 0.5em;
-    font-size: 12px;
+    padding: 0.5rem;
     font-weight: bold;
     background-color: $input-background;
-    min-height: 32px;
 }
 
 #connection {
@@ -246,9 +238,12 @@ nav {
     align-items: center;
     flex-direction: row;
     gap: 0.5em;
-    font-size: 12px;
     font-weight: bold;
     user-select: none;
+}
+
+#timings {
+    font-size: $font-size-sm;
 }
 
 .clickable {
@@ -256,7 +251,7 @@ nav {
 }
 
 .banner {
-    font-size: 120%;
+    font-size: 1.2em;
     font-weight: bold;
     text-align: center;
     @include block-variants(banner);

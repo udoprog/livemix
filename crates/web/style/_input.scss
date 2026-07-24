@@ -67,8 +67,9 @@ input {
         padding-top: 0;
         padding-bottom: 0;
 
-        @include sizes(height, $input-height, $height-scale);
-        @include font-sizes();
-        @include input-padding();
+        height: $input-height;
+
+        padding-left: $gap;
+        padding-right: $gap;
     }
 }

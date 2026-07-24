@@ -1,14 +1,20 @@
 @use 'sass:color';
 @use 'variables' as *;
 
-@mixin from($breakpoint) {
-    @media screen and (min-width: $breakpoint) {
+@mixin on-mobile {
+    @media screen and (max-width: $mobile) {
         @content;
     }
 }
 
-@mixin until($breakpoint) {
-    @media screen and (max-width: $breakpoint) {
+@mixin on-desktop {
+    @media screen and (min-width: $desktop) {
+        @content;
+    }
+}
+
+@mixin on-desktop-wide {
+    @media screen and (min-width: $desktop-wide) {
         @content;
     }
 }
@@ -23,64 +29,6 @@
     
     &:last-child {
         margin-bottom: 0 !important;
-    }
-}
-
-@mixin sizes($what, $size, $factor: 1.5) {
-    &-lg {
-        #{$what}: round(calc($size * $factor) / 2) * 2;
-    }
-
-    &, &-md {
-        #{$what}: calc(round($size) / 2) * 2;
-    }
-
-    &-sm {
-        #{$what}: round(calc($size / $factor) / 2) * 2;
-    }
-
-    &-xs {
-        #{$what}: round(calc($size / ($factor * $factor) / 2)) * 2;
-    }
-}
-
-@mixin font-sizes($sizes: 18px 14px 12px 10px) {
-    &-lg {
-        font-size: nth($sizes, 1);
-    }
-
-    &, &-md {
-        font-size: nth($sizes, 2);
-    }
-
-    &-sm {
-        font-size: nth($sizes, 3);
-    }
-
-    &-xs {
-        font-size: nth($sizes, 4);
-    }
-}
-
-@mixin input-padding($values: 14px 12px 10px 6px) {
-    &-lg {
-        padding-left: nth($values, 1);
-        padding-right: nth($values, 1);
-    }
-
-    &, &-md {
-        padding-left: nth($values, 2);
-        padding-right: nth($values, 2);
-    }
-
-    &-sm {
-        padding-left: nth($values, 3);
-        padding-right: nth($values, 3);
-    }
-
-    &-xs {
-        padding-left: nth($values, 4);
-        padding-right: nth($values, 4);
     }
 }
 

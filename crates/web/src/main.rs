@@ -558,29 +558,19 @@ impl Component for App {
                     }
                 }
                 Route::Ports => html! {
-                    <section class="rows gap fill">
-                        <Ports {ready} {onwebsocketerror} />
-                    </section>
+                    <Ports {ready} {onwebsocketerror} />
                 },
                 Route::Buses => html! {
-                    <section class="rows gap fill">
-                        <Buses {ready} {onwebsocketerror} />
-                    </section>
+                    <Buses {ready} {onwebsocketerror} />
                 },
                 Route::Routing => html! {
-                    <section class="rows gap fill">
-                        <Routing {ready} {onwebsocketerror} />
-                    </section>
+                    <Routing {ready} {onwebsocketerror} />
                 },
                 Route::GraphInputs => html! {
-                    <section class="rows gap fill">
-                        <GraphLinks {ready} direction={Direction::Input} {onwebsocketerror} />
-                    </section>
+                    <GraphLinks {ready} direction={Direction::Input} {onwebsocketerror} />
                 },
                 Route::GraphOutputs => html! {
-                    <section class="rows gap fill">
-                        <GraphLinks {ready} direction={Direction::Output} {onwebsocketerror} />
-                    </section>
+                    <GraphLinks {ready} direction={Direction::Output} {onwebsocketerror} />
                 },
                 Route::PortRouting { direction, port_id } => {
                     let (filter_from, filter_to) = match direction {
@@ -589,23 +579,17 @@ impl Component for App {
                     };
 
                     html! {
-                        <section class="rows gap fill">
-                            <Routing {ready} {filter_from} {filter_to} {onwebsocketerror} />
-                        </section>
+                        <Routing {ready} {filter_from} {filter_to} {onwebsocketerror} />
                     }
                 }
                 Route::BusRouting { bus_id } => {
                     html! {
-                        <section class="rows gap fill">
-                            <Routing {ready} filter_bus={bus_id}  {onwebsocketerror} />
-                        </section>
+                        <Routing {ready} filter_bus={bus_id}  {onwebsocketerror} />
                     }
                 }
                 Route::NotFound => {
                     html! {
-                        <section class="rows gap fill">
-                            <div id="content" class="page banner danger">{l10n.text("not-found")}</div>
-                        </section>
+                        <div id="content" class="page banner danger">{l10n.text("not-found")}</div>
                     }
                 }
             }
@@ -631,16 +615,14 @@ impl Component for App {
                                     </section>
                                 </nav>
 
-                                <div id="status">
-                                    <StatusBar
-                                        connected={self.open}
-                                        {ready}
-                                        error={self.error.clone()}
-                                        onclearerror={self.onclearerror.clone()}
-                                        lang={self.l10n.lang()}
-                                        onsetlang={self.onsetlang.clone()}
-                                    />
-                                </div>
+                                <StatusBar
+                                    connected={self.open}
+                                    {ready}
+                                    error={self.error.clone()}
+                                    onclearerror={self.onclearerror.clone()}
+                                    lang={self.l10n.lang()}
+                                    onsetlang={self.onsetlang.clone()}
+                                />
 
                                 <main>
                                     <Switch<Route> render={switch} />
@@ -768,11 +750,11 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
             html! {
                 <div class="rows health-row">
-                    <div class="columns gap-xs">
+                    <div class="columns">
                         <span class="health-name fill">{l10n.text(name)}</span>
                         <span class={classes!("health-value", value_color)}>{value.to_string()}</span>
                     </div>
-                    <span class="health-hint text-xs">{l10n.text(hint)}</span>
+                    <span class="health-hint">{l10n.text(hint)}</span>
                 </div>
             }
         };
@@ -785,7 +767,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                     anchor={health_anchor.clone()}
                     on_close={on_health_close.clone()}
                 >
-                    <div class="rows gap-sm health-menu">
+                    <div class="rows health-menu">
                         {row("status-health-input-xruns", "status-health-input-xruns-hint", health.input_xruns)}
                         {row("status-health-output-xruns", "status-health-output-xruns-hint", health.output_xruns)}
                         {row("status-health-input-size", "status-health-input-size-hint", health.input_size_mismatch)}
@@ -801,7 +783,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         });
 
         html! {
-            <div id="timings" class="columns gap-xs">
+            <div id="timings" class="columns">
                 <span>{format!("{}:", l10n.text("status-dsp"))}</span>
                 <span>{format!("min: {}", timing(t.min))}</span>
                 <span>{"-"}</span>
@@ -817,8 +799,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     });
 
     html! {
-        <>
-            <div id="connection" class="columns gap-xs">
+        <status>
+            <div id="connection" class="columns">
                 <span class="item-inline" title={title}>
                     <span class={classes!("icon", icon, icon_color)} />
                 </span>
@@ -826,7 +808,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 {started}
 
                 if let Some(error) = &props.error {
-                    <span class="text text-xs">{"/"}</span>
+                    <span class="text">{"/"}</span>
+
                     <span
                         ref={anchor.clone()}
                         class="item-inline clickable"
@@ -852,7 +835,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             {timings}
 
             <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
-        </>
+        </status>
     }
 }
 

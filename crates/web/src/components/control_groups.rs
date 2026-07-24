@@ -168,9 +168,12 @@ impl Component for ControlGroups {
         let ongroupselect = ctx.link().callback(Msg::Assign);
 
         html! {
-            <div class="control-group-section">
-                <ControlGroupBadge {target} />
-                <ControlGroupButton {target} {onclick} />
+            <control-group>
+                <div class="btn-group">
+                    <ControlGroupBadge {target} />
+                    <ControlGroupButton {target} {onclick} />
+                </div>
+
                 <ControlGroupMenu
                     {target}
                     {open}
@@ -178,7 +181,7 @@ impl Component for ControlGroups {
                     {ongroupselect}
                     {onclose}
                 />
-            </div>
+            </control-group>
         }
     }
 }
@@ -210,9 +213,9 @@ fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
     let mut items = VList::new();
 
     items.push(html! {
-        <header class="control-group-menu-item rows">
-            <section class="control-group-menu-header">{"Control Groups"}</section>
-            <section class="control-group-menu-subtitle">{"(click to toggle)"}</section>
+        <header class="menu-item">
+            <section class="menu-header">{"Control Groups"}</section>
+            <section class="menu-subtitle">{"(click to toggle)"}</section>
         </header>
     });
 
@@ -238,13 +241,13 @@ fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
 
         let checkmark = is_selected.then(|| {
             html! {
-                <span class="control-group-checkmark">{"✓"}</span>
+                <span class="icon check"></span>
             }
         });
 
         items.push(html! {
-            <section class={classes!("control-group-menu-item", "columns", "clickable", is_selected.then_some("active"))} data-test="control-group-item" onclick={on_toggle}>
-                <span class="control-group-member-tokens">{member_tokens}</span>
+            <section class={classes!("group", "clickable", is_selected.then_some("active"))} data-test="control-group-item" onclick={on_toggle}>
+                <span class="member-tokens">{member_tokens}</span>
                 {for checkmark}
             </section>
         });
@@ -268,14 +271,19 @@ fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
         };
 
         remove_all = Some(html! {
-            <span class="btn btn-xs btn-danger" data-test="control-group-remove-all" title="Remove from all control groups" onclick={on_remove_all}>{"🗙"}</span>
+            <span class="btn btn-danger" data-test="control-group-remove-all" title="Remove from all control groups" onclick={on_remove_all}>
+                <span class="icon trash"></span>
+            </span>
         });
     }
 
     items.push(html! {
-        <section class="control-group-menu-item rows">
+        <section class="menu-item">
             <section class="btn-group">
-                <span class="btn btn-xs btn-primary" data-test="control-group-new" title="Add new control group" onclick={on_create}>{"new group"}</span>
+                <span class="btn btn-primary" data-test="control-group-new" title="Add new control group" onclick={on_create}>
+                    <span class="icon folder-plus"></span>
+                </span>
+
                 {remove_all}
             </section>
         </section>
@@ -304,8 +312,8 @@ fn control_group_menu(props: &ControlGroupMenuProps) -> Html {
 
     html! {
         <>
-            <section class="control-group-menu-backdrop" onclick={on_backdrop_click}></section>
-            <section class="control-group-menu" data-test="control-group-menu" style={menu_style} onclick={stop_propagation}>
+            <section class="menu-backdrop" onclick={on_backdrop_click}></section>
+            <section class="menu" data-test="control-group-menu" style={menu_style} onclick={stop_propagation}>
                 {items}
             </section>
         </>
@@ -339,12 +347,11 @@ fn ControlGroupBadge(props: &ControlGroupBadgeProps) -> Html {
 
             html! {
                 <span
-                    class="control-group-badge"
+                    class="badge"
                     data-test="control-group-badge"
-                    style={format!("background-color: {}", color)}
+                    style={format!("background-color: {color}")}
                     title={title}
                 >
-                    {"●"}
                 </span>
             }
         })
@@ -353,8 +360,8 @@ fn ControlGroupBadge(props: &ControlGroupBadgeProps) -> Html {
     let overflow_count = group_ids.len().saturating_sub(3);
     let overflow_badge = if overflow_count > 0 {
         html! {
-            <span class="control-group-badge" data-test="control-group-badge" title={format!("+{} more groups", overflow_count)}>
-                {format!("+{}", overflow_count)}
+            <span class="badge" data-test="control-group-badge" title={format!("+{} more groups", overflow_count)}>
+                {format!("+{overflow_count}")}
             </span>
         }
     } else {
@@ -362,10 +369,11 @@ fn ControlGroupBadge(props: &ControlGroupBadgeProps) -> Html {
     };
 
     html! {
-        <span class="control-group-section">
+        <>
             { for badges }
+
             {overflow_badge}
-        </span>
+        </>
     }
 }
 
@@ -383,9 +391,9 @@ fn ControlGroupButton(props: &ControlGroupButtonProps) -> Html {
     };
 
     html! {
-        <button class="control-group-button" data-test="control-group-button" onclick={onclick} title="Manage control group">
-            {"🔗"}
-        </button>
+        <div class="btn" data-test="control-group-button" onclick={onclick} title="Manage control group">
+            <span class="icon link"></span>
+        </div>
     }
 }
 
@@ -399,7 +407,7 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
                 let name = ports.get(id).map(|p| p.name.as_str()).unwrap_or("?");
 
                 html! {
-                    <span class="control-group-member-token control-group-port-token" title={format!("Port: {}", name)}>
+                    <span class="member-token port-token" title={format!("Port: {}", name)}>
                         {summarize(name).to_string()}
                     </span>
                 }
@@ -410,7 +418,7 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
                 let to_port = ports.get(&link.to).map(|p| p.name.as_str()).unwrap_or("?");
 
                 html! {
-                    <span class="control-group-member-token control-group-bus-token" title={format!("Bus '{}': {} → {}", name, from_port, to_port)}>
+                    <span class="member-token bus-token" title={format!("Bus '{}': {} → {}", name, from_port, to_port)}>
                         {format!("{}→{}", 
                             summarize(from_port),
                             summarize(to_port)
@@ -422,7 +430,7 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
     });
 
     html! {
-        <span class="control-group-member-preview">
+        <span class="member-preview">
             {for displayed}
         </span>
     }

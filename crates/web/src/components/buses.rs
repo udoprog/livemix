@@ -161,7 +161,7 @@ impl Component for Buses {
         let onaddbus = ctx.link().callback(move |bus: AddedBus| Msg::AddBus(bus));
 
         html! {
-            <div class="rows gap page">
+            <div class="page">
                 {for buses.values().enumerate().map(move |(index, bus)| {
                     let bus_id = bus.id;
                     let edit = self.edited.contains(&bus_id);
@@ -200,7 +200,7 @@ impl Component for Buses {
                             <>
                                 <section class="table-fill"></section>
                                 <section class="table-cell">
-                                    <section class="columns gap-xs">
+                                    <section class="columns">
                                         <section class="btn-group">
                                             <BusButtons bus_id={bus.id} {onedit} {onremove} />
                                         </section>
@@ -211,7 +211,7 @@ impl Component for Buses {
                         });
 
                         html! {
-                            <section class="rows gap-sm">
+                            <section class="rows">
                                 <span class="bus-name link text-block text-block-sm" title="Click to edit" onclick={onedit2}>{bus.name.clone()}</span>
                             </section>
                         }
@@ -219,8 +219,8 @@ impl Component for Buses {
 
                     html! {
                         <>
-                            <div key={bus.id} class="bus columns gap-sm table">
-                                <section class="table-cell rows">
+                            <div key={bus.id} class="bus columns">
+                                <section class="rows">
                                     {left}
                                 </section>
                                 {right}
@@ -270,9 +270,13 @@ fn BusButtons(props: &BusButtonProps) -> Html {
 
         return html! {
             <>
-            <div class="btn btn-sm btn-input">{"Remove ?"}</div>
-            <div class="btn btn-sm btn-danger" onclick={onconfirm} title="Confirm">{"✔"}</div>
-            <div class="btn btn-sm btn-primary" onclick={oncancel} title="Cancel">{"🗙"}</div>
+                <div class="btn btn-input">{"Remove?"}</div>
+                <div class="btn btn-danger" onclick={onconfirm} title="Confirm">
+                    <span class="icon trash"></span>
+                </div>
+                <div class="btn btn-primary" onclick={oncancel} title="Cancel">
+                    <span class="icon x-mark"></span>
+                </div>
             </>
         };
     }
@@ -283,9 +287,18 @@ fn BusButtons(props: &BusButtonProps) -> Html {
 
     html! {
         <>
-        <span class="btn btn-sm" onclick={onedit} title="Edit bus">{"Edit ✎"}</span>
-        <div class="btn btn-sm" onclick={onremove} title="Remove bus (requires confirmation)">{"Remove"}</div>
-        <ButtonLink to={Route::BusRouting { bus_id: bus_id }} class={"btn-sm"} title="See routes for bus">{"Routes ⟗"}</ButtonLink>
+            <span class="btn" onclick={onedit} title="Edit bus">
+                <span class="icon pencil"></span>
+                <span>{"Edit"}</span>
+            </span>
+            <div class="btn" onclick={onremove} title="Remove bus (requires confirmation)">
+                <span class="icon trash"></span>
+                <span>{"Remove"}</span>
+            </div>
+            <ButtonLink to={Route::BusRouting { bus_id: bus_id }} title="See routes for bus">
+                <span class="icon link"></span>
+                <span>{"Routes"}</span>
+            </ButtonLink>
         </>
     }
 }
@@ -350,12 +363,12 @@ pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
     let value = value.borrow();
 
     html!(
-        <section class="bus-update rows gap-xs">
-            <section class="columns gap-xs">
+        <section class="bus-update rows">
+            <section class="columns">
             <section class="inline-form fill">
-                <input class="bus-update-name input input-sm fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
-                <span class="btn btn-sm btn-primary" onclick={onsave}>{"Save"}</span>
-                <span class="btn btn-sm" onclick={oncancel}>{"Cancel"}</span>
+                <input class="bus-update-name input fill" type="text" value={value.name.clone()} {oninput} {onkeydown} />
+                <span class="btn btn-primary" onclick={onsave}>{"Save"}</span>
+                <span class="btn" onclick={oncancel}>{"Cancel"}</span>
             </section>
             {onreorder}
             </section>
@@ -376,25 +389,26 @@ pub(crate) fn ReorderBus(props: &ReorderBusProps) -> Html {
     let onreorder = |number: i32| props.onreorder.reform(move |_| number);
 
     let up = {
-        let class = classes!(
-            "btn",
-            "btn-sm",
-            "btn-symbol",
-            (props.index == 0).then_some("disabled")
-        );
+        let class = classes!("btn", (props.index == 0).then_some("disabled"));
         let onclick = onreorder(-1);
-        html!(<span {class} {onclick}>{"🠉"}</span>)
+        html! {
+            <span {class} {onclick}>
+                <span class="icon arrow-up"></span>
+            </span>
+        }
     };
 
     let down = {
         let class = classes!(
             "btn",
-            "btn-sm",
-            "btn-symbol",
             (props.index.saturating_add(1) >= props.length).then_some("disabled")
         );
         let onclick = onreorder(1);
-        html!(<span {class} {onclick}>{"🠋"}</span>)
+        html! {
+            <span {class} {onclick}>
+                <span class="icon arrow-down"></span>
+            </span>
+        }
     };
 
     html! {
@@ -455,7 +469,7 @@ pub(crate) fn AddBus(props: &AddBusProps) -> Html {
         });
 
         html! {
-            <button class="btn btn-sm btn-primary" {onclick}>{"+bus"}</button>
+            <button class="btn btn-primary" {onclick}>{"+bus"}</button>
         }
     }
 }

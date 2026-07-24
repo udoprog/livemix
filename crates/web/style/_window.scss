@@ -40,7 +40,6 @@
     padding: 0.25em 0.5em;
     background: color.scale($input-background, $lightness: -25%);
     border-bottom: 1px solid $table-border;
-    font-size: 12px;
     font-weight: bold;
     user-select: none;
 
@@ -114,7 +113,6 @@
 
 .rta-grid-label {
     fill: rgba(255, 255, 255, 0.45);
-    font-size: 11px;
 }
 
 .rta-trace {

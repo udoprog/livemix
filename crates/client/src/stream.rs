@@ -841,6 +841,10 @@ impl Stream {
             CoreEvent::DESTROY => {
                 self.core_destroy(st).context(op)?;
             }
+            CoreEvent::REMOVE_ID_EVENT => {
+                // we don't need to do anything here, this is just an
+                // acknowledgement.
+            }
             op => {
                 tracing::warn!("Unsupported event: {op}");
             }

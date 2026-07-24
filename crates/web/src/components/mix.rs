@@ -263,7 +263,6 @@ impl Component for Mix {
                                     {onanalyze}
                                     analyze={p.analyze}
                                     {onconfig}
-                                    configurable={direction == Direction::Input}
                                     {control_target} />
                             })
                         })}
@@ -278,7 +277,6 @@ impl Component for Mix {
             let classes = classes!(
                 "btn",
                 "btn-primary",
-                "btn-sm",
                 ctx.props().bus.is_none().then_some("active")
             );
 
@@ -349,7 +347,6 @@ impl Component for Mix {
                                     {onanalyze}
                                     analyze={bus.analyze}
                                     {onconfig}
-                                    configurable={true}
                                     {control_target} />
                             })
                         })}
@@ -368,7 +365,6 @@ impl Component for Mix {
             let classes = classes!(
                 "btn",
                 "btn-primary",
-                "btn-sm",
                 (ctx.props().bus == Some(bus.id)).then_some("active")
             );
 
@@ -393,7 +389,7 @@ impl Component for Mix {
         html! {
             <workspace>
                 <div class="btn-group">
-                    <span class="btn btn-sm btn-input disabled">{"Knobs:"}</span>
+                    <span class="btn btn-input disabled">{"Knobs:"}</span>
                     {for controls}
                 </div>
 

@@ -49,10 +49,6 @@ pub(crate) struct Props {
     /// Fired when the configuration ("CFG") button is clicked.
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
-    /// Whether the configuration ("CFG") button is shown. Only targets with
-    /// something to configure (input ports and bus links) enable it.
-    #[prop_or_default]
-    pub(crate) configurable: bool,
     #[prop_or_default]
     pub(crate) control_target: Option<ControlTarget>,
 }
@@ -192,13 +188,12 @@ impl Component for Slider {
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
         let onanalyze = ctx.props().onanalyze.reform(move |_: MouseEvent| !analyze);
+
         let onconfig = ctx.props().onconfig.reform(|_: MouseEvent| ());
 
-        let config = ctx.props().configurable.then(|| {
-            html! {
-                <config data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</config>
-            }
-        });
+        let config = html! {
+            <config data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</config>
+        };
 
         // Generate data-test attributes for slider root based on control target
         let data_target_type = match ctx.props().control_target {
@@ -268,9 +263,11 @@ impl Component for Slider {
             <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
                 {config}
 
-                <ports class="rows rows-center gap-m">
+                <ports>
                     {from}
-                    <span class="connect">{"🡇"}</span>
+                    <span class="connect">
+                        <span class="icon arrow-down"></span>
+                    </span>
                     {to}
                 </ports>
 
@@ -287,7 +284,7 @@ impl Component for Slider {
 
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
-                <section class="columns knob">
+                <section class="knob">
                     <Levels class="adjust" sample_source={ctx.props().sample_source} />
 
                     <input
