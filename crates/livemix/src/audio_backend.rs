@@ -9,7 +9,8 @@ use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
 use api::{
-    BusId as ApiBusId, ChannelMap, GraphLinkId, Insertion, Kind, MeterLevels, PortId as ApiPortId,
+    BusId as ApiBusId, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS, MeterLevels,
+    PortId as ApiPortId,
 };
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
@@ -32,7 +33,7 @@ use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
 use crate::shared::{
-    AtomicMeter, AtomicSpectrum, AtomicState, AtomicTrim, ClientEvent, ExternalPort, Health,
+    AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, ClientEvent, ExternalPort, Health,
     RuntimeLink, Timings,
 };
 use crate::spectrum::{SpectrumEngine, SpectrumRing};
@@ -133,7 +134,7 @@ impl Dynamics {
 #[derive(Default, Clone)]
 struct Trim {
     gain: GainSmoother,
-    control: Option<Arc<AtomicTrim>>,
+    control: Option<Arc<AtomicValue>>,
 }
 
 impl Trim {
@@ -155,7 +156,7 @@ impl Trim {
 
     /// Adopt the shared trim cell and the value published alongside it. A
     /// freshly seen port snaps to its trim, an existing one ramps to it.
-    fn attach(&mut self, control: &Arc<AtomicTrim>, trim: f32, snap: bool) {
+    fn attach(&mut self, control: &Arc<AtomicValue>, trim: f32, snap: bool) {
         if snap {
             self.gain.reset(trim);
         } else {
@@ -166,24 +167,91 @@ impl Trim {
     }
 }
 
+/// The balance of a stereo target, mirrored from shared state.
+///
+/// Polled and ramped exactly like a [`Trim`], but its neutral is the centre
+/// rather than unity, and what it yields is a gain per channel rather than one
+/// gain for the whole signal.
+#[derive(Clone)]
+struct Balance {
+    value: GainSmoother,
+    control: Option<Arc<AtomicValue>>,
+}
+
+impl Default for Balance {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            value: GainSmoother::new(0.0),
+            control: None,
+        }
+    }
+}
+
+impl Balance {
+    /// Pull the latest balance and advance the smoother by one process cycle.
+    #[inline]
+    fn advance(&mut self, cycle_nanos: u64) {
+        if let Some(control) = &self.control {
+            self.value.set_target(control.load());
+        }
+
+        self.value.advance(cycle_nanos);
+    }
+
+    /// The gain this balance applies to `channel` at the start and at the end of
+    /// the current block. A signal narrower than a stereo pair has no sides to
+    /// balance, so it passes through untouched.
+    #[inline]
+    fn ramp(&self, channel: usize, channels: usize) -> (f32, f32) {
+        if channels < 2 {
+            return (1.0, 1.0);
+        }
+
+        (
+            api::balance_gain(self.value.previous(), channel),
+            api::balance_gain(self.value.current(), channel),
+        )
+    }
+
+    /// Adopt the shared balance cell and the value published alongside it. A
+    /// freshly seen target snaps to its balance, an existing one ramps to it.
+    fn attach(&mut self, control: &Arc<AtomicValue>, balance: f32, snap: bool) {
+        if snap {
+            self.value.reset(balance);
+        } else {
+            self.value.set_target(balance);
+        }
+
+        self.control = Some(control.clone());
+    }
+}
+
 /// Peak metering and optional frequency-domain analysis of a single signal.
 ///
-/// A stereo target meters each channel separately — that is what the mixer shows
-/// as a pair of meters beside one fader — but is analyzed as a single spectrum,
-/// taken from its first channel.
+/// A stereo target is metered and analyzed a channel at a time — that is what
+/// the mixer shows as a pair of meters beside one fader, and what the RTA draws
+/// as a trace per side.
 #[derive(Default, Clone)]
 struct Analysis {
     /// Peak-meter envelope per channel, advanced inline while processing. A mono
     /// target only ever attacks the first, leaving the second at silence.
-    meters: [PeakMeter; 2],
+    meters: [PeakMeter; MAX_CHANNELS],
     /// Lock-free cell the meter levels are published to for the UI.
     meter_cell: Option<Arc<AtomicMeter>>,
     /// Where the meter and the analyzer tap their signal.
     insertion: Insertion,
     /// Whether frequency-domain analysis is enabled.
     analyze: bool,
-    /// Sliding sample window fed into the FFT when analysis is enabled.
-    ring: SpectrumRing,
+    /// Sliding sample window per channel, fed into the FFT when analysis is
+    /// enabled.
+    rings: [SpectrumRing; MAX_CHANNELS],
+    /// How many channels were fed this cycle.
+    ///
+    /// Recounted every cycle rather than configured, so a target that changes
+    /// layout — or stops being processed at all — publishes exactly the channels
+    /// it actually produced, with no separate plumbing to keep in step.
+    channels: usize,
     /// Lock-free cell the spectrum magnitudes are published to for the UI.
     cell: Option<Arc<AtomicSpectrum>>,
 }
@@ -196,6 +264,8 @@ impl Analysis {
         for meter in &mut self.meters {
             meter.decay(cycle_nanos);
         }
+
+        self.channels = 0;
     }
 
     /// The scale this tap applies, given the fader `gain` of the signal being
@@ -210,8 +280,8 @@ impl Analysis {
     }
 
     /// Fold `block` — channel `channel` of the signal, scaled by `scale` — into
-    /// that channel's meter and, when enabled and this is the first channel,
-    /// into the analysis window.
+    /// that channel's meter and, when analysis is enabled, into that channel's
+    /// analysis window.
     ///
     /// A peak scales linearly (`peak(x * g) == peak(x) * |g|`) and the ring
     /// applies the scale as it accumulates, so a scaled copy of the block is
@@ -224,14 +294,15 @@ impl Analysis {
         let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
         meter.attack(peak * scale);
 
-        // One spectrum per target: a stereo signal is analyzed on its first
-        // channel rather than paying for a second FFT the display has no room
-        // for.
-        if self.analyze && channel == 0 {
+        self.channels = self.channels.max(channel + 1);
+
+        if self.analyze
+            && let Some(ring) = self.rings.get_mut(channel)
+        {
             if scale == 1.0 {
-                self.ring.push(block);
+                ring.push(block);
             } else {
-                self.ring.push_scaled(block, scale);
+                ring.push_scaled(block, scale);
             }
         }
     }
@@ -247,17 +318,39 @@ impl Analysis {
         }
     }
 
-    /// Run the FFT if the window has advanced by a full hop, publishing the
-    /// resulting magnitudes. Costs nothing when analysis is disabled.
+    /// Run the FFT over every channel whose window has advanced by a full hop,
+    /// publishing the resulting magnitudes as one frame. Costs nothing when
+    /// analysis is disabled.
+    ///
+    /// The channels are fed the same number of samples each cycle, so they come
+    /// ready together; a channel that is not is simply left out of the count
+    /// rather than publishing a window that is not full yet.
     fn compute(&mut self, engine: &mut SpectrumEngine) {
-        if !self.analyze || !self.ring.take_ready() {
+        if !self.analyze {
             return;
         }
 
-        let mags = engine.analyze(&self.ring);
+        let mut ready = 0;
+
+        for channel in 0..self.channels.min(MAX_CHANNELS) {
+            let Some(ring) = self.rings.get_mut(channel) else {
+                break;
+            };
+
+            if !ring.take_ready() {
+                break;
+            }
+
+            engine.analyze(ring, channel);
+            ready = channel + 1;
+        }
+
+        if ready == 0 {
+            return;
+        }
 
         if let Some(cell) = &self.cell {
-            cell.store(mags);
+            cell.store(engine.mags(ready), ready);
         }
     }
 
@@ -276,11 +369,16 @@ impl Analysis {
     }
 
     fn clear(&mut self) {
-        self.meters = [PeakMeter::default(); 2];
+        self.meters = [PeakMeter::default(); MAX_CHANNELS];
         self.meter_cell = None;
         self.insertion = Insertion::default();
         self.analyze = false;
-        self.ring.reset();
+
+        for ring in &mut self.rings {
+            ring.reset();
+        }
+
+        self.channels = 0;
         self.cell = None;
     }
 }
@@ -329,6 +427,9 @@ struct InputPort {
     /// The head of the channel strip: applied to the block as it is read, so
     /// everything downstream sees the trimmed signal.
     trim: Trim,
+    /// Applied with the trim, so the port's meter and every route it feeds see
+    /// the balanced signal.
+    balance: Balance,
     analysis: Analysis,
 }
 
@@ -339,6 +440,7 @@ impl InputPort {
         self.active = false;
         self.dynamics = Dynamics::default();
         self.trim = Trim::default();
+        self.balance = Balance::default();
         self.analysis.clear();
     }
 }
@@ -356,6 +458,8 @@ struct OutputPort {
     /// that was not instantly ready takes no part in the cycle.
     ready: bool,
     dynamics: Dynamics,
+    /// Applied with the output fader, over the finished mix.
+    balance: Balance,
     analysis: Analysis,
 }
 
@@ -870,6 +974,9 @@ struct BusData {
     routes: Matrix<u64>,
     // The state of every route in the bus, indexed by (input, output).
     links: Matrix<BusMix>,
+    // Balance across the bus's channels, applied to what it delivers into each
+    // side of its destination.
+    balance: Balance,
     // Master gain applied to every route in the bus, smoothed like any other
     // fader so a master move does not click.
     gain: GainSmoother,
@@ -1145,11 +1252,13 @@ impl Processor {
         for d in self.inputs.iter_mut() {
             d.dynamics.advance(cycle_nanos);
             d.trim.advance(cycle_nanos);
+            d.balance.advance(cycle_nanos);
             d.analysis.decay(cycle_nanos);
         }
 
         for d in self.outputs.iter_mut() {
             d.dynamics.advance(cycle_nanos);
+            d.balance.advance(cycle_nanos);
             d.analysis.decay(cycle_nanos);
         }
 
@@ -1157,6 +1266,7 @@ impl Processor {
             // The bus master has no per-change event of its own on the audio
             // thread; its target is set from `BusUpdated` and ramped here.
             bus.gain.advance(cycle_nanos);
+            bus.balance.advance(cycle_nanos);
 
             for link in bus.links.iter_mut() {
                 link.dynamics.advance(cycle_nanos);
@@ -1291,6 +1401,7 @@ impl Processor {
                 active,
                 dynamics,
                 trim,
+                balance,
                 analysis,
                 ..
             } = d;
@@ -1301,24 +1412,31 @@ impl Processor {
                 continue;
             }
 
-            // Trim sits at the head of the channel strip, so it is applied to
-            // the block itself: this port's meter and analyzer, its fader, and
-            // every route it feeds all see the trimmed signal. Like every other
-            // gain it ramps across the block rather than stepping at the
-            // boundary. Unity is the overwhelmingly common case and costs
-            // nothing to skip.
+            // Trim and balance both sit at the head of the channel strip, so
+            // they are applied to the block itself: this port's meter and
+            // analyzer, its fader, and every route it feeds all see the
+            // corrected signal. Like every other gain they ramp across the block
+            // rather than stepping at the boundary. Both are neutral in the
+            // overwhelmingly common case, which costs nothing to skip.
             let (trim_start, trim_end) = trim.ramp();
+            let count = channels.len();
 
-            if trim_start != 1.0 || trim_end != 1.0 {
-                let trim_step = (trim_end - trim_start) / ramp_len;
+            for (channel, c) in channels.iter_mut().enumerate() {
+                let (balance_start, balance_end) = balance.ramp(channel, count);
 
-                for c in channels.iter_mut() {
-                    let mut gain = trim_start;
+                let start = trim_start * balance_start;
+                let end = trim_end * balance_end;
 
-                    for s in c.buffer.iter_mut() {
-                        *s *= gain;
-                        gain += trim_step;
-                    }
+                if start == 1.0 && end == 1.0 {
+                    continue;
+                }
+
+                let step = (end - start) / ramp_len;
+                let mut gain = start;
+
+                for s in c.buffer.iter_mut() {
+                    *s *= gain;
+                    gain += step;
                 }
             }
 
@@ -1465,6 +1583,7 @@ impl Processor {
                 routes,
                 links,
                 gain,
+                balance,
                 kind,
                 ..
             } = bus;
@@ -1525,10 +1644,10 @@ impl Processor {
                     // per-sample value is interpolated between them. The output
                     // fader is deliberately *not* folded in here: it is linear,
                     // so applying it once over the finished mix is equivalent
-                    // and cheaper.
+                    // and cheaper. The bus's balance is not folded in either —
+                    // it differs per destination channel, so it joins below.
                     let gain_start = source_start * link_start * bus_start;
                     let gain_end = source_end * link_end * bus_end;
-                    let gain_step = (gain_end - gain_start) / ramp_len;
 
                     let output_channels = output.channels.len();
 
@@ -1548,6 +1667,19 @@ impl Processor {
                             continue;
                         }
 
+                        // A bus's balance sets how much of it lands on each side
+                        // of what it feeds. It is applied here, per destination
+                        // channel, rather than to a mix of the bus's own — the
+                        // bus has no buffer of its own to balance, and for the
+                        // ordinary stereo-bus-into-stereo-port path the two
+                        // channels are the same ones anyway. A mono destination
+                        // has no sides, so it is left alone.
+                        let (balance_start, balance_end) = balance.ramp(d, output_channels);
+
+                        let start = gain_start * balance_start;
+                        let end = gain_end * balance_end;
+                        let step = (end - start) / ramp_len;
+
                         // Every source channel mapped onto this destination
                         // channel is accumulated in turn, each carrying the same
                         // ramp.
@@ -1556,11 +1688,11 @@ impl Processor {
                                 continue;
                             };
 
-                            let mut gain = gain_start;
+                            let mut gain = start;
 
                             for (o, i) in out.buffer.iter_mut().zip(&c.buffer) {
                                 *o += *i * gain;
-                                gain += gain_step;
+                                gain += step;
                             }
                         }
                     }
@@ -1589,19 +1721,29 @@ impl Processor {
             let OutputPort {
                 channels,
                 dynamics,
+                balance,
                 analysis,
                 ..
             } = d;
+
+            let count = channels.len();
 
             let Some(c) = channels.get_mut(channel) else {
                 continue;
             };
 
+            // Balance rides along with the fader: it is a per-channel trim of
+            // the same finished mix, so folding it in costs nothing over
+            // applying the fader alone, and a post-fader meter sees it for the
+            // same reason it sees the fader.
+            let (balance_start, balance_end) = balance.ramp(channel, count);
+            let gain_start = dynamics.gain.previous() * balance_start;
+            let gain_end = dynamics.gain.current() * balance_end;
+
             // Meter and analyze the finished mix before mute is applied, so a
             // muted output still shows its level, scaling by the fader when the
             // meter taps after it. Each channel is metered on its own; the
             // fader, mute and analysis settings are shared by the whole port.
-            let (gain_start, gain_end) = (dynamics.gain.previous(), dynamics.gain.current());
             let scale = analysis.tap(gain_end);
             analysis.feed(channel, &c.buffer, scale);
 
@@ -1937,7 +2079,7 @@ impl Processor {
                     // on this event. A freshly seen port snaps to its stored
                     // gain, an existing one ramps. The meter and spectrum cells
                     // are where the levels computed each cycle are published.
-                    let (data_channels, dynamics, analysis, trim) = match p.direction {
+                    let (data_channels, dynamics, analysis, balance, trim) = match p.direction {
                         api::Direction::Input => {
                             let data = entry(&mut self.inputs, slot);
                             data.id = p.id;
@@ -1945,6 +2087,7 @@ impl Processor {
                                 &mut data.channels,
                                 &mut data.dynamics,
                                 &mut data.analysis,
+                                &mut data.balance,
                                 Some(&mut data.trim),
                             )
                         }
@@ -1955,6 +2098,7 @@ impl Processor {
                                 &mut data.channels,
                                 &mut data.dynamics,
                                 &mut data.analysis,
+                                &mut data.balance,
                                 None,
                             )
                         }
@@ -1962,6 +2106,7 @@ impl Processor {
 
                     dynamics.attach(&p.control, p.state.gain, p.state.mute, p.state.solo, is_new);
                     analysis.attach(&p.meter, &p.spectrum, p.meter_insertion, p.analyze);
+                    balance.attach(&p.balance_control, p.balance, is_new);
 
                     // Only an input port has a trim; it is the head of a capture
                     // channel strip, and there is nothing ahead of an output.
@@ -2030,6 +2175,8 @@ impl Processor {
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let gain;
+                    let balance;
+                    let balance_control;
                     let analyze;
                     let kind;
 
@@ -2042,6 +2189,8 @@ impl Processor {
                         };
 
                         gain = bus.gain;
+                        balance = bus.balance;
+                        balance_control = bus.balance_control.clone();
                         analyze = bus.analyze;
                         kind = bus.kind;
                     }
@@ -2055,6 +2204,7 @@ impl Processor {
                         // fader; the analysis toggle and the channel layout are
                         // bus-wide settings that every route in it follows.
                         d.gain.set_target(gain);
+                        d.balance.attach(&balance_control, balance, false);
                         d.analyze = analyze;
                         d.kind = kind;
 
@@ -2067,11 +2217,15 @@ impl Processor {
 
                     let at = self.buses.len();
 
+                    let mut bus_balance = Balance::default();
+                    bus_balance.attach(&balance_control, balance, true);
+
                     self.buses.push(BusData {
                         id: bus_id,
                         routes: Matrix::new(),
                         links: Matrix::new(),
                         gain: GainSmoother::new(gain),
+                        balance: bus_balance,
                         kind,
                         analyze,
                     });

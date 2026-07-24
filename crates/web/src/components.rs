@@ -1,6 +1,9 @@
 mod slider;
 pub(crate) use self::slider::Slider;
 
+mod balance;
+pub(crate) use self::balance::BalanceKnob;
+
 mod mix;
 pub(crate) use self::mix::Mix;
 

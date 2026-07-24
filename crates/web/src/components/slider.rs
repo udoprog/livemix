@@ -4,7 +4,7 @@ use api::{Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ControlGroups, Levels, SampleSource};
+use crate::components::{BalanceKnob, ControlGroups, Levels, SampleSource};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -48,11 +48,17 @@ pub(crate) struct Props {
     /// port does: trim is the head of a capture channel strip.
     #[prop_or_default]
     pub(crate) trim: Option<f32>,
+    /// The target's balance, when it has one. Only a stereo target does.
+    #[prop_or_default]
+    pub(crate) balance: Option<f32>,
     #[prop_or_default]
     pub(crate) ongain: Callback<f32>,
     /// Fired when the trim knob moves, with the desired linear gain.
     #[prop_or_default]
     pub(crate) ontrim: Callback<f32>,
+    /// Fired when the balance knob moves, with the desired balance.
+    #[prop_or_default]
+    pub(crate) onbalance: Callback<f32>,
     #[prop_or_default]
     pub(crate) onmute: Callback<bool>,
     #[prop_or_default]
@@ -114,6 +120,7 @@ impl Component for Slider {
 
         ctx.props().gain != old.gain
             || ctx.props().trim != old.trim
+            || ctx.props().balance != old.balance
             || ctx.props().disabled != old.disabled
             || ctx.props().from != old.from
             || ctx.props().from_color != old.from_color
@@ -238,29 +245,54 @@ impl Component for Slider {
             _ => "unknown",
         };
 
-        let onmousedown = Callback::from(|e: MouseEvent| {
-            const LIMIT: f32 = 30.0;
+        let onmousedown = Callback::from({
+            let link = ctx.link().clone();
 
-            let slider: HtmlInputElement = e.target_unchecked_into();
+            move |e: MouseEvent| {
+                const LIMIT: f32 = 30.0;
 
-            let value = slider.value();
-            let min = slider.min();
-            let max = slider.max();
+                let slider: HtmlInputElement = e.target_unchecked_into();
 
-            let (Ok(value), Ok(min), Ok(max)) = (
-                str::parse::<f32>(&value),
-                str::parse::<f32>(&min),
-                str::parse::<f32>(&max),
-            ) else {
-                return;
-            };
+                // The two fader positions worth hitting exactly are unity and
+                // silence, and neither is easy to drag onto. A modifier click
+                // jumps straight to one: shift for unity, ctrl to silence.
+                // Both suppress the drag the click would otherwise begin, and
+                // set the element directly so the fader moves now rather than
+                // when the change comes back from the server.
+                let snap = if e.shift_key() {
+                    Some(gain::UNARY)
+                } else if e.ctrl_key() {
+                    Some(0)
+                } else {
+                    None
+                };
 
-            let client_height = slider.client_height() as f32;
-            let offset_y = client_height - e.offset_y() as f32;
-            let at = client_height * (value - min) / (max - min);
+                if let Some(value) = snap {
+                    e.prevent_default();
+                    link.send_message(Msg::SetInput(value));
+                    slider.set_value(&value.to_string());
+                    return;
+                }
 
-            if offset_y > at + LIMIT {
-                e.prevent_default();
+                let value = slider.value();
+                let min = slider.min();
+                let max = slider.max();
+
+                let (Ok(value), Ok(min), Ok(max)) = (
+                    str::parse::<f32>(&value),
+                    str::parse::<f32>(&min),
+                    str::parse::<f32>(&max),
+                ) else {
+                    return;
+                };
+
+                let client_height = slider.client_height() as f32;
+                let offset_y = client_height - e.offset_y() as f32;
+                let at = client_height * (value - min) / (max - min);
+
+                if offset_y > at + LIMIT {
+                    e.prevent_default();
+                }
             }
         });
 
@@ -358,10 +390,22 @@ impl Component for Slider {
             }
         });
 
+        // A balance knob only appears on a stereo target, which is the only kind
+        // with two sides to sit between.
+        let balance = ctx.props().balance.map(|balance| {
+            html! {
+                <BalanceKnob
+                    {balance}
+                    disabled={ctx.props().disabled}
+                    onbalance={ctx.props().onbalance.clone()} />
+            }
+        });
+
         html! {
             <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
                 {config}
                 {trim}
+                {balance}
 
                 <ports>
                     {from}

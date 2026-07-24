@@ -6,9 +6,11 @@
 //! every enabled analyzer in a readout pinned to the bottom-right.
 //!
 //! Ports contribute one trace each; a bus contributes one trace per enabled link
-//! (that is what the audio engine publishes). Bin magnitudes and the graph
-//! sample rate arrive over the same channel as the meters; the sample rate is
-//! what lets each bin be labelled with a real frequency.
+//! (that is what the audio engine publishes). A stereo source is analyzed a
+//! channel at a time, so it draws a trace per side, labelled `L` and `R` the way
+//! the mixer labels them. Bin magnitudes and the graph sample rate arrive over
+//! the same channel as the meters; the sample rate is what lets each bin be
+//! labelled with a real frequency.
 
 use api::SampleTarget;
 use web_sys::{Element, MouseEvent};
@@ -114,11 +116,34 @@ pub(crate) fn rta() -> Html {
     let borrow = samples.samples().borrow();
     let sample_rate = borrow.sample_rate() as f64;
 
-    // The number of published bins fixes the FFT size (`FFT_SIZE = 2 * bins`).
-    // Find it from any target that already has a spectrum.
-    let bin_count = targets
+    // Expand each target into one entry per channel it published, so a stereo
+    // source draws a trace per side rather than being summarized by one. The
+    // channel count comes from the frame itself, so it always matches the data.
+    let traces: Vec<(SampleTarget, usize, String)> = targets
         .iter()
-        .filter_map(|(t, _)| borrow.spectrum(*t))
+        .flat_map(|(target, name)| {
+            let channels = borrow.spectrum_channels(*target);
+
+            (0..channels).map(move |channel| {
+                // A mono target is just its name; a stereo one names its sides,
+                // matching how the mixer labels them.
+                let name = if channels > 1 {
+                    let side = if channel == 0 { "L" } else { "R" };
+                    format!("{name} {side}")
+                } else {
+                    name.clone()
+                };
+
+                (*target, channel, name)
+            })
+        })
+        .collect();
+
+    // The number of published bins fixes the FFT size (`FFT_SIZE = 2 * bins`).
+    // Find it from any channel that already has a spectrum.
+    let bin_count = traces
+        .iter()
+        .filter_map(|(t, channel, _)| borrow.spectrum(*t, *channel))
         .map(<[f32]>::len)
         .find(|&n| n >= 3);
 
@@ -159,12 +184,12 @@ pub(crate) fn rta() -> Html {
     let x_of = |f: f64| ((f / f_min).ln() / log_span).clamp(0.0, 1.0) * VB_W;
     let y_of = |db: f64| ((-db / FLOOR_DB).clamp(0.0, 1.0)) * VB_H;
 
-    // Build a trace (per-band dB) for each analyzed target that has data.
-    let series: Vec<Series> = targets
+    // Build a trace (per-band dB) for each analyzed channel that has data.
+    let series: Vec<Series> = traces
         .iter()
         .enumerate()
-        .filter_map(|(i, (target, name))| {
-            let bins = borrow.spectrum(*target)?;
+        .filter_map(|(i, (target, channel, name))| {
+            let bins = borrow.spectrum(*target, *channel)?;
 
             if bins.len() < 3 {
                 return None;

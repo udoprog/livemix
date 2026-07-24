@@ -74,6 +74,7 @@ async fn handler(
                         color: p.color,
                         gain: p.state.gain,
                         trim: p.trim,
+                        balance: p.balance,
                         mute: p.state.mute,
                         solo: p.state.solo,
                         analyze: p.analyze,
@@ -98,6 +99,7 @@ async fn handler(
                         name: bus.name.clone(),
                         kind: bus.kind,
                         gain: bus.gain,
+                        balance: bus.balance,
                         analyze: bus.analyze,
                     }))?;
                 }
@@ -246,6 +248,7 @@ async fn handler(
                     color: p.color,
                     gain: p.state.gain,
                     trim: p.trim,
+                    balance: p.balance,
                     mute: p.state.mute,
                     solo: p.state.solo,
                     analyze: p.analyze,
@@ -258,6 +261,16 @@ async fn handler(
             let buses = shared.shared_buses();
 
             for b in buses.values() {
+                server.broadcast(api::StateEvent::BusUpdated(api::BusUpdatedEvent {
+                    bus_id: b.id,
+                    order: b.order,
+                    name: b.name.clone(),
+                    kind: b.kind,
+                    gain: b.gain,
+                    balance: b.balance,
+                    analyze: b.analyze,
+                }))?;
+
                 for (link, bl) in b.links.iter() {
                     server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id: b.id,
@@ -337,7 +350,11 @@ async fn handler(
                             sample_rate: client.shared().graph_rate(),
                             spectra: spectra
                                 .iter()
-                                .map(|(t, bins)| (t, bins.to_vec()))
+                                .map(|(target, channels, bins)| api::Spectrum {
+                                    target,
+                                    channels: channels as u32,
+                                    bins: bins.to_vec(),
+                                })
                                 .collect(),
                         })?;
                     }
@@ -550,6 +567,28 @@ impl ws::Handler for MyHandler {
                 self.client
                     .shared()
                     .set_port_trim(request.port_id, request.trim);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortBalance => {
+                let Some(request) = incoming.read::<api::SetPortBalanceRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_port_balance(request.port_id, request.balance);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusBalance => {
+                let Some(request) = incoming.read::<api::SetBusBalanceRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_bus_balance(request.bus_id, request.balance);
 
                 outgoing.write(api::Empty);
             }

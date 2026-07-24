@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use api::MAX_CHANNELS;
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
@@ -47,10 +48,12 @@ pub(crate) struct SpectrumEngine {
     buf: Box<[Complex<f32>; FFT_SIZE]>,
     /// Reused FFT scratch buffer.
     scratch: Box<[Complex<f32>]>,
-    /// Reused magnitude output, returned by [`analyze`].
+    /// Reused magnitude output, one channel's [`BINS`] after another.
     ///
-    /// [`analyze`]: SpectrumEngine::analyze
-    mags: Box<[f32; BINS]>,
+    /// A multi-channel target is analyzed a channel at a time into this one
+    /// buffer, so its whole frame is assembled here and published in a single
+    /// store, and no per-target scratch is needed.
+    mags: Box<[f32; MAX_CHANNELS * BINS]>,
 }
 
 impl SpectrumEngine {
@@ -80,14 +83,23 @@ impl SpectrumEngine {
             scale,
             buf: Box::new([Complex::new(0.0, 0.0); FFT_SIZE]),
             scratch,
-            mags: Box::new([0.0; BINS]),
+            mags: Box::new([0.0; MAX_CHANNELS * BINS]),
         }
     }
 
-    /// Window and transform the samples currently held in `ring`, returning the
-    /// per-bin magnitudes. Reuses internal buffers, so the returned slice is
-    /// valid until the next call.
-    pub(crate) fn analyze(&mut self, ring: &SpectrumRing) -> &[f32; BINS] {
+    /// Window and transform the samples currently held in `ring`, writing the
+    /// resulting magnitudes into `channel`'s slot of the shared output.
+    ///
+    /// Read the result back with [`SpectrumEngine::mags`]; it stays valid until
+    /// the next call for that channel.
+    pub(crate) fn analyze(&mut self, ring: &SpectrumRing, channel: usize) {
+        let Some(out) = self
+            .mags
+            .get_mut(channel * BINS..channel.saturating_add(1) * BINS)
+        else {
+            return;
+        };
+
         // `pos` is the next write slot, i.e. the oldest sample once the ring is
         // full, so reading forward from it yields oldest-to-newest order.
         let pos = ring.pos;
@@ -100,11 +112,17 @@ impl SpectrumEngine {
         self.fft
             .process_with_scratch(&mut self.buf[..], &mut self.scratch);
 
-        for (k, m) in self.mags.iter_mut().enumerate() {
+        for (k, m) in out.iter_mut().enumerate() {
             *m = self.buf[k].norm() * self.scale;
         }
+    }
 
-        &self.mags
+    /// The magnitudes produced for the first `channels` channels, as one
+    /// contiguous run of `channels * BINS` values.
+    #[inline]
+    pub(crate) fn mags(&self, channels: usize) -> &[f32] {
+        let len = channels.min(MAX_CHANNELS) * BINS;
+        &self.mags[..len]
     }
 }
 
@@ -226,7 +244,8 @@ mod tests {
         ring.push(&samples);
         assert!(ring.take_ready());
 
-        let mags = engine.analyze(&ring);
+        engine.analyze(&ring, 0);
+        let mags = engine.mags(1);
         assert_eq!(mags.len(), BINS);
 
         let peak = mags
@@ -242,6 +261,38 @@ mod tests {
     }
 
     #[test]
+    fn channels_land_in_their_own_slots() {
+        let mut engine = SpectrumEngine::new();
+
+        let tone = |bin: usize| -> Vec<f32> {
+            (0..FFT_SIZE)
+                .map(|n| (std::f32::consts::TAU * bin as f32 * n as f32 / FFT_SIZE as f32).sin())
+                .collect()
+        };
+
+        let peak_of = |mags: &[f32]| -> usize {
+            mags.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                .map(|(i, _)| i)
+                .unwrap()
+        };
+
+        for (channel, bin) in [(0usize, 64usize), (1, 128)] {
+            let mut ring = SpectrumRing::default();
+            ring.push(&tone(bin));
+            assert!(ring.take_ready());
+            engine.analyze(&ring, channel);
+        }
+
+        // Both channels are still there afterwards, each with its own tone.
+        let mags = engine.mags(2);
+        assert_eq!(mags.len(), 2 * BINS);
+        assert_eq!(peak_of(&mags[..BINS]), 64);
+        assert_eq!(peak_of(&mags[BINS..]), 128);
+    }
+
+    #[test]
     fn push_scaled_scales_the_spectrum() {
         let mut engine = SpectrumEngine::new();
 
@@ -252,12 +303,14 @@ mod tests {
         let mut plain = SpectrumRing::default();
         plain.push(&samples);
         assert!(plain.take_ready());
-        let plain = *engine.analyze(&plain);
+        engine.analyze(&plain, 0);
+        let plain = engine.mags(1).to_vec();
 
         let mut scaled = SpectrumRing::default();
         scaled.push_scaled(&samples, 0.25);
         assert!(scaled.take_ready());
-        let scaled = *engine.analyze(&scaled);
+        engine.analyze(&scaled, 0);
+        let scaled = engine.mags(1).to_vec();
 
         // Scaling the samples must scale every magnitude by the same factor,
         // which is what lets a post-fader tap reuse a pre-fader block.

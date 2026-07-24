@@ -26,8 +26,11 @@ pub(crate) struct SpectraHeader {
     pub(crate) target: SampleTarget,
     /// Start of this target's bins within the frame's data buffer.
     offset: usize,
-    /// Number of bins.
+    /// Number of values, spread evenly across `channels`.
     len: usize,
+    /// How many channels those values cover. A stereo target publishes one
+    /// spectrum per channel, concatenated.
+    channels: usize,
 }
 
 /// A reusable frame of per-target spectrum magnitudes, stored as two flat
@@ -58,12 +61,13 @@ impl SpectraFrame {
         self.headers.is_empty()
     }
 
-    /// Iterate the frame's entries as `(target, bins)` pairs.
+    /// Iterate the frame's entries as `(target, channels, bins)` triples.
     #[inline]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (SampleTarget, &[f32])> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (SampleTarget, usize, &[f32])> {
         self.headers.iter().map(|h| {
             (
                 h.target,
+                h.channels,
                 self.data
                     .get(h.offset..h.offset.saturating_add(h.len))
                     .unwrap_or_default(),
@@ -76,11 +80,12 @@ impl SpectraFrame {
     #[inline]
     pub(crate) fn push_cell(&mut self, target: SampleTarget, cell: &AtomicSpectrum) {
         let offset = self.data.len();
-        let len = cell.extend_into(&mut self.data);
+        let (len, channels) = cell.extend_into(&mut self.data);
         self.headers.push(SpectraHeader {
             target,
             offset,
             len,
+            channels,
         });
     }
 
@@ -180,22 +185,26 @@ mod tests {
         }
     }
 
-    fn fill(frame: &mut SpectraFrame, entries: &[(SampleTarget, &[f32])]) {
+    fn fill(frame: &mut SpectraFrame, entries: &[(SampleTarget, usize, &[f32])]) {
         frame.clear();
 
-        for (target, bins) in entries {
+        for (target, channels, bins) in entries {
             let offset = frame.data.len();
             frame.data.extend_from_slice(bins);
             frame.headers.push(SpectraHeader {
                 target: *target,
                 offset,
                 len: bins.len(),
+                channels: *channels,
             });
         }
     }
 
-    fn collect(frame: &SpectraFrame) -> Vec<(SampleTarget, Vec<f32>)> {
-        frame.iter().map(|(t, bins)| (t, bins.to_vec())).collect()
+    fn collect(frame: &SpectraFrame) -> Vec<(SampleTarget, usize, Vec<f32>)> {
+        frame
+            .iter()
+            .map(|(t, channels, bins)| (t, channels, bins.to_vec()))
+            .collect()
     }
 
     #[test]
@@ -208,14 +217,14 @@ mod tests {
 
         fill(
             &mut source,
-            &[(target(1), &[1.0, 2.0]), (target(2), &[3.0])],
+            &[(target(1), 2, &[1.0, 2.0]), (target(2), 1, &[3.0])],
         );
         exchange.publish(&source);
 
         assert!(exchange.take(&mut out));
         assert_eq!(
             collect(&out),
-            vec![(target(1), vec![1.0, 2.0]), (target(2), vec![3.0])]
+            vec![(target(1), 2, vec![1.0, 2.0]), (target(2), 1, vec![3.0])]
         );
 
         // Nothing fresh after taking.
@@ -228,14 +237,14 @@ mod tests {
         let mut source = SpectraFrame::default();
         let mut out = SpectraFrame::default();
 
-        fill(&mut source, &[(target(1), &[1.0])]);
+        fill(&mut source, &[(target(1), 1, &[1.0])]);
         exchange.publish(&source);
 
-        fill(&mut source, &[(target(9), &[9.0])]);
+        fill(&mut source, &[(target(9), 1, &[9.0])]);
         exchange.publish(&source);
 
         assert!(exchange.take(&mut out));
-        assert_eq!(collect(&out), vec![(target(9), vec![9.0])]);
+        assert_eq!(collect(&out), vec![(target(9), 1, vec![9.0])]);
     }
 
     #[test]
@@ -244,14 +253,14 @@ mod tests {
 
         fill(
             &mut frame,
-            &[(target(1), &[1.0, 2.0, 3.0]), (target(2), &[4.0])],
+            &[(target(1), 1, &[1.0, 2.0, 3.0]), (target(2), 1, &[4.0])],
         );
         let data_cap = frame.data.capacity();
         let data_ptr = frame.data.as_ptr();
         let headers_ptr = frame.headers.as_ptr();
 
         // A smaller frame reuses both flat buffers rather than reallocating.
-        fill(&mut frame, &[(target(3), &[5.0])]);
+        fill(&mut frame, &[(target(3), 1, &[5.0])]);
         assert_eq!(frame.headers.len(), 1);
         assert_eq!(frame.data.as_ptr(), data_ptr);
         assert_eq!(frame.data.capacity(), data_cap);

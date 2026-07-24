@@ -45,6 +45,7 @@ impl Config {
                 order: 0,
                 kind: Kind::Mono,
                 gain: 1.0,
+                balance: 0.0,
                 analyze: false,
                 links: BTreeMap::new(),
             },
@@ -77,6 +78,10 @@ pub(crate) struct Port {
     /// The input trim of the port, as a linear gain. Only meaningful for an
     /// input port; an output port leaves it at unity.
     pub(crate) trim: f32,
+    /// How the port's signal sits between its channels, from -1 (fully left)
+    /// through 0 (centred) to +1 (fully right). Only meaningful for a stereo
+    /// port; a mono port leaves it centred.
+    pub(crate) balance: f32,
     /// If the port is muted.
     pub(crate) mute: bool,
     /// If the port is soloed.
@@ -103,6 +108,7 @@ impl Port {
                 solo: self.solo,
             },
             self.trim,
+            self.balance,
             self.analyze,
             self.meter,
         )
@@ -158,6 +164,9 @@ pub(crate) struct Bus {
     pub(crate) kind: Kind,
     /// Master gain on the bus.
     pub(crate) gain: f32,
+    /// How the bus's output sits between its channels. See
+    /// [`Port::balance`]; only meaningful for a stereo bus.
+    pub(crate) balance: f32,
     /// Whether frequency-domain analysis is enabled for the bus's links.
     pub(crate) analyze: bool,
     /// Links.

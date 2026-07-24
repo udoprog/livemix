@@ -7,7 +7,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 use yew_router::prelude::*;
 
-use crate::components::{ConfigModal, ConfigTarget, SampleSource, Slider};
+use crate::components::{BalanceKnob, ConfigModal, ConfigTarget, SampleSource, Slider};
 use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,6 +25,8 @@ pub(crate) enum Msg {
     SelectIO,
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
+    SetPortBalance(PortId, f32),
+    SetBusBalance(BusId, f32),
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
     OpenConfig(ConfigTarget),
@@ -47,6 +49,7 @@ pub(crate) struct Mix {
     navigator: Navigator,
     update_state: ws::Request,
     set_trim: ws::Request,
+    set_balance: ws::Request,
     set_analyze: ws::Request,
     config_target: Option<ConfigTarget>,
 }
@@ -77,6 +80,7 @@ impl Component for Mix {
             navigator,
             update_state: ws::Request::default(),
             set_trim: ws::Request::default(),
+            set_balance: ws::Request::default(),
             set_analyze: ws::Request::default(),
             config_target: None,
         }
@@ -139,6 +143,30 @@ impl Component for Mix {
                 let req = api::SetPortTrimRequest { port_id, trim };
 
                 self.set_trim = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetPortBalance(port_id, balance) => {
+                let req = api::SetPortBalanceRequest { port_id, balance };
+
+                self.set_balance = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetBusBalance(bus_id, balance) => {
+                let req = api::SetBusBalanceRequest { bus_id, balance };
+
+                self.set_balance = self
                     .ws
                     .request()
                     .body(req)
@@ -236,6 +264,7 @@ impl Component for Mix {
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { solo, ..base }));
                             let ontrim = ctx.link().callback(move |trim| Msg::SetPortTrim(port_id, trim));
+                            let onbalance = ctx.link().callback(move |balance| Msg::SetPortBalance(port_id, balance));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
@@ -265,12 +294,17 @@ impl Component for Mix {
                             // nothing ahead of its strip to correct.
                             let trim = matches!(direction, Direction::Input).then_some(p.trim);
 
+                            // Only a stereo port has two sides to sit between.
+                            let balance = p.kind.is_stereo().then_some(p.balance);
+
                             Some(html! {
                                 <Slider
                                     {ongain}
                                     gain={p.slider.gain}
                                     {trim}
                                     {ontrim}
+                                    {balance}
+                                    {onbalance}
                                     disabled={!ctx.props().ready}
                                     from={from}
                                     from_color={from_color}
@@ -328,14 +362,30 @@ impl Component for Mix {
 
             links.sort_by_key(|(_, from, to)| (from.order, from.id, to.order, to.id));
 
+            let bus_id = bus.id;
+
+            let bus_balance = bus.kind.is_stereo().then(|| {
+                let onbalance = ctx
+                    .link()
+                    .callback(move |balance| Msg::SetBusBalance(bus_id, balance));
+
+                html! {
+                    <BalanceKnob
+                        class="balance-wide"
+                        balance={bus.balance}
+                        disabled={!ctx.props().ready}
+                        {onbalance} />
+                }
+            });
+
             inner.push(html! {
                 <group>
                     <h4 class="mix-title">{bus.name.clone()}</h4>
 
+                    {bus_balance}
+
                     <sliders>
                         {for links.into_iter().flat_map(|(link, from, to)| {
-                            let bus_id = bus.id;
-
                             let state = bus.links.get(&link)?;
 
                             let base = MixPortState {

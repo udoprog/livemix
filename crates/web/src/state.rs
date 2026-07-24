@@ -17,6 +17,9 @@ pub(crate) struct Bus {
     /// take. A link with an explicit channel map overrides it.
     pub(crate) kind: Kind,
     pub(crate) gain: f32,
+    /// How the bus's output sits between its channels, from -1 (fully left)
+    /// through 0 (centred) to +1 (fully right). Only a stereo bus applies it.
+    pub(crate) balance: f32,
     /// Whether spectrum analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
     pub(crate) links: HashMap<Link, BusLink>,
@@ -44,6 +47,9 @@ pub(crate) struct Port {
     pub(crate) meter: Insertion,
     /// The input trim, as a linear gain. Only an input port applies it.
     pub(crate) trim: f32,
+    /// How the port's signal sits between its channels. Only a stereo port
+    /// applies it.
+    pub(crate) balance: f32,
     /// The knob associated with the port.
     pub(crate) slider: BusLink,
 }
@@ -219,10 +225,32 @@ impl ControlGroups {
     }
 }
 
+/// One target's latest magnitudes, holding every analyzed channel end to end.
+#[derive(Debug)]
+struct TargetSpectrum {
+    /// How many equal-length blocks `bins` is divided into.
+    channels: usize,
+    /// Every channel's magnitudes, concatenated.
+    bins: Vec<f32>,
+}
+
+impl TargetSpectrum {
+    /// The magnitudes belonging to one channel.
+    #[inline]
+    fn channel(&self, channel: usize) -> Option<&[f32]> {
+        if channel >= self.channels {
+            return None;
+        }
+
+        let per = self.bins.len().checked_div(self.channels)?;
+        self.bins.get(channel * per..channel.checked_add(1)? * per)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Samples {
     data: HashMap<SampleTarget, MeterLevels>,
-    spectra: HashMap<SampleTarget, Vec<f32>>,
+    spectra: HashMap<SampleTarget, TargetSpectrum>,
     /// The graph's sample rate in Hz as of the latest spectra frame, used to
     /// label spectrum bin frequencies. Zero until the first frame arrives.
     sample_rate: u32,
@@ -253,22 +281,32 @@ impl Samples {
     /// Replace the per-target spectrum magnitudes for the targets in `spectra`,
     /// recording the graph sample rate the frame was measured at.
     #[inline]
-    pub(crate) fn replace_spectra(
-        &mut self,
-        sample_rate: u32,
-        spectra: &[(SampleTarget, Vec<f32>)],
-    ) {
+    pub(crate) fn replace_spectra(&mut self, sample_rate: u32, spectra: &[api::Spectrum]) {
         self.sample_rate = sample_rate;
 
-        for (id, bins) in spectra {
-            self.spectra.insert(*id, bins.clone());
+        for s in spectra {
+            self.spectra.insert(
+                s.target,
+                TargetSpectrum {
+                    channels: s.channels as usize,
+                    bins: s.bins.clone(),
+                },
+            );
         }
     }
 
-    /// Get the latest spectrum magnitudes for a target, if any.
+    /// How many channels the target published in its latest frame, or zero if it
+    /// has not published one.
     #[inline]
-    pub(crate) fn spectrum(&self, id: SampleTarget) -> Option<&[f32]> {
-        self.spectra.get(&id).map(Vec::as_slice)
+    pub(crate) fn spectrum_channels(&self, id: SampleTarget) -> usize {
+        self.spectra.get(&id).map(|s| s.channels).unwrap_or(0)
+    }
+
+    /// The latest magnitudes for one channel of a target, if it published that
+    /// channel.
+    #[inline]
+    pub(crate) fn spectrum(&self, id: SampleTarget, channel: usize) -> Option<&[f32]> {
+        self.spectra.get(&id)?.channel(channel)
     }
 
     /// The graph sample rate (Hz) of the latest spectra frame, or `0` if none

@@ -109,6 +109,41 @@ slider {
     }
 }
 
+// A balance knob appears both inside a strip and on its own above a bus, so it
+// carries its own block styling rather than inheriting a strip's.
+balance {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.125em;
+    padding: 0.125em;
+    border-radius: $border-radius;
+    background-color: $input-background;
+    font-size: $font-size-sm;
+
+    .balance-label {
+        font-weight: bold;
+        opacity: 0.6;
+    }
+
+    .balance-value {
+        font-weight: bold;
+    }
+
+    // Above a bus there is a whole column to fill rather than one strip's width.
+    &.balance-wide {
+        flex-direction: row;
+        justify-content: center;
+        align-items: center;
+        gap: 0.5em;
+        padding: 0.25em 0.5em;
+
+        input[type=range].balance {
+            flex: 1;
+        }
+    }
+}
+
 .mix {
     &-title {
         border-bottom: 1px solid $table-border;
@@ -247,8 +282,9 @@ workspace {
         background-color: $input-background;
     }
 
-    input[type=range].trim {
+    input[type=range].trim, input[type=range].balance {
         width: 100%;
+        min-width: 0;
         margin: 0;
         padding: 0;
 
@@ -256,10 +292,6 @@ workspace {
         appearance: none;
 
         background-color: $input-background;
-        background-image: url('/assets/notches.svg');
-        background-repeat: no-repeat;
-        background-position: center;
-        background-size: 100% auto;
 
         &::-webkit-slider-runnable-track {
             -webkit-appearance: none;

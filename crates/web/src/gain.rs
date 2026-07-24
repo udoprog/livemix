@@ -42,7 +42,53 @@ pub(crate) fn trim_from_gain(trim: f32) -> i32 {
         return 0;
     }
 
-    (db * TRIM_PER_DB).round().clamp(TRIM_MIN as f32, TRIM_MAX as f32) as i32
+    (db * TRIM_PER_DB)
+        .round()
+        .clamp(TRIM_MIN as f32, TRIM_MAX as f32) as i32
+}
+
+/// Knob positions per unit of balance, so a balance knob has a hundred steps
+/// from centre to either side.
+pub(crate) const BALANCE_PER_UNIT: f32 = 100.0;
+
+/// The left end of a balance knob's travel, matching [`api::MIN_BALANCE`].
+pub(crate) const BALANCE_MIN: i32 = -100;
+
+/// The right end of a balance knob's travel, matching [`api::MAX_BALANCE`].
+pub(crate) const BALANCE_MAX: i32 = 100;
+
+/// Map a balance knob position to a balance.
+pub(crate) fn balance_to_value(knob: i32) -> f32 {
+    knob.clamp(BALANCE_MIN, BALANCE_MAX) as f32 / BALANCE_PER_UNIT
+}
+
+/// Map a balance back to its knob position.
+pub(crate) fn balance_from_value(balance: f32) -> i32 {
+    if balance.is_nan() {
+        return 0;
+    }
+
+    (balance * BALANCE_PER_UNIT)
+        .round()
+        .clamp(BALANCE_MIN as f32, BALANCE_MAX as f32) as i32
+}
+
+/// Render a balance the way a mixer labels one: `C` at the centre, and the
+/// distance travelled towards a side otherwise.
+pub(crate) fn to_balance_label(balance: f32) -> impl fmt::Display {
+    BalanceLabel(balance_from_value(balance))
+}
+
+struct BalanceLabel(i32);
+
+impl fmt::Display for BalanceLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            0 => write!(f, "C"),
+            knob if knob < 0 => write!(f, "L{}", -knob),
+            knob => write!(f, "R{knob}"),
+        }
+    }
 }
 
 /// Coerce a trim gain to db, signed so a boost reads as one.

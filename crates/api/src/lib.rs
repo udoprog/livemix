@@ -98,6 +98,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortBalance;
+    impl Endpoint for SetPortBalance {
+        impl Request for SetPortBalanceRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetBusBalance;
+    impl Endpoint for SetBusBalance {
+        impl Request for SetBusBalanceRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetLinkMeter;
     impl Endpoint for SetLinkMeter {
         impl Request for SetLinkMeterRequest;
@@ -1550,6 +1562,9 @@ pub struct PortUpdatedEvent {
     /// The input trim, as a linear gain. Only an input port applies it; an
     /// output port always reports unity.
     pub trim: f32,
+    /// The balance across the port's channels. Only a stereo port has sides to
+    /// balance; a mono port always reports centre.
+    pub balance: f32,
     /// Whether the port is muted.
     pub mute: bool,
     /// Whether the port is soloed.
@@ -1604,6 +1619,9 @@ pub struct BusUpdatedEvent {
     pub kind: Kind,
     /// The gain of the bus.
     pub gain: f32,
+    /// The balance across the bus's channels. Only a stereo bus has sides to
+    /// balance; a mono bus always reports centre.
+    pub balance: f32,
     /// Whether frequency-domain (spectrum) analysis is enabled for the bus's
     /// links.
     pub analyze: bool,
@@ -1817,6 +1835,55 @@ pub struct SetPortTrimRequest {
     pub port_id: PortId,
     /// The trim to apply, as a linear gain in [`MIN_TRIM`]..=[`MAX_TRIM`].
     pub trim: f32,
+}
+
+/// Fully left: the right channel of a stereo target is silent.
+pub const MIN_BALANCE: f32 = -1.0;
+
+/// Fully right: the left channel of a stereo target is silent.
+pub const MAX_BALANCE: f32 = 1.0;
+
+/// Coerce a balance into the supported range, centring anything unusable.
+#[inline]
+pub fn clamp_balance(balance: f32) -> f32 {
+    if balance.is_nan() {
+        return 0.0;
+    }
+
+    balance.clamp(MIN_BALANCE, MAX_BALANCE)
+}
+
+/// The gain a `balance` applies to one channel of a stereo signal.
+///
+/// Turning towards one side attenuates the other and leaves the side turned
+/// towards at unity, so moving the control never makes the signal louder than it
+/// already was. Channels beyond a stereo pair are left alone — there is no
+/// meaningful "side" for them to be on.
+#[inline]
+pub fn balance_gain(balance: f32, channel: usize) -> f32 {
+    match channel {
+        0 => (1.0 - balance).min(1.0),
+        1 => (1.0 + balance).min(1.0),
+        _ => 1.0,
+    }
+}
+
+/// Set the balance of a stereo port.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortBalanceRequest {
+    /// The port to update.
+    pub port_id: PortId,
+    /// The balance to apply, in [`MIN_BALANCE`]..=[`MAX_BALANCE`].
+    pub balance: f32,
+}
+
+/// Set the balance of a stereo bus.
+#[derive(Debug, Encode, Decode)]
+pub struct SetBusBalanceRequest {
+    /// The bus to update.
+    pub bus_id: BusId,
+    /// The balance to apply, in [`MIN_BALANCE`]..=[`MAX_BALANCE`].
+    pub balance: f32,
 }
 
 /// Set the pre/post-fader tap point for a bus link's meter (and its analyzer).
@@ -2103,7 +2170,24 @@ pub struct SpectraBody {
     /// The graph's negotiated sample rate in Hz, or `0` if not yet known.
     pub sample_rate: u32,
     /// The spectra collected this frame, one entry per analyzed target.
-    pub spectra: Vec<(SampleTarget, Vec<f32>)>,
+    pub spectra: Vec<Spectrum>,
+}
+
+/// One analyzed target's magnitudes for a single frame.
+///
+/// A stereo target is analyzed a channel at a time, so `bins` holds each
+/// channel's magnitudes one after another and `channels` says how many. The
+/// count travels with the data rather than being inferred from the target's
+/// layout, so a frame is always split the way it was actually produced — even
+/// across the moment a port's layout changes.
+#[derive(Debug, Encode, Decode)]
+pub struct Spectrum {
+    /// The target the magnitudes belong to.
+    pub target: SampleTarget,
+    /// How many channels' worth of magnitudes `bins` holds.
+    pub channels: u32,
+    /// Per-bin magnitudes, `channels` blocks of equal length.
+    pub bins: Vec<f32>,
 }
 
 #[cfg(test)]

@@ -82,6 +82,8 @@ impl Shared {
                 name: b.name.clone(),
                 kind: b.kind,
                 gain: b.gain,
+                balance: b.balance,
+                balance_control: AtomicValue::shared(b.balance),
                 analyze: b.analyze,
                 links: HashMap::new(),
             };
@@ -509,6 +511,56 @@ impl<'a> SharedState<'a> {
 
             port.trim = trim;
             port.trim_control.store(trim);
+        }
+
+        self.inner.mark_observers_state_dirty();
+    }
+
+    /// Set the balance of a port.
+    ///
+    /// Takes the same coalescing path as [`Self::set_port_trim`]. Only a stereo
+    /// port has sides to balance, so a mono port ignores it.
+    pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
+        let balance = api::clamp_balance(balance);
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !port.kind.is_stereo() || port.balance == balance {
+                return;
+            }
+
+            port.balance = balance;
+            port.balance_control.store(balance);
+        }
+
+        self.inner.mark_observers_state_dirty();
+    }
+
+    /// Set the balance of a bus.
+    ///
+    /// Takes the same coalescing path as [`Self::set_port_balance`]. Only a
+    /// stereo bus has sides to balance, so a mono bus ignores it.
+    pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
+        let balance = api::clamp_balance(balance);
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if !bus.kind.is_stereo() || bus.balance == balance {
+                return;
+            }
+
+            bus.balance = balance;
+            bus.balance_control.store(balance);
         }
 
         self.inner.mark_observers_state_dirty();
@@ -1041,6 +1093,11 @@ pub struct Bus {
     pub(crate) kind: Kind,
     /// Master gain set on the bus.
     pub(crate) gain: f32,
+    /// How the bus's output sits between its channels; see [`Port::balance`].
+    /// Only a stereo bus has sides to balance.
+    pub(crate) balance: f32,
+    /// Lock-free mirror of `balance` read by the audio backend.
+    pub(crate) balance_control: Arc<AtomicValue>,
     /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
     /// Bus port settings.
@@ -1056,6 +1113,8 @@ impl Bus {
             name,
             kind,
             gain: 1.0,
+            balance: 0.0,
+            balance_control: AtomicValue::shared(0.0),
             analyze: false,
             links: HashMap::new(),
         }
@@ -1142,11 +1201,11 @@ impl AtomicState {
 /// own rather than crowding [`State`], which output ports and bus links share
 /// but trim does not apply to.
 #[derive(Debug)]
-pub struct AtomicTrim {
+pub struct AtomicValue {
     bits: AtomicU32,
 }
 
-impl AtomicTrim {
+impl AtomicValue {
     /// Create a new shared trim cell seeded with `trim`.
     #[inline]
     pub(crate) fn shared(trim: f32) -> Arc<Self> {
@@ -1177,7 +1236,17 @@ impl AtomicTrim {
 /// so it is guarded by a mutex — but the audio thread only ever `try_lock`s and
 /// skips the (rare) frame where the reader holds the lock, so it never blocks.
 pub struct AtomicSpectrum {
-    bins: Mutex<Box<[f32]>>,
+    inner: Mutex<Spectra>,
+}
+
+/// The latest magnitudes for one target, one channel's bins after another.
+struct Spectra {
+    /// Room for every channel a target can have, so a layout change never has
+    /// to reallocate on the audio thread.
+    data: Box<[f32]>,
+    /// How many leading channels of `data` are live. Zero until the first frame
+    /// is published.
+    channels: usize,
 }
 
 impl std::fmt::Debug for AtomicSpectrum {
@@ -1188,31 +1257,41 @@ impl std::fmt::Debug for AtomicSpectrum {
 }
 
 impl AtomicSpectrum {
-    /// Create a new shared spectrum cell, sized to the engine's bin count and
-    /// initialized to silence.
+    /// Create a new shared spectrum cell, sized for every channel a target can
+    /// have and initialized to silence.
     #[inline]
     pub(crate) fn shared() -> Arc<Self> {
         Arc::new(Self {
-            bins: Mutex::new(vec![0.0; crate::spectrum::BINS].into_boxed_slice()),
+            inner: Mutex::new(Spectra {
+                data: vec![0.0; api::MAX_CHANNELS * crate::spectrum::BINS].into_boxed_slice(),
+                channels: 0,
+            }),
         })
     }
 
-    /// Store the latest magnitudes. Skips the update if the reader currently
+    /// Store the latest magnitudes for `channels` channels, laid out one
+    /// channel's bins after another. Skips the update if the reader currently
     /// holds the lock, so the audio thread never blocks on it.
+    ///
+    /// The whole multi-channel frame is stored at once, so a reader never sees
+    /// one channel from this hop beside another from the last.
     #[inline]
-    pub(crate) fn store(&self, mags: &[f32]) {
-        if let Some(mut bins) = self.bins.try_lock() {
-            let n = bins.len().min(mags.len());
-            bins[..n].copy_from_slice(&mags[..n]);
+    pub(crate) fn store(&self, mags: &[f32], channels: usize) {
+        if let Some(mut inner) = self.inner.try_lock() {
+            let n = inner.data.len().min(mags.len());
+            inner.data[..n].copy_from_slice(&mags[..n]);
+            inner.channels = channels.min(api::MAX_CHANNELS);
         }
     }
 
-    /// Append the latest magnitudes onto `out`, returning the number appended.
+    /// Append the latest magnitudes onto `out`, returning how many values were
+    /// appended and over how many channels they are spread.
     #[inline]
-    pub(crate) fn extend_into(&self, out: &mut Vec<f32>) -> usize {
-        let bins = self.bins.lock();
-        out.extend_from_slice(&bins);
-        bins.len()
+    pub(crate) fn extend_into(&self, out: &mut Vec<f32>) -> (usize, usize) {
+        let inner = self.inner.lock();
+        let len = (inner.channels * crate::spectrum::BINS).min(inner.data.len());
+        out.extend_from_slice(&inner.data[..len]);
+        (len, inner.channels)
     }
 }
 
@@ -1285,6 +1364,10 @@ pub struct Port {
     /// channel strip, ahead of the meter, the fader and every route the port
     /// feeds. Only an input port applies it; an output port stays at unity.
     pub(crate) trim: f32,
+    /// How the port's signal sits between its channels, from -1 (fully left)
+    /// through 0 (centred) to +1 (fully right). Only a stereo port has sides to
+    /// balance; a mono port stays centred.
+    pub(crate) balance: f32,
     /// Whether frequency-domain analysis is enabled for this port.
     pub(crate) analyze: bool,
     /// Where this port's meter (and analyzer) taps its signal.
@@ -1292,7 +1375,9 @@ pub struct Port {
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free mirror of `trim` read by the audio backend.
-    pub(crate) trim_control: Arc<AtomicTrim>,
+    pub(crate) trim_control: Arc<AtomicValue>,
+    /// Lock-free mirror of `balance` read by the audio backend.
+    pub(crate) balance_control: Arc<AtomicValue>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when analysis is
@@ -1325,6 +1410,7 @@ impl Port {
                 solo: false,
             },
             1.0,
+            0.0,
             false,
             Insertion::default(),
         )
@@ -1343,6 +1429,7 @@ impl Port {
         color: Color,
         state: State,
         trim: f32,
+        balance: f32,
         analyze: bool,
         meter_insertion: Insertion,
     ) -> Self {
@@ -1357,11 +1444,13 @@ impl Port {
             analyze,
             meter_insertion,
             control: AtomicState::shared(state),
-            trim_control: AtomicTrim::shared(trim),
+            trim_control: AtomicValue::shared(trim),
+            balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
             state,
             trim,
+            balance,
         }
     }
 }

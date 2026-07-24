@@ -206,6 +206,7 @@ impl Component for App {
                         color,
                         gain,
                         trim,
+                        balance,
                         mute,
                         solo,
                         analyze,
@@ -222,6 +223,7 @@ impl Component for App {
                             port.analyze = analyze;
                             port.meter = meter;
                             port.trim = trim;
+                            port.balance = balance;
                             port.slider.gain = gain;
                             port.slider.mute = mute;
                             port.slider.solo = solo;
@@ -238,6 +240,7 @@ impl Component for App {
                                 analyze,
                                 meter,
                                 trim,
+                                balance,
                                 slider: BusLink {
                                     enabled: true,
                                     gain,
@@ -254,12 +257,14 @@ impl Component for App {
                         name,
                         kind,
                         gain,
+                        balance,
                         analyze,
                     }) => match self.global.buses().borrow_mut().entry(bus_id) {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
                             if b.gain == gain
+                                && b.balance == balance
                                 && b.name == name
                                 && b.order == order
                                 && b.kind == kind
@@ -271,6 +276,7 @@ impl Component for App {
                             b.name = name.clone();
                             b.kind = kind;
                             b.gain = gain;
+                            b.balance = balance;
                             b.order = order;
                             b.analyze = analyze;
                         }
@@ -281,6 +287,7 @@ impl Component for App {
                                 name: name.clone(),
                                 kind,
                                 gain,
+                                balance,
                                 analyze,
                                 links: HashMap::new(),
                             });

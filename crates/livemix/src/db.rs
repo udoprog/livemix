@@ -48,7 +48,7 @@ const TARGET_BUS_LINK: i64 = 1;
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
-    #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, trim, mute, solo, analyze, meter FROM ports"]
+    #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, trim, balance, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -61,14 +61,15 @@ struct Read {
             String,
             f64,
             f64,
+            f64,
             i64,
             i64,
             i64,
             Insertion,
         ),
     >,
-    #[sql = "SELECT id, name, ord, kind, gain, analyze FROM buses"]
-    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, i64)>,
+    #[sql = "SELECT id, name, ord, kind, gain, balance, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, f64, i64)>,
     #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion, channels FROM bus_links"]
     select_bus_links: TypedStatement<
         (),
@@ -119,13 +120,14 @@ struct Read {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, trim, mute, solo, analyze, meter)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, trim, balance, mute, solo, analyze, meter)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
     #[sql = "kind = excluded.kind, color = excluded.color, name = excluded.name,"]
-    #[sql = "gain = excluded.gain, trim = excluded.trim, mute = excluded.mute,"]
-    #[sql = "solo = excluded.solo, analyze = excluded.analyze, meter = excluded.meter"]
+    #[sql = "gain = excluded.gain, trim = excluded.trim, balance = excluded.balance,"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
+    #[sql = "meter = excluded.meter"]
     upsert_port: TypedStatement<
         (
             PortId,
@@ -135,6 +137,7 @@ struct Write {
             Kind,
             String,
             String,
+            f64,
             f64,
             f64,
             bool,
@@ -149,10 +152,11 @@ struct Write {
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
     update_port_order: TypedStatement<(i64, PortId), ()>,
 
-    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, analyze) VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, balance, analyze) VALUES (?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord,"]
-    #[sql = "kind = excluded.kind, gain = excluded.gain, analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, bool), ()>,
+    #[sql = "kind = excluded.kind, gain = excluded.gain, balance = excluded.balance,"]
+    #[sql = "analyze = excluded.analyze"]
+    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, f64, bool), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_links WHERE bus_id = ?"]
@@ -248,6 +252,7 @@ enum Op {
         name: String,
         gain: f64,
         trim: f64,
+        balance: f64,
         mute: bool,
         solo: bool,
         analyze: bool,
@@ -261,6 +266,7 @@ enum Op {
         ord: i64,
         kind: Kind,
         gain: f64,
+        balance: f64,
         analyze: bool,
     },
     RemoveBus(BusId),
@@ -350,7 +356,7 @@ impl Db {
 
     /// Persist the buses of a freshly created default configuration.
     async fn persist_initial(&self, config: &Config) -> Result<()> {
-        let buses: Vec<(BusId, String, i64, Kind, f64, bool)> = config
+        let buses: Vec<(BusId, String, i64, Kind, f64, f64, bool)> = config
             .buses
             .values()
             .map(|b| {
@@ -360,6 +366,7 @@ impl Db {
                     b.order as i64,
                     b.kind,
                     b.gain as f64,
+                    b.balance as f64,
                     b.analyze,
                 )
             })
@@ -368,8 +375,9 @@ impl Db {
         let mut w = self.pool.clone().exclusive().await?;
 
         spawn_blocking(move || {
-            for (id, name, ord, kind, gain, analyze) in buses {
-                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
+            for (id, name, ord, kind, gain, balance, analyze) in buses {
+                w.upsert_bus
+                    .execute((id, name, ord, kind, gain, balance, analyze))?;
             }
             Ok::<_, anyhow::Error>(())
         })
@@ -399,6 +407,7 @@ impl Db {
                             name: p.name.clone(),
                             gain: p.state.gain as f64,
                             trim: p.trim as f64,
+                            balance: p.balance as f64,
                             mute: p.state.mute,
                             solo: p.state.solo,
                             analyze: p.analyze,
@@ -417,6 +426,7 @@ impl Db {
                             ord: b.order as i64,
                             kind: b.kind,
                             gain: b.gain as f64,
+                            balance: b.balance as f64,
                             analyze: b.analyze,
                         });
                     }
@@ -505,6 +515,7 @@ impl Db {
                     name: p.name.clone(),
                     gain: p.state.gain as f64,
                     trim: p.trim as f64,
+                    balance: p.balance as f64,
                     mute: p.state.mute,
                     solo: p.state.solo,
                     analyze: p.analyze,
@@ -517,6 +528,16 @@ impl Db {
             let buses = state.shared_buses();
 
             for b in buses.values() {
+                ops.push(Op::UpsertBus {
+                    id: b.id,
+                    name: b.name.clone(),
+                    ord: b.order as i64,
+                    kind: b.kind,
+                    gain: b.gain as f64,
+                    balance: b.balance as f64,
+                    analyze: b.analyze,
+                });
+
                 for (link, bl) in b.links.iter() {
                     ops.push(Op::UpsertLink {
                         bus_id: b.id,
@@ -631,14 +652,15 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 name,
                 gain,
                 trim,
+                balance,
                 mute,
                 solo,
                 analyze,
                 meter,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, channel, kind, color, name, gain, trim, mute, solo,
-                    analyze, meter,
+                    id, direction, ord, channel, kind, color, name, gain, trim, balance, mute,
+                    solo, analyze, meter,
                 ))?;
             }
             Op::RemovePort(id) => {
@@ -655,9 +677,11 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 ord,
                 kind,
                 gain,
+                balance,
                 analyze,
             } => {
-                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
+                w.upsert_bus
+                    .execute((id, name, ord, kind, gain, balance, analyze))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -791,6 +815,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         name,
         gain,
         trim,
+        balance,
         mute,
         solo,
         analyze,
@@ -807,6 +832,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             name,
             gain: gain as f32,
             trim: api::clamp_trim(trim as f32),
+            balance: api::clamp_balance(balance as f32),
             mute: mute != 0,
             solo: solo != 0,
             analyze: analyze != 0,
@@ -817,7 +843,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = std::collections::BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, name, ord, kind, gain, analyze)) = q.next()? {
+    while let Some((id, name, ord, kind, gain, balance, analyze)) = q.next()? {
         buses.insert(
             id,
             Bus {
@@ -826,6 +852,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 order: ord as u32,
                 kind,
                 gain: gain as f32,
+                balance: api::clamp_balance(balance as f32),
                 analyze: analyze != 0,
                 links: std::collections::BTreeMap::new(),
             },
@@ -1007,6 +1034,8 @@ mod tests {
         assert_eq!(p.meter, Insertion::PostFader);
         assert_eq!(p.kind, Kind::Mono);
         assert_eq!(p.trim, 1.0);
+        assert_eq!(p.balance, 0.0);
+        assert_eq!(config.buses[&BusId::new(1)].balance, 0.0);
 
         assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Mono);
 
@@ -1040,6 +1069,7 @@ mod tests {
                     name: "Test".to_owned(),
                     gain: 0.5,
                     trim: 2.0,
+                    balance: -0.5,
                     mute: true,
                     solo: false,
                     analyze: true,
@@ -1066,6 +1096,7 @@ mod tests {
         assert_eq!(p.meter, Insertion::PreFader);
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
         assert!((p.trim - 2.0).abs() < f32::EPSILON);
+        assert!((p.balance + 0.5).abs() < f32::EPSILON);
         Ok(())
     }
 
@@ -1095,6 +1126,7 @@ mod tests {
                     name: String::new(),
                     gain: 1.0,
                     trim: 1.0,
+                    balance: 0.0,
                     mute: false,
                     solo: false,
                     analyze: false,
@@ -1141,6 +1173,7 @@ mod tests {
             name: String::new(),
             gain: 1.0,
             trim: 1.0,
+            balance: 0.0,
             mute: false,
             solo: false,
             analyze: false,
@@ -1158,6 +1191,7 @@ mod tests {
                         ord: 0,
                         kind: Kind::Stereo,
                         gain: 1.0,
+                        balance: 0.0,
                         analyze: false,
                     },
                     port(10),
