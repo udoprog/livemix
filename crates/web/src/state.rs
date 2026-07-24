@@ -450,6 +450,48 @@ pub(crate) struct GlobalTimings {
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,
+    pub(crate) health: GlobalHealth,
+}
+
+/// DSP health counters, mirrored from the backend as monotonic cumulative
+/// totals. "Reset" in the UI is a baseline subtraction (see [`Self::since`]),
+/// so the backend never has to be told to zero them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GlobalHealth {
+    pub(crate) input_underruns: u64,
+    pub(crate) duration_underwrites: u64,
+    pub(crate) input_skipped: u64,
+    pub(crate) output_dropped: u64,
+    pub(crate) output_deferred: u64,
+}
+
+impl GlobalHealth {
+    /// This snapshot relative to an earlier `baseline`, per counter, saturating
+    /// at zero. Used to show "events since the last reset".
+    pub(crate) fn since(&self, baseline: &GlobalHealth) -> GlobalHealth {
+        GlobalHealth {
+            input_underruns: self
+                .input_underruns
+                .saturating_sub(baseline.input_underruns),
+            duration_underwrites: self
+                .duration_underwrites
+                .saturating_sub(baseline.duration_underwrites),
+            input_skipped: self.input_skipped.saturating_sub(baseline.input_skipped),
+            output_dropped: self.output_dropped.saturating_sub(baseline.output_dropped),
+            output_deferred: self
+                .output_deferred
+                .saturating_sub(baseline.output_deferred),
+        }
+    }
+
+    /// Total glitch events; zero means clean.
+    pub(crate) fn total(&self) -> u64 {
+        self.input_underruns
+            + self.duration_underwrites
+            + self.input_skipped
+            + self.output_dropped
+            + self.output_deferred
+    }
 }
 
 impl GlobalTimings {

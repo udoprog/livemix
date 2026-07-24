@@ -1,0 +1,17 @@
+// The DSP-health detail popover: one row per counter (name + value on a line,
+// an explanatory hint beneath) plus the reset button.
+.health-menu {
+    min-width: 16rem;
+    max-width: 22rem;
+
+    .health-row {
+        .health-value {
+            font-variant-numeric: tabular-nums;
+            font-weight: 600;
+        }
+
+        .health-hint {
+            opacity: 0.7;
+        }
+    }
+}

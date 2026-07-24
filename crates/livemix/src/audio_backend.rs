@@ -27,10 +27,10 @@ use tokio::io::unix::AsyncFd;
 
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
-use crate::input_ring::InputRing;
 use crate::meter::PeakMeter;
 use crate::shared::{
-    AtomicMeter, AtomicSpectrum, AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings,
+    AtomicMeter, AtomicSpectrum, AtomicState, ClientEvent, ExternalPort, Health, RuntimeLink,
+    Timings,
 };
 use crate::spectrum::{SpectrumEngine, SpectrumRing};
 
@@ -40,13 +40,6 @@ const WANTED_DEFAULT_RATE: u32 = 48000;
 // Fallback wall-clock time of a process cycle, used when the driver clock rate
 // is not yet available so gains still converge instead of stalling.
 const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
-// Latency reserve each input ring builds before it starts playing out, expressed
-// in whole process cycles (`duration`). With async input buffers the cross-cycle
-// decoupling is provided by PipeWire itself (the producer writes one slot while
-// livemix reads the other), so the software reserve is disabled (0 = the ring is
-// a plain pass-through). Raise it only to cover residual jitter a source's async
-// handoff does not absorb, at the cost of `N * duration / rate` seconds latency.
-const INPUT_LATENCY_QUANTA: usize = 0;
 
 struct Output<'a> {
     port_id: PortId,
@@ -79,24 +72,17 @@ pub struct PortData {
     spectrum_ring: SpectrumRing,
     /// Lock-free cell the spectrum magnitudes are published to for the UI.
     spectrum_cell: Option<Arc<AtomicSpectrum>>,
-    /// Carries input samples across cycles so a source delivering more than one
-    /// `duration` per cycle is drained losslessly instead of truncated. Only
-    /// used for input ports.
-    input_ring: InputRing,
     /// The audio format associated with the port.
     format: Option<object::AudioFormat>,
     /// Underruns attributed to this port, accumulated over the current ~1s
     /// diagnostics window and reset when the per-port line is emitted. Lets a
     /// starving source be identified individually (diagnostics only).
     diag_underruns: u32,
-    /// Largest single-cycle delivery seen this window. A value above `duration`
-    /// proves the source sends catch-up bursts, so a deeper reserve can refill
-    /// after a skip; a value stuck at `duration` means it never catches up
+    /// Largest single-cycle delivery seen this window. Above `duration` would
+    /// mean a source handed over more than one cycle at once — the case the old
+    /// input ring normalized; kept as a tripwire to confirm it never happens
     /// (diagnostics only).
     diag_max_delivered: usize,
-    /// Smallest post-drain backlog seen this window — how close the reserve came
-    /// to running dry (diagnostics only).
-    diag_min_backlog: usize,
 }
 
 impl PortData {
@@ -112,7 +98,6 @@ impl PortData {
         self.analyze = false;
         self.spectrum_ring.reset();
         self.spectrum_cell = None;
-        self.input_ring.reset();
     }
 }
 
@@ -206,8 +191,8 @@ where
                 report_diag: false,
                 diag_input_skipped: 0,
                 diag_output_dropped: 0,
-                diag_max_backlog: 0,
                 diag_output_deferred: 0,
+                health: Health::default(),
             },
             shutdown_token,
             notify_token,
@@ -279,6 +264,7 @@ where
                             count: timings.len() as u64,
                             min: u64::MAX,
                             max: u64::MIN,
+                            health: self.inner.health,
                         };
 
                         for &s in timings {
@@ -383,6 +369,7 @@ where
 
             if e.token == self.shutdown_token {
                 let n = self.shutdown.read()?;
+
                 if n > 0 {
                     tracing::info!("Received shutdown signal, shutting down");
                     return Ok(true);
@@ -502,7 +489,8 @@ struct BusLink {
     meter_cell: Option<Arc<AtomicMeter>>,
     /// Where this link's meter (and analyzer) taps its signal.
     meter_insertion: Insertion,
-    /// Where this route injects the source signal, relative to the source fader.
+    /// Where this route injects the source signal, relative to the source
+    /// fader.
     insertion: Insertion,
     /// Sliding sample window fed into the FFT when the owning bus has analysis
     /// enabled.
@@ -719,15 +707,16 @@ struct Processor {
     // - routed contributions dropped because the target output buffer had already
     //   been finalized earlier in the same cycle (premature finalize).
     diag_output_dropped: u64,
-    // - the largest ring backlog observed, to catch a slow drift the sampled
-    //   per-port line might step over.
-    diag_max_backlog: usize,
     // - times an output port had no free buffer and was deferred to a later loop
     //   pass. Since inputs are all consumed in the first pass, an output that
     //   only acquires its buffer afterwards receives no input and is emitted as
     //   silence — a prime suspect for a channel dropping out under buffer
     //   pressure (e.g. a second active source or a slow downstream sink).
     diag_output_deferred: u64,
+    // Snapshot of the health counters for the last completed ~1s window,
+    // published to shared state alongside the timings so the UI can show it
+    // regardless of the tracing log level.
+    health: Health,
 }
 
 /// Desired persistent graph link, mirrored from client events.
@@ -874,26 +863,23 @@ impl Processor {
             }
         }
 
-        // Absorb the freshly-arrived block into the port's ring and drain
-        // exactly one cycle's worth. Surplus is carried across to later cycles
-        // (no data loss); a starved ring underruns and its shortfall is treated
-        // as silence — which also drives a disconnected port's meter and
-        // analyzer toward zero, since an empty mix produces a silent block.
+        // Copy the summed input straight into the exactly-`duration`-long block
+        // fed to routing, metering and analysis. PipeWire's async input areas
+        // hand each connected source one full cycle per tick, so `delivered`
+        // equals `duration` in the steady state; any shortfall is a genuine
+        // underrun (the source delivered nothing this cycle) and is zero-filled,
+        // any surplus is truncated (a case the diagnostics below would flag).
         let duration = self.duration as usize;
-        // Samples this cycle's producers delivered, before the ring absorbs
-        // them. A value that consistently differs from `duration` is the
-        // buffer-size mismatch we are hunting; captured here for diagnostics.
         let delivered = self.input_accum.len();
+        let copied = delivered.min(duration);
+
         self.input_mix.clear();
         self.input_mix.resize(duration, 0.0);
+        self.input_mix[..copied].copy_from_slice(&self.input_accum[..copied]);
 
-        // Ring backlog and drained count, surfaced by the per-port diagnostic.
-        let mut ring_backlog = 0;
-        let mut drained = 0;
         // This port's windowed stats, read out on report.
         let mut port_underruns = 0;
         let mut port_max_delivered = 0;
-        let mut port_min_backlog = 0;
         // The rate livemix believes this port negotiated (diagnostics only): if
         // this still reads the source's native rate rather than the graph rate,
         // no resampler was inserted.
@@ -901,36 +887,14 @@ impl Processor {
 
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
             fmt_rate = d.format.as_ref().map(|f| f.rate).unwrap_or(0);
+
             if connected {
                 d.diag_max_delivered = d.diag_max_delivered.max(delivered);
-            }
 
-            // Keep a reserve of a few cycles so a late source is bridged with
-            // buffered audio rather than silence. Set each cycle so it tracks any
-            // change in `duration`.
-            d.input_ring.set_latency(duration.saturating_mul(INPUT_LATENCY_QUANTA));
-
-            if d.input_ring.push(&self.input_accum) > 0 {
-                self.stats.input_overruns += 1;
-            }
-
-            drained = d.input_ring.drain(&mut self.input_mix);
-            ring_backlog = d.input_ring.len();
-            self.diag_max_backlog = self.diag_max_backlog.max(ring_backlog);
-            if connected {
-                d.diag_min_backlog = d.diag_min_backlog.min(ring_backlog);
-            }
-
-            if drained < duration {
-                for s in self.input_mix[drained..].iter_mut() {
-                    *s = 0.0;
-                }
-
-                // A connected source that could not supply a full cycle even out
-                // of the reserve is a genuine underrun (the reserve is being
-                // built, or the source is sustainedly under-delivering). An idle
-                // (disconnected) port is simply silent.
-                if connected {
+                // A connected source that supplied fewer than a full cycle
+                // underran; the shortfall was zero-filled above. An idle
+                // (disconnected) port is simply silent, not an underrun.
+                if copied < duration {
                     self.stats.input_underruns += 1;
                     d.diag_underruns += 1;
                 }
@@ -940,14 +904,8 @@ impl Processor {
             if self.report_diag {
                 port_underruns = d.diag_underruns;
                 port_max_delivered = d.diag_max_delivered;
-                port_min_backlog = if d.diag_min_backlog == usize::MAX {
-                    ring_backlog
-                } else {
-                    d.diag_min_backlog
-                };
                 d.diag_underruns = 0;
                 d.diag_max_delivered = 0;
-                d.diag_min_backlog = usize::MAX;
             }
         }
 
@@ -962,11 +920,8 @@ impl Processor {
                 mixes = mix_count,
                 delivered,
                 duration,
-                drained,
-                ring_backlog,
                 underruns = port_underruns,
                 max_delivered = port_max_delivered,
-                min_backlog = port_min_backlog,
                 fmt_rate,
                 "input port cycle"
             );
@@ -1197,12 +1152,11 @@ impl Processor {
             size: u32::try_from(output.init.saturating_mul(mem::size_of::<f32>()))
                 .unwrap_or(u32::MAX),
             offset: 0,
-            stride: 4,
+            stride: mem::size_of::<f32>() as i32,
             flags: ChunkFlags::NONE,
         });
 
         ob.have_data();
-
         Ok(())
     }
 
@@ -1509,28 +1463,34 @@ impl Processor {
             self.report_accum_nanos = 0;
             self.report_diag = false;
 
+            // Fold this window into the monotonic cumulative counters published
+            // to the web UI (via the timings channel) independently of whether
+            // debug logging is enabled. The UI subtracts a baseline to implement
+            // "reset", so the backend never needs to be told to zero these.
+            self.health.input_underruns += self.stats.input_underruns as u64;
+            self.health.duration_underwrites += self.stats.duration_underwrites as u64;
+            self.health.input_skipped += self.diag_input_skipped;
+            self.health.output_dropped += self.diag_output_dropped;
+            self.health.output_deferred += self.diag_output_deferred;
+
             if tracing::enabled!(tracing::Level::DEBUG) {
                 tracing::debug!(
                     duration = self.duration,
                     graph_rate = self.graph_rate,
                     input_underruns = self.stats.input_underruns,
-                    input_overruns = self.stats.input_overruns,
                     duration_underwrites = self.stats.duration_underwrites,
                     input_skipped = self.diag_input_skipped,
                     output_dropped = self.diag_output_dropped,
                     output_deferred = self.diag_output_deferred,
-                    max_backlog = self.diag_max_backlog,
-                    "input ring health (last ~1s)"
+                    "input health (last ~1s)"
                 );
             }
 
             self.stats.input_underruns = 0;
-            self.stats.input_overruns = 0;
             self.stats.duration_underwrites = 0;
             self.diag_input_skipped = 0;
             self.diag_output_dropped = 0;
             self.diag_output_deferred = 0;
-            self.diag_max_backlog = 0;
         }
 
         if let Some(timing) = node.end_process(&mut self.stats)? {

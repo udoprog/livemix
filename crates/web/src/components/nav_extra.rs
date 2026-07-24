@@ -32,7 +32,7 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
             };
 
             html! {
-                <section class="nav-item nav-extra pad-sm active">{text}</section>
+                <section class="nav-item nav-extra active">{text}</section>
             }
         }
         Route::BusRouting { bus_id } => {
@@ -43,12 +43,12 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
             };
 
             html! {
-                <section class="nav-item nav-extra pad-sm active">{text}</section>
+                <section class="nav-item nav-extra active">{text}</section>
             }
         }
         Route::NotFound => {
             html! {
-                <section class="nav-item nav-extra pad-sm text-danger active">{"Not Found"}</section>
+                <section class="nav-item nav-extra text-danger active">{"Not Found"}</section>
             }
         }
     }

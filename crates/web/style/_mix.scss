@@ -31,6 +31,7 @@
     $slider-levels-width: $slider-width - $slider-knob-width;
 
     width: $slider-width;
+    gap: $slider-gap;
 
     input[type=range].gain {
         @include slider-knob-style($slider-knob-width);
@@ -40,17 +41,7 @@
         width: $slider-levels-width;
     }
 
-    &-pad {
-        padding-left: $slider-gap;
-        padding-right: $slider-gap;
-        padding-bottom: $slider-gap;
-    }
-
-    &-gap {
-        gap: $slider-gap;
-    }
-
-    &-ports {
+    ports {
         border-radius: $border-radius;
         font-size: calc($font-size * 0.75);
 
@@ -66,14 +57,15 @@
         }
     }
 
-    &-channel {
+    channel, config, analyze {
         font-size: $font-size;
         border-radius: $border-radius;
         padding-top: $border-radius;
         padding-bottom: $border-radius;
+        user-select: none;
     }
 
-    &-mute, &-solo {
+    mute, solo {
         font-size: $font-size;
         border-radius: $border-radius;
         height: $slider-width;
@@ -86,19 +78,19 @@
 }
 
 @include until($desktop) {
-    .slider {
+    slider {
         @include slider-sizes($mobile-slider);
     }
 }
 
 @include from($desktop) {
-    .slider {
+    slider {
         @include slider-sizes($desktop-slider);
     }
 }
 
 @include from($desktop-wide) {
-    .slider {
+    slider {
         @include slider-sizes($desktop-wide-slider);
     }
 }
@@ -110,11 +102,35 @@
 }
 
 .map-arrow {
-    margin-top: 0.5em;
-    margin-bottom: 0.5em;
+    margin-top: $gap;
+    margin-bottom: $gap;
 }
 
-.levels {
+groups {
+    display: flex;
+    flex-direction: row;
+    gap: $gap;
+}
+
+group {
+    display: flex;
+    flex-direction: column;
+    gap: $gap;
+}
+
+sliders {
+    display: flex;
+    flex-direction: row;
+    gap: $gap;
+}
+
+slider {
+    display: flex;
+    flex-direction: column;
+    gap: $gap;
+}
+
+levels {
     position: relative;
     width: 4px;
     background-color: #00000000;
@@ -122,7 +138,7 @@
     background-size: auto 100%;
     overflow: hidden;
 
-    &.slider-adjust {
+    &.adjust {
         top: 6%;
         height: 88%;
     }
@@ -133,7 +149,7 @@
         margin-bottom: -40px;
     }
 
-    &-cover {
+    >cover {
         width: auto;
         margin-left: -1px;
         position: absolute;
@@ -183,8 +199,13 @@
     }
 }
 
-.slider {
-    &-ports {
+workspace {
+    display: grid;
+    grid-template-rows: 1fr auto;
+    gap: $gap;
+    padding: $padding;
+
+    ports {
         @include block-variant($ports-color, ports);
 
         color: $light-text-color;
@@ -204,31 +225,31 @@
         }
     }
 
-    &-channel {
+    channel, config, analyze {
         @include block-variant($button-color, slider-channel);
     }
 
-    &-solo {
+    solo {
         cursor: pointer;
         @include block-variant($solo-color, slider-solo, $hover: true);
     }
 
-    &-mute {
+    mute {
         cursor: pointer;
         @include block-variant($mute-color, slider-mute, $hover: true);
     }
 
-    &-analyze {
+    analyze {
         cursor: pointer;
         @include block-variant($analyze-color, slider-analyze, $hover: true);
     }
 
-    &-config {
+    config {
         cursor: pointer;
         @include block-variant($button-color, slider-config, $hover: true);
     }
 
-    &-channel, &-mute, &-solo, &-analyze, &-config {
+    channel, mute, solo, analyze, config {
         display: flex;
         align-items: center;
         justify-content: center;

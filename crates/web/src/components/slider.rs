@@ -185,9 +185,9 @@ impl Component for Slider {
         let solo = ctx.props().solo;
         let analyze = ctx.props().analyze;
 
-        let mute_classes = classes!("slider-mute", mute.then_some("active"));
-        let solo_classes = classes!("slider-solo", solo.then_some("active"));
-        let analyze_classes = classes!("slider-analyze", analyze.then_some("active"));
+        let mute_classes = classes!(mute.then_some("active"));
+        let solo_classes = classes!(solo.then_some("active"));
+        let analyze_classes = classes!(analyze.then_some("active"));
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
@@ -196,7 +196,7 @@ impl Component for Slider {
 
         let config = ctx.props().configurable.then(|| {
             html! {
-                <span class="slider-config" data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</span>
+                <config data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</config>
             }
         });
 
@@ -265,18 +265,19 @@ impl Component for Slider {
         let gain_display = format!("{} dB", gain::to_db(ctx.props().gain));
 
         html! {
-            <div class="slider slider-gap rows center" data-test="slider" data-target-type={data_target_type}>
-                <section class="rows rows-center gap-m slider-ports">
+            <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
+                {config}
+
+                <ports class="rows rows-center gap-m">
                     {from}
                     <span class="connect">{"🡇"}</span>
                     {to}
-                </section>
+                </ports>
 
-                <span class="slider-channel">{ctx.props().channel.as_repr()}</span>
-                <span class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</span>
-                <span class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</span>
-                <span class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>{"RTA"}</span>
-                {config}
+                <channel>{ctx.props().channel.as_repr()}</channel>
+                <mute class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</mute>
+                <solo class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</solo>
+                <analyze class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>{"RTA"}</analyze>
 
                 {for ctx.props().control_target.map(|target| {
                     html! {
@@ -287,7 +288,7 @@ impl Component for Slider {
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
                 <section class="columns knob">
-                    <Levels class="slider-adjust" sample_source={ctx.props().sample_source} />
+                    <Levels class="adjust" sample_source={ctx.props().sample_source} />
 
                     <input
                         ref={&self.node}
@@ -301,7 +302,7 @@ impl Component for Slider {
                         {onchange}
                         {onmousedown} />
                 </section>
-            </div>
+            </slider>
         }
     }
 }

@@ -18,7 +18,7 @@ use yew_router::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale};
-use crate::state::{Entry, GlobalTimings};
+use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, WindowManager};
 
 use self::components::{Buses, GraphLinks, Mix, NavExtra, NavLink, Ports, Routing};
@@ -330,12 +330,20 @@ impl Component for App {
                         count,
                         min,
                         max,
+                        health,
                     }) => {
                         *self.global.timings().borrow_mut() = GlobalTimings {
                             sum,
                             count,
                             min,
                             max,
+                            health: GlobalHealth {
+                                input_underruns: health.input_underruns,
+                                duration_underwrites: health.duration_underwrites,
+                                input_skipped: health.input_skipped,
+                                output_dropped: health.output_dropped,
+                                output_deferred: health.output_deferred,
+                            },
                         };
                     }
                     api::StateEvent::ControlGroupCreated(api::ControlGroupCreatedEvent {
@@ -549,27 +557,27 @@ impl Component for App {
                     }
                 }
                 Route::Ports => html! {
-                    <section class="rows gap fill pad-sm">
+                    <section class="rows gap fill">
                         <Ports {ready} {onwebsocketerror} />
                     </section>
                 },
                 Route::Buses => html! {
-                    <section class="rows gap fill pad-sm">
+                    <section class="rows gap fill">
                         <Buses {ready} {onwebsocketerror} />
                     </section>
                 },
                 Route::Routing => html! {
-                    <section class="rows gap fill pad-sm">
+                    <section class="rows gap fill">
                         <Routing {ready} {onwebsocketerror} />
                     </section>
                 },
                 Route::GraphInputs => html! {
-                    <section class="rows gap fill pad-sm">
+                    <section class="rows gap fill">
                         <GraphLinks {ready} direction={Direction::Input} {onwebsocketerror} />
                     </section>
                 },
                 Route::GraphOutputs => html! {
-                    <section class="rows gap fill pad-sm">
+                    <section class="rows gap fill">
                         <GraphLinks {ready} direction={Direction::Output} {onwebsocketerror} />
                     </section>
                 },
@@ -580,21 +588,21 @@ impl Component for App {
                     };
 
                     html! {
-                        <section class="rows gap fill pad-sm">
+                        <section class="rows gap fill">
                             <Routing {ready} {filter_from} {filter_to} {onwebsocketerror} />
                         </section>
                     }
                 }
                 Route::BusRouting { bus_id } => {
                     html! {
-                        <section class="rows gap fill pad-sm">
+                        <section class="rows gap fill">
                             <Routing {ready} filter_bus={bus_id}  {onwebsocketerror} />
                         </section>
                     }
                 }
                 Route::NotFound => {
                     html! {
-                        <section class="rows gap fill pad-sm">
+                        <section class="rows gap fill">
                             <div id="content" class="page banner danger">{l10n.text("not-found")}</div>
                         </section>
                     }
@@ -633,7 +641,7 @@ impl Component for App {
                                     />
                                 </div>
 
-                                <main class="app-main rows">
+                                <main>
                                     <Switch<Route> render={switch} />
                                 </main>
 
@@ -692,6 +700,31 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
+    // The DSP-health detail popover has its own open state, anchor, and a
+    // baseline snapshot: "reset" records the current cumulative totals as the
+    // baseline so the displayed values are events *since* the reset.
+    let health_open = use_state(|| false);
+    let health_anchor = use_node_ref();
+    let health_baseline = use_state(GlobalHealth::default);
+
+    let on_health_open = {
+        let health_open = health_open.clone();
+        Callback::from(move |_| health_open.set(true))
+    };
+
+    let on_health_close = {
+        let health_open = health_open.clone();
+        Callback::from(move |()| health_open.set(false))
+    };
+
+    let on_health_reset = {
+        let health_baseline = health_baseline.clone();
+        let global = global.clone();
+        Callback::from(move |_| {
+            health_baseline.set(global.timings().borrow().health);
+        })
+    };
+
     let (icon, icon_color, title) = if props.connected {
         ("signal", "success", l10n.text("status-connected"))
     } else {
@@ -705,16 +738,78 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     };
 
     let timings = props.ready.then(|| {
-        let timings = global.timings().borrow();
+        let t = global.timings().borrow();
+
+        // Events since the last reset (baseline subtraction). The immediately
+        // surfaced value is just their sum; it turns danger-red when non-zero.
+        let health = t.health.since(&health_baseline);
+        let total = health.total();
+
+        let health_indicator = {
+            let color = if total == 0 { "text-success" } else { "text-danger" };
+
+            html! {
+                <span
+                    ref={health_anchor.clone()}
+                    class={classes!("item-inline", "clickable", color)}
+                    title={l10n.text("status-health-open")}
+                    onclick={on_health_open.clone()}
+                >
+                    {total.to_string()}
+                </span>
+            }
+        };
+
+        // Each meter gets its value (danger-highlighted when non-zero) and a
+        // translated hint explaining what it means.
+        let row = |name: &str, hint: &str, value: u64| {
+            let value_color = (value > 0).then_some("text-danger");
+
+            html! {
+                <div class="rows health-row">
+                    <div class="columns gap-xs">
+                        <span class="health-name fill">{l10n.text(name)}</span>
+                        <span class={classes!("health-value", value_color)}>{value.to_string()}</span>
+                    </div>
+                    <span class="health-hint text-xs">{l10n.text(hint)}</span>
+                </div>
+            }
+        };
+
+        let health_menu = (*health_open).then(|| {
+            html! {
+                <ContextMenu
+                    icon="heart"
+                    prompt={l10n.text("status-health")}
+                    anchor={health_anchor.clone()}
+                    on_close={on_health_close.clone()}
+                >
+                    <div class="rows gap-sm health-menu">
+                        {row("status-health-underruns", "status-health-underruns-hint", health.input_underruns)}
+                        {row("status-health-underwrites", "status-health-underwrites-hint", health.duration_underwrites)}
+                        {row("status-health-skipped", "status-health-skipped-hint", health.input_skipped)}
+                        {row("status-health-dropped", "status-health-dropped-hint", health.output_dropped)}
+                        {row("status-health-deferred", "status-health-deferred-hint", health.output_deferred)}
+                        <button class="btn" onclick={on_health_reset.clone()}>
+                            {l10n.text("status-health-reset")}
+                        </button>
+                    </div>
+                </ContextMenu>
+            }
+        });
 
         html! {
             <div id="timings" class="columns gap-xs">
                 <span>{format!("{}:", l10n.text("status-dsp"))}</span>
-                <span>{format!("min: {}", timing(timings.min))}</span>
+                <span>{format!("min: {}", timing(t.min))}</span>
                 <span>{"-"}</span>
-                <span>{format!("avg: {}", timing(timings.average()))}</span>
+                <span>{format!("avg: {}", timing(t.average()))}</span>
                 <span>{"-"}</span>
-                <span>{format!("max: {}", timing(timings.max))}</span>
+                <span>{format!("max: {}", timing(t.max))}</span>
+                <span>{"-"}</span>
+                <span>{format!("{}:", l10n.text("status-health"))}</span>
+                {health_indicator}
+                {health_menu}
             </div>
         }
     });

@@ -1,10 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.pad {
-    @include sizes(padding, $padding, 1.5);
-}
-
 .columns, .rows {
     display: flex;
 
@@ -19,24 +15,12 @@
     &-center {
         align-items: center;
     }
-
-    &-end {
-        align-items: end;
-    }
 }
 
 .rows {
     flex-direction: column;
-
-    &>.push {
-        margin-top: auto;
-    }
 }
 
 .columns {
     flex-direction: row;
-
-    &>.push {
-        margin-left: auto;
-    }
 }

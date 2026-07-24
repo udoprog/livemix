@@ -1245,6 +1245,24 @@ pub struct TimingsEvent {
     pub min: u64,
     /// The maximum timing.
     pub max: u64,
+    /// DSP health counters over the last ~1s window. Any non-zero value is an
+    /// audible glitch; see the individual fields.
+    pub health: HealthEvent,
+}
+
+/// DSP health counters over a ~1s window, surfaced alongside the timings.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct HealthEvent {
+    /// Cycles a connected source could not supply a full block (starved).
+    pub input_underruns: u64,
+    /// Cycles an output port was emitted shorter than a full cycle.
+    pub duration_underwrites: u64,
+    /// Cycles a connected input was never processed (its data was not ready).
+    pub input_skipped: u64,
+    /// Routed contributions dropped onto an already-finalized output buffer.
+    pub output_dropped: u64,
+    /// Cycles an output port had no free buffer and was deferred.
+    pub output_deferred: u64,
 }
 
 /// Add a new port.

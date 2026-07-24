@@ -63,12 +63,9 @@ pub(crate) fn levels(props: &LevelsProps) -> Html {
         gain = 0.0;
     }
 
-    let mut class = props.class.clone();
-    class.push("levels");
-
     html! {
-        <div {class}>
-            <div class="levels-cover" style={format!("height: {gain}%")}></div>
-        </div>
+        <levels class={&props.class}>
+            <cover style={format!("height: {gain}%")}></cover>
+        </levels>
     }
 }

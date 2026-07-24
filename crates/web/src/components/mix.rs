@@ -196,10 +196,10 @@ impl Component for Mix {
             let ports = self.global.ports().borrow();
 
             Some(html! {
-                <div class="rows">
+                <group>
                     <h4 class="mix-title">{direction.long()}</h4>
 
-                    <div class="columns slider-gap">
+                    <sliders>
                         {for ports.values().flat_map(|p| {
                             if p.direction != direction {
                                 return None;
@@ -267,8 +267,8 @@ impl Component for Mix {
                                     {control_target} />
                             })
                         })}
-                    </div>
-                </div>
+                    </sliders>
+                </group>
             })
         };
 
@@ -308,10 +308,10 @@ impl Component for Mix {
             links.sort_by_key(|(_, from, to)| (from.order, from.id, to.order, to.id));
 
             inner.push(html! {
-                <div class="rows">
+                <group>
                     <h4 class="mix-title">{bus.name.clone()}</h4>
 
-                    <div class="columns slider-gap">
+                    <sliders>
                         {for links.into_iter().flat_map(|(link, from, to)| {
                             let bus_id = bus.id;
 
@@ -353,8 +353,8 @@ impl Component for Mix {
                                     {control_target} />
                             })
                         })}
-                    </div>
-                </div>
+                    </sliders>
+                </group>
             });
         }
 
@@ -391,20 +391,18 @@ impl Component for Mix {
         });
 
         html! {
-            <section class="rows gap fill slider-pad">
-                <section class="pad-sm">
-                    <div class="btn-group">
-                        <span class="btn btn-sm btn-input disabled">{"Knobs:"}</span>
-                        {for controls}
-                    </div>
-                </section>
-
-                <div class="columns columns-end push slider-gap">
-                    {inner}
+            <workspace>
+                <div class="btn-group">
+                    <span class="btn btn-sm btn-input disabled">{"Knobs:"}</span>
+                    {for controls}
                 </div>
 
+                <groups>
+                    {inner}
+                </groups>
+
                 {config_modal}
-            </section>
+            </workspace>
         }
     }
 }

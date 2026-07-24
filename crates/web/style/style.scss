@@ -15,6 +15,7 @@
 @use 'context_menu';
 @use 'window';
 @use 'modal';
+@use 'health';
 
 :root {
     --background-color: #2a2a2a;
@@ -58,13 +59,15 @@ h2,
 h3,
 h4 {
     font-size: 1.5em;
-    margin-bottom: 0.5em;
+    margin: 0;
+    padding: 0;
 }
 
 h5,
 h6 {
     font-size: 1.2em;
-    margin-bottom: 0.4em;
+    margin: 0;
+    padding: 0;
 }
 
 .container {
@@ -84,7 +87,8 @@ h6 {
     min-height: 0;
 }
 
-.app-main {
+main {
+    display: flex;
     grid-area: main;
     min-width: 0;
     min-height: 0;
@@ -141,8 +145,7 @@ h6 {
     align-items: center;
     justify-content: center;
 
-    padding-top: 0;
-    padding-bottom: 0;
+    padding: $padding;
 
     border-width: 0;
     border-style: solid;
@@ -214,6 +217,7 @@ nav {
         display: table-cell;
         cursor: pointer;
         user-select: none;
+        padding: $padding;
         @include colorize($nav-color);
     }
 

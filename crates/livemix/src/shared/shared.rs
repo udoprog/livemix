@@ -111,6 +111,7 @@ impl Shared {
                     count: 0,
                     min: 0,
                     max: 0,
+                    health: Health::default(),
                 }),
                 graph_rate: AtomicU32::new(0),
                 ports: Mutex::new(ports),
@@ -1236,6 +1237,24 @@ pub(crate) struct Timings {
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,
+    /// Health counters accumulated over the last ~1s window, published alongside
+    /// the processing timings so the UI can show DSP health, not just latency.
+    pub(crate) health: Health,
+}
+
+/// DSP health counters over a ~1s window. Any non-zero value is an audible
+/// glitch: a source starved (`input_underruns`), an output emitted short
+/// (`duration_underwrites`), a connected input never processed in a cycle
+/// (`input_skipped`), a routed contribution dropped onto an already-finalized
+/// output (`output_dropped`), or an output port left without a free buffer
+/// (`output_deferred`).
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Health {
+    pub(crate) input_underruns: u64,
+    pub(crate) duration_underwrites: u64,
+    pub(crate) input_skipped: u64,
+    pub(crate) output_dropped: u64,
+    pub(crate) output_deferred: u64,
 }
 
 #[cfg(test)]

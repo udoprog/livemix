@@ -299,6 +299,13 @@ async fn handler(
                         count: t.count,
                         min: t.min,
                         max: t.max,
+                        health: api::HealthEvent {
+                            input_underruns: t.health.input_underruns,
+                            duration_underwrites: t.health.duration_underwrites,
+                            input_skipped: t.health.input_skipped,
+                            output_dropped: t.health.output_dropped,
+                            output_deferred: t.health.output_deferred,
+                        },
                     }))?;
                 }
                 _ = client.samples_notified() => {
