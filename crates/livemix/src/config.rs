@@ -74,6 +74,9 @@ pub(crate) struct Port {
     pub(crate) name: String,
     /// The volume of the port.
     pub(crate) gain: f32,
+    /// The input trim of the port, as a linear gain. Only meaningful for an
+    /// input port; an output port leaves it at unity.
+    pub(crate) trim: f32,
     /// If the port is muted.
     pub(crate) mute: bool,
     /// If the port is soloed.
@@ -99,6 +102,7 @@ impl Port {
                 mute: self.mute,
                 solo: self.solo,
             },
+            self.trim,
             self.analyze,
             self.meter,
         )

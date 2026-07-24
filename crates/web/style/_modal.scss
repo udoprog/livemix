@@ -88,6 +88,24 @@
     color: color.scale($text-color, $lightness: -25%);
 }
 
+.config-trim {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75em;
+
+    &-range {
+        flex: 1;
+        min-width: 0;
+    }
+
+    &-value {
+        min-width: 5em;
+        text-align: right;
+        font-weight: bold;
+    }
+}
+
 .config-toggle-group {
     display: flex;
     flex-direction: row;

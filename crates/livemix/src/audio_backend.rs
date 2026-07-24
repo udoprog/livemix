@@ -32,8 +32,8 @@ use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
 use crate::shared::{
-    AtomicMeter, AtomicSpectrum, AtomicState, ClientEvent, ExternalPort, Health, RuntimeLink,
-    Timings,
+    AtomicMeter, AtomicSpectrum, AtomicState, AtomicTrim, ClientEvent, ExternalPort, Health,
+    RuntimeLink, Timings,
 };
 use crate::spectrum::{SpectrumEngine, SpectrumRing};
 
@@ -123,6 +123,46 @@ impl Dynamics {
         self.control = Some(control.clone());
         self.mute = mute;
         self.solo = solo;
+    }
+}
+
+/// The input trim of a port, mirrored from shared state.
+///
+/// Trim is polled from its own lock-free cell once per cycle, exactly like
+/// [`Dynamics`], and ramped by the same smoother so a knob drag never clicks.
+#[derive(Default, Clone)]
+struct Trim {
+    gain: GainSmoother,
+    control: Option<Arc<AtomicTrim>>,
+}
+
+impl Trim {
+    /// Pull the latest trim and advance the smoother by one process cycle.
+    #[inline]
+    fn advance(&mut self, cycle_nanos: u64) {
+        if let Some(control) = &self.control {
+            self.gain.set_target(control.load());
+        }
+
+        self.gain.advance(cycle_nanos);
+    }
+
+    /// The trim at the start and at the end of the current block.
+    #[inline]
+    fn ramp(&self) -> (f32, f32) {
+        (self.gain.previous(), self.gain.current())
+    }
+
+    /// Adopt the shared trim cell and the value published alongside it. A
+    /// freshly seen port snaps to its trim, an existing one ramps to it.
+    fn attach(&mut self, control: &Arc<AtomicTrim>, trim: f32, snap: bool) {
+        if snap {
+            self.gain.reset(trim);
+        } else {
+            self.gain.set_target(trim);
+        }
+
+        self.control = Some(control.clone());
     }
 }
 
@@ -286,6 +326,9 @@ struct InputPort {
     /// format on any channel) stays silent and routes nothing.
     active: bool,
     dynamics: Dynamics,
+    /// The head of the channel strip: applied to the block as it is read, so
+    /// everything downstream sees the trimmed signal.
+    trim: Trim,
     analysis: Analysis,
 }
 
@@ -295,6 +338,7 @@ impl InputPort {
         self.channels.clear();
         self.active = false;
         self.dynamics = Dynamics::default();
+        self.trim = Trim::default();
         self.analysis.clear();
     }
 }
@@ -1100,6 +1144,7 @@ impl Processor {
     fn advance_dynamics(&mut self, cycle_nanos: u64) {
         for d in self.inputs.iter_mut() {
             d.dynamics.advance(cycle_nanos);
+            d.trim.advance(cycle_nanos);
             d.analysis.decay(cycle_nanos);
         }
 
@@ -1238,11 +1283,14 @@ impl Processor {
         // Every channel has its block by now, so the port can be metered as a
         // whole. Its meter and analyzer see the input signal regardless of mute,
         // at the fader or ahead of it depending on the insertion point.
+        let ramp_len = duration.max(1) as f32;
+
         for d in inputs.iter_mut() {
             let InputPort {
                 channels,
                 active,
                 dynamics,
+                trim,
                 analysis,
                 ..
             } = d;
@@ -1251,6 +1299,27 @@ impl Processor {
 
             if !*active {
                 continue;
+            }
+
+            // Trim sits at the head of the channel strip, so it is applied to
+            // the block itself: this port's meter and analyzer, its fader, and
+            // every route it feeds all see the trimmed signal. Like every other
+            // gain it ramps across the block rather than stepping at the
+            // boundary. Unity is the overwhelmingly common case and costs
+            // nothing to skip.
+            let (trim_start, trim_end) = trim.ramp();
+
+            if trim_start != 1.0 || trim_end != 1.0 {
+                let trim_step = (trim_end - trim_start) / ramp_len;
+
+                for c in channels.iter_mut() {
+                    let mut gain = trim_start;
+
+                    for s in c.buffer.iter_mut() {
+                        *s *= gain;
+                        gain += trim_step;
+                    }
+                }
             }
 
             let scale = analysis.tap(dynamics.gain.current());
@@ -1868,21 +1937,37 @@ impl Processor {
                     // on this event. A freshly seen port snaps to its stored
                     // gain, an existing one ramps. The meter and spectrum cells
                     // are where the levels computed each cycle are published.
-                    let (data_channels, dynamics, analysis) = match p.direction {
+                    let (data_channels, dynamics, analysis, trim) = match p.direction {
                         api::Direction::Input => {
                             let data = entry(&mut self.inputs, slot);
                             data.id = p.id;
-                            (&mut data.channels, &mut data.dynamics, &mut data.analysis)
+                            (
+                                &mut data.channels,
+                                &mut data.dynamics,
+                                &mut data.analysis,
+                                Some(&mut data.trim),
+                            )
                         }
                         api::Direction::Output => {
                             let data = entry(&mut self.outputs, slot);
                             data.id = p.id;
-                            (&mut data.channels, &mut data.dynamics, &mut data.analysis)
+                            (
+                                &mut data.channels,
+                                &mut data.dynamics,
+                                &mut data.analysis,
+                                None,
+                            )
                         }
                     };
 
                     dynamics.attach(&p.control, p.state.gain, p.state.mute, p.state.solo, is_new);
                     analysis.attach(&p.meter, &p.spectrum, p.meter_insertion, p.analyze);
+
+                    // Only an input port has a trim; it is the head of a capture
+                    // channel strip, and there is nothing ahead of an output.
+                    if let Some(trim) = trim {
+                        trim.attach(&p.trim_control, p.trim, is_new);
+                    }
 
                     // Mirror the layout into the data model and the reverse
                     // index the process path resolves ports through.

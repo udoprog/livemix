@@ -486,6 +486,34 @@ impl<'a> SharedState<'a> {
         self.inner.notify(ClientEvent::PortUpdated(port_id));
     }
 
+    /// Set the input trim of a port.
+    ///
+    /// Trim is a knob like any other, so it takes the same coalescing path as
+    /// gain: the value is mirrored into the lock-free cell the audio backend
+    /// polls, and observers are marked dirty rather than sent an event per
+    /// change. Only an input port has a trim; setting one on an output port
+    /// would apply nowhere, so it is ignored.
+    pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
+        let trim = api::clamp_trim(trim);
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Input || port.trim == trim {
+                return;
+            }
+
+            port.trim = trim;
+            port.trim_control.store(trim);
+        }
+
+        self.inner.mark_observers_state_dirty();
+    }
+
     /// Reorder the given port.
     pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
@@ -1105,6 +1133,41 @@ impl AtomicState {
     }
 }
 
+/// A lock-free mirror of an input port's trim.
+///
+/// Trim is published exactly like an [`AtomicState`], and for the same reason:
+/// the audio backend reads the latest value once per process cycle and ramps
+/// towards it, so dragging the trim knob never contends on the `ports` mutex or
+/// wakes the backend. A single `f32` needs no packing, so it is stored on its
+/// own rather than crowding [`State`], which output ports and bus links share
+/// but trim does not apply to.
+#[derive(Debug)]
+pub struct AtomicTrim {
+    bits: AtomicU32,
+}
+
+impl AtomicTrim {
+    /// Create a new shared trim cell seeded with `trim`.
+    #[inline]
+    pub(crate) fn shared(trim: f32) -> Arc<Self> {
+        Arc::new(Self {
+            bits: AtomicU32::new(trim.to_bits()),
+        })
+    }
+
+    /// Store the latest trim.
+    #[inline]
+    pub(crate) fn store(&self, trim: f32) {
+        self.bits.store(trim.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Load the latest trim.
+    #[inline]
+    pub(crate) fn load(&self) -> f32 {
+        f32::from_bits(self.bits.load(Ordering::Relaxed))
+    }
+}
+
 /// A near-lock-free store of the latest spectrum magnitudes for a single
 /// target.
 ///
@@ -1218,12 +1281,18 @@ pub struct Port {
     pub(crate) color: Color,
     /// The port state.
     pub(crate) state: State,
+    /// The input trim, as a linear gain: a correction applied at the head of the
+    /// channel strip, ahead of the meter, the fader and every route the port
+    /// feeds. Only an input port applies it; an output port stays at unity.
+    pub(crate) trim: f32,
     /// Whether frequency-domain analysis is enabled for this port.
     pub(crate) analyze: bool,
     /// Where this port's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free mirror of `trim` read by the audio backend.
+    pub(crate) trim_control: Arc<AtomicTrim>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when analysis is
@@ -1255,6 +1324,7 @@ impl Port {
                 mute: false,
                 solo: false,
             },
+            1.0,
             false,
             Insertion::default(),
         )
@@ -1272,6 +1342,7 @@ impl Port {
         kind: Kind,
         color: Color,
         state: State,
+        trim: f32,
         analyze: bool,
         meter_insertion: Insertion,
     ) -> Self {
@@ -1286,9 +1357,11 @@ impl Port {
             analyze,
             meter_insertion,
             control: AtomicState::shared(state),
+            trim_control: AtomicTrim::shared(trim),
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
             state,
+            trim,
         }
     }
 }

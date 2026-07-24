@@ -14,6 +14,51 @@ pub(crate) static SLIDER_STEPS: &[Step] = &[
 
 pub(crate) static UNARY: u32 = 760;
 
+/// Knob positions per decibel of trim, so a trim knob steps in tenths of a dB.
+pub(crate) const TRIM_PER_DB: f32 = 10.0;
+
+/// The trim knob's travel, in tenths of a decibel. Spans [`api::MIN_TRIM_DB`]
+/// to [`api::MAX_TRIM_DB`], with unity at the centre detent of zero.
+pub(crate) const TRIM_MIN: i32 = -200;
+
+/// The top of the trim knob's travel. See [`TRIM_MIN`].
+pub(crate) const TRIM_MAX: i32 = 200;
+
+/// Map a trim knob position to a linear gain.
+///
+/// Unlike a fader, a trim is linear in decibels across its whole travel: it is a
+/// correction of a fixed number of dB, and never reaches for silence.
+pub(crate) fn trim_to_gain(knob: i32) -> f32 {
+    let db = (knob.clamp(TRIM_MIN, TRIM_MAX) as f32 / TRIM_PER_DB)
+        .clamp(api::MIN_TRIM_DB, api::MAX_TRIM_DB);
+    10.0f32.powf(db / 20.0)
+}
+
+/// Map a linear trim gain back to its knob position.
+pub(crate) fn trim_from_gain(trim: f32) -> i32 {
+    let db = trim.log10() * 20.0;
+
+    if db.is_nan() {
+        return 0;
+    }
+
+    (db * TRIM_PER_DB).round().clamp(TRIM_MIN as f32, TRIM_MAX as f32) as i32
+}
+
+/// Coerce a trim gain to db, signed so a boost reads as one.
+pub(crate) fn to_trim_db(trim: f32) -> impl fmt::Display {
+    TrimDb(trim_from_gain(trim))
+}
+
+struct TrimDb(i32);
+
+impl fmt::Display for TrimDb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let db = self.0 as f32 / TRIM_PER_DB;
+        write!(f, "{db:+.1}")
+    }
+}
+
 pub(crate) struct Step {
     knob: Range<u32>,
     db: Range<f32>,
@@ -108,6 +153,25 @@ pub(crate) fn from_gain(gain: f32, steps: &[Step]) -> u32 {
 
     let t = (db - last.db.start) / (last.db.end - last.db.start);
     last.knob.start + ((last.knob.end - last.knob.start) as f32 * t).round() as u32
+}
+
+#[test]
+fn test_trim_knob_spans_the_api_range() {
+    assert_eq!(TRIM_MIN, (api::MIN_TRIM_DB * TRIM_PER_DB) as i32);
+    assert_eq!(TRIM_MAX, (api::MAX_TRIM_DB * TRIM_PER_DB) as i32);
+
+    // The ends of the travel are exactly the gains the server clamps to, so a
+    // knob at either extreme survives the round trip untouched.
+    assert!((trim_to_gain(TRIM_MIN) - api::MIN_TRIM).abs() < 1e-6);
+    assert!((trim_to_gain(TRIM_MAX) - api::MAX_TRIM).abs() < 1e-6);
+    assert_eq!(trim_to_gain(0), 1.0);
+}
+
+#[test]
+fn test_trim() {
+    for n in TRIM_MIN..=TRIM_MAX {
+        assert_eq!(n, trim_from_gain(trim_to_gain(n)));
+    }
 }
 
 #[test]

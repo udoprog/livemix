@@ -73,6 +73,7 @@ async fn handler(
                         kind: p.kind,
                         color: p.color,
                         gain: p.state.gain,
+                        trim: p.trim,
                         mute: p.state.mute,
                         solo: p.state.solo,
                         analyze: p.analyze,
@@ -244,6 +245,7 @@ async fn handler(
                     kind: p.kind,
                     color: p.color,
                     gain: p.state.gain,
+                    trim: p.trim,
                     mute: p.state.mute,
                     solo: p.state.solo,
                     analyze: p.analyze,
@@ -537,6 +539,17 @@ impl ws::Handler for MyHandler {
                 self.client
                     .shared()
                     .set_port_meter_insertion(request.port_id, request.meter);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortTrim => {
+                let Some(request) = incoming.read::<api::SetPortTrimRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_port_trim(request.port_id, request.trim);
 
                 outgoing.write(api::Empty);
             }

@@ -48,7 +48,7 @@ const TARGET_BUS_LINK: i64 = 1;
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
-    #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, mute, solo, analyze, meter FROM ports"]
+    #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, trim, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -59,6 +59,7 @@ struct Read {
             Kind,
             String,
             String,
+            f64,
             f64,
             i64,
             i64,
@@ -118,13 +119,13 @@ struct Read {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, mute, solo, analyze, meter)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, trim, mute, solo, analyze, meter)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
     #[sql = "kind = excluded.kind, color = excluded.color, name = excluded.name,"]
-    #[sql = "gain = excluded.gain, mute = excluded.mute, solo = excluded.solo,"]
-    #[sql = "analyze = excluded.analyze, meter = excluded.meter"]
+    #[sql = "gain = excluded.gain, trim = excluded.trim, mute = excluded.mute,"]
+    #[sql = "solo = excluded.solo, analyze = excluded.analyze, meter = excluded.meter"]
     upsert_port: TypedStatement<
         (
             PortId,
@@ -134,6 +135,7 @@ struct Write {
             Kind,
             String,
             String,
+            f64,
             f64,
             bool,
             bool,
@@ -245,6 +247,7 @@ enum Op {
         color: String,
         name: String,
         gain: f64,
+        trim: f64,
         mute: bool,
         solo: bool,
         analyze: bool,
@@ -395,6 +398,7 @@ impl Db {
                             color: p.color.to_string(),
                             name: p.name.clone(),
                             gain: p.state.gain as f64,
+                            trim: p.trim as f64,
                             mute: p.state.mute,
                             solo: p.state.solo,
                             analyze: p.analyze,
@@ -500,6 +504,7 @@ impl Db {
                     color: p.color.to_string(),
                     name: p.name.clone(),
                     gain: p.state.gain as f64,
+                    trim: p.trim as f64,
                     mute: p.state.mute,
                     solo: p.state.solo,
                     analyze: p.analyze,
@@ -625,14 +630,15 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 color,
                 name,
                 gain,
+                trim,
                 mute,
                 solo,
                 analyze,
                 meter,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, channel, kind, color, name, gain, mute, solo, analyze,
-                    meter,
+                    id, direction, ord, channel, kind, color, name, gain, trim, mute, solo,
+                    analyze, meter,
                 ))?;
             }
             Op::RemovePort(id) => {
@@ -784,6 +790,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         color,
         name,
         gain,
+        trim,
         mute,
         solo,
         analyze,
@@ -799,6 +806,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             color: Color::from_str(&color).unwrap_or_default(),
             name,
             gain: gain as f32,
+            trim: api::clamp_trim(trim as f32),
             mute: mute != 0,
             solo: solo != 0,
             analyze: analyze != 0,
@@ -998,6 +1006,7 @@ mod tests {
             .expect("port persisted");
         assert_eq!(p.meter, Insertion::PostFader);
         assert_eq!(p.kind, Kind::Mono);
+        assert_eq!(p.trim, 1.0);
 
         assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Mono);
 
@@ -1030,6 +1039,7 @@ mod tests {
                     color: "#aabbcc".to_owned(),
                     name: "Test".to_owned(),
                     gain: 0.5,
+                    trim: 2.0,
                     mute: true,
                     solo: false,
                     analyze: true,
@@ -1055,6 +1065,7 @@ mod tests {
         assert!(p.analyze);
         assert_eq!(p.meter, Insertion::PreFader);
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
+        assert!((p.trim - 2.0).abs() < f32::EPSILON);
         Ok(())
     }
 
@@ -1083,6 +1094,7 @@ mod tests {
                     color: "#000000".to_owned(),
                     name: String::new(),
                     gain: 1.0,
+                    trim: 1.0,
                     mute: false,
                     solo: false,
                     analyze: false,
@@ -1128,6 +1140,7 @@ mod tests {
             color: "#000000".to_owned(),
             name: String::new(),
             gain: 1.0,
+            trim: 1.0,
             mute: false,
             solo: false,
             analyze: false,

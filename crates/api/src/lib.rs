@@ -92,6 +92,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortTrim;
+    impl Endpoint for SetPortTrim {
+        impl Request for SetPortTrimRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetLinkMeter;
     impl Endpoint for SetLinkMeter {
         impl Request for SetLinkMeterRequest;
@@ -1541,6 +1547,9 @@ pub struct PortUpdatedEvent {
     pub color: Color,
     /// The gain to set.
     pub gain: f32,
+    /// The input trim, as a linear gain. Only an input port applies it; an
+    /// output port always reports unity.
+    pub trim: f32,
     /// Whether the port is muted.
     pub mute: bool,
     /// Whether the port is soloed.
@@ -1770,6 +1779,44 @@ pub struct SetPortMeterRequest {
     pub port_id: PortId,
     /// Where the port meter (and spectrum) taps its signal.
     pub meter: Insertion,
+}
+
+/// The quietest an input trim can be set to, in decibels.
+///
+/// Trim corrects a source that arrives too hot or too quiet before it reaches
+/// the channel strip. It is not a second fader — it never reaches for silence —
+/// so it spans a symmetric range around unity.
+pub const MIN_TRIM_DB: f32 = -20.0;
+
+/// The loudest an input trim can be set to, in decibels. See [`MIN_TRIM_DB`].
+pub const MAX_TRIM_DB: f32 = 20.0;
+
+/// [`MIN_TRIM_DB`] as a linear gain.
+pub const MIN_TRIM: f32 = 0.1;
+
+/// [`MAX_TRIM_DB`] as a linear gain.
+pub const MAX_TRIM: f32 = 10.0;
+
+/// Coerce a linear trim gain into the supported range.
+///
+/// A trim arriving over the wire is not trusted to be in range, or even to be a
+/// number, so anything unusable becomes unity — the trim that changes nothing.
+#[inline]
+pub fn clamp_trim(trim: f32) -> f32 {
+    if trim.is_nan() {
+        return 1.0;
+    }
+
+    trim.clamp(MIN_TRIM, MAX_TRIM)
+}
+
+/// Set the input trim of a port.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortTrimRequest {
+    /// The port to update.
+    pub port_id: PortId,
+    /// The trim to apply, as a linear gain in [`MIN_TRIM`]..=[`MAX_TRIM`].
+    pub trim: f32,
 }
 
 /// Set the pre/post-fader tap point for a bus link's meter (and its analyzer).

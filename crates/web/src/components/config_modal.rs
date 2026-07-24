@@ -1,10 +1,11 @@
-use api::{BusId, Insertion, Link, PortId};
+use api::{BusId, Direction, Insertion, Link, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::Global;
 use crate::components::Modal;
+use crate::{Global, gain};
 
 /// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
 /// referenced, so any view can open the same dialog.
@@ -22,6 +23,7 @@ pub(crate) enum Msg {
     OnResponse(Result<ws::RawPacket, ws::Error>),
     SetMeter(Insertion),
     SetInsertion(Insertion),
+    SetTrim(i32),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -96,6 +98,21 @@ impl Component for ConfigModal {
 
                 false
             }
+            Msg::SetTrim(knob) => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.request = self
+                        .ws
+                        .request()
+                        .body(api::SetPortTrimRequest {
+                            port_id,
+                            trim: gain::trim_to_gain(knob),
+                        })
+                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                        .send();
+                }
+
+                false
+            }
             Msg::SetInsertion(insertion) => {
                 if let ConfigTarget::BusLink(bus_id, link) = ctx.props().target {
                     self.request = self
@@ -116,9 +133,28 @@ impl Component for ConfigModal {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let (title, meter, insertion) = self.current(ctx);
+        let Current {
+            title,
+            meter,
+            insertion,
+            trim,
+        } = self.current(ctx);
 
         let on_meter = ctx.link().callback(Msg::SetMeter);
+
+        let trim_field = trim.map(|trim| {
+            let on_trim = ctx.link().callback(Msg::SetTrim);
+
+            html! {
+                <div class="config-field">
+                    <label class="config-label">{"Input trim"}</label>
+                    {trim_control(trim, on_trim)}
+                    <span class="config-hint">
+                        {"Correction applied at the head of the strip, ahead of the meter, the fader and every route."}
+                    </span>
+                </div>
+            }
+        });
 
         let insertion_field = insertion.map(|insertion| {
             let on_insertion = ctx.link().callback(Msg::SetInsertion);
@@ -145,6 +181,7 @@ impl Component for ConfigModal {
                         </span>
                     </div>
 
+                    {trim_field}
                     {insertion_field}
                 </div>
             </Modal>
@@ -152,28 +189,44 @@ impl Component for ConfigModal {
     }
 }
 
+/// The settings the dialog shows for whatever it was opened on.
+struct Current {
+    title: AttrValue,
+    meter: Insertion,
+    /// `None` for a port: routing insertion is a bus-link setting.
+    insertion: Option<Insertion>,
+    /// `None` unless the target is an input port, the only thing with a trim.
+    trim: Option<f32>,
+}
+
 impl ConfigModal {
-    /// Look up the dialog title and the target's current insertion settings.
-    /// `insertion` is `None` for a port (routing insertion is bus-link only).
-    fn current(&self, ctx: &Context<Self>) -> (AttrValue, Insertion, Option<Insertion>) {
+    /// Look up the dialog title and the target's current settings.
+    fn current(&self, ctx: &Context<Self>) -> Current {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => {
                 let ports = self.global.ports().borrow();
 
-                let (title, meter) = match ports.get(&port_id) {
-                    Some(p) => (AttrValue::from(p.name.clone()), p.meter),
-                    None => (AttrValue::from("Port"), Insertion::default()),
+                let Some(p) = ports.get(&port_id) else {
+                    return Current {
+                        title: AttrValue::from("Port"),
+                        meter: Insertion::default(),
+                        insertion: None,
+                        trim: None,
+                    };
                 };
 
-                (title, meter, None)
+                Current {
+                    title: AttrValue::from(p.name.clone()),
+                    meter: p.meter,
+                    insertion: None,
+                    trim: matches!(p.direction, Direction::Input).then_some(p.trim),
+                }
             }
             ConfigTarget::BusLink(bus_id, link) => {
                 let buses = self.global.buses().borrow();
                 let ports = self.global.ports().borrow();
 
                 let bl = buses.get(&bus_id).and_then(|b| b.links.get(&link));
-                let meter = bl.map(|l| l.meter).unwrap_or_default();
-                let insertion = bl.map(|l| l.insertion).unwrap_or_default();
 
                 let name = |id: PortId| ports.get(&id).map(|p| p.name.clone());
                 let title = match (name(link.from), name(link.to)) {
@@ -181,9 +234,41 @@ impl ConfigModal {
                     _ => AttrValue::from("Route"),
                 };
 
-                (title, meter, Some(insertion))
+                Current {
+                    title,
+                    meter: bl.map(|l| l.meter).unwrap_or_default(),
+                    insertion: Some(bl.map(|l| l.insertion).unwrap_or_default()),
+                    trim: None,
+                }
             }
         }
+    }
+}
+
+/// A trim slider spanning the supported range, with a readout that resets to
+/// unity when clicked.
+fn trim_control(trim: f32, on_change: Callback<i32>) -> Html {
+    let oninput = on_change.reform(|e: InputEvent| {
+        let input: HtmlInputElement = e.target_unchecked_into();
+        str::parse::<i32>(&input.value()).unwrap_or(0)
+    });
+
+    let onreset = on_change.reform(|_: MouseEvent| 0);
+    let knob = gain::trim_from_gain(trim);
+
+    html! {
+        <div class="config-trim">
+            <input
+                class="config-trim-range"
+                type="range"
+                min={gain::TRIM_MIN.to_string()}
+                max={gain::TRIM_MAX.to_string()}
+                value={knob.to_string()}
+                {oninput} />
+            <span class="config-trim-value clickable" title="Click to reset to 0 dB" onclick={onreset}>
+                {format!("{} dB", gain::to_trim_db(trim))}
+            </span>
+        </div>
     }
 }
 

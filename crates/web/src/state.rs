@@ -42,6 +42,8 @@ pub(crate) struct Port {
     pub(crate) analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
+    /// The input trim, as a linear gain. Only an input port applies it.
+    pub(crate) trim: f32,
     /// The knob associated with the port.
     pub(crate) slider: BusLink,
 }

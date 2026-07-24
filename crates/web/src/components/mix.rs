@@ -24,6 +24,7 @@ pub(crate) enum Msg {
     SelectBus(BusId),
     SelectIO,
     UpdateState(ControlTarget, MixPortState),
+    SetPortTrim(PortId, f32),
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
     OpenConfig(ConfigTarget),
@@ -45,6 +46,7 @@ pub(crate) struct Mix {
     _ws_handle: ContextHandle<ws::Handle>,
     navigator: Navigator,
     update_state: ws::Request,
+    set_trim: ws::Request,
     set_analyze: ws::Request,
     config_target: Option<ConfigTarget>,
 }
@@ -74,6 +76,7 @@ impl Component for Mix {
             _ws_handle,
             navigator,
             update_state: ws::Request::default(),
+            set_trim: ws::Request::default(),
             set_analyze: ws::Request::default(),
             config_target: None,
         }
@@ -124,6 +127,18 @@ impl Component for Mix {
                 };
 
                 self.update_state = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetPortTrim(port_id, trim) => {
+                let req = api::SetPortTrimRequest { port_id, trim };
+
+                self.set_trim = self
                     .ws
                     .request()
                     .body(req)
@@ -220,6 +235,7 @@ impl Component for Mix {
                             let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { gain, ..base }));
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { solo, ..base }));
+                            let ontrim = ctx.link().callback(move |trim| Msg::SetPortTrim(port_id, trim));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
@@ -245,10 +261,16 @@ impl Component for Mix {
 
                             let control_target = Some(ControlTarget::Port { id: port_id });
 
+                            // Only an input port is trimmed; an output port has
+                            // nothing ahead of its strip to correct.
+                            let trim = matches!(direction, Direction::Input).then_some(p.trim);
+
                             Some(html! {
                                 <Slider
                                     {ongain}
                                     gain={p.slider.gain}
+                                    {trim}
+                                    {ontrim}
                                     disabled={!ctx.props().ready}
                                     from={from}
                                     from_color={from_color}

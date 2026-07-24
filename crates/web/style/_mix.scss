@@ -85,6 +85,28 @@ slider {
         height: $slider-width;
         user-select: none;
     }
+
+    // The trim knob sits at the top of the strip because that is where trim sits
+    // in the signal: ahead of the meter and the fader.
+    trim {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.125em;
+        padding: 0.125em;
+        border-radius: $border-radius;
+        background-color: $input-background;
+        font-size: 0.75em;
+
+        .trim-label {
+            font-weight: bold;
+            opacity: 0.6;
+        }
+
+        .trim-value {
+            font-weight: bold;
+        }
+    }
 }
 
 .mix {
@@ -223,6 +245,47 @@ workspace {
         display: flex;
         flex-direction: row;
         background-color: $input-background;
+    }
+
+    input[type=range].trim {
+        width: 100%;
+        margin: 0;
+        padding: 0;
+
+        -webkit-appearance: none;
+        appearance: none;
+
+        background-color: $input-background;
+        background-image: url('/assets/notches.svg');
+        background-repeat: no-repeat;
+        background-position: center;
+        background-size: 100% auto;
+
+        &::-webkit-slider-runnable-track {
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        &::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 6px;
+            height: 14px;
+            border: 0;
+            border-radius: 2px;
+            background: $button-color;
+            cursor: pointer;
+        }
+
+        &::-moz-range-thumb {
+            appearance: none;
+            width: 6px;
+            height: 14px;
+            border: 0;
+            border-radius: 2px;
+            background: $button-color;
+            cursor: pointer;
+        }
     }
 
     input[type=range].gain {

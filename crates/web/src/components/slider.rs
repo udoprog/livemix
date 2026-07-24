@@ -12,6 +12,7 @@ const MAX: u32 = 1000;
 
 pub(crate) enum Msg {
     SetInput(u32),
+    SetTrim(i32),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -43,8 +44,15 @@ pub(crate) struct Props {
     /// Whether spectrum analysis is enabled for this slider's target.
     #[prop_or_default]
     pub(crate) analyze: bool,
+    /// The target's input trim, as a linear gain, when it has one. Only an input
+    /// port does: trim is the head of a capture channel strip.
+    #[prop_or_default]
+    pub(crate) trim: Option<f32>,
     #[prop_or_default]
     pub(crate) ongain: Callback<f32>,
+    /// Fired when the trim knob moves, with the desired linear gain.
+    #[prop_or_default]
+    pub(crate) ontrim: Callback<f32>,
     #[prop_or_default]
     pub(crate) onmute: Callback<bool>,
     #[prop_or_default]
@@ -61,6 +69,7 @@ pub(crate) struct Props {
 
 pub(crate) struct Slider {
     node: NodeRef,
+    trim_node: NodeRef,
 }
 
 impl Component for Slider {
@@ -70,6 +79,7 @@ impl Component for Slider {
     fn create(_: &Context<Self>) -> Self {
         Self {
             node: NodeRef::default(),
+            trim_node: NodeRef::default(),
         }
     }
 
@@ -79,6 +89,10 @@ impl Component for Slider {
             Msg::SetInput(input) => {
                 let value = gain::to_gain(input, &gain::SLIDER_STEPS);
                 ctx.props().ongain.emit(value);
+                false
+            }
+            Msg::SetTrim(knob) => {
+                ctx.props().ontrim.emit(gain::trim_to_gain(knob));
                 false
             }
         }
@@ -94,7 +108,12 @@ impl Component for Slider {
             }
         }
 
+        if old.trim != ctx.props().trim {
+            self.sync_trim(ctx);
+        }
+
         ctx.props().gain != old.gain
+            || ctx.props().trim != old.trim
             || ctx.props().disabled != old.disabled
             || ctx.props().from != old.from
             || ctx.props().from_color != old.from_color
@@ -115,6 +134,8 @@ impl Component for Slider {
             let value = value.to_string();
             input.set_value(&value);
         }
+
+        self.sync_trim(ctx);
     }
 
     #[inline]
@@ -274,9 +295,73 @@ impl Component for Slider {
             .callback(|_: MouseEvent| Msg::SetInput(gain::UNARY));
         let gain_display = format!("{} dB", gain::to_db(ctx.props().gain));
 
+        // A trim knob only appears where a trim exists — at the head of an input
+        // port's strip. It is horizontal and detented at unity, so a glance
+        // tells a corrected source from an untouched one.
+        let trim = ctx.props().trim.map(|trim| {
+            let oninput = ctx.link().callback(|e: InputEvent| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                Msg::SetTrim(str::parse::<i32>(&input.value()).unwrap_or(0))
+            });
+
+            let onwheel = Callback::from({
+                let link = ctx.link().clone();
+
+                move |e: WheelEvent| {
+                    let input: HtmlInputElement = e.target_unchecked_into();
+
+                    let Ok(value) = str::parse::<i32>(&input.value()) else {
+                        return;
+                    };
+
+                    if e.ctrl_key() {
+                        return;
+                    }
+
+                    // A tenth of a dB per notch is too fine to aim with, so the
+                    // wheel steps whole dB, or five at a time with shift.
+                    let delta = if e.shift_key() { 50 } else { 10 };
+
+                    let value = match e.delta_y() {
+                        v if v >= 1f64 => value - delta,
+                        v if v <= -1f64 => value + delta,
+                        _ => return,
+                    };
+
+                    let value = value.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
+
+                    e.prevent_default();
+                    link.send_message(Msg::SetTrim(value));
+                    input.set_value(&value.to_string());
+                }
+            });
+
+            let onreset = ctx.link().callback(|_: MouseEvent| Msg::SetTrim(0));
+            let trim_display = format!("{} dB", gain::to_trim_db(trim));
+
+            html! {
+                <trim data-test="trim" title="Input trim: applied ahead of the meter and the fader">
+                    <span class="trim-label">{"TRIM"}</span>
+                    <span class="trim-value clickable" title="Click to reset to 0 dB" onclick={onreset}>
+                        {trim_display}
+                    </span>
+                    <input
+                        ref={&self.trim_node}
+                        class="trim"
+                        type="range"
+                        min={gain::TRIM_MIN.to_string()}
+                        max={gain::TRIM_MAX.to_string()}
+                        disabled={ctx.props().disabled}
+                        {onwheel}
+                        {oninput} />
+                </trim>
+            }
+        });
+
         html! {
             <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
                 {config}
+                {trim}
 
                 <ports>
                     {from}
@@ -319,5 +404,24 @@ impl Component for Slider {
                 </section>
             </slider>
         }
+    }
+}
+
+impl Slider {
+    /// Push the trim prop into the range element.
+    ///
+    /// A range input's DOM value does not follow its `value` attribute once the
+    /// user has touched it, so the knob is driven imperatively, exactly like the
+    /// fader beside it.
+    fn sync_trim(&self, ctx: &Context<Self>) {
+        let Some(trim) = ctx.props().trim else {
+            return;
+        };
+
+        let Some(input) = self.trim_node.cast::<HtmlInputElement>() else {
+            return;
+        };
+
+        input.set_value(&gain::trim_from_gain(trim).to_string());
     }
 }

@@ -205,6 +205,7 @@ impl Component for App {
                         kind,
                         color,
                         gain,
+                        trim,
                         mute,
                         solo,
                         analyze,
@@ -220,6 +221,7 @@ impl Component for App {
                             port.color = color;
                             port.analyze = analyze;
                             port.meter = meter;
+                            port.trim = trim;
                             port.slider.gain = gain;
                             port.slider.mute = mute;
                             port.slider.solo = solo;
@@ -235,6 +237,7 @@ impl Component for App {
                                 color,
                                 analyze,
                                 meter,
+                                trim,
                                 slider: BusLink {
                                     enabled: true,
                                     gain,
