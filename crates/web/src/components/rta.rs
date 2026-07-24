@@ -12,10 +12,11 @@
 //! the same channel as the meters; the sample rate is what lets each bin be
 //! labelled with a real frequency.
 
-use api::SampleTarget;
+use api::{ChainHost, SampleTarget};
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
+use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -49,6 +50,9 @@ struct Series {
     name: String,
     color: &'static str,
     db: Vec<f32>,
+    /// The engaged equalizers shaping this trace, drawn over it in the same
+    /// colour so it is obvious which spectrum a curve belongs to.
+    equalizers: Vec<crate::state::Plugin>,
 }
 
 /// A log-frequency band: the bin range it covers and its frequency edges.
@@ -68,15 +72,21 @@ pub(crate) fn rta() -> Html {
     let hover = use_state(|| None::<f64>);
     let svg_ref = use_node_ref();
 
-    // Collect the analyzed targets, in a stable order, with a display name.
-    let mut targets: Vec<(SampleTarget, String)> = Vec::new();
+    // Collect the analyzed targets, in a stable order, with a display name and
+    // the chain whose equalizers shape them — which is what the response overlay
+    // is drawn from.
+    let mut targets: Vec<(SampleTarget, String, Option<ChainHost>)> = Vec::new();
     {
         let ports = global.ports().borrow();
         let buses = global.buses().borrow();
 
         for p in ports.values() {
             if p.analyze {
-                targets.push((SampleTarget::Port { id: p.id }, p.name.clone()));
+                targets.push((
+                    SampleTarget::Port { id: p.id },
+                    p.name.clone(),
+                    Some(ChainHost::Port { id: p.id }),
+                ));
             }
         }
 
@@ -84,6 +94,12 @@ pub(crate) fn rta() -> Html {
             if !b.analyze {
                 continue;
             }
+
+            targets.push((
+                SampleTarget::Bus { id: b.id },
+                format!("{} master", b.name),
+                Some(ChainHost::Bus { id: b.id }),
+            ));
 
             // Sort links for a stable trace order across frames.
             let mut links: Vec<_> = b.links.iter().filter(|(_, l)| l.enabled).collect();
@@ -102,12 +118,16 @@ pub(crate) fn rta() -> Html {
                     b.name.clone()
                 };
 
+                // A route is a signal on its way through the bus, not a chain
+                // host of its own: what shapes it is the source's chain and the
+                // bus's, which are already drawn against their own traces.
                 targets.push((
                     SampleTarget::BusLink {
                         id: b.id,
                         link: *link,
                     },
                     name,
+                    None,
                 ));
             }
         }
@@ -119,9 +139,9 @@ pub(crate) fn rta() -> Html {
     // Expand each target into one entry per channel it published, so a stereo
     // source draws a trace per side rather than being summarized by one. The
     // channel count comes from the frame itself, so it always matches the data.
-    let traces: Vec<(SampleTarget, usize, String)> = targets
+    let traces: Vec<(SampleTarget, usize, String, Option<ChainHost>)> = targets
         .iter()
-        .flat_map(|(target, name)| {
+        .flat_map(|(target, name, host)| {
             let channels = borrow.spectrum_channels(*target);
 
             (0..channels).map(move |channel| {
@@ -134,7 +154,12 @@ pub(crate) fn rta() -> Html {
                     name.clone()
                 };
 
-                (*target, channel, name)
+                // Both sides of a stereo target share one chain, so only the
+                // first draws its response — two identical curves on top of each
+                // other would just look like one thicker one.
+                let host = (channel == 0).then_some(*host).flatten();
+
+                (*target, channel, name, host)
             })
         })
         .collect();
@@ -143,7 +168,7 @@ pub(crate) fn rta() -> Html {
     // Find it from any channel that already has a spectrum.
     let bin_count = traces
         .iter()
-        .filter_map(|(t, channel, _)| borrow.spectrum(*t, *channel))
+        .filter_map(|(t, channel, ..)| borrow.spectrum(*t, *channel))
         .map(<[f32]>::len)
         .find(|&n| n >= 3);
 
@@ -178,17 +203,26 @@ pub(crate) fn rta() -> Html {
 
     let f_min = bands.first().map(|b| b.f_lo).unwrap_or(bin_hz);
     let f_max = bands.last().map(|b| b.f_hi).unwrap_or(sample_rate / 2.0);
-    let log_span = (f_max / f_min).ln();
 
-    // Map a frequency to an x in viewBox units, and a dB value to a y.
-    let x_of = |f: f64| ((f / f_min).ln() / log_span).clamp(0.0, 1.0) * VB_W;
-    let y_of = |db: f64| ((-db / FLOOR_DB).clamp(0.0, 1.0)) * VB_H;
+    // The same mapping an overlaid equalizer response is drawn with, so a curve
+    // lands exactly on the spectrum it is describing.
+    let view = Viewport {
+        width: VB_W,
+        height: VB_H,
+        f_min,
+        f_max,
+        floor_db: FLOOR_DB,
+        ceiling_db: 0.0,
+    };
+
+    let x_of = |f: f64| view.x_of(f);
+    let y_of = |db: f64| view.y_of(db);
 
     // Build a trace (per-band dB) for each analyzed channel that has data.
     let series: Vec<Series> = traces
         .iter()
         .enumerate()
-        .filter_map(|(i, (target, channel, name))| {
+        .filter_map(|(i, (target, channel, name, host))| {
             let bins = borrow.spectrum(*target, *channel)?;
 
             if bins.len() < 3 {
@@ -205,10 +239,24 @@ pub(crate) fn rta() -> Html {
                 })
                 .collect();
 
+            // The equalizers shaping this trace, so their response can be drawn
+            // over the spectrum they produced it from.
+            let equalizers = host
+                .map(|host| {
+                    global
+                        .plugins()
+                        .borrow()
+                        .equalizers(host)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+
             Some(Series {
                 name: name.clone(),
                 color: PALETTE[i % PALETTE.len()],
                 db,
+                equalizers,
             })
         })
         .collect();
@@ -258,6 +306,23 @@ pub(crate) fn rta() -> Html {
             <polyline class="rta-trace" points={points} style={format!("stroke: {}", s.color)} />
         }
     });
+
+    // The equalizer curves of every analyzed channel, laid over the spectra they
+    // shape. Drawn after the traces so a curve is never hidden behind one.
+    let overlays = series
+        .iter()
+        .filter(|s| !s.equalizers.is_empty())
+        .map(|s| {
+            html! {
+                <EqOverlay
+                    plugins={s.equalizers.clone()}
+                    rate={sample_rate as f32}
+                    view={view}
+                    color={s.color.to_owned()}
+                />
+            }
+        })
+        .collect::<Html>();
 
     // Hover cursor + readout.
     let cursor = hover.as_ref().map(|&t| {
@@ -337,6 +402,7 @@ pub(crate) fn rta() -> Html {
                 { for db_grid }
                 { freq_grid }
                 { for traces }
+                { overlays }
                 { cursor }
             </svg>
             { readout }

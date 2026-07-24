@@ -419,10 +419,19 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
 
                 html! {
                     <span class="member-token bus-token" title={format!("Bus '{}': {} → {}", name, from_port, to_port)}>
-                        {format!("{}→{}", 
+                        {format!("{}→{}",
                             summarize(from_port),
                             summarize(to_port)
                         )}
+                    </span>
+                }
+            }
+            ControlTarget::Bus { id } => {
+                let name = buses.get(id).map(|b| b.name.as_str()).unwrap_or("?");
+
+                html! {
+                    <span class="member-token bus-token" title={format!("Bus master: {name}")}>
+                        {summarize(name).to_string()}
                     </span>
                 }
             }

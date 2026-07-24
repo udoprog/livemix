@@ -44,6 +44,8 @@ pub(crate) enum SampleSource {
     None,
     Port(PortId),
     Bus(BusId, Link),
+    /// A bus master: everything the bus delivers, after its own fader.
+    BusMaster(BusId),
 }
 
 impl SampleSource {
@@ -54,6 +56,7 @@ impl SampleSource {
             SampleSource::None => None,
             SampleSource::Port(id) => Some(SampleTarget::Port { id }),
             SampleSource::Bus(id, link) => Some(SampleTarget::BusLink { id, link }),
+            SampleSource::BusMaster(id) => Some(SampleTarget::Bus { id }),
         }
     }
 }

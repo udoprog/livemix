@@ -13,7 +13,7 @@ use tokio::time::{self, Duration};
 use tower_http::cors::{AllowMethods, AllowOrigin, CorsLayer};
 use tracing::Instrument;
 
-use crate::shared::ClientEvent;
+use crate::shared::{self, ClientEvent};
 use crate::{Shared, SharedClient, SpectraFrame};
 
 pub(crate) fn common_routes(router: Router, shared: Shared) -> Router {
@@ -93,14 +93,7 @@ async fn handler(
                         continue;
                     };
 
-                    server.broadcast(api::StateEvent::BusUpdated(api::BusUpdatedEvent {
-                        bus_id,
-                        order: bus.order,
-                        name: bus.name.clone(),
-                        kind: bus.kind,
-                        gain: bus.gain,
-                        analyze: bus.analyze,
-                    }))?;
+                    server.broadcast(bus_event(bus_id, bus))?;
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     server
@@ -227,6 +220,21 @@ async fn handler(
                         api::RuntimeLinksEvent { links },
                     ))?;
                 }
+                ClientEvent::PluginsChanged(host) => {
+                    let plugins = shared.plugins().lock();
+
+                    if let Some(chain) = plugins.get(&host) {
+                        for p in chain {
+                            server.broadcast(plugin_event(host, p))?;
+                        }
+                    }
+                }
+                ClientEvent::PluginRemoved(host, id) => {
+                    server.broadcast(api::StateEvent::PluginRemoved(api::PluginRemovedEvent {
+                        host,
+                        id,
+                    }))?;
+                }
             }
         }
 
@@ -261,6 +269,8 @@ async fn handler(
             let buses = shared.shared_buses();
 
             for b in buses.values() {
+                server.broadcast(bus_event(b.id, b))?;
+
                 for (link, bl) in b.links.iter() {
                     server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id: b.id,
@@ -276,9 +286,51 @@ async fn handler(
                     }))?;
                 }
             }
+
+            drop(buses);
+
+            let plugins = shared.plugins().lock();
+
+            for (&host, chain) in plugins.iter() {
+                for p in chain {
+                    server.broadcast(plugin_event(host, p))?;
+                }
+            }
         }
 
         Ok(())
+    }
+
+    /// The wire form of a bus, which both the event path and the bulk re-sync
+    /// broadcast identically.
+    fn bus_event(bus_id: api::BusId, bus: &shared::Bus) -> api::StateEvent {
+        api::StateEvent::BusUpdated(api::BusUpdatedEvent {
+            bus_id,
+            order: bus.order,
+            name: bus.name.clone(),
+            kind: bus.kind,
+            gain: bus.state.gain,
+            mute: bus.state.mute,
+            solo: bus.state.solo,
+            meter: bus.meter_insertion,
+            analyze: bus.analyze,
+        })
+    }
+
+    /// The wire form of a plugin instance, settings and all.
+    fn plugin_event(host: api::ChainHost, p: &shared::Plugin) -> api::StateEvent {
+        api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
+            host,
+            id: p.id,
+            kind: p.kind,
+            insertion: p.insertion,
+            order: p.order,
+            enabled: p.enabled,
+            settings: p
+                .settings()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        })
     }
 
     async fn run(socket: WebSocket, client: SharedClient) -> Result<()> {
@@ -295,6 +347,7 @@ async fn handler(
         server.broadcast(api::StateEvent::Started)?;
 
         let mut samples = Vec::new();
+        let mut plugin_levels = Vec::new();
         let mut spectra = SpectraFrame::default();
         let mut timings = time::interval(Duration::from_secs(1));
 
@@ -326,8 +379,21 @@ async fn handler(
 
                     client.take_samples(&mut samples);
 
+                    // Plugin levels are read straight from their cells rather
+                    // than routed through the sampler: they are already atomic,
+                    // and reading them here pairs them with the meters of the
+                    // same instant.
+                    plugin_levels.clear();
+
+                    for chain in client.shared().plugins().lock().values() {
+                        for p in chain.iter().filter(|p| p.enabled) {
+                            plugin_levels.push((p.id, p.levels.load()));
+                        }
+                    }
+
                     server.broadcast(api::SamplesBody {
                         samples: samples.clone(),
+                        plugins: plugin_levels.clone(),
                     })?;
                 }
                 _ = client.spectra_notified() => {
@@ -620,6 +686,90 @@ impl ws::Handler for MyHandler {
                     request.bus_id,
                     request.link,
                     request.channels,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusMeter => {
+                let Some(request) = incoming.read::<api::SetBusMeterRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_bus_meter_insertion(request.bus_id, request.meter);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::AddPlugin => {
+                let Some(request) = incoming.read::<api::AddPluginRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .add_plugin(request.host, request.kind, request.insertion);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemovePlugin => {
+                let Some(request) = incoming.read::<api::RemovePluginRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .remove_plugin(request.host, request.plugin_id);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::ReorderPlugin => {
+                let Some(request) = incoming.read::<api::ReorderPluginRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .reorder_plugin(request.host, request.plugin_id, request.delta);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginEnabled => {
+                let Some(request) = incoming.read::<api::SetPluginEnabledRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_plugin_enabled(
+                    request.host,
+                    request.plugin_id,
+                    request.enabled,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginInsertion => {
+                let Some(request) = incoming.read::<api::SetPluginInsertionRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_plugin_insertion(
+                    request.host,
+                    request.plugin_id,
+                    request.insertion,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginSetting => {
+                let Some(request) = incoming.read::<api::SetPluginSettingRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_plugin_setting(
+                    request.host,
+                    request.plugin_id,
+                    request.key,
+                    &request.value,
                 );
 
                 outgoing.write(api::Empty);

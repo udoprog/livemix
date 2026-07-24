@@ -92,6 +92,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetBusMeter;
+    impl Endpoint for SetBusMeter {
+        impl Request for SetBusMeterRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPortTrim;
     impl Endpoint for SetPortTrim {
         impl Request for SetPortTrimRequest;
@@ -143,6 +149,42 @@ api::define! {
     pub type SetGraphLinkEnabled;
     impl Endpoint for SetGraphLinkEnabled {
         impl Request for SetGraphLinkEnabledRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type AddPlugin;
+    impl Endpoint for AddPlugin {
+        impl Request for AddPluginRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemovePlugin;
+    impl Endpoint for RemovePlugin {
+        impl Request for RemovePluginRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type ReorderPlugin;
+    impl Endpoint for ReorderPlugin {
+        impl Request for ReorderPluginRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPluginEnabled;
+    impl Endpoint for SetPluginEnabled {
+        impl Request for SetPluginEnabledRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPluginInsertion;
+    impl Endpoint for SetPluginInsertion {
+        impl Request for SetPluginInsertionRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPluginSetting;
+    impl Endpoint for SetPluginSetting {
+        impl<'de> Request for SetPluginSettingRequest<'de>;
         type Response<'de> = Empty;
     }
 
@@ -317,6 +359,13 @@ id! {
     pub struct ControlGroupId;
     /// A persistent link between a livemix port and an external PipeWire port.
     pub struct GraphLinkId;
+    /// One instantiated plugin in a chain.
+    ///
+    /// Plugins are stored one table per host kind, so an identifier is only
+    /// unique within its own table. Everything that names a plugin names it as
+    /// a [`ChainHost`] and a [`PluginId`] together, so uniqueness across tables
+    /// is never relied on.
+    pub struct PluginId;
 }
 
 /// The target of a control group.
@@ -327,6 +376,8 @@ pub enum ControlTarget {
     Port { id: PortId },
     #[musli(Text, name = "bus-link")]
     BusLink { id: BusId, link: Link },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
 }
 
 /// The target of a sample.
@@ -337,6 +388,212 @@ pub enum SampleTarget {
     Port { id: PortId },
     #[musli(Text, name = "bus-link")]
     BusLink { id: BusId, link: Link },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+}
+
+/// What a plugin chain is attached to.
+///
+/// This is what selects which pair of tables a plugin lives in — `port_plugins`
+/// or `bus_plugins` — so it is never itself a stored column. Nothing in the
+/// schema is polymorphic over it.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type")]
+pub enum ChainHost {
+    /// The chain of an input or output port.
+    #[musli(Text, name = "port")]
+    Port { id: PortId },
+    /// The chain of a mix bus, around its master fader.
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+}
+
+/// Which builtin plugin an instance is.
+///
+/// Serialized as the text the user sees, `builtin:<name>`, so the database says
+/// what a row is without a discriminant table to consult. Only builtin plugins
+/// exist today; the prefix is what leaves room for anything else.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PluginKind {
+    /// A parametric equalizer with switchable high-pass and low-pass filters.
+    #[musli(Text, name = "builtin:eq")]
+    Eq,
+    /// A compressor with a soft knee.
+    #[musli(Text, name = "builtin:compressor")]
+    Compressor,
+    /// A downward expander, which at high ratios is a noise gate.
+    #[musli(Text, name = "builtin:expander")]
+    Expander,
+}
+
+impl PluginKind {
+    /// Every builtin plugin, in the order they are offered.
+    pub const ALL: &'static [PluginKind] =
+        &[PluginKind::Eq, PluginKind::Compressor, PluginKind::Expander];
+
+    /// The stable string this plugin is stored and displayed as.
+    #[inline]
+    pub fn short(self) -> &'static str {
+        match self {
+            PluginKind::Eq => "builtin:eq",
+            PluginKind::Compressor => "builtin:compressor",
+            PluginKind::Expander => "builtin:expander",
+        }
+    }
+
+    /// A human-readable name for the plugin.
+    #[inline]
+    pub fn label(self) -> &'static str {
+        match self {
+            PluginKind::Eq => "Equalizer",
+            PluginKind::Compressor => "Compressor",
+            PluginKind::Expander => "Expander",
+        }
+    }
+}
+
+impl fmt::Display for PluginKind {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for PluginKind {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "builtin:eq" => Ok(PluginKind::Eq),
+            "builtin:compressor" => Ok(PluginKind::Compressor),
+            "builtin:expander" => Ok(PluginKind::Expander),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Written as text; read back through [`FromStr`] by the loader rather than by a
+/// `FromColumn` impl. A plugin whose kind we do not recognize cannot be
+/// instantiated as anything, and there is no sentinel it could safely decode to,
+/// so the row has to be skipped — which a column decoder has no way to do
+/// without failing the whole query.
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for PluginKind {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        self.short().bind_value(stmt, index)
+    }
+}
+
+/// The value of one plugin setting.
+///
+/// Settings are stored in an `ANY` column, so a value keeps the storage class it
+/// was written with instead of every parameter being flattened into a real. A
+/// discrete parameter — a toggle, a filter type — stays an integer, and reads
+/// back as one.
+///
+/// What an integer *means* is not this type's business: the plugin's parameter
+/// descriptor is what says whether `1` is a boolean or the second variant of an
+/// enum. That keeps the storage layer from having to know anything about DSP.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub enum PluginValue {
+    /// An integer: a boolean, or an enum discriminant.
+    Int(i64),
+    /// A continuous value — a frequency, a gain, a time constant.
+    Float(f64),
+    /// Text. No builtin plugin uses one yet; it exists so an `ANY` column that
+    /// holds text still round-trips instead of failing the load.
+    Text(String),
+}
+
+impl PluginValue {
+    /// The value as an integer, if it is one.
+    #[inline]
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::Int(n) => Some(*n),
+            Self::Float(..) | Self::Text(..) => None,
+        }
+    }
+
+    /// The value as a real. An integer widens, since the distinction is about
+    /// how it is stored rather than what it denotes.
+    #[inline]
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Float(n) => Some(*n),
+            Self::Int(n) => Some(*n as f64),
+            Self::Text(..) => None,
+        }
+    }
+
+    /// The value as a boolean, which is how a toggle is stored.
+    #[inline]
+    pub fn as_bool(&self) -> Option<bool> {
+        Some(self.as_i64()? != 0)
+    }
+
+    /// The value as text, if it is text.
+    #[inline]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Text(s) => Some(s.as_str()),
+            Self::Int(..) | Self::Float(..) => None,
+        }
+    }
+}
+
+impl fmt::Display for PluginValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(n) => write!(f, "{n}"),
+            Self::Float(n) => write!(f, "{n}"),
+            Self::Text(s) => f.write_str(s),
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for PluginValue {
+    type Type = ::sqll::ty::Any;
+
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Any) -> ::sqll::Result<Self> {
+        let value = ::sqll::Value::from_column(stmt, index)?;
+
+        // Integer before float: an INTEGER storage class must not decay into a
+        // real, or a toggle would read back as `0.0` and stop being a toggle.
+        if let Some(n) = value.as_integer() {
+            return Ok(PluginValue::Int(n));
+        }
+
+        if let Some(n) = value.as_float() {
+            return Ok(PluginValue::Float(n));
+        }
+
+        if let Some(s) = value.as_text() {
+            let s = s
+                .to_str()
+                .map_err(|e| ::sqll::Error::new(::sqll::Code::MISMATCH, e))?;
+            return Ok(PluginValue::Text(s.to_owned()));
+        }
+
+        Err(::sqll::Error::new(
+            ::sqll::Code::MISMATCH,
+            "plugin value must be an integer, real or text",
+        ))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for PluginValue {
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        match self {
+            PluginValue::Int(n) => n.bind_value(stmt, index),
+            PluginValue::Float(n) => n.bind_value(stmt, index),
+            PluginValue::Text(s) => s.as_str().bind_value(stmt, index),
+        }
+    }
 }
 
 /// A link.
@@ -1620,8 +1877,14 @@ pub struct BusUpdatedEvent {
     /// The channel layout of the bus, which is the default routing its links
     /// take.
     pub kind: Kind,
-    /// The gain of the bus.
+    /// The master gain of the bus.
     pub gain: f32,
+    /// Whether the bus master is muted.
+    pub mute: bool,
+    /// Whether the bus master is soloed.
+    pub solo: bool,
+    /// Where the bus master's meter (and analyzer) taps its signal.
+    pub meter: Insertion,
     /// Whether frequency-domain (spectrum) analysis is enabled for the bus's
     /// links.
     pub analyze: bool,
@@ -1799,6 +2062,15 @@ pub struct SetPortMeterRequest {
     pub meter: Insertion,
 }
 
+/// Set the pre/post-fader tap point for a bus master's meter (and analyzer).
+#[derive(Debug, Encode, Decode)]
+pub struct SetBusMeterRequest {
+    /// The bus to update.
+    pub bus_id: BusId,
+    /// Where the bus master meter (and spectrum) taps its signal.
+    pub meter: Insertion,
+}
+
 /// The quietest an input trim can be set to, in decibels.
 ///
 /// Trim corrects a source that arrives too hot or too quiet before it reaches
@@ -1926,6 +2198,119 @@ pub struct SetLinkInsertionRequest {
 pub struct LinkRemovedEvent {
     pub bus_id: BusId,
     pub link: Link,
+}
+
+/// Instantiate a plugin at the end of one of a host's two chains.
+#[derive(Debug, Encode, Decode)]
+pub struct AddPluginRequest {
+    /// The chain host to add the plugin to.
+    pub host: ChainHost,
+    /// Which builtin plugin to instantiate.
+    pub kind: PluginKind,
+    /// Which of the host's two chains to append to.
+    pub insertion: Insertion,
+}
+
+/// Remove a plugin and everything it had configured.
+#[derive(Debug, Encode, Decode)]
+pub struct RemovePluginRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to remove.
+    pub plugin_id: PluginId,
+}
+
+/// Move a plugin within its chain.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderPluginRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to move.
+    pub plugin_id: PluginId,
+    /// How far to move it, in slots.
+    pub delta: i32,
+}
+
+/// Bypass or engage a plugin, leaving it in its chain either way.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginEnabledRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// Whether the plugin should process.
+    pub enabled: bool,
+}
+
+/// Move a plugin between the host's pre-fader and post-fader chains.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginInsertionRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// Which chain it should sit in.
+    pub insertion: Insertion,
+}
+
+/// Set one of a plugin's settings.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginSettingRequest<'de> {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// The parameter key, as named by the plugin's descriptor.
+    pub key: &'de str,
+    /// The value to store.
+    pub value: PluginValue,
+}
+
+/// A plugin has been added, moved, or otherwise changed structurally.
+///
+/// Carries the whole instance rather than a delta: an instance is small, and a
+/// client that has just connected needs the same message as one that has been
+/// watching all along.
+#[derive(Debug, Encode, Decode)]
+pub struct PluginUpdatedEvent {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin identifier.
+    pub id: PluginId,
+    /// Which builtin plugin this is.
+    pub kind: PluginKind,
+    /// Which of the host's two chains it sits in.
+    pub insertion: Insertion,
+    /// Its position within that chain.
+    pub order: u32,
+    /// Whether it processes, as opposed to being bypassed in place.
+    pub enabled: bool,
+    /// Every setting it has stored, keyed by parameter key. A parameter that has
+    /// never been touched is absent, and the client falls back to the
+    /// descriptor's default.
+    pub settings: Vec<(String, PluginValue)>,
+}
+
+/// A plugin has been removed.
+#[derive(Debug, Encode, Decode)]
+pub struct PluginRemovedEvent {
+    /// The chain host the plugin belonged to.
+    pub host: ChainHost,
+    /// The plugin identifier.
+    pub id: PluginId,
+}
+
+/// What a dynamics plugin is doing to the signal right now, for the transfer
+/// curve's operating point.
+#[derive(Debug, Default, Clone, Copy, Encode, Decode)]
+pub struct PluginLevels {
+    /// The detector's level entering the plugin, in dBFS.
+    pub input: f32,
+    /// The level leaving it, in dBFS.
+    pub output: f32,
+    /// How much gain the plugin is applying, in decibels. Negative for a
+    /// compressor reducing, negative for an expander attenuating, zero at rest.
+    pub reduction: f32,
 }
 
 /// Add a persistent link between a livemix port and an external PipeWire port.
@@ -2125,6 +2510,10 @@ pub enum StateEvent {
     ExternalPortRemoved(ExternalPortEvent),
     /// The set of live links the backend maintains has changed.
     RuntimeLinksUpdated(RuntimeLinksEvent),
+    /// A plugin has been added or changed.
+    PluginUpdated(PluginUpdatedEvent),
+    /// A plugin has been removed.
+    PluginRemoved(PluginRemovedEvent),
 }
 
 impl StateEvent {
@@ -2148,6 +2537,8 @@ impl StateEvent {
             StateEvent::ExternalPortDiscovered(_) => "external-port-discovered",
             StateEvent::ExternalPortRemoved(_) => "external-port-removed",
             StateEvent::RuntimeLinksUpdated(_) => "runtime-links-updated",
+            StateEvent::PluginUpdated(_) => "plugin-updated",
+            StateEvent::PluginRemoved(_) => "plugin-removed",
         }
     }
 }
@@ -2157,6 +2548,10 @@ impl StateEvent {
 pub struct SamplesBody {
     /// Samples collected, one entry per target with a level per channel.
     pub samples: Vec<(SampleTarget, MeterLevels)>,
+    /// Live levels for every dynamics plugin that is processing, one entry per
+    /// instance. Rides along with the meters because it is the same kind of
+    /// data at the same rate — something a curve is drawn against, not state.
+    pub plugins: Vec<(PluginId, PluginLevels)>,
 }
 
 /// A frame of frequency-domain (spectrum) magnitudes for the targets that have

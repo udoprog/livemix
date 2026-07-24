@@ -15,6 +15,8 @@ pub(crate) enum ConfigTarget {
     Port(PortId),
     /// A bus route from one port to another.
     BusLink(BusId, Link),
+    /// A bus configuration.
+    Bus(BusId),
 }
 
 pub(crate) enum Msg {
@@ -92,6 +94,12 @@ impl Component for ConfigModal {
                             link,
                             meter,
                         })
+                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                        .send(),
+                    ConfigTarget::Bus(bus_id) => self
+                        .ws
+                        .request()
+                        .body(api::SetBusMeterRequest { bus_id, meter })
                         .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                         .send(),
                 };
@@ -238,6 +246,17 @@ impl ConfigModal {
                     title,
                     meter: bl.map(|l| l.meter).unwrap_or_default(),
                     insertion: Some(bl.map(|l| l.insertion).unwrap_or_default()),
+                    trim: None,
+                }
+            }
+            ConfigTarget::Bus(bus_id) => {
+                let buses = self.global.buses().borrow();
+                let b = buses.get(&bus_id);
+
+                Current {
+                    title: b.map(|b| AttrValue::from(b.name.clone())).unwrap_or_else(|| AttrValue::from("Bus")),
+                    meter: b.map(|b| b.meter).unwrap_or_default(),
+                    insertion: None,
                     trim: None,
                 }
             }

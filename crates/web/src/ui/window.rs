@@ -13,13 +13,15 @@
 //! captures `mousemove`/`mouseup`, so no manual event-listener lifecycle is
 //! needed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
+use api::ChainHost;
 use musli_web::web03::prelude::*;
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::Rta;
+use crate::components::{Plugins, Rta};
 use crate::state::Global;
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
@@ -28,13 +30,60 @@ use crate::state::Global;
 pub(crate) enum WindowId {
     /// The realtime analyzer.
     Rta,
+    /// The plugin chains of one host.
+    Plugins(ChainHost),
+}
+
+/// Which plugin windows are open, and how to open one.
+///
+/// The analyzer's presence is derived from state — it is up whenever something
+/// is being analyzed — but a plugin window is opened deliberately, so the set
+/// has to live somewhere both the mixer and the window manager can see. It is
+/// owned by the app and handed down as context, which is also what lets the
+/// window's own close button reach it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PluginWindows {
+    open: Rc<BTreeSet<ChainHost>>,
+    toggle: Callback<ChainHost>,
+}
+
+impl PluginWindows {
+    pub(crate) fn new(open: Rc<BTreeSet<ChainHost>>, toggle: Callback<ChainHost>) -> Self {
+        Self { open, toggle }
+    }
+
+    /// Open the window for a host, or close it if it is already open.
+    #[inline]
+    pub(crate) fn toggle(&self, host: ChainHost) {
+        self.toggle.emit(host);
+    }
+
+    #[inline]
+    pub(crate) fn is_open(&self, host: ChainHost) -> bool {
+        self.open.contains(&host)
+    }
+
+    #[inline]
+    fn iter(&self) -> impl Iterator<Item = ChainHost> + '_ {
+        self.open.iter().copied()
+    }
 }
 
 impl WindowId {
     /// The title shown in the window's titlebar.
-    fn title(self) -> &'static str {
+    fn title(self, global: &Global) -> String {
         match self {
-            WindowId::Rta => "RTA",
+            WindowId::Rta => "RTA".to_owned(),
+            WindowId::Plugins(ChainHost::Port { id }) => {
+                let ports = global.ports().borrow();
+                let name = ports.get(&id).map(|p| p.name.as_str()).unwrap_or("?");
+                format!("FX · {name}")
+            }
+            WindowId::Plugins(ChainHost::Bus { id }) => {
+                let buses = global.buses().borrow();
+                let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
+                format!("FX · {name} master")
+            }
         }
     }
 }
@@ -73,6 +122,7 @@ struct Drag {
 pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
+    SetPluginWindows(PluginWindows),
     /// Toggle a window between docked and floating.
     ToggleFloat(WindowId),
     /// Begin dragging a floating window from its titlebar.
@@ -107,6 +157,8 @@ pub(crate) struct WindowManager {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    plugin_windows: PluginWindows,
+    _plugin_windows_handle: ContextHandle<PluginWindows>,
     /// Placement state per window, created lazily on first interaction.
     windows: HashMap<WindowId, WinUi>,
     /// The current titlebar drag, if any.
@@ -143,6 +195,7 @@ impl WindowManager {
 
         let body = match id {
             WindowId::Rta => html! { <Rta /> },
+            WindowId::Plugins(host) => html! { <Plugins {host} /> },
         };
 
         let (class, style, node_ref) = if ui.floating {
@@ -161,7 +214,7 @@ impl WindowManager {
         html! {
             <div {class} style={style} ref={node_ref}>
                 <div class="window-title" onmousedown={on_drag_start}>
-                    <span class="window-title-text">{id.title()}</span>
+                    <span class="window-title-text">{id.title(&self.global)}</span>
                     <span
                         class="window-actions"
                         onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -238,11 +291,18 @@ impl Component for WindowManager {
             .context::<Global>(ctx.link().callback(Msg::SetGlobal))
             .expect("missing global");
 
+        let (plugin_windows, _plugin_windows_handle) = ctx
+            .link()
+            .context::<PluginWindows>(ctx.link().callback(Msg::SetPluginWindows))
+            .expect("missing plugin windows");
+
         Self {
             ws,
             _ws_handle,
             global,
             _global_handle,
+            plugin_windows,
+            _plugin_windows_handle,
             windows: HashMap::new(),
             drag: None,
             dock_ref: NodeRef::default(),
@@ -258,6 +318,10 @@ impl Component for WindowManager {
             }
             Msg::SetGlobal(global) => {
                 self.global = global;
+                true
+            }
+            Msg::SetPluginWindows(plugin_windows) => {
+                self.plugin_windows = plugin_windows;
                 true
             }
             Msg::ToggleFloat(id) => {
@@ -313,7 +377,10 @@ impl Component for WindowManager {
             }
             Msg::Close(id) => {
                 match id {
+                    // The analyzer is up because something is being analyzed, so
+                    // closing it means turning that off rather than hiding it.
                     WindowId::Rta => self.close_rta(ctx),
+                    WindowId::Plugins(host) => self.plugin_windows.toggle(host),
                 }
                 false
             }
@@ -330,8 +397,13 @@ impl Component for WindowManager {
         let mut docked = Vec::new();
         let mut floating = Vec::new();
 
-        if self.rta_active() {
-            let id = WindowId::Rta;
+        let present = self
+            .rta_active()
+            .then_some(WindowId::Rta)
+            .into_iter()
+            .chain(self.plugin_windows.iter().map(WindowId::Plugins));
+
+        for id in present {
             let ui = self.ui(id);
             let node = self.render_window(ctx, id, ui);
 

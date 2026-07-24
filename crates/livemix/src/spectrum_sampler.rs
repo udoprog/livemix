@@ -75,6 +75,9 @@ impl SpectrumSampler {
                     continue;
                 }
 
+                self.frame
+                    .push_cell(SampleTarget::Bus { id: b.id }, &b.spectrum);
+
                 for (&link, bl) in b.links.iter() {
                     if !bl.enabled {
                         continue;

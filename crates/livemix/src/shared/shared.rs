@@ -6,8 +6,9 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
-    Insertion, Kind, Link, MeterLevels, PortId, SampleTarget,
+    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
+    GraphLinkId, Insertion, Kind, Link, MeterLevels, PluginId, PluginKind, PluginValue, PortId,
+    SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -18,6 +19,17 @@ use crate::config::{self, Config};
 
 use super::spectra::SpectraFrame;
 use super::{ClientEvent, ClientNotify, SharedClient, client};
+
+/// Renumber a chain so a plugin's stored order matches its position.
+///
+/// Order is a position in the host's whole chain, not within one of its two
+/// halves: the insertion point is what splits them when processing, so a single
+/// sequence is enough to describe both and cannot get out of step with itself.
+fn renumber(chain: &mut [Plugin]) {
+    for (index, plugin) in chain.iter_mut().enumerate() {
+        plugin.order = index as u32;
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ControlGroup {
@@ -76,15 +88,19 @@ impl Shared {
         let mut buses = HashMap::new();
 
         for (id, b) in &config.buses {
-            let mut bus = Bus {
-                id: id.clone(),
-                order: b.order,
-                name: b.name.clone(),
-                kind: b.kind,
-                gain: b.gain,
-                analyze: b.analyze,
-                links: HashMap::new(),
-            };
+            let mut bus = Bus::from_state(
+                *id,
+                b.order,
+                b.name.clone(),
+                b.kind,
+                State {
+                    gain: b.gain,
+                    mute: b.mute,
+                    solo: b.solo,
+                },
+                b.meter,
+                b.analyze,
+            );
 
             for (&link, data) in &b.links {
                 bus.links.insert(link, data.to_shared());
@@ -105,6 +121,12 @@ impl Shared {
             .map(|gl| (gl.id, gl.to_shared()))
             .collect::<HashMap<_, _>>();
 
+        let plugins = config
+            .plugins
+            .iter()
+            .map(|(&host, chain)| (host, chain.iter().map(config::Plugin::to_shared).collect()))
+            .collect::<HashMap<_, _>>();
+
         Ok(Self {
             inner: Arc::new(Inner {
                 timings: Mutex::new(Timings {
@@ -121,6 +143,7 @@ impl Shared {
                 graph_links: Mutex::new(graph_links),
                 external_ports: Mutex::new(BTreeMap::new()),
                 runtime_links: Mutex::new(Vec::new()),
+                plugins: Mutex::new(plugins),
                 clients: Mutex::new(Slab::new()),
             }),
         })
@@ -200,6 +223,12 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn runtime_links(&self) -> &Mutex<Vec<RuntimeLink>> {
         &self.inner.runtime_links
+    }
+
+    /// Get the plugin chains, keyed by what they are attached to.
+    #[inline]
+    pub(crate) fn plugins(&self) -> &Mutex<HashMap<ChainHost, Vec<Plugin>>> {
+        &self.inner.plugins
     }
 
     /// Replace the live link set, notifying observers if it changed.
@@ -314,6 +343,13 @@ impl<'a> SharedState<'a> {
                             }
                         }
                     }
+                    ControlTarget::Bus { id } => {
+                        if let Some(bus) = buses.get_mut(&id) {
+                            f(&mut bus.state);
+                            bus.control.store(bus.state);
+                            changed = true;
+                        }
+                    }
                 }
             }
         }
@@ -384,7 +420,18 @@ impl<'a> SharedState<'a> {
             for id in removed {
                 self.inner.notify(ClientEvent::GraphLinkRemoved(id));
             }
+
+            self.drop_chain(ChainHost::Port { id: port_id });
         }
+    }
+
+    /// Drop a host's plugin chain, mirroring the database's cascade.
+    ///
+    /// No event is emitted: the rows are already gone from the database by the
+    /// same foreign key that removed the host, and observers learn the chain is
+    /// gone from the host's own removal.
+    fn drop_chain(&self, host: ChainHost) {
+        self.inner.plugins.lock().remove(&host);
     }
 
     /// Remove the given port.
@@ -631,7 +678,9 @@ impl<'a> SharedState<'a> {
         let mut buses = self.inner.buses.lock();
 
         if buses.remove(&bus_id).is_some() {
+            drop(buses);
             self.inner.notify(ClientEvent::BusRemoved(bus_id));
+            self.drop_chain(ChainHost::Bus { id: bus_id });
         }
     }
 
@@ -764,6 +813,207 @@ impl<'a> SharedState<'a> {
             // An unset map always routes something, so resolve it first.
             l.enabled = !channels.delivery(from, through, to).is_empty(from, to);
         });
+    }
+
+    /// Set where a bus master's meter (and analyzer) taps its signal.
+    pub(crate) fn set_bus_meter_insertion(&self, bus_id: BusId, meter: Insertion) {
+        let mut buses = self.inner.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        if bus.meter_insertion == meter {
+            return;
+        }
+
+        bus.meter_insertion = meter;
+        drop(buses);
+        self.inner.notify(ClientEvent::BusUpdated(bus_id));
+    }
+
+    /// Whether the port or bus a chain would hang off actually exists.
+    ///
+    /// A chain on a host that is gone could never be reached, never edited and
+    /// never cascaded away, so it is refused rather than created.
+    fn host_exists(&self, host: ChainHost) -> bool {
+        match host {
+            ChainHost::Port { id } => self.inner.ports.lock().contains_key(&id),
+            ChainHost::Bus { id } => self.inner.buses.lock().contains_key(&id),
+        }
+    }
+
+    /// Instantiate a plugin at the end of one of a host's chains.
+    pub(crate) fn add_plugin(&self, host: ChainHost, kind: PluginKind, insertion: Insertion) {
+        if !self.host_exists(host) {
+            return;
+        }
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+            let chain = plugins.entry(host).or_default();
+            let order = chain.len() as u32;
+            chain.push(Plugin::new(PluginId::random(), kind, insertion, order));
+        }
+
+        self.inner.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Remove a plugin, and with it everything stored for it.
+    pub(crate) fn remove_plugin(&self, host: ChainHost, plugin_id: PluginId) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(chain) = plugins.get_mut(&host) else {
+                return;
+            };
+
+            let Some(position) = chain.iter().position(|p| p.id == plugin_id) else {
+                return;
+            };
+
+            chain.remove(position);
+            renumber(chain);
+        }
+
+        // The removal has to land before the chain is re-stated, or persistence
+        // would write the row back out after deleting it.
+        self.inner
+            .notify(ClientEvent::PluginRemoved(host, plugin_id));
+        self.inner.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Move a plugin within its own chain.
+    ///
+    /// A plugin only ever moves past others at the same insertion point: the two
+    /// chains are separate lists as far as the user is concerned, and a slot
+    /// stepping over the fader would be a different operation entirely.
+    pub(crate) fn reorder_plugin(&self, host: ChainHost, plugin_id: PluginId, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(chain) = plugins.get_mut(&host) else {
+                return;
+            };
+
+            let Some(insertion) = chain
+                .iter()
+                .find(|p| p.id == plugin_id)
+                .map(|p| p.insertion)
+            else {
+                return;
+            };
+
+            let group = chain
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.insertion == insertion)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+
+            let Some(current) = group.iter().position(|&i| chain[i].id == plugin_id) else {
+                return;
+            };
+
+            let new = current
+                .saturating_add_signed(delta)
+                .min(group.len().saturating_sub(1));
+
+            if current == new {
+                return;
+            }
+
+            let (from, to) = (group[current], group[new]);
+            let plugin = chain.remove(from);
+            chain.insert(to, plugin);
+            renumber(chain);
+        }
+
+        self.inner.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Bypass or engage a plugin, leaving it in its chain either way.
+    pub(crate) fn set_plugin_enabled(&self, host: ChainHost, plugin_id: PluginId, enabled: bool) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if plugin.enabled == enabled {
+                return;
+            }
+
+            plugin.enabled = enabled;
+        }
+
+        self.inner.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Move a plugin between a host's pre-fader and post-fader chains.
+    pub(crate) fn set_plugin_insertion(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        insertion: Insertion,
+    ) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if plugin.insertion == insertion {
+                return;
+            }
+
+            plugin.insertion = insertion;
+        }
+
+        self.inner.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Set one of a plugin's settings.
+    ///
+    /// Turning a plugin's knob is the same kind of change as turning a fader, so
+    /// it takes the same coalescing path: the value goes straight into the
+    /// lock-free block the audio backend polls, and observers are marked dirty
+    /// rather than sent an event per change.
+    pub(crate) fn set_plugin_setting(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        key: &str,
+        value: &PluginValue,
+    ) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if !plugin.set_setting(key, value) {
+                return;
+            }
+        }
+
+        self.inner.mark_observers_state_dirty();
     }
 
     /// Create a new control group with the given target in it.
@@ -943,6 +1193,9 @@ pub(super) struct Inner {
     external_ports: Mutex<BTreeMap<ExternalPortKey, ExternalPort>>,
     // Live, non-persisted set of links the backend currently maintains.
     runtime_links: Mutex<Vec<RuntimeLink>>,
+    // Plugin chains, keyed by what they are attached to. Each host's chain is
+    // kept in processing order.
+    plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
@@ -1102,26 +1355,181 @@ pub struct Bus {
     /// The channel layout of the bus, which is the default routing its links
     /// take. A link with an explicit channel map overrides it.
     pub(crate) kind: Kind,
-    /// Master gain set on the bus.
-    pub(crate) gain: f32,
+    /// The master state of the bus: the gain applied to every route through it,
+    /// plus its mute and solo. A bus master is a fader like any other, so it
+    /// carries the same [`State`] a port or a route does.
+    pub(crate) state: State,
+    /// Where the bus master's meter (and analyzer) taps its signal.
+    pub(crate) meter_insertion: Insertion,
     /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
     /// Bus port settings.
     pub(crate) links: HashMap<Link, BusLink>,
+    /// Lock-free mirror of `state` read by the audio backend.
+    pub(crate) control: Arc<AtomicState>,
+    /// Lock-free meter level written by the audio backend.
+    pub(crate) meter: Arc<AtomicMeter>,
+    /// Latest spectrum magnitudes written by the audio backend when analysis is
+    /// enabled.
+    pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
 impl Bus {
     #[inline]
     fn new(id: BusId, order: u32, name: String, kind: Kind) -> Self {
+        Self::from_state(
+            id,
+            order,
+            name,
+            kind,
+            State {
+                gain: 1.0,
+                mute: false,
+                solo: false,
+            },
+            Insertion::default(),
+            false,
+        )
+    }
+
+    #[inline]
+    fn from_state(
+        id: BusId,
+        order: u32,
+        name: String,
+        kind: Kind,
+        state: State,
+        meter_insertion: Insertion,
+        analyze: bool,
+    ) -> Self {
         Self {
             id,
             order,
             name,
             kind,
-            gain: 1.0,
-            analyze: false,
+            state,
+            meter_insertion,
+            analyze,
             links: HashMap::new(),
+            control: AtomicState::shared(state),
+            meter: AtomicMeter::shared(MeterLevels::default()),
+            spectrum: AtomicSpectrum::shared(),
         }
+    }
+}
+
+/// One instantiated plugin in a chain.
+///
+/// The stored settings and the audio thread's view of them are deliberately two
+/// different things. `settings` is what persistence and the browser see: keyed,
+/// typed, and only holding what has been set. `params` is what the audio thread
+/// sees: a dense block of `f32` in descriptor order, with no keys, no
+/// allocation, and no locking. Everything that changes a setting updates both.
+#[derive(Debug, Clone)]
+pub struct Plugin {
+    /// The plugin identifier, unique within its host's own table.
+    pub(crate) id: PluginId,
+    /// Which builtin plugin this is.
+    pub(crate) kind: PluginKind,
+    /// Which of the host's two chains it sits in.
+    pub(crate) insertion: Insertion,
+    /// Its position within that chain.
+    pub(crate) order: u32,
+    /// Whether it processes, as opposed to being bypassed in place.
+    pub(crate) enabled: bool,
+    /// Every setting, keyed by parameter key. Seeded with the descriptor's
+    /// defaults so an instance is fully described by what is stored for it and
+    /// changing a default later cannot silently change an existing patch.
+    settings: BTreeMap<String, PluginValue>,
+    /// Lock-free parameter block read by the audio backend.
+    pub(crate) params: Arc<AtomicParams>,
+    /// Lock-free operating levels written by the audio backend.
+    pub(crate) levels: Arc<AtomicPluginLevels>,
+}
+
+impl Plugin {
+    /// Instantiate a plugin with every parameter at its default.
+    pub(crate) fn new(id: PluginId, kind: PluginKind, insertion: Insertion, order: u32) -> Self {
+        Self::from_state(id, kind, insertion, order, true, BTreeMap::new())
+    }
+
+    /// Rebuild a plugin from what was stored for it.
+    pub(crate) fn from_state(
+        id: PluginId,
+        kind: PluginKind,
+        insertion: Insertion,
+        order: u32,
+        enabled: bool,
+        mut settings: BTreeMap<String, PluginValue>,
+    ) -> Self {
+        let descriptor = dsp::descriptor(kind);
+        let params = AtomicParams::shared(descriptor.params.len());
+
+        for (index, param) in descriptor.params.iter().enumerate() {
+            // A key that was never stored — a plugin from before the parameter
+            // existed, or one just created — takes the default and is recorded,
+            // so what is stored always describes the whole instance.
+            let value = match settings.get(param.key) {
+                Some(value) => param.decode(value),
+                None => {
+                    settings.insert(param.key.to_owned(), param.encoded_default());
+                    param.default
+                }
+            };
+
+            params.set(index, value);
+        }
+
+        // Keys we do not recognize are dropped rather than carried: they cannot
+        // reach the audio thread, and keeping them would make the stored form
+        // disagree with what the plugin actually is.
+        settings.retain(|key, _| descriptor.index_of(key).is_some());
+
+        Self {
+            id,
+            kind,
+            insertion,
+            order,
+            enabled,
+            settings,
+            params,
+            levels: AtomicPluginLevels::shared(),
+        }
+    }
+
+    /// Every setting stored for this plugin.
+    #[inline]
+    pub(crate) fn settings(&self) -> impl Iterator<Item = (&String, &PluginValue)> {
+        self.settings.iter()
+    }
+
+    /// Set one setting, returning whether it changed anything.
+    ///
+    /// The value is normalized through the parameter's descriptor on the way in,
+    /// so a request cannot store something out of range or of the wrong storage
+    /// class, and the dense block the audio thread reads cannot disagree with
+    /// what was persisted.
+    pub(crate) fn set_setting(&mut self, key: &str, value: &PluginValue) -> bool {
+        let descriptor = dsp::descriptor(self.kind);
+
+        let Some(index) = descriptor.index_of(key) else {
+            return false;
+        };
+
+        let Some(param) = descriptor.param(index) else {
+            return false;
+        };
+
+        let decoded = param.decode(value);
+        let stored = param.encode(decoded);
+
+        if self.settings.get(key) == Some(&stored) {
+            return false;
+        }
+
+        self.settings.insert(key.to_owned(), stored);
+        self.params.set(index, decoded);
+        true
     }
 }
 
@@ -1228,6 +1636,118 @@ impl AtomicValue {
     #[inline]
     pub(crate) fn load(&self) -> f32 {
         f32::from_bits(self.bits.load(Ordering::Relaxed))
+    }
+}
+
+/// A lock-free parameter block for one plugin instance.
+///
+/// Values are dense and indexed in descriptor order rather than keyed, so the
+/// audio thread never hashes, never allocates, and never sees a `String`. Keys
+/// are resolved to indices once, on the control plane, when a setting is written.
+///
+/// `epoch` is what lets the audio thread skip the work of reloading: it bumps on
+/// every write, and a chain slot that sees the same epoch it saw last cycle
+/// knows its cached parameters — and every filter coefficient derived from them
+/// — are still current.
+#[derive(Debug)]
+pub struct AtomicParams {
+    values: Box<[AtomicU32]>,
+    epoch: AtomicU64,
+}
+
+impl AtomicParams {
+    /// Create a block for a plugin with `len` parameters, all at zero until
+    /// they are seeded.
+    #[inline]
+    pub(crate) fn shared(len: usize) -> Arc<Self> {
+        Arc::new(Self {
+            values: (0..len).map(|_| AtomicU32::new(0)).collect(),
+            epoch: AtomicU64::new(0),
+        })
+    }
+
+    /// How many parameters this block holds.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Store one parameter.
+    ///
+    /// The value is written before the epoch is bumped. A reader that samples
+    /// the epoch first can then only ever see values *newer* than the epoch it
+    /// read, never older — so a change can be seen a cycle early, but never
+    /// missed entirely.
+    #[inline]
+    pub(crate) fn set(&self, index: usize, value: f32) {
+        let Some(slot) = self.values.get(index) else {
+            return;
+        };
+
+        slot.store(value.to_bits(), Ordering::Relaxed);
+        self.epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// The current epoch, sampled before reading values.
+    #[inline]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
+    /// Copy every parameter into `out`, which the caller owns and reuses.
+    #[inline]
+    pub(crate) fn load_into(&self, out: &mut [f32]) {
+        for (slot, out) in self.values.iter().zip(out) {
+            *out = f32::from_bits(slot.load(Ordering::Relaxed));
+        }
+    }
+}
+
+/// The operating point of one dynamics plugin, for its transfer curve.
+///
+/// Only the detector's input and output levels are stored: the gain reduction
+/// the UI shows is their difference, so it cannot disagree with the two levels
+/// it is drawn between. Both are packed into one atomic for the same reason
+/// [`AtomicMeter`] packs its pair — a curve drawn from a level and a gain that
+/// came from different cycles would jitter.
+#[derive(Debug)]
+pub struct AtomicPluginLevels {
+    bits: AtomicU64,
+}
+
+impl AtomicPluginLevels {
+    /// Create a new cell, at silence.
+    #[inline]
+    pub(crate) fn shared() -> Arc<Self> {
+        Arc::new(Self {
+            bits: AtomicU64::new(Self::pack(dsp::SILENCE_DB, dsp::SILENCE_DB)),
+        })
+    }
+
+    #[inline]
+    fn pack(input: f32, output: f32) -> u64 {
+        u64::from(input.to_bits()) | (u64::from(output.to_bits()) << 32)
+    }
+
+    /// Store the latest operating point, in dBFS.
+    #[inline]
+    pub(crate) fn store(&self, input: f32, output: f32) {
+        self.bits
+            .store(Self::pack(input, output), Ordering::Relaxed);
+    }
+
+    /// Load the latest operating point.
+    #[inline]
+    pub(crate) fn load(&self) -> api::PluginLevels {
+        let bits = self.bits.load(Ordering::Relaxed);
+        let input = f32::from_bits(bits as u32);
+        let output = f32::from_bits((bits >> 32) as u32);
+
+        api::PluginLevels {
+            input,
+            output,
+            reduction: output - input,
+        }
     }
 }
 

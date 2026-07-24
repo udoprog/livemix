@@ -4,8 +4,9 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
-    Insertion, Kind, Link, MeterLevels, PortId, SampleTarget,
+    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
+    GraphLinkId, Insertion, Kind, Link, MeterLevels, PluginId, PluginKind, PluginLevels,
+    PluginValue, PortId, SampleTarget,
 };
 
 #[derive(Debug)]
@@ -16,9 +17,12 @@ pub(crate) struct Bus {
     /// The channel layout of the bus, which is the default routing its links
     /// take. A link with an explicit channel map overrides it.
     pub(crate) kind: Kind,
-    pub(crate) gain: f32,
     /// Whether spectrum analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
+    /// Where the bus master's meter (and analyzer) taps its signal.
+    pub(crate) meter: Insertion,
+    /// The bus master fader, carrying the same state as any other fader.
+    pub(crate) master: BusLink,
     pub(crate) links: HashMap<Link, BusLink>,
 }
 
@@ -87,6 +91,119 @@ pub(crate) struct BusLink {
     pub(crate) insertion: Insertion,
     /// Which source channels feed which destination channels.
     pub(crate) channels: ChannelMap,
+}
+
+/// One instantiated plugin in a chain.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Plugin {
+    pub(crate) id: PluginId,
+    pub(crate) kind: PluginKind,
+    /// Which of the host's two chains it sits in.
+    pub(crate) insertion: Insertion,
+    /// Its position within the host's chain.
+    pub(crate) order: u32,
+    /// Whether it processes, as opposed to being bypassed in place.
+    pub(crate) enabled: bool,
+    /// Every setting the server has for it, keyed by parameter key.
+    pub(crate) settings: BTreeMap<String, PluginValue>,
+}
+
+impl Plugin {
+    /// This plugin's parameters, in the order the server indexes them.
+    #[inline]
+    pub(crate) fn params(&self) -> &'static [dsp::ParamDesc] {
+        dsp::descriptor(self.kind).params
+    }
+
+    /// The current value of one parameter, as the number a control works in.
+    ///
+    /// A parameter with nothing stored for it falls back to its default, so a
+    /// plugin from before the parameter existed still draws correctly.
+    #[inline]
+    pub(crate) fn value(&self, param: &dsp::ParamDesc) -> f32 {
+        match self.settings.get(param.key) {
+            Some(value) => param.decode(value),
+            None => param.default,
+        }
+    }
+
+    /// The value of a parameter by its dense index.
+    #[inline]
+    pub(crate) fn at(&self, index: usize) -> f32 {
+        match self.params().get(index) {
+            Some(param) => self.value(param),
+            None => 0.0,
+        }
+    }
+
+    /// Whether a toggle parameter is on.
+    #[inline]
+    pub(crate) fn flag(&self, index: usize) -> bool {
+        self.at(index) >= 0.5
+    }
+}
+
+/// Every host's plugin chain, as the server describes them.
+#[derive(Debug, Default)]
+pub(crate) struct Plugins {
+    chains: BTreeMap<ChainHost, Vec<Plugin>>,
+}
+
+impl Plugins {
+    /// Insert or replace a plugin, keeping its host's chain in order.
+    pub(crate) fn update(&mut self, host: ChainHost, plugin: Plugin) {
+        let chain = self.chains.entry(host).or_default();
+
+        match chain.iter_mut().find(|p| p.id == plugin.id) {
+            Some(existing) => *existing = plugin,
+            None => chain.push(plugin),
+        }
+
+        chain.sort_by_key(|p| (p.order, p.id));
+    }
+
+    /// Remove a plugin, and its host's chain if that was the last of it.
+    pub(crate) fn remove(&mut self, host: ChainHost, id: PluginId) {
+        let Some(chain) = self.chains.get_mut(&host) else {
+            return;
+        };
+
+        chain.retain(|p| p.id != id);
+
+        if chain.is_empty() {
+            self.chains.remove(&host);
+        }
+    }
+
+    /// Drop everything a host had.
+    pub(crate) fn remove_host(&mut self, host: ChainHost) {
+        self.chains.remove(&host);
+    }
+
+    /// A host's whole chain, in order.
+    #[inline]
+    pub(crate) fn chain(&self, host: ChainHost) -> &[Plugin] {
+        self.chains.get(&host).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// A host's chain at one insertion point.
+    pub(crate) fn at(&self, host: ChainHost, insertion: Insertion) -> impl Iterator<Item = &Plugin> {
+        self.chain(host)
+            .iter()
+            .filter(move |p| p.insertion.is_post_fader() == insertion.is_post_fader())
+    }
+
+    /// One plugin, wherever it is.
+    pub(crate) fn get(&self, host: ChainHost, id: PluginId) -> Option<&Plugin> {
+        self.chain(host).iter().find(|p| p.id == id)
+    }
+
+    /// Every engaged equalizer on a host, which is what the analyzer overlays.
+    pub(crate) fn equalizers(&self, host: ChainHost) -> impl Iterator<Item = &Plugin> {
+        self.chain(host)
+            .iter()
+            .filter(|p| p.enabled && p.kind == PluginKind::Eq)
+    }
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.
@@ -251,6 +368,9 @@ impl TargetSpectrum {
 pub(crate) struct Samples {
     data: HashMap<SampleTarget, MeterLevels>,
     spectra: HashMap<SampleTarget, TargetSpectrum>,
+    /// What each dynamics plugin is doing right now, for its transfer curve.
+    /// Arrives alongside the meters because it changes at the same rate.
+    plugins: HashMap<PluginId, PluginLevels>,
     /// The graph's sample rate in Hz as of the latest spectra frame, used to
     /// label spectrum bin frequencies. Zero until the first frame arrives.
     sample_rate: u32,
@@ -261,6 +381,7 @@ impl Samples {
         Self {
             data: HashMap::new(),
             spectra: HashMap::new(),
+            plugins: HashMap::new(),
             sample_rate: 0,
         }
     }
@@ -270,6 +391,20 @@ impl Samples {
         for (id, value) in samples {
             self.data.insert(*id, *value);
         }
+    }
+
+    /// Replace the operating point of every plugin that reported one.
+    #[inline]
+    pub(crate) fn replace_plugins(&mut self, plugins: &[(PluginId, PluginLevels)]) {
+        for (id, value) in plugins {
+            self.plugins.insert(*id, *value);
+        }
+    }
+
+    /// What a plugin is doing right now, at rest if it has not reported.
+    #[inline]
+    pub(crate) fn plugin(&self, id: PluginId) -> PluginLevels {
+        self.plugins.get(&id).copied().unwrap_or_default()
     }
 
     /// The levels of every channel of a target, silent if it has not reported.
@@ -583,6 +718,7 @@ struct GlobalState {
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
     external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
     runtime_links: RefCell<Vec<RuntimeLink>>,
+    plugins: RefCell<Plugins>,
 }
 
 impl GlobalState {
@@ -596,6 +732,7 @@ impl GlobalState {
             graph_links: RefCell::new(BTreeMap::new()),
             external_ports: RefCell::new(BTreeMap::new()),
             runtime_links: RefCell::new(Vec::new()),
+            plugins: RefCell::new(Plugins::default()),
         }
     }
 }
@@ -653,6 +790,11 @@ impl Global {
     #[inline]
     pub(crate) fn runtime_links(&self) -> &RefCell<Vec<RuntimeLink>> {
         &self.state.runtime_links
+    }
+
+    #[inline]
+    pub(crate) fn plugins(&self) -> &RefCell<Plugins> {
+        &self.state.plugins
     }
 }
 
