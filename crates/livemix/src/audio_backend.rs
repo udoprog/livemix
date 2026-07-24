@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
@@ -7,7 +8,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
-use api::{BusId as ApiBusId, GraphLinkId, Insertion, PortId as ApiPortId};
+use api::{
+    BusId as ApiBusId, ChannelMap, GraphLinkId, Insertion, Kind, MeterLevels, PortId as ApiPortId,
+};
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{
@@ -51,9 +54,12 @@ const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
 
 /// A PipeWire output buffer acquired for the current cycle, paired with the
-/// local port whose mix accumulator is written into it.
+/// channel whose mix accumulator is written into it.
 struct Output<'a> {
-    port_id: PortId,
+    /// The slot of the livemix port in [`Processor::outputs`].
+    slot: usize,
+    /// Which channel of that port this buffer belongs to.
+    channel: usize,
     ob: PortOutputBuffer<'a>,
 }
 
@@ -121,11 +127,16 @@ impl Dynamics {
 }
 
 /// Peak metering and optional frequency-domain analysis of a single signal.
+///
+/// A stereo target meters each channel separately — that is what the mixer shows
+/// as a pair of meters beside one fader — but is analyzed as a single spectrum,
+/// taken from its first channel.
 #[derive(Default, Clone)]
 struct Analysis {
-    /// Peak-meter envelope, advanced inline while processing.
-    meter: PeakMeter,
-    /// Lock-free cell the meter level is published to for the UI.
+    /// Peak-meter envelope per channel, advanced inline while processing. A mono
+    /// target only ever attacks the first, leaving the second at silence.
+    meters: [PeakMeter; 2],
+    /// Lock-free cell the meter levels are published to for the UI.
     meter_cell: Option<Arc<AtomicMeter>>,
     /// Where the meter and the analyzer tap their signal.
     insertion: Insertion,
@@ -138,11 +149,13 @@ struct Analysis {
 }
 
 impl Analysis {
-    /// Release the meter over the elapsed cycle, before this cycle's peak is
-    /// folded in during processing.
+    /// Release every channel's meter over the elapsed cycle, before this cycle's
+    /// peak is folded in during processing.
     #[inline]
     fn decay(&mut self, cycle_nanos: u64) {
-        self.meter.decay(cycle_nanos);
+        for meter in &mut self.meters {
+            meter.decay(cycle_nanos);
+        }
     }
 
     /// The scale this tap applies, given the fader `gain` of the signal being
@@ -156,17 +169,25 @@ impl Analysis {
         }
     }
 
-    /// Fold `block`, scaled by `scale`, into the meter and — when enabled — the
-    /// analysis window.
+    /// Fold `block` — channel `channel` of the signal, scaled by `scale` — into
+    /// that channel's meter and, when enabled and this is the first channel,
+    /// into the analysis window.
     ///
     /// A peak scales linearly (`peak(x * g) == peak(x) * |g|`) and the ring
     /// applies the scale as it accumulates, so a scaled copy of the block is
     /// never materialized.
-    fn feed(&mut self, block: &[f32], scale: f32) {
-        let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
-        self.meter.attack(peak * scale);
+    fn feed(&mut self, channel: usize, block: &[f32], scale: f32) {
+        let Some(meter) = self.meters.get_mut(channel) else {
+            return;
+        };
 
-        if self.analyze {
+        let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        meter.attack(peak * scale);
+
+        // One spectrum per target: a stereo signal is analyzed on its first
+        // channel rather than paying for a second FFT the display has no room
+        // for.
+        if self.analyze && channel == 0 {
             if scale == 1.0 {
                 self.ring.push(block);
             } else {
@@ -175,11 +196,14 @@ impl Analysis {
         }
     }
 
-    /// Publish the current meter level to its shared cell for the UI.
+    /// Publish the current meter levels to their shared cell for the UI.
     #[inline]
     fn publish(&self) {
         if let Some(cell) = &self.meter_cell {
-            cell.store(self.meter.level());
+            cell.store(MeterLevels {
+                left: self.meters[0].level(),
+                right: self.meters[1].level(),
+            });
         }
     }
 
@@ -212,7 +236,7 @@ impl Analysis {
     }
 
     fn clear(&mut self) {
-        self.meter = PeakMeter::default();
+        self.meters = [PeakMeter::default(); 2];
         self.meter_cell = None;
         self.insertion = Insertion::default();
         self.analyze = false;
@@ -221,18 +245,45 @@ impl Analysis {
     }
 }
 
+/// One channel of a livemix port, backed by a single PipeWire port.
+///
+/// A mono port has one of these; a stereo port has two, sharing the fader,
+/// mute/solo and analysis of the port they belong to.
+#[derive(Default)]
+struct PortChannel {
+    /// The audio format negotiated on the PipeWire port backing this channel.
+    format: Option<object::AudioFormat>,
+    /// This cycle's block of exactly `duration` samples: for an input, summed
+    /// from every mix that delivered; for an output, the mix accumulator.
+    buffer: Vec<f32>,
+    /// Whether this channel takes part in the cycle: for an input, that the
+    /// block above is usable; for an output, that a PipeWire buffer was
+    /// acquired for it.
+    active: bool,
+}
+
+impl PortChannel {
+    /// Start a fresh cycle: an inactive channel contributes silence rather than
+    /// stale audio.
+    #[inline]
+    fn begin(&mut self, duration: usize) {
+        self.buffer.clear();
+        self.buffer.resize(duration, 0.0);
+        self.active = false;
+    }
+}
+
 /// The processing state of one livemix input port.
 #[derive(Default)]
 struct InputPort {
     /// The api-level identifier of the port.
     id: ApiPortId,
-    /// The audio format negotiated on the port.
-    format: Option<object::AudioFormat>,
-    /// This cycle's block of exactly `duration` samples, summed from every mix
-    /// that delivered. Read by routing, metering and analysis.
-    buffer: Vec<f32>,
-    /// Whether the block above is usable this cycle. An inactive port (no
-    /// matching format) stays silent and routes nothing.
+    /// The port's channels, in channel order. The first channel's local port id
+    /// is the slot this port lives at, so it never moves as the port's layout
+    /// changes and the routing matrices stay keyed on it.
+    channels: Vec<PortChannel>,
+    /// Whether any channel is usable this cycle. An inactive port (no matching
+    /// format on any channel) stays silent and routes nothing.
     active: bool,
     dynamics: Dynamics,
     analysis: Analysis,
@@ -241,8 +292,7 @@ struct InputPort {
 impl InputPort {
     fn clear(&mut self) {
         self.id = ApiPortId::EMPTY;
-        self.format = None;
-        self.buffer.clear();
+        self.channels.clear();
         self.active = false;
         self.dynamics = Dynamics::default();
         self.analysis.clear();
@@ -254,14 +304,12 @@ impl InputPort {
 struct OutputPort {
     /// The api-level identifier of the port.
     id: ApiPortId,
-    /// The audio format negotiated on the port.
-    format: Option<object::AudioFormat>,
-    /// This cycle's mix accumulator, exactly `duration` samples long. Bus mixes
-    /// sum into it, then it is faded, metered and copied into the PipeWire
-    /// buffer acquired for this cycle.
-    buffer: Vec<f32>,
-    /// Whether a PipeWire buffer was acquired for this cycle. An output that
-    /// was not instantly ready takes no part in the cycle.
+    /// The port's channels, in channel order; see [`InputPort::channels`]. Bus
+    /// mixes sum into each channel's accumulator, which is then faded, metered
+    /// and copied into the PipeWire buffer acquired for this cycle.
+    channels: Vec<PortChannel>,
+    /// Whether any channel acquired a PipeWire buffer for this cycle. An output
+    /// that was not instantly ready takes no part in the cycle.
     ready: bool,
     dynamics: Dynamics,
     analysis: Analysis,
@@ -270,8 +318,7 @@ struct OutputPort {
 impl OutputPort {
     fn clear(&mut self) {
         self.id = ApiPortId::EMPTY;
-        self.format = None;
-        self.buffer.clear();
+        self.channels.clear();
         self.ready = false;
         self.dynamics = Dynamics::default();
         self.analysis.clear();
@@ -287,6 +334,9 @@ struct BusMix {
     /// Where this route injects the source signal, relative to the source
     /// fader.
     insertion: Insertion,
+    /// Which source channels feed which destination channels. Unset means the
+    /// natural fold through the bus applies.
+    channels: ChannelMap,
     dynamics: Dynamics,
     analysis: Analysis,
 }
@@ -367,6 +417,8 @@ where
                 outputs: Vec::new(),
                 buses: Vec::new(),
                 to_port: HashMap::new(),
+                input_channels: ChannelIndex::default(),
+                output_channels: ChannelIndex::default(),
                 to_bus: HashMap::new(),
                 timings: VecDeque::new(),
                 graph: GraphLinkReconciler::default(),
@@ -777,8 +829,67 @@ struct BusData {
     // Master gain applied to every route in the bus, smoothed like any other
     // fader so a master move does not click.
     gain: GainSmoother,
+    // The channel layout of the bus. It decides how a route with no channel
+    // map of its own reaches its destination: a mono bus sums a stereo source
+    // on the way through, a stereo bus keeps both channels apart. A route that
+    // carries an explicit map ignores it.
+    kind: Kind,
     // Whether frequency-domain analysis is enabled for this bus's routes.
     analyze: bool,
+}
+
+/// The local PipeWire ports backing one livemix port.
+#[derive(Clone)]
+struct PortMapping {
+    /// The direction of the livemix port.
+    direction: Direction,
+    /// The local port of each channel, in channel order. Never empty; the first
+    /// entry is the slot the port's data model and routing live at.
+    channels: Vec<PortId>,
+}
+
+impl PortMapping {
+    /// The slot this port's data model lives at, i.e. the index of its first
+    /// channel's local port.
+    #[inline]
+    fn slot(&self) -> Option<usize> {
+        Some(self.channels.first()?.index())
+    }
+}
+
+/// Resolve a local PipeWire port back to the livemix port channel it backs.
+///
+/// The reverse of [`PortMapping`], as a flat table indexed by local port so the
+/// process path does no hashing.
+#[derive(Default)]
+struct ChannelIndex {
+    slots: Vec<Option<(usize, usize)>>,
+}
+
+impl ChannelIndex {
+    /// Record that `local` backs channel `channel` of the port at `slot`.
+    fn insert(&mut self, local: PortId, slot: usize, channel: usize) {
+        let index = local.index();
+
+        if self.slots.len() <= index {
+            self.slots.resize(index + 1, None);
+        }
+
+        self.slots[index] = Some((slot, channel));
+    }
+
+    /// Forget a local port that no longer exists.
+    fn remove(&mut self, local: PortId) {
+        if let Some(entry) = self.slots.get_mut(local.index()) {
+            *entry = None;
+        }
+    }
+
+    /// The (slot, channel) `local` backs, if any.
+    #[inline]
+    fn get(&self, local: PortId) -> Option<(usize, usize)> {
+        *self.slots.get(local.index())?
+    }
 }
 
 struct Processor {
@@ -793,7 +904,11 @@ struct Processor {
     inputs: Vec<InputPort>,
     outputs: Vec<OutputPort>,
     buses: Vec<BusData>,
-    to_port: HashMap<ApiPortId, (Direction, PortId)>,
+    to_port: HashMap<ApiPortId, PortMapping>,
+    /// Reverse index from a local input port to the (slot, channel) it backs.
+    input_channels: ChannelIndex,
+    /// Reverse index from a local output port to the (slot, channel) it backs.
+    output_channels: ChannelIndex,
     to_bus: HashMap<ApiBusId, BusId>,
     // Collected timings.
     timings: VecDeque<u64>,
@@ -826,6 +941,8 @@ struct Processor {
 struct DesiredLink {
     /// The livemix port to link.
     port: ApiPortId,
+    /// Which channel of that port to link; `0` for a mono port.
+    channel: u32,
     /// The direction of the livemix port (determines link orientation).
     direction: api::Direction,
     /// The `node.name` of the external endpoint.
@@ -879,6 +996,29 @@ where
     &mut data[index]
 }
 
+/// The PipeWire `port.name` and `audio.channel` for one channel of a livemix
+/// port.
+///
+/// A mono port keeps its own name and channel mapping. A stereo port is two
+/// PipeWire ports, so each side is suffixed and pinned to front left/right —
+/// the convention peers use to recognize a stereo pair — regardless of the
+/// channel configured on the port itself.
+fn channel_props(
+    name: &str,
+    channel: api::Channel,
+    kind: Kind,
+    index: usize,
+) -> (String, Cow<'static, str>) {
+    if !kind.is_stereo() {
+        return (name.to_owned(), channel.as_prop_value());
+    }
+
+    match index {
+        0 => (format!("{name}_FL"), Cow::Borrowed("FL")),
+        _ => (format!("{name}_FR"), Cow::Borrowed("FR")),
+    }
+}
+
 /// Whether the negotiated `format` on a port is one we can process this cycle.
 /// `graph_rate` is the driver clock's sample rate (`rate.denom`).
 ///
@@ -920,15 +1060,33 @@ impl Processor {
         port_id: PortId,
         format: Option<object::AudioFormat>,
     ) {
+        // The format is negotiated per PipeWire port, so it belongs to a single
+        // channel of the livemix port that owns it.
         match direction {
             Direction::Input => {
-                if let Some(d) = self.inputs.get_mut(port_id.index()) {
-                    d.format = format;
+                let Some((slot, channel)) = self.input_channels.get(port_id) else {
+                    return;
+                };
+
+                if let Some(c) = self
+                    .inputs
+                    .get_mut(slot)
+                    .and_then(|d| d.channels.get_mut(channel))
+                {
+                    c.format = format;
                 }
             }
             Direction::Output => {
-                if let Some(d) = self.outputs.get_mut(port_id.index()) {
-                    d.format = format;
+                let Some((slot, channel)) = self.output_channels.get(port_id) else {
+                    return;
+                };
+
+                if let Some(c) = self
+                    .outputs
+                    .get_mut(slot)
+                    .and_then(|d| d.channels.get_mut(channel))
+                {
+                    c.format = format;
                 }
             }
         }
@@ -975,21 +1133,35 @@ impl Processor {
         let graph_rate = self.graph_rate;
         let report_diag = self.report_diag;
 
-        let Processor { inputs, window, .. } = self;
+        let Processor {
+            inputs,
+            input_channels,
+            window,
+            ..
+        } = self;
 
         // A data model whose port is gone must not keep routing the last block
         // it read, so nothing is active until this cycle says so.
         for d in inputs.iter_mut() {
             d.active = false;
+
+            for c in d.channels.iter_mut() {
+                c.begin(duration);
+            }
         }
 
         for port in node.ports.input_ports() {
-            let Some(d) = inputs.get_mut(port.id.index()) else {
+            let Some((slot, channel)) = input_channels.get(port.id) else {
                 continue;
             };
 
-            d.buffer.clear();
-            d.buffer.resize(duration, 0.0);
+            let Some(d) = inputs
+                .get_mut(slot)
+                .and_then(|d| d.channels.get_mut(channel))
+            else {
+                continue;
+            };
+
             d.active = format_matches(d.format.as_ref(), port.id, graph_rate);
 
             if !d.active {
@@ -1053,6 +1225,7 @@ impl Processor {
             if report_diag && mixes > 0 {
                 tracing::debug!(
                     port = port.id.index(),
+                    channel,
                     mixes,
                     delivered,
                     duration,
@@ -1060,12 +1233,31 @@ impl Processor {
                     "input port cycle"
                 );
             }
+        }
 
-            // The port's own meter and analyzer see the input signal regardless
-            // of mute, at the fader or ahead of it depending on the insertion
-            // point.
-            let scale = d.analysis.tap(d.dynamics.gain.current());
-            d.analysis.feed(&d.buffer, scale);
+        // Every channel has its block by now, so the port can be metered as a
+        // whole. Its meter and analyzer see the input signal regardless of mute,
+        // at the fader or ahead of it depending on the insertion point.
+        for d in inputs.iter_mut() {
+            let InputPort {
+                channels,
+                active,
+                dynamics,
+                analysis,
+                ..
+            } = d;
+
+            *active = channels.iter().any(|c| c.active);
+
+            if !*active {
+                continue;
+            }
+
+            let scale = analysis.tap(dynamics.gain.current());
+
+            for (channel, c) in channels.iter().enumerate() {
+                analysis.feed(channel, &c.buffer, scale);
+            }
         }
 
         Ok(())
@@ -1087,17 +1279,31 @@ impl Processor {
         let cycle = self.cycle;
 
         let Processor {
-            outputs, window, ..
+            outputs,
+            output_channels,
+            window,
+            ..
         } = self;
 
         // Nothing is mixed into an output until this cycle has acquired a
         // buffer for it, so a port that is gone cannot be written to.
         for d in outputs.iter_mut() {
             d.ready = false;
+
+            for c in d.channels.iter_mut() {
+                c.begin(duration);
+            }
         }
 
         for port in node.ports.output_ports() {
-            let Some(d) = outputs.get_mut(port.id.index()) else {
+            let Some((slot, channel)) = output_channels.get(port.id) else {
+                continue;
+            };
+
+            let Some(d) = outputs
+                .get_mut(slot)
+                .and_then(|d| d.channels.get_mut(channel))
+            else {
                 continue;
             };
 
@@ -1152,14 +1358,15 @@ impl Processor {
                 window.output_size_mismatch += 1;
             }
 
-            d.buffer.clear();
-            d.buffer.resize(duration, 0.0);
-            d.ready = true;
+            d.active = true;
 
-            acquired.push(Output {
-                port_id: port.id,
-                ob,
-            });
+            acquired.push(Output { slot, channel, ob });
+        }
+
+        // A port takes part in the cycle as soon as any of its channels
+        // acquired a buffer; routing then skips the channels that did not.
+        for d in outputs.iter_mut() {
+            d.ready = d.channels.iter().any(|c| c.active);
         }
 
         Ok(())
@@ -1189,10 +1396,12 @@ impl Processor {
                 routes,
                 links,
                 gain,
+                kind,
                 ..
             } = bus;
 
             let (bus_start, bus_end) = (gain.previous(), gain.current());
+            let bus_channels = kind.channels();
 
             for (input_id, input) in inputs.iter().enumerate() {
                 // A silent or muted source contributes nothing anywhere,
@@ -1200,6 +1409,8 @@ impl Processor {
                 if !input.active || input.dynamics.mute {
                     continue;
                 }
+
+                let source_channels = input.channels.len();
 
                 for output_id in routes.iter_outputs(input_id) {
                     let Some(link) = links.get_mut(input_id, output_id.index()) else {
@@ -1220,12 +1431,18 @@ impl Processor {
                     let (link_start, link_end) = link.dynamics.ramp();
 
                     // This route's meter and analyzer see the source at the
-                    // route's insertion point, with the route's own fader folded
-                    // in when the meter taps after it (so a muted post-fader
-                    // route reads zero). Metered even when the destination is
-                    // not taking part this cycle, since the signal is real.
+                    // route's insertion point, a level per source channel, with
+                    // the route's own fader folded in when the meter taps after
+                    // it (so a muted post-fader route reads zero). Metering the
+                    // source rather than any folded form of it keeps the meter
+                    // honest whatever the channel map does with those channels
+                    // afterwards. Metered even when the destination is not
+                    // taking part this cycle, since the signal is real.
                     let scale = source_end.abs() * link.analysis.tap(link_end);
-                    link.analysis.feed(&input.buffer, scale);
+
+                    for (s, c) in input.channels.iter().enumerate() {
+                        link.analysis.feed(s, &c.buffer, scale);
+                    }
 
                     let Some(output) = outputs.get_mut(output_id.index()) else {
                         continue;
@@ -1243,11 +1460,40 @@ impl Processor {
                     let gain_start = source_start * link_start * bus_start;
                     let gain_end = source_end * link_end * bus_end;
                     let gain_step = (gain_end - gain_start) / ramp_len;
-                    let mut gain = gain_start;
 
-                    for (o, i) in output.buffer.iter_mut().zip(&input.buffer) {
-                        *o += *i * gain;
-                        gain += gain_step;
+                    let output_channels = output.channels.len();
+
+                    // Delivery goes from a source channel straight to a
+                    // destination channel, through the bus only while the
+                    // route's map is unset.
+                    let delivery =
+                        link.channels
+                            .delivery(source_channels, bus_channels, output_channels);
+
+                    for d in 0..output_channels {
+                        let Some(out) = output.channels.get_mut(d) else {
+                            continue;
+                        };
+
+                        if !out.active {
+                            continue;
+                        }
+
+                        // Every source channel mapped onto this destination
+                        // channel is accumulated in turn, each carrying the same
+                        // ramp.
+                        for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
+                            let Some(c) = input.channels.get(s) else {
+                                continue;
+                            };
+
+                            let mut gain = gain_start;
+
+                            for (o, i) in out.buffer.iter_mut().zip(&c.buffer) {
+                                *o += *i * gain;
+                                gain += gain_step;
+                            }
+                        }
                     }
                 }
             }
@@ -1266,41 +1512,53 @@ impl Processor {
             outputs, window, ..
         } = self;
 
-        for Output { port_id, ob } in acquired.drain(..) {
-            let Some(d) = outputs.get_mut(port_id.index()) else {
+        for Output { slot, channel, ob } in acquired.drain(..) {
+            let Some(d) = outputs.get_mut(slot) else {
+                continue;
+            };
+
+            let OutputPort {
+                channels,
+                dynamics,
+                analysis,
+                ..
+            } = d;
+
+            let Some(c) = channels.get_mut(channel) else {
                 continue;
             };
 
             // Meter and analyze the finished mix before mute is applied, so a
             // muted output still shows its level, scaling by the fader when the
-            // meter taps after it.
-            let (gain_start, gain_end) = (d.dynamics.gain.previous(), d.dynamics.gain.current());
-            let scale = d.analysis.tap(gain_end);
-            d.analysis.feed(&d.buffer, scale);
+            // meter taps after it. Each channel is metered on its own; the
+            // fader, mute and analysis settings are shared by the whole port.
+            let (gain_start, gain_end) = (dynamics.gain.previous(), dynamics.gain.current());
+            let scale = analysis.tap(gain_end);
+            analysis.feed(channel, &c.buffer, scale);
 
             // The output fader ramps across the finished mix.
             let gain_step = (gain_end - gain_start) / ramp_len;
             let mut gain = gain_start;
 
-            for s in d.buffer.iter_mut() {
+            for s in c.buffer.iter_mut() {
                 *s *= gain;
                 gain += gain_step;
             }
 
-            if d.dynamics.mute {
-                d.buffer.fill(0.0);
+            if dynamics.mute {
+                c.buffer.fill(0.0);
             }
 
             let b = ob.buffer();
             let data = &b.datas[0];
 
             let region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
-            let len = region.len().min(d.buffer.len());
+            let len = region.len().min(c.buffer.len());
 
             // SAFETY: The region is at least `len` samples long, and it is
             // distinct memory from the accumulator being copied out of.
             unsafe {
-                ptr::copy_nonoverlapping(d.buffer.as_ptr(), region.as_mut_ptr().cast::<f32>(), len);
+                ptr::copy_nonoverlapping(c.buffer.as_ptr(), region.as_mut_ptr().cast::<f32>(), len);
             }
 
             data.write_chunk(ffi::Chunk {
@@ -1511,61 +1769,98 @@ impl Processor {
                 ClientEvent::PortUpdated(id) => {
                     let shared = client.shared();
                     let ports = shared.shared_ports();
-                    let node = stream.node_mut(node_id)?;
 
                     let Some(p) = ports.get(id) else {
                         // Port has already been removed.
                         continue;
                     };
 
+                    // Pin the advertised format to the current graph clock rate
+                    // so sources at other rates are resampled to it, rather than
+                    // linked through and starving livemix. Falls back to the
+                    // default until the first cycle establishes the real rate.
+                    let rate = if self.graph_rate != 0 {
+                        self.graph_rate
+                    } else {
+                        WANTED_DEFAULT_RATE
+                    };
+
+                    let node = stream.node_mut(node_id)?;
+
                     // A freshly seen port should adopt its gain immediately; an
                     // update to an existing port should ramp to it.
                     let is_new = !self.to_port.contains_key(&id);
 
-                    let local_id = if let Some((_, local_id)) = self.to_port.get(&id).copied() {
-                        let port = node.ports.get_mut(api_direction(p.direction), local_id)?;
+                    let direction = api_direction(p.direction);
+                    let wanted = p.kind.channels();
 
-                        if port.props.insert(prop::PORT_NAME, &p.name) {
+                    let mut mapping = self.to_port.remove(&id).unwrap_or(PortMapping {
+                        direction,
+                        channels: Vec::new(),
+                    });
+
+                    let channels = match direction {
+                        Direction::Input => &mut self.input_channels,
+                        Direction::Output => &mut self.output_channels,
+                    };
+
+                    // Narrowing (stereo -> mono) drops trailing channels. The
+                    // first channel is never removed, so the slot the routing
+                    // matrices are keyed on survives a layout change.
+                    while mapping.channels.len() > wanted {
+                        let Some(local) = mapping.channels.pop() else {
+                            break;
+                        };
+
+                        if node.ports.remove(direction, local) {
                             node_changed = true;
                         }
 
-                        if port.props.insert(prop::PORT_ALIAS, &p.name) {
-                            node_changed = true;
-                        }
+                        channels.remove(local);
+                    }
 
-                        if port
-                            .props
-                            .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value())
-                        {
-                            node_changed = true;
-                        }
-
-                        local_id
-                    } else {
+                    // Widening (mono -> stereo), or a brand new port, adds the
+                    // PipeWire ports the layout is missing.
+                    while mapping.channels.len() < wanted {
                         node_changed = true;
 
-                        let port = node.ports.insert(api_direction(p.direction))?;
-
-                        port.props.insert(prop::PORT_NAME, &p.name);
-                        port.props.insert(prop::PORT_ALIAS, &p.name);
-                        port.props
-                            .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value());
+                        let port = node.ports.insert(direction)?;
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                        // Pin the advertised format to the current graph clock
-                        // rate so sources at other rates are resampled to it,
-                        // rather than linked through and starving livemix. Falls
-                        // back to the default until the first cycle establishes
-                        // the real rate.
-                        let rate = if self.graph_rate != 0 {
-                            self.graph_rate
-                        } else {
-                            WANTED_DEFAULT_RATE
-                        };
                         add_port_params(port, rate)?;
+                        mapping.channels.push(port.id);
+                    }
 
-                        self.to_port.insert(id, (port.direction, port.id));
-                        port.id
+                    // Name and channel-map every backing port. A stereo port
+                    // presents itself to the graph as a front left/right pair so
+                    // peers auto-connect it as one stereo device.
+                    for (channel, &local) in mapping.channels.iter().enumerate() {
+                        let (name, audio_channel) =
+                            channel_props(&p.name, p.channel, p.kind, channel);
+                        let port = node.ports.get_mut(direction, local)?;
+
+                        if port.props.insert(prop::PORT_NAME, &name) {
+                            node_changed = true;
+                        }
+
+                        if port.props.insert(prop::PORT_ALIAS, &name) {
+                            node_changed = true;
+                        }
+
+                        if port.props.insert(prop::AUDIO_CHANNEL, audio_channel) {
+                            node_changed = true;
+                        }
+                    }
+
+                    let slot = match mapping.slot() {
+                        Some(slot) => slot,
+                        // A layout always has at least one channel, so this
+                        // cannot happen; put the mapping back rather than losing
+                        // track of the ports it owns.
+                        None => {
+                            self.to_port.insert(id, mapping);
+                            continue;
+                        }
                     };
 
                     // Attach the lock-free control handle; gain/mute/solo are
@@ -1573,63 +1868,66 @@ impl Processor {
                     // on this event. A freshly seen port snaps to its stored
                     // gain, an existing one ramps. The meter and spectrum cells
                     // are where the levels computed each cycle are published.
-                    match p.direction {
+                    let (data_channels, dynamics, analysis) = match p.direction {
                         api::Direction::Input => {
-                            let data = entry(&mut self.inputs, local_id.index());
+                            let data = entry(&mut self.inputs, slot);
                             data.id = p.id;
-                            data.dynamics.attach(
-                                &p.control,
-                                p.state.gain,
-                                p.state.mute,
-                                p.state.solo,
-                                is_new,
-                            );
-                            data.analysis.attach(
-                                &p.meter,
-                                &p.spectrum,
-                                p.meter_insertion,
-                                p.analyze,
-                            );
+                            (&mut data.channels, &mut data.dynamics, &mut data.analysis)
                         }
                         api::Direction::Output => {
-                            let data = entry(&mut self.outputs, local_id.index());
+                            let data = entry(&mut self.outputs, slot);
                             data.id = p.id;
-                            data.dynamics.attach(
-                                &p.control,
-                                p.state.gain,
-                                p.state.mute,
-                                p.state.solo,
-                                is_new,
-                            );
-                            data.analysis.attach(
-                                &p.meter,
-                                &p.spectrum,
-                                p.meter_insertion,
-                                p.analyze,
-                            );
+                            (&mut data.channels, &mut data.dynamics, &mut data.analysis)
                         }
+                    };
+
+                    dynamics.attach(&p.control, p.state.gain, p.state.mute, p.state.solo, is_new);
+                    analysis.attach(&p.meter, &p.spectrum, p.meter_insertion, p.analyze);
+
+                    // Mirror the layout into the data model and the reverse
+                    // index the process path resolves ports through.
+                    data_channels.resize_with(wanted, PortChannel::default);
+
+                    for (channel, &local) in mapping.channels.iter().enumerate() {
+                        channels.insert(local, slot, channel);
                     }
+
+                    self.to_port.insert(id, mapping);
                 }
                 ClientEvent::PortRemoved(port_id) => {
-                    let Some((direction, local_id)) = self.to_port.remove(&port_id) else {
+                    let Some(mapping) = self.to_port.remove(&port_id) else {
                         continue;
                     };
 
+                    let direction = mapping.direction;
                     let node = stream.node_mut(node_id)?;
 
-                    if node.ports.remove(direction, local_id) {
-                        node_changed = true;
+                    let channels = match direction {
+                        Direction::Input => &mut self.input_channels,
+                        Direction::Output => &mut self.output_channels,
+                    };
 
-                        match direction {
-                            Direction::Input => {
-                                if let Some(d) = self.inputs.get_mut(local_id.index()) {
-                                    d.clear();
-                                }
+                    for &local in &mapping.channels {
+                        if node.ports.remove(direction, local) {
+                            node_changed = true;
+                        }
+
+                        channels.remove(local);
+                    }
+
+                    let Some(slot) = mapping.slot() else {
+                        continue;
+                    };
+
+                    match direction {
+                        Direction::Input => {
+                            if let Some(d) = self.inputs.get_mut(slot) {
+                                d.clear();
                             }
-                            Direction::Output => {
-                                if let Some(d) = self.outputs.get_mut(local_id.index()) {
-                                    d.clear();
-                                }
+                        }
+                        Direction::Output => {
+                            if let Some(d) = self.outputs.get_mut(slot) {
+                                d.clear();
                             }
                         }
                     }
@@ -1637,10 +1935,10 @@ impl Processor {
                     for bus in &mut self.buses {
                         match direction {
                             Direction::Input => {
-                                bus.routes.clear_row_bit(local_id.index() as u32);
+                                bus.routes.clear_row_bit(slot as u32);
                             }
                             Direction::Output => {
-                                bus.routes.clear_column_bit(local_id.index() as u32);
+                                bus.routes.clear_column_bit(slot as u32);
                             }
                         }
                     }
@@ -1648,6 +1946,7 @@ impl Processor {
                 ClientEvent::BusUpdated(bus_id) => {
                     let gain;
                     let analyze;
+                    let kind;
 
                     {
                         let shared = client.shared();
@@ -1659,6 +1958,7 @@ impl Processor {
 
                         gain = bus.gain;
                         analyze = bus.analyze;
+                        kind = bus.kind;
                     }
 
                     if let Some(id) = self.to_bus.get(&bus_id) {
@@ -1667,10 +1967,11 @@ impl Processor {
                         };
 
                         // The master ramps to its new value like any other
-                        // fader; the analysis toggle is a bus-wide setting that
-                        // every route in it follows.
+                        // fader; the analysis toggle and the channel layout are
+                        // bus-wide settings that every route in it follows.
                         d.gain.set_target(gain);
                         d.analyze = analyze;
+                        d.kind = kind;
 
                         for link in d.links.iter_mut() {
                             link.analysis.analyze = analyze;
@@ -1686,6 +1987,7 @@ impl Processor {
                         routes: Matrix::new(),
                         links: Matrix::new(),
                         gain: GainSmoother::new(gain),
+                        kind,
                         analyze,
                     });
 
@@ -1712,11 +2014,24 @@ impl Processor {
                     let shared = client.shared();
                     let buses = shared.shared_buses();
 
-                    let Some((Direction::Input, from)) = self.to_port.get(&link.from) else {
+                    // A route is keyed on the slot of each endpoint, which is the
+                    // local port of its first channel and stays put across
+                    // layout changes.
+                    let Some(from) = self
+                        .to_port
+                        .get(&link.from)
+                        .filter(|m| m.direction == Direction::Input)
+                        .and_then(PortMapping::slot)
+                    else {
                         continue;
                     };
 
-                    let Some((Direction::Output, to)) = self.to_port.get(&link.to) else {
+                    let Some(to) = self
+                        .to_port
+                        .get(&link.to)
+                        .filter(|m| m.direction == Direction::Output)
+                        .and_then(PortMapping::slot)
+                    else {
                         continue;
                     };
 
@@ -1736,17 +2051,15 @@ impl Processor {
                     // follows the bus it belongs to.
                     let analyze = bus_data.analyze;
 
-                    bus_data
-                        .links
-                        .reserve(from.index(), to.index(), BusMix::default());
+                    bus_data.links.reserve(from, to, BusMix::default());
 
-                    let enabled = if let (Some(data), Some(d)) = (
-                        bus_data.links.get_mut(from.index(), to.index()),
-                        bus.links.get(&link),
-                    ) {
+                    let enabled = if let (Some(data), Some(d)) =
+                        (bus_data.links.get_mut(from, to), bus.links.get(&link))
+                    {
                         data.from = link.from;
                         data.to = link.to;
                         data.insertion = d.insertion;
+                        data.channels = d.channels;
 
                         // Attach the lock-free control handle; gain/mute/solo are
                         // polled from it each process cycle. Snap on first
@@ -1770,13 +2083,9 @@ impl Processor {
                     };
 
                     if enabled {
-                        bus_data
-                            .routes
-                            .set_bit(from.index() as u32, to.index() as u32);
+                        bus_data.routes.set_bit(from as u32, to as u32);
                     } else {
-                        bus_data
-                            .routes
-                            .clear_bit(from.index() as u32, to.index() as u32);
+                        bus_data.routes.clear_bit(from as u32, to as u32);
                     }
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }
@@ -1793,6 +2102,7 @@ impl Processor {
                             id,
                             DesiredLink {
                                 port: gl.port,
+                                channel: gl.channel,
                                 direction: gl.direction,
                                 node_name: gl.node_name.clone(),
                                 port_name: gl.port_name.clone(),
@@ -1941,13 +2251,16 @@ impl Processor {
             .collect::<Vec<_>>();
 
         for (glid, want) in wants {
-            // Our own port's global id, if the link is enabled and our port has
-            // been echoed by the registry yet.
+            // Our own port's global id, if the link is enabled and the channel
+            // it attaches to has been echoed by the registry yet.
             let own_port_global = want
                 .enabled
-                .then(|| self.to_port.get(&want.port).copied())
+                .then(|| self.to_port.get(&want.port))
                 .flatten()
-                .and_then(|(dir, port)| stream.own_port_global(node_id, dir, port));
+                .and_then(|m| {
+                    let local = *m.channels.get(want.channel as usize)?;
+                    stream.own_port_global(node_id, m.direction, local)
+                });
 
             // Every external port this link should currently connect to. Empty
             // when disabled or our own port isn't ready.

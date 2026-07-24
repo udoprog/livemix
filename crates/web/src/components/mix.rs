@@ -255,6 +255,7 @@ impl Component for Mix {
                                     to={to}
                                     to_color={to_color}
                                     channel={p.channel}
+                                    channels={p.kind.channels()}
                                     sample_source={SampleSource::Port(port_id)}
                                     {onmute}
                                     mute={p.slider.mute}
@@ -339,6 +340,7 @@ impl Component for Mix {
                                     to={to.name.clone()}
                                     to_color={to.color}
                                     channel={to.channel}
+                                    channels={from.kind.channels()}
                                     sample_source={SampleSource::Bus(bus_id, link)}
                                     {onmute}
                                     mute={state.mute}

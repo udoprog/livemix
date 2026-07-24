@@ -3,7 +3,9 @@ use std::future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use api::{BusId, ControlGroupId, ControlTarget, GraphLinkId, Link, PortId, SampleTarget};
+use api::{
+    BusId, ControlGroupId, ControlTarget, GraphLinkId, Link, MeterLevels, PortId, SampleTarget,
+};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -70,7 +72,7 @@ pub enum ClientEvent {
 
 #[derive(Default)]
 pub(crate) struct ClientSampling {
-    samples: Vec<(SampleTarget, f32)>,
+    samples: Vec<(SampleTarget, MeterLevels)>,
 }
 
 pub(super) struct Inner {
@@ -136,7 +138,7 @@ impl Inner {
     #[inline]
     pub(crate) fn update_samples<'s>(
         &self,
-        samples: impl IntoIterator<Item = (&'s SampleTarget, f32)>,
+        samples: impl IntoIterator<Item = (&'s SampleTarget, MeterLevels)>,
     ) {
         let mut sampling = self.sampling.lock();
 
@@ -204,7 +206,7 @@ impl SharedClient {
 
     /// Collect output samples.
     #[inline]
-    pub(crate) fn take_samples(&self, samples: &mut Vec<(SampleTarget, f32)>) {
+    pub(crate) fn take_samples(&self, samples: &mut Vec<(SampleTarget, MeterLevels)>) {
         let mut sampling = self.inner.sampling.lock();
         samples.extend(sampling.samples.drain(..));
     }

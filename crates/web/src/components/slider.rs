@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use api::{Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -30,6 +32,10 @@ pub(crate) struct Props {
     pub(crate) channel: Channel,
     #[prop_or_default]
     pub(crate) sample_source: SampleSource,
+    /// How many channels the target has, one meter each: a stereo port or bus
+    /// route shows a pair of meters beside this single fader.
+    #[prop_or(1)]
+    pub(crate) channels: usize,
     #[prop_or_default]
     pub(crate) mute: bool,
     #[prop_or_default]
@@ -96,6 +102,7 @@ impl Component for Slider {
             || ctx.props().to_color != old.to_color
             || ctx.props().channel != old.channel
             || ctx.props().sample_source != old.sample_source
+            || ctx.props().channels != old.channels
             || ctx.props().mute != old.mute
             || ctx.props().solo != old.solo
             || ctx.props().analyze != old.analyze
@@ -191,6 +198,14 @@ impl Component for Slider {
 
         let onconfig = ctx.props().onconfig.reform(|_: MouseEvent| ());
 
+        // A stereo target has no single channel mapping of its own — it is a
+        // left/right pair — so it is labelled as one.
+        let channel = if ctx.props().channels > 1 {
+            Cow::Borrowed("L/R")
+        } else {
+            ctx.props().channel.as_repr()
+        };
+
         let config = html! {
             <config data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</config>
         };
@@ -271,7 +286,7 @@ impl Component for Slider {
                     {to}
                 </ports>
 
-                <channel>{ctx.props().channel.as_repr()}</channel>
+                <channel>{channel}</channel>
                 <mute class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</mute>
                 <solo class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</solo>
                 <analyze class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>{"RTA"}</analyze>
@@ -285,7 +300,10 @@ impl Component for Slider {
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
                 <section class="knob">
-                    <Levels class="adjust" sample_source={ctx.props().sample_source} />
+                    <Levels
+                        class="adjust"
+                        sample_source={ctx.props().sample_source}
+                        channels={ctx.props().channels} />
 
                     <input
                         ref={&self.node}

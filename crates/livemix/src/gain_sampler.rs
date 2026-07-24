@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use api::SampleTarget;
+use api::{MeterLevels, SampleTarget};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
 use crate::Shared;
@@ -21,7 +21,7 @@ pub struct GainSampler {
     shared: Shared,
     interval: Interval,
     /// Reused scratch buffer for the per-frame snapshot.
-    samples: Vec<(SampleTarget, f32)>,
+    samples: Vec<(SampleTarget, MeterLevels)>,
 }
 
 impl GainSampler {

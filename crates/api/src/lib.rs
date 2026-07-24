@@ -74,12 +74,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type EnableLink;
-    impl Endpoint for EnableLink {
-        impl Request for EnableLinkRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type SetPortAnalyze;
     impl Endpoint for SetPortAnalyze {
         impl Request for SetPortAnalyzeRequest;
@@ -107,6 +101,12 @@ api::define! {
     pub type SetLinkInsertion;
     impl Endpoint for SetLinkInsertion {
         impl Request for SetLinkInsertionRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetLinkChannels;
+    impl Endpoint for SetLinkChannels {
+        impl Request for SetLinkChannelsRequest;
         type Response<'de> = Empty;
     }
 
@@ -489,6 +489,387 @@ impl ::sqll::BindValue for Insertion {
         };
 
         value.bind_value(stmt, index)
+    }
+}
+
+/// The channel layout of a port or a bus: mono (one channel) or stereo (two).
+///
+/// A stereo port is backed by two PipeWire ports behind a single fader, and is
+/// patched and routed a channel at a time. A bus's layout is the width its
+/// routes fold through by default (see [`ChannelMap`]): a mono bus sums a stereo
+/// source on the way through, a stereo bus keeps both channels apart.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
+/// `Unknown` sentinel is encoded as `0`, `Mono` as `1` and `Stereo` as `2`. Both
+/// `Unknown` and `Mono` are one channel at runtime (see [`Kind::channels`]), so a
+/// defaulted or unrecognized value falls back to the safe mono default.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// Unknown/unspecified; encoded as `0` and treated as mono.
+    #[musli(Text, name = "unknown")]
+    Unknown,
+    /// A single channel.
+    #[default]
+    #[musli(Text, name = "mono")]
+    Mono,
+    /// Two channels, left and right.
+    #[musli(Text, name = "stereo")]
+    Stereo,
+}
+
+impl Kind {
+    /// The number of channels in this layout.
+    ///
+    /// The `Unknown` sentinel counts as one channel, matching the default
+    /// applied to existing rows.
+    #[inline]
+    pub fn channels(self) -> usize {
+        match self {
+            Kind::Stereo => 2,
+            _ => 1,
+        }
+    }
+
+    /// Whether this layout has more than one channel.
+    #[inline]
+    pub fn is_stereo(self) -> bool {
+        matches!(self, Kind::Stereo)
+    }
+
+    /// A short, stable string for the layout.
+    #[inline]
+    pub fn short(self) -> &'static str {
+        match self {
+            Kind::Unknown => "unknown",
+            Kind::Mono => "mono",
+            Kind::Stereo => "stereo",
+        }
+    }
+}
+
+impl fmt::Display for Kind {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for Kind {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "mono" => Ok(Kind::Mono),
+            "stereo" => Ok(Kind::Stereo),
+            "unknown" => Ok(Kind::Unknown),
+            _ => Err(()),
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for Kind {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+
+        Ok(match value {
+            1 => Kind::Mono,
+            2 => Kind::Stereo,
+            // Unknown, and any future/corrupt discriminant, decodes to the
+            // mono-behaving sentinel rather than failing the load.
+            _ => Kind::Unknown,
+        })
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for Kind {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        let value: i64 = match self {
+            Kind::Unknown => 0,
+            Kind::Mono => 1,
+            Kind::Stereo => 2,
+        };
+
+        value.bind_value(stmt, index)
+    }
+}
+
+/// The largest channel layout a port or bus can have.
+pub const MAX_CHANNELS: usize = 2;
+
+/// Marks a [`ChannelMap`] as deliberately chosen, so that a map with no
+/// assignments at all reads as silence rather than as [`ChannelMap::AUTO`].
+const CHANNEL_MAP_EXPLICIT: u16 = 1 << 15;
+
+/// Which channels of a route's source feed which channels of the bus it runs
+/// through.
+///
+/// A route is a small matrix: every source channel can contribute to every bus
+/// channel, and a bus channel sums whatever is mapped onto it. That covers the
+/// obvious cases and some useful ones besides — a diagonal keeps a stereo source
+/// intact, a filled row duplicates a mono source across the bus, a filled column
+/// sums a stereo source down to mono, and a single cell hard-pans a source to one
+/// side.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
+/// [`ChannelMap::AUTO`]: the map is unset and the natural fold for whatever
+/// layouts are in play applies (see [`ChannelMap::fold`]), which is what every
+/// route created before stereo support gets. Any other value carries
+/// [`CHANNEL_MAP_EXPLICIT`] alongside its assignment bits, so unticking every
+/// cell is a choice the route keeps rather than a silent return to `AUTO`.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+#[musli(transparent)]
+pub struct ChannelMap(u16);
+
+impl ChannelMap {
+    /// The unset map: each pairing of layouts gets its natural fold.
+    pub const AUTO: Self = Self(0);
+
+    /// The map that assigns nothing, leaving a route silent. Distinct from
+    /// [`ChannelMap::AUTO`], which is merely unset.
+    pub const NONE: Self = Self(CHANNEL_MAP_EXPLICIT);
+
+    /// Construct a map from its raw bit representation.
+    #[inline]
+    pub const fn from_bits(bits: u16) -> Self {
+        Self(bits)
+    }
+
+    /// The raw bit representation of the map.
+    #[inline]
+    pub const fn to_bits(self) -> u16 {
+        self.0
+    }
+
+    /// Whether the map is unset, and so follows [`ChannelMap::fold`].
+    #[inline]
+    pub const fn is_auto(self) -> bool {
+        self.0 & CHANNEL_MAP_EXPLICIT == 0
+    }
+
+    /// Whether source channel `from` feeds bus channel `to`.
+    ///
+    /// Assignments to channels beyond the layouts in play are simply not
+    /// reported, so narrowing a port leaves the rest of an explicit map intact.
+    #[inline]
+    pub const fn get(self, from: usize, to: usize) -> bool {
+        match Self::bit(from, to) {
+            Some(bit) => self.0 & bit != 0,
+            None => false,
+        }
+    }
+
+    /// This map with the `from` -> `to` assignment set or cleared.
+    ///
+    /// The result is always explicit, so clearing the last assignment leaves the
+    /// route silent rather than reverting it to the automatic fold.
+    #[inline]
+    pub const fn with(self, from: usize, to: usize, on: bool) -> Self {
+        let Some(bit) = Self::bit(from, to) else {
+            return self;
+        };
+
+        let bits = if on { self.0 | bit } else { self.0 & !bit };
+
+        Self(bits | CHANNEL_MAP_EXPLICIT)
+    }
+
+    /// The map actually in effect for a route from a `from`-channel source into
+    /// a `to`-channel bus, resolving [`ChannelMap::AUTO`] to the natural fold.
+    #[inline]
+    pub const fn resolve(self, from: usize, to: usize) -> Self {
+        if self.is_auto() {
+            Self::fold(from, to)
+        } else {
+            self
+        }
+    }
+
+    /// The natural fold between two layouts.
+    ///
+    /// A mono source is duplicated across every destination channel, a wider
+    /// source is summed into a narrower destination, and equal widths map
+    /// channel for channel. This is the whole of the routing behaviour before a
+    /// map is set on a route, and it stays the behaviour of the bus's own output
+    /// onto a destination port.
+    pub const fn fold(from: usize, to: usize) -> Self {
+        let mut bits = 0u16;
+        let mut f = 0;
+
+        while f < from && f < MAX_CHANNELS {
+            let mut t = 0;
+
+            while t < to && t < MAX_CHANNELS {
+                // A mono source reaches every destination channel; a wider one
+                // is summed down when the destination is mono; otherwise the
+                // channels line up one to one.
+                let mapped = if from == 1 || to == 1 { true } else { f == t };
+
+                if mapped && let Some(bit) = Self::bit(f, t) {
+                    bits |= bit;
+                }
+
+                t += 1;
+            }
+
+            f += 1;
+        }
+
+        Self(bits)
+    }
+
+    /// The source-to-destination routing a route actually applies, given the
+    /// layouts of its two endpoints and of the bus it runs through.
+    ///
+    /// An unset map is the route's two hops composed — the source folded onto
+    /// the bus, the bus folded onto the destination — so a route nobody has
+    /// touched behaves exactly as its layouts imply. Once a map is set it says
+    /// where each source channel goes outright, and the bus no longer has a say.
+    #[inline]
+    pub const fn delivery(self, from: usize, through: usize, to: usize) -> Self {
+        if self.is_auto() {
+            Self::fold(from, through).then(Self::fold(through, to), through)
+        } else {
+            self
+        }
+    }
+
+    /// Whether the map assigns nothing at all within the given layouts, so that
+    /// a route carrying it is silent.
+    pub const fn is_empty(self, from: usize, to: usize) -> bool {
+        let mut f = 0;
+
+        while f < from {
+            let mut t = 0;
+
+            while t < to {
+                if self.get(f, t) {
+                    return false;
+                }
+
+                t += 1;
+            }
+
+            f += 1;
+        }
+
+        true
+    }
+
+    /// This map followed by `other`, which maps the `mid` channels this one
+    /// lands on onto some further layout.
+    ///
+    /// Used to collapse a route's two hops — source onto the bus, bus onto the
+    /// destination — into the single source-to-destination map the mix actually
+    /// applies.
+    pub const fn then(self, other: Self, mid: usize) -> Self {
+        let mut bits = 0u16;
+        let mut f = 0;
+
+        while f < MAX_CHANNELS {
+            let mut t = 0;
+
+            while t < MAX_CHANNELS {
+                let mut m = 0;
+
+                while m < mid && m < MAX_CHANNELS {
+                    if self.get(f, m)
+                        && other.get(m, t)
+                        && let Some(bit) = Self::bit(f, t)
+                    {
+                        bits |= bit;
+                    }
+
+                    m += 1;
+                }
+
+                t += 1;
+            }
+
+            f += 1;
+        }
+
+        Self(bits)
+    }
+
+    /// The bit holding the `from` -> `to` assignment, if both are channels a
+    /// layout can actually have.
+    #[inline]
+    const fn bit(from: usize, to: usize) -> Option<u16> {
+        if from >= MAX_CHANNELS || to >= MAX_CHANNELS {
+            return None;
+        }
+
+        Some(1 << (from * MAX_CHANNELS + to))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for ChannelMap {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+        // A value that does not fit is a corrupt row rather than a reason to
+        // fail the load; it decodes to the automatic map.
+        Ok(Self(u16::try_from(value).unwrap_or(0)))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for ChannelMap {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        i64::from(self.0).bind_value(stmt, index)
+    }
+}
+
+/// The meter levels of a target, one per channel.
+///
+/// A mono target only ever reports `left`; a stereo target reports both, in the
+/// order the channels are laid out on the port or bus. Kept as a fixed pair
+/// rather than a vector so the per-frame meter broadcast stays a flat, allocation
+/// free copy, and so a level can live in a single atomic cell.
+#[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq)]
+#[musli(Binary, packed)]
+pub struct MeterLevels {
+    /// The level of the first (left, or mono) channel.
+    pub left: f32,
+    /// The level of the second (right) channel; zero for a mono target.
+    pub right: f32,
+}
+
+impl MeterLevels {
+    /// Levels for a single-channel target.
+    #[inline]
+    pub const fn mono(level: f32) -> Self {
+        Self {
+            left: level,
+            right: 0.0,
+        }
+    }
+
+    /// The level of `channel`, or zero if the target has no such channel.
+    #[inline]
+    pub fn channel(self, channel: usize) -> f32 {
+        match channel {
+            0 => self.left,
+            1 => self.right,
+            _ => 0.0,
+        }
+    }
+
+    /// The loudest channel, for displays that show a single bar.
+    #[inline]
+    pub fn peak(self) -> f32 {
+        self.left.max(self.right)
     }
 }
 
@@ -1154,6 +1535,8 @@ pub struct PortUpdatedEvent {
     pub name: String,
     /// The channel the port belongs to.
     pub channel: Channel,
+    /// The channel layout of the port.
+    pub kind: Kind,
     /// The color the port has.
     pub color: Color,
     /// The gain to set.
@@ -1187,6 +1570,8 @@ pub struct LinkUpdatedEvent {
     pub meter: Insertion,
     /// Where this route injects the source signal, relative to the source fader.
     pub insertion: Insertion,
+    /// Which source channels feed which channels of the bus.
+    pub channels: ChannelMap,
 }
 
 /// Remove a port.
@@ -1205,6 +1590,9 @@ pub struct BusUpdatedEvent {
     pub order: u32,
     /// The name of the updated bus.
     pub name: String,
+    /// The channel layout of the bus, which is the default routing its links
+    /// take.
+    pub kind: Kind,
     /// The gain of the bus.
     pub gain: f32,
     /// Whether frequency-domain (spectrum) analysis is enabled for the bus's
@@ -1280,6 +1668,8 @@ pub struct AddPortRequest<'de> {
     pub name: &'de str,
     /// Channel to add port to.
     pub channel: Channel,
+    /// The channel layout of the port.
+    pub kind: Kind,
     /// Color to add port with.
     pub color: Color,
 }
@@ -1302,6 +1692,8 @@ pub struct UpdatePortRequest<'de> {
     pub name: &'de str,
     /// Channel to set.
     pub channel: Channel,
+    /// The channel layout to set.
+    pub kind: Kind,
     /// Color to update port with.
     pub color: Color,
 }
@@ -1322,6 +1714,8 @@ pub struct ReorderPortRequest {
 pub struct AddBusRequest<'de> {
     /// The name of the bus to add.
     pub name: &'de str,
+    /// The channel layout of the bus.
+    pub kind: Kind,
 }
 
 /// Remove a bus.
@@ -1338,6 +1732,8 @@ pub struct UpdateBusRequest<'de> {
     pub bus_id: BusId,
     /// Name to set.
     pub name: &'de str,
+    /// The channel layout to set.
+    pub kind: Kind,
 }
 
 /// Remove a bus.
@@ -1347,17 +1743,6 @@ pub struct ReorderBusRequest {
     pub bus_id: BusId,
     /// Where to move the bus.
     pub delta: i32,
-}
-
-/// Remove a link.
-#[derive(Debug, Encode, Decode)]
-pub struct EnableLinkRequest {
-    /// The bus the link belongs to.
-    pub bus_id: BusId,
-    /// The link to enable or disable.
-    pub link: Link,
-    /// Whether the link is enabled or not.
-    pub enabled: bool,
 }
 
 /// Enable or disable spectrum analysis for a port.
@@ -1398,6 +1783,17 @@ pub struct SetLinkMeterRequest {
     pub meter: Insertion,
 }
 
+/// Set which source channels of a bus route feed which channels of the bus.
+#[derive(Debug, Encode, Decode)]
+pub struct SetLinkChannelsRequest {
+    /// The bus the link belongs to.
+    pub bus_id: BusId,
+    /// The link to update.
+    pub link: Link,
+    /// The channel assignment to set.
+    pub channels: ChannelMap,
+}
+
 /// Set the pre/post-fader injection point for a bus route.
 #[derive(Debug, Encode, Decode)]
 pub struct SetLinkInsertionRequest {
@@ -1421,6 +1817,8 @@ pub struct LinkRemovedEvent {
 pub struct AddGraphLinkRequest<'de> {
     /// The livemix port to link.
     pub port: PortId,
+    /// Which channel of that port to link; `0` for a mono port.
+    pub channel: u32,
     /// The `node.name` of the external endpoint.
     pub node_name: &'de str,
     /// The `port.name` of the external endpoint.
@@ -1452,6 +1850,8 @@ pub struct GraphLinkUpdatedEvent {
     pub id: GraphLinkId,
     /// The livemix port this link is attached to.
     pub port: PortId,
+    /// Which channel of that port the link is attached to; `0` for a mono port.
+    pub channel: u32,
     /// The direction of the livemix port.
     pub direction: Direction,
     /// The `node.name` of the external endpoint.
@@ -1639,8 +2039,8 @@ impl StateEvent {
 /// Output samples send.
 #[derive(Debug, Encode, Decode)]
 pub struct SamplesBody {
-    /// Samples collected.
-    pub samples: Vec<(SampleTarget, f32)>,
+    /// Samples collected, one entry per target with a level per channel.
+    pub samples: Vec<(SampleTarget, MeterLevels)>,
 }
 
 /// A frame of frequency-domain (spectrum) magnitudes for the targets that have
@@ -1657,4 +2057,98 @@ pub struct SpectraBody {
     pub sample_rate: u32,
     /// The spectra collected this frame, one entry per analyzed target.
     pub spectra: Vec<(SampleTarget, Vec<f32>)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChannelMap, MAX_CHANNELS};
+
+    /// The source channels the map lands on each destination channel, so a map
+    /// can be checked as the routing it describes.
+    fn routing(map: ChannelMap, from: usize, to: usize) -> Vec<Vec<usize>> {
+        (0..to)
+            .map(|t| (0..from).filter(|&f| map.get(f, t)).collect())
+            .collect()
+    }
+
+    fn folding(from: usize, to: usize) -> Vec<Vec<usize>> {
+        routing(ChannelMap::fold(from, to), from, to)
+    }
+
+    #[test]
+    fn fold_maps_channel_for_channel_at_equal_widths() {
+        assert_eq!(folding(1, 1), vec![vec![0]]);
+        assert_eq!(folding(2, 2), vec![vec![0], vec![1]]);
+    }
+
+    #[test]
+    fn fold_duplicates_a_mono_source_across_every_channel() {
+        assert_eq!(folding(1, 2), vec![vec![0], vec![0]]);
+    }
+
+    #[test]
+    fn fold_sums_a_wider_source_into_a_mono_destination() {
+        assert_eq!(folding(2, 1), vec![vec![0, 1]]);
+    }
+
+    #[test]
+    fn fold_never_names_a_channel_the_source_does_not_have() {
+        for from in 1..=MAX_CHANNELS {
+            for to in 1..=MAX_CHANNELS {
+                for sources in folding(from, to) {
+                    assert!(
+                        sources.iter().all(|&f| f < from),
+                        "fold({from}, {to}) picked {sources:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auto_is_distinct_from_an_explicitly_empty_map() {
+        let auto = ChannelMap::AUTO;
+        assert!(auto.is_auto());
+        // An unset map is not silence: it resolves to the natural fold.
+        assert_eq!(routing(auto.resolve(2, 2), 2, 2), vec![vec![0], vec![1]]);
+
+        // Ticking a cell and then unticking it leaves an explicit map that
+        // routes nothing, rather than falling back to the fold.
+        let empty = auto.with(0, 0, true).with(0, 0, false);
+        assert!(!empty.is_auto());
+        assert!(empty.is_empty(2, 2));
+        let empty_routing: Vec<Vec<usize>> = vec![vec![], vec![]];
+        assert_eq!(routing(empty.resolve(2, 2), 2, 2), empty_routing);
+    }
+
+    #[test]
+    fn assignments_round_trip_and_are_independent() {
+        let map = ChannelMap::AUTO.with(0, 1, true).with(1, 0, true);
+
+        // A swapped stereo pair: left feeds right and right feeds left.
+        assert_eq!(routing(map, 2, 2), vec![vec![1], vec![0]]);
+
+        // Clearing one assignment leaves the other alone.
+        let map = map.with(1, 0, false);
+        assert_eq!(routing(map, 2, 2), vec![Vec::new(), vec![0]]);
+    }
+
+    #[test]
+    fn then_composes_the_two_hops_of_a_route() {
+        // Stereo source onto a mono bus onto a stereo destination: both source
+        // channels are summed, and the sum reaches both destination channels.
+        let composed = ChannelMap::fold(2, 1).then(ChannelMap::fold(1, 2), 1);
+        assert_eq!(routing(composed, 2, 2), vec![vec![0, 1], vec![0, 1]]);
+
+        // Stereo throughout is channel-for-channel end to end.
+        let composed = ChannelMap::fold(2, 2).then(ChannelMap::fold(2, 2), 2);
+        assert_eq!(routing(composed, 2, 2), vec![vec![0], vec![1]]);
+    }
+
+    #[test]
+    fn bits_round_trip_through_the_raw_representation() {
+        let map = ChannelMap::AUTO.with(1, 1, true);
+        assert_eq!(ChannelMap::from_bits(map.to_bits()), map);
+        assert!(ChannelMap::from_bits(0).is_auto());
+    }
 }

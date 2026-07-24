@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
-    PortId,
+    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
+    Insertion, Kind, Link, PortId,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -48,7 +48,7 @@ const TARGET_BUS_LINK: i64 = 1;
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
-    #[sql = "SELECT id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter FROM ports"]
+    #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -56,6 +56,7 @@ struct Read {
             String,
             i64,
             String,
+            Kind,
             String,
             String,
             f64,
@@ -65,9 +66,9 @@ struct Read {
             Insertion,
         ),
     >,
-    #[sql = "SELECT id, name, ord, gain, analyze FROM buses"]
-    select_buses: TypedStatement<(), (BusId, String, i64, f64, i64)>,
-    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion FROM bus_links"]
+    #[sql = "SELECT id, name, ord, kind, gain, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, i64)>,
+    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion, channels FROM bus_links"]
     select_bus_links: TypedStatement<
         (),
         (
@@ -80,6 +81,7 @@ struct Read {
             i64,
             Insertion,
             Insertion,
+            ChannelMap,
         ),
     >,
     #[sql = "SELECT id FROM control_groups"]
@@ -96,12 +98,13 @@ struct Read {
             Option<PortId>,
         ),
     >,
-    #[sql = "SELECT id, port_id, direction, node_name, port_name, object_path, enabled FROM graph_links"]
+    #[sql = "SELECT id, port_id, channel, direction, node_name, port_name, object_path, enabled FROM graph_links"]
     select_graph_links: TypedStatement<
         (),
         (
             GraphLinkId,
             PortId,
+            i64,
             String,
             String,
             String,
@@ -115,19 +118,20 @@ struct Read {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    #[sql = "INSERT INTO ports (id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, mute, solo, analyze, meter)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
-    #[sql = "color = excluded.color, name = excluded.name, gain = excluded.gain,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
-    #[sql = "meter = excluded.meter"]
+    #[sql = "kind = excluded.kind, color = excluded.color, name = excluded.name,"]
+    #[sql = "gain = excluded.gain, mute = excluded.mute, solo = excluded.solo,"]
+    #[sql = "analyze = excluded.analyze, meter = excluded.meter"]
     upsert_port: TypedStatement<
         (
             PortId,
             String,
             i64,
             String,
+            Kind,
             String,
             String,
             f64,
@@ -143,10 +147,10 @@ struct Write {
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
     update_port_order: TypedStatement<(i64, PortId), ()>,
 
-    #[sql = "INSERT INTO buses (id, name, ord, gain, analyze) VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, analyze) VALUES (?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord,"]
-    #[sql = "gain = excluded.gain, analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<(BusId, String, i64, f64, bool), ()>,
+    #[sql = "kind = excluded.kind, gain = excluded.gain, analyze = excluded.analyze"]
+    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, bool), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_links WHERE bus_id = ?"]
@@ -154,11 +158,12 @@ struct Write {
     #[sql = "UPDATE buses SET ord = ? WHERE id = ?"]
     update_bus_order: TypedStatement<(i64, BusId), ()>,
 
-    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, from_port, to_port) DO UPDATE SET"]
     #[sql = "enabled = excluded.enabled, gain = excluded.gain, mute = excluded.mute,"]
-    #[sql = "solo = excluded.solo, meter = excluded.meter, insertion = excluded.insertion"]
+    #[sql = "solo = excluded.solo, meter = excluded.meter, insertion = excluded.insertion,"]
+    #[sql = "channels = excluded.channels"]
     upsert_bus_link: TypedStatement<
         (
             BusId,
@@ -170,6 +175,7 @@ struct Write {
             bool,
             Insertion,
             Insertion,
+            ChannelMap,
         ),
         (),
     >,
@@ -201,16 +207,18 @@ struct Write {
     #[sql = "DELETE FROM control_groups WHERE id NOT IN (SELECT DISTINCT group_id FROM control_targets)"]
     delete_empty_groups: TypedStatement<(), ()>,
 
-    #[sql = "INSERT INTO graph_links (id, port_id, direction, node_name, port_name, object_path, enabled)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO graph_links (id, port_id, channel, direction, node_name, port_name, object_path, enabled)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
-    #[sql = "port_id = excluded.port_id, direction = excluded.direction,"]
+    #[sql = "port_id = excluded.port_id, channel = excluded.channel,"]
+    #[sql = "direction = excluded.direction,"]
     #[sql = "node_name = excluded.node_name, port_name = excluded.port_name,"]
     #[sql = "object_path = excluded.object_path, enabled = excluded.enabled"]
     upsert_graph_link: TypedStatement<
         (
             GraphLinkId,
             PortId,
+            i64,
             String,
             String,
             String,
@@ -233,6 +241,7 @@ enum Op {
         direction: String,
         ord: i64,
         channel: String,
+        kind: Kind,
         color: String,
         name: String,
         gain: f64,
@@ -247,6 +256,7 @@ enum Op {
         id: BusId,
         name: String,
         ord: i64,
+        kind: Kind,
         gain: f64,
         analyze: bool,
     },
@@ -262,6 +272,7 @@ enum Op {
         solo: bool,
         meter: Insertion,
         insertion: Insertion,
+        channels: ChannelMap,
     },
     AssignTarget(ControlGroupId, ControlTarget),
     UnassignTarget(ControlGroupId, ControlTarget),
@@ -269,6 +280,7 @@ enum Op {
     UpsertGraphLink {
         id: GraphLinkId,
         port: PortId,
+        channel: i64,
         direction: String,
         node_name: String,
         port_name: String,
@@ -335,7 +347,7 @@ impl Db {
 
     /// Persist the buses of a freshly created default configuration.
     async fn persist_initial(&self, config: &Config) -> Result<()> {
-        let buses: Vec<(BusId, String, i64, f64, bool)> = config
+        let buses: Vec<(BusId, String, i64, Kind, f64, bool)> = config
             .buses
             .values()
             .map(|b| {
@@ -343,6 +355,7 @@ impl Db {
                     b.id,
                     b.name.clone(),
                     b.order as i64,
+                    b.kind,
                     b.gain as f64,
                     b.analyze,
                 )
@@ -352,8 +365,8 @@ impl Db {
         let mut w = self.pool.clone().exclusive().await?;
 
         spawn_blocking(move || {
-            for (id, name, ord, gain, analyze) in buses {
-                w.upsert_bus.execute((id, name, ord, gain, analyze))?;
+            for (id, name, ord, kind, gain, analyze) in buses {
+                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
             }
             Ok::<_, anyhow::Error>(())
         })
@@ -378,6 +391,7 @@ impl Db {
                             direction: p.direction.short().to_owned(),
                             ord: p.order as i64,
                             channel: p.channel.as_prop_value().into_owned(),
+                            kind: p.kind,
                             color: p.color.to_string(),
                             name: p.name.clone(),
                             gain: p.state.gain as f64,
@@ -397,6 +411,7 @@ impl Db {
                             id,
                             name: b.name.clone(),
                             ord: b.order as i64,
+                            kind: b.kind,
                             gain: b.gain as f64,
                             analyze: b.analyze,
                         });
@@ -417,6 +432,7 @@ impl Db {
                             solo: bl.state.solo,
                             meter: bl.meter_insertion,
                             insertion: bl.insertion,
+                            channels: bl.channels,
                         });
                     }
                 }
@@ -450,6 +466,7 @@ impl Db {
                         ops.push(Op::UpsertGraphLink {
                             id,
                             port: gl.port,
+                            channel: i64::from(gl.channel),
                             direction: gl.direction.short().to_owned(),
                             node_name: gl.node_name.clone(),
                             port_name: gl.port_name.clone(),
@@ -479,6 +496,7 @@ impl Db {
                     direction: p.direction.short().to_owned(),
                     ord: p.order as i64,
                     channel: p.channel.as_prop_value().into_owned(),
+                    kind: p.kind,
                     color: p.color.to_string(),
                     name: p.name.clone(),
                     gain: p.state.gain as f64,
@@ -505,6 +523,7 @@ impl Db {
                         solo: bl.state.solo,
                         meter: bl.meter_insertion,
                         insertion: bl.insertion,
+                        channels: bl.channels,
                     });
                 }
             }
@@ -602,6 +621,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 direction,
                 ord,
                 channel,
+                kind,
                 color,
                 name,
                 gain,
@@ -611,7 +631,8 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 meter,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter,
+                    id, direction, ord, channel, kind, color, name, gain, mute, solo, analyze,
+                    meter,
                 ))?;
             }
             Op::RemovePort(id) => {
@@ -626,10 +647,11 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 id,
                 name,
                 ord,
+                kind,
                 gain,
                 analyze,
             } => {
-                w.upsert_bus.execute((id, name, ord, gain, analyze))?;
+                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -648,9 +670,10 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 solo,
                 meter,
                 insertion,
+                channels,
             } => {
                 w.upsert_bus_link.execute((
-                    bus_id, from, to, enabled, gain, mute, solo, meter, insertion,
+                    bus_id, from, to, enabled, gain, mute, solo, meter, insertion, channels,
                 ))?;
             }
             Op::AssignTarget(group_id, target) => {
@@ -701,6 +724,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Op::UpsertGraphLink {
                 id,
                 port,
+                channel,
                 direction,
                 node_name,
                 port_name,
@@ -710,6 +734,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_graph_link.execute((
                     id,
                     port,
+                    channel,
                     direction,
                     node_name,
                     port_name,
@@ -750,14 +775,27 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((id, direction, ord, channel, color, name, gain, mute, solo, analyze, meter)) =
-        q.next()?
+    while let Some((
+        id,
+        direction,
+        ord,
+        channel,
+        kind,
+        color,
+        name,
+        gain,
+        mute,
+        solo,
+        analyze,
+        meter,
+    )) = q.next()?
     {
         ports.push(Port {
             direction: Direction::from_str(&direction).unwrap_or(Direction::Input),
             id,
             order: ord as u32,
             channel: Channel::from_str(&channel).unwrap_or_default(),
+            kind,
             color: Color::from_str(&color).unwrap_or_default(),
             name,
             gain: gain as f32,
@@ -771,13 +809,14 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = std::collections::BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, name, ord, gain, analyze)) = q.next()? {
+    while let Some((id, name, ord, kind, gain, analyze)) = q.next()? {
         buses.insert(
             id,
             Bus {
                 id,
                 name,
                 order: ord as u32,
+                kind,
                 gain: gain as f32,
                 analyze: analyze != 0,
                 links: std::collections::BTreeMap::new(),
@@ -787,7 +826,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_links.query()?;
 
-    while let Some((bus_id, from, to, enabled, gain, mute, solo, meter, insertion)) = q.next()? {
+    while let Some((bus_id, from, to, enabled, gain, mute, solo, meter, insertion, channels)) =
+        q.next()?
+    {
         if let Some(bus) = buses.get_mut(&bus_id) {
             bus.links.insert(
                 Link::new(from, to),
@@ -798,6 +839,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                     solo: solo != 0,
                     meter,
                     insertion,
+                    channels,
                 },
             );
         }
@@ -851,10 +893,13 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut graph_links = Vec::new();
     let mut q = r.select_graph_links.query()?;
 
-    while let Some((id, port, direction, node_name, port_name, object_path, enabled)) = q.next()? {
+    while let Some((id, port, channel, direction, node_name, port_name, object_path, enabled)) =
+        q.next()?
+    {
         graph_links.push(GraphLink {
             id,
             port,
+            channel: channel.try_into().unwrap_or(0),
             direction: Direction::from_str(&direction).unwrap_or(Direction::Input),
             node_name,
             port_name,
@@ -928,7 +973,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn insertion_columns_default_to_post_fader() -> Result<()> {
+    async fn layout_and_insertion_columns_default() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -952,6 +997,9 @@ mod tests {
             .find(|p| p.id == PortId::new(1))
             .expect("port persisted");
         assert_eq!(p.meter, Insertion::PostFader);
+        assert_eq!(p.kind, Kind::Mono);
+
+        assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Mono);
 
         let bl = config.buses[&BusId::new(1)]
             .links
@@ -960,6 +1008,7 @@ mod tests {
             .expect("link persisted");
         assert_eq!(bl.meter, Insertion::PostFader);
         assert_eq!(bl.insertion, Insertion::PostFader);
+        assert_eq!(bl.channels, ChannelMap::AUTO);
         Ok(())
     }
 
@@ -977,6 +1026,7 @@ mod tests {
                     direction: "in".to_owned(),
                     ord: 3,
                     channel: "FL".to_owned(),
+                    kind: Kind::Stereo,
                     color: "#aabbcc".to_owned(),
                     name: "Test".to_owned(),
                     gain: 0.5,
@@ -998,6 +1048,7 @@ mod tests {
         assert_eq!(p.name, "Test");
         assert_eq!(p.direction, Direction::Input);
         assert_eq!(p.channel, Channel::FrontLeft);
+        assert_eq!(p.kind, Kind::Stereo);
         assert_eq!(p.order, 3);
         assert!(p.mute);
         assert!(!p.solo);
@@ -1028,6 +1079,7 @@ mod tests {
                     direction: "in".to_owned(),
                     ord: 0,
                     channel: "FL".to_owned(),
+                    kind: Kind::Mono,
                     color: "#000000".to_owned(),
                     name: String::new(),
                     gain: 1.0,
@@ -1072,6 +1124,7 @@ mod tests {
             direction: "in".to_owned(),
             ord: 0,
             channel: "FL".to_owned(),
+            kind: Kind::Mono,
             color: "#000000".to_owned(),
             name: String::new(),
             gain: 1.0,
@@ -1090,6 +1143,7 @@ mod tests {
                         id: BusId::new(1),
                         name: String::new(),
                         ord: 0,
+                        kind: Kind::Stereo,
                         gain: 1.0,
                         analyze: false,
                     },
@@ -1105,6 +1159,7 @@ mod tests {
                         solo: false,
                         meter: Insertion::PostFader,
                         insertion: Insertion::PostFader,
+                        channels: ChannelMap::AUTO,
                     },
                     Op::AssignTarget(
                         ControlGroupId::new(5),
@@ -1115,6 +1170,7 @@ mod tests {
                     Op::UpsertGraphLink {
                         id: GraphLinkId::new(1),
                         port: PortId::new(10),
+                        channel: 0,
                         direction: "in".to_owned(),
                         node_name: "node".to_owned(),
                         port_name: "port".to_owned(),

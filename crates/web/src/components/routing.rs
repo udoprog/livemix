@@ -1,4 +1,4 @@
-use api::{BusId, Direction, Link, PortId, SampleTarget};
+use api::{BusId, ChannelMap, Direction, Link, PortId, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -10,7 +10,7 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     OnResponse(Result<ws::RawPacket, ws::Error>),
-    EnableLink(BusId, Link, bool),
+    SetLinkChannels(BusId, Link, ChannelMap),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -30,7 +30,7 @@ pub(crate) struct Routing {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
-    enable_link: ws::Request,
+    set_link_channels: ws::Request,
 }
 
 impl Component for Routing {
@@ -54,7 +54,7 @@ impl Component for Routing {
             _ws_handle,
             global,
             _global_handle,
-            enable_link: ws::Request::default(),
+            set_link_channels: ws::Request::default(),
         }
     }
 
@@ -89,14 +89,14 @@ impl Component for Routing {
                 crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
                 false
             }
-            Msg::EnableLink(bus_id, link, enabled) => {
-                self.enable_link = self
+            Msg::SetLinkChannels(bus_id, link, channels) => {
+                self.set_link_channels = self
                     .ws
                     .request()
-                    .body(api::EnableLinkRequest {
+                    .body(api::SetLinkChannelsRequest {
                         bus_id,
                         link,
-                        enabled,
+                        channels,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
@@ -121,6 +121,22 @@ impl Component for Routing {
         let filter_to = ctx.props().filter_to;
         let filter_bus = ctx.props().filter_bus;
 
+        // Both axes are expanded a channel at a time, so each side of a stereo
+        // port is routed on its own — the same way the patchbay treats them.
+        let inputs = ports
+            .values()
+            .filter(|p| p.direction == Direction::Input)
+            .filter(|p| filter_from.is_empty() || p.id == filter_from)
+            .flat_map(|p| p.channels().map(move |channel| (p, channel)))
+            .collect::<Vec<_>>();
+
+        let outputs = ports
+            .values()
+            .filter(|p| p.direction == Direction::Output)
+            .filter(|p| filter_to.is_empty() || p.id == filter_to)
+            .flat_map(|p| p.channels().map(move |channel| (p, channel)))
+            .collect::<Vec<_>>();
+
         let buses = buses.values().flat_map(|bus| {
             if let Some(filter_bus) = filter_bus {
                 if bus.id != filter_bus {
@@ -129,23 +145,23 @@ impl Component for Routing {
             }
 
             let bus_id = bus.id;
+            let bus_channels = bus.kind.channels();
 
             let content = html! {
                 <div class="rows">
-                    <h4><TextLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</TextLink></h4>
+                    <h4>
+                        <TextLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</TextLink>
+                        {bus.kind.is_stereo().then(|| html! {
+                            <span class="btn btn-input disabled" title="Routes through this bus carry two channels">{"stereo"}</span>
+                        })}
+                    </h4>
 
                     <section class="table table-routing">
                         <section class="table-row">
                             <section class="table-cell"></section>
 
-                            {for ports.values().filter(|p| p.direction == Direction::Output).filter_map(|to| {
-                                if !filter_to.is_empty() {
-                                    if to.id != filter_to {
-                                        return None;
-                                    }
-                                }
-
-                                Some(html! {
+                            {for outputs.iter().map(|&(to, to_channel)| {
+                                html! {
                                     <section class="table-cell column-header">
                                         <section class="rows">
                                             <TextLink
@@ -153,24 +169,23 @@ impl Component for Routing {
                                                 class="port-color"
                                                 style={to.color.border_style()}
                                                 title={format!("Only show all routes related to `{}`", to.name)}>
-                                                {&to.name}
+                                                {to.channel_label(to_channel)}
                                             </TextLink>
 
-                                            <LineLevels class="vertical-adjust" target={SampleTarget::Port { id: to.id }} />
+                                            <LineLevels
+                                                class="vertical-adjust"
+                                                target={SampleTarget::Port { id: to.id }}
+                                                channel={to_channel} />
                                         </section>
                                     </section>
-                                })
+                                }
                             })}
                         </section>
 
-                        {for ports.values().filter(|p| p.direction == Direction::Input).filter_map(|from| {
-                            if !filter_from.is_empty() && from.id != filter_from {
-                                return None;
-                            }
-
+                        {for inputs.iter().map(|&(from, from_channel)| {
                             let from_id = from.id;
 
-                            Some(html! {
+                            html! {
                                 <section class="table-row">
                                     <section class="table-cell row-header">
                                         <section class="rows">
@@ -179,38 +194,51 @@ impl Component for Routing {
                                                 class="port-color"
                                                 style={from.color.border_style()}
                                                 title={format!("Only show all routes related to `{}`", from.name)}>
-                                                {&from.name}
+                                                {from.channel_label(from_channel)}
                                             </TextLink>
 
-                                            <LineLevels target={SampleTarget::Port { id: from_id }} />
+                                            <LineLevels
+                                                target={SampleTarget::Port { id: from_id }}
+                                                channel={from_channel} />
                                         </section>
                                     </section>
 
-                                    {for ports.values().filter(|p| p.direction == Direction::Output).filter_map(|to| {
-                                        if !filter_to.is_empty() {
-                                            if to.id != filter_to {
-                                                return None;
-                                            }
-                                        }
+                                    {for outputs.iter().map(|&(to, to_channel)| {
+                                        let link = Link::new(from_id, to.id);
+                                        let state = bus.links.get(&link);
 
-                                        let to_id = to.id;
+                                        // The assignments as the grid shows them: a
+                                        // route nobody has touched shows the natural
+                                        // fold through the bus, and one that is off
+                                        // shows nothing at all.
+                                        let shown = match state {
+                                            Some(l) if l.enabled => l.channels.delivery(
+                                                from.kind.channels(),
+                                                bus_channels,
+                                                to.kind.channels(),
+                                            ),
+                                            _ => ChannelMap::NONE,
+                                        };
 
-                                        let link = Link::new(from_id, to_id);
+                                        let checked = shown.get(from_channel, to_channel);
 
-                                        let checked = bus.links.get(&link).map(|l| l.enabled).unwrap_or_default();
+                                        // Ticking the first cell of an unused route
+                                        // brings it into the mix; unticking its last
+                                        // one takes it back out.
+                                        let channels = shown.with(from_channel, to_channel, !checked);
 
                                         let onclick = ctx.link().callback(move |()| {
-                                            Msg::EnableLink(bus_id, link, !checked)
+                                            Msg::SetLinkChannels(bus_id, link, channels)
                                         });
 
-                                        Some(html! {
+                                        html! {
                                             <section class="table-cell middle route">
                                                 <Toggle {checked} {onclick} />
                                             </section>
-                                        })
+                                        }
                                     })}
                                 </section>
-                            })
+                            }
                         })}
                     </section>
                 </div>

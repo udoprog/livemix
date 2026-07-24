@@ -4,8 +4,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
-    PortId, SampleTarget,
+    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
+    Insertion, Kind, Link, MeterLevels, PortId, SampleTarget,
 };
 
 #[derive(Debug)]
@@ -13,6 +13,9 @@ pub(crate) struct Bus {
     pub(crate) id: BusId,
     pub(crate) order: u32,
     pub(crate) name: String,
+    /// The channel layout of the bus, which is the default routing its links
+    /// take. A link with an explicit channel map overrides it.
+    pub(crate) kind: Kind,
     pub(crate) gain: f32,
     /// Whether spectrum analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
@@ -31,6 +34,8 @@ pub(crate) struct Port {
     pub(crate) name: String,
     /// The channel of the port.
     pub(crate) channel: Channel,
+    /// The channel layout of the port.
+    pub(crate) kind: Kind,
     /// The color of the port.
     pub(crate) color: Color,
     /// Whether spectrum analysis is enabled for this port.
@@ -39,6 +44,27 @@ pub(crate) struct Port {
     pub(crate) meter: Insertion,
     /// The knob associated with the port.
     pub(crate) slider: BusLink,
+}
+
+impl Port {
+    /// The label for one channel of this port.
+    ///
+    /// A stereo port is patched and routed a side at a time, so each side names
+    /// itself; a mono port is just its name.
+    pub(crate) fn channel_label(&self, channel: usize) -> String {
+        if !self.kind.is_stereo() {
+            return self.name.clone();
+        }
+
+        let side = if channel == 0 { "L" } else { "R" };
+        format!("{} {side}", self.name)
+    }
+
+    /// The channels of this port, as indices.
+    #[inline]
+    pub(crate) fn channels(&self) -> std::ops::Range<usize> {
+        0..self.kind.channels()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +77,8 @@ pub(crate) struct BusLink {
     pub(crate) meter: Insertion,
     /// Where this route injects the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
+    /// Which source channels feed which destination channels.
+    pub(crate) channels: ChannelMap,
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.
@@ -61,6 +89,8 @@ pub(crate) struct BusLink {
 #[derive(Debug, Clone)]
 pub(crate) struct GraphLink {
     pub(crate) port: PortId,
+    /// Which channel of that port the link attaches to; `0` for a mono port.
+    pub(crate) channel: u32,
     pub(crate) node_name: String,
     pub(crate) port_name: String,
 }
@@ -189,7 +219,7 @@ impl ControlGroups {
 
 #[derive(Debug)]
 pub(crate) struct Samples {
-    data: HashMap<SampleTarget, f32>,
+    data: HashMap<SampleTarget, MeterLevels>,
     spectra: HashMap<SampleTarget, Vec<f32>>,
     /// The graph's sample rate in Hz as of the latest spectra frame, used to
     /// label spectrum bin frequencies. Zero until the first frame arrives.
@@ -206,19 +236,16 @@ impl Samples {
     }
 
     #[inline]
-    pub(crate) fn replace(&mut self, samples: &[(SampleTarget, f32)]) {
+    pub(crate) fn replace(&mut self, samples: &[(SampleTarget, MeterLevels)]) {
         for (id, value) in samples {
             self.data.insert(*id, *value);
         }
     }
 
+    /// The levels of every channel of a target, silent if it has not reported.
     #[inline]
-    pub(crate) fn get(&self, id: SampleTarget) -> f32 {
-        let Some(s) = self.data.get(&id) else {
-            return 0.0;
-        };
-
-        *s
+    pub(crate) fn get(&self, id: SampleTarget) -> MeterLevels {
+        self.data.get(&id).copied().unwrap_or_default()
     }
 
     /// Replace the per-target spectrum magnitudes for the targets in `spectra`,

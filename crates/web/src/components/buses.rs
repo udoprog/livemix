@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 
-use api::BusId;
+use api::{BusId, Kind};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::ButtonLink;
+use crate::components::{ButtonLink, KindSelect};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -104,7 +104,10 @@ impl Component for Buses {
                 self.add_bus = self
                     .ws
                     .request()
-                    .body(api::AddBusRequest { name: &bus.name })
+                    .body(api::AddBusRequest {
+                        name: &bus.name,
+                        kind: bus.kind,
+                    })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
@@ -117,6 +120,7 @@ impl Component for Buses {
                     .body(api::UpdateBusRequest {
                         bus_id,
                         name: &bus.name,
+                        kind: bus.kind,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
@@ -180,6 +184,7 @@ impl Component for Buses {
                             <UpdateBus
                                 {onsave}
                                 name={bus.name.clone()}
+                                kind={bus.kind}
                                 {index}
                                 {length}
                                 {onreorder}
@@ -212,7 +217,12 @@ impl Component for Buses {
 
                         html! {
                             <section class="rows">
-                                <span class="bus-name link text-block text-block-sm" title="Click to edit" onclick={onedit2}>{bus.name.clone()}</span>
+                                <section class="columns columns-center">
+                                    <span class="bus-name link text-block text-block-sm" title="Click to edit" onclick={onedit2}>{bus.name.clone()}</span>
+                                    {bus.kind.is_stereo().then(|| html! {
+                                        <span class="btn btn-input disabled" title="Every route through this bus carries two channels">{"stereo"}</span>
+                                    })}
+                                </section>
                             </section>
                         }
                     };
@@ -306,6 +316,8 @@ fn BusButtons(props: &BusButtonProps) -> Html {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct UpdateBusProps {
     pub(crate) name: String,
+    #[prop_or_default]
+    pub(crate) kind: Kind,
     pub(crate) length: usize,
     pub(crate) edited: bool,
     pub(crate) onsave: Callback<AddedBus>,
@@ -320,7 +332,22 @@ pub(crate) struct UpdateBusProps {
 pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
     let value = use_mut_ref(|| AddedBus {
         name: props.name.clone(),
+        kind: props.kind,
         edited: props.edited,
+    });
+
+    // Held in state as well as in the mutable value so the toggle reflects the
+    // click straight away.
+    let kind = use_state_eq(|| props.kind);
+
+    let onchangekind = Callback::from({
+        let value = value.clone();
+        let kind = kind.clone();
+
+        move |next: Kind| {
+            value.borrow_mut().kind = next;
+            kind.set(next);
+        }
     });
 
     let oninput = Callback::from({
@@ -372,6 +399,10 @@ pub(crate) fn UpdateBus(props: &UpdateBusProps) -> Html {
             </section>
             {onreorder}
             </section>
+            <section class="inline-form">
+                <span class="btn btn-input disabled inline-label">{"Layout:"}</span>
+                <KindSelect value={*kind} onchange={onchangekind} />
+            </section>
         </section>
     )
 }
@@ -422,6 +453,7 @@ pub(crate) fn ReorderBus(props: &ReorderBusProps) -> Html {
 #[derive(PartialEq, Eq, Debug, Clone)]
 pub(crate) struct AddedBus {
     pub(crate) name: String,
+    pub(crate) kind: Kind,
     pub(crate) edited: bool,
 }
 
@@ -458,6 +490,7 @@ pub(crate) fn AddBus(props: &AddBusProps) -> Html {
         html! {
             <UpdateBus
                 name={format!("bus{length}")}
+                kind={Kind::Mono}
                 edited={false}
                 {length}
                 {onsave}

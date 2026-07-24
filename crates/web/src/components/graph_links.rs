@@ -12,8 +12,14 @@ use crate::components::{LineLevels, Toggle};
 /// `(node.name identity, node display label, port.name, object.path)`.
 type ExternalColumn = (String, String, String, Option<String>);
 
-/// Lookup from (livemix port, external node, external port) to the link's id.
-type LinkLookup = HashMap<(PortId, String, String), GraphLinkId>;
+/// A column in a matrix: one channel of one livemix port, with its label. A
+/// stereo port contributes a column per channel, so each side can be patched
+/// independently.
+type LivemixColumn = (PortId, u32, String);
+
+/// Lookup from (livemix port, channel, external node, external port) to the
+/// link's id.
+type LinkLookup = HashMap<(PortId, u32, String, String), GraphLinkId>;
 
 pub(crate) enum Msg {
     SetWs(ws::Handle),
@@ -21,6 +27,7 @@ pub(crate) enum Msg {
     OnResponse(Result<ws::RawPacket, ws::Error>),
     AddLink {
         port: PortId,
+        channel: u32,
         node_name: String,
         port_name: String,
         object_path: Option<String>,
@@ -115,6 +122,7 @@ impl Component for GraphLinks {
             }
             Msg::AddLink {
                 port,
+                channel,
                 node_name,
                 port_name,
                 object_path,
@@ -124,6 +132,7 @@ impl Component for GraphLinks {
                     .request()
                     .body(api::AddGraphLinkRequest {
                         port,
+                        channel,
                         node_name: &node_name,
                         port_name: &port_name,
                         object_path: object_path.as_deref(),
@@ -170,14 +179,27 @@ impl Component for GraphLinks {
         let mut link_by_key: LinkLookup = HashMap::new();
 
         for (&id, gl) in graph_links.iter() {
-            link_by_key.insert((gl.port, gl.node_name.clone(), gl.port_name.clone()), id);
+            link_by_key.insert(
+                (
+                    gl.port,
+                    gl.channel,
+                    gl.node_name.clone(),
+                    gl.port_name.clone(),
+                ),
+                id,
+            );
         }
 
-        // Livemix ports in this view's direction become the columns.
+        // Livemix ports in this view's direction become the columns — one per
+        // channel, since each channel of a stereo port is a PipeWire port of its
+        // own and is patched separately.
         let cols = ports
             .values()
             .filter(|p| p.direction == direction)
-            .map(|p| (p.id, p.name.clone()))
+            .flat_map(|p| {
+                p.channels()
+                    .map(move |channel| (p.id, channel as u32, p.channel_label(channel)))
+            })
             .collect::<Vec<_>>();
 
         // A livemix input captures from external outputs; a livemix output feeds
@@ -272,9 +294,11 @@ impl GraphLinks {
                     return None;
                 }
 
+                // Name the channel too, since each side of a stereo port is
+                // linked separately.
                 let livemix = ports
                     .get(&gl.port)
-                    .map(|p| p.name.clone())
+                    .map(|p| p.channel_label(gl.channel as usize))
                     .unwrap_or_else(|| "?".to_owned());
 
                 let node = rl
@@ -319,7 +343,7 @@ impl GraphLinks {
         ctx: &Context<Self>,
         title: &str,
         rows: &[ExternalColumn],
-        cols: &[(PortId, String)],
+        cols: &[LivemixColumn],
         link_by_key: &LinkLookup,
         row_header_right: bool,
         selected: Option<&str>,
@@ -459,14 +483,17 @@ impl GraphLinks {
         }
 
         // Diagonal column headers: our own ports, with a live meter.
-        for (c, (port_id, name)) in cols.iter().enumerate() {
+        for (c, (port_id, channel, name)) in cols.iter().enumerate() {
             let col = check_base + c;
 
             items.push(html! {
                 <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1;")}>
                     <section class="rows">
                         <span>{name.clone()}</span>
-                        <LineLevels class="vertical-adjust" target={SampleTarget::Port { id: *port_id }} />
+                        <LineLevels
+                            class="vertical-adjust"
+                            target={SampleTarget::Port { id: *port_id }}
+                            channel={*channel as usize} />
                     </section>
                 </div>
             });
@@ -486,14 +513,15 @@ impl GraphLinks {
                 </div>
             });
 
-            for (c, (port_id, _)) in cols.iter().enumerate() {
+            for (c, (port_id, channel, _)) in cols.iter().enumerate() {
                 let col = check_base + c;
 
-                let key = (*port_id, node_name.clone(), port_name.clone());
+                let key = (*port_id, *channel, node_name.clone(), port_name.clone());
                 let existing = link_by_key.get(&key).copied();
                 let checked = existing.is_some();
 
                 let port_id = *port_id;
+                let channel = *channel;
                 let node_name = node_name.clone();
                 let port_name = port_name.clone();
                 let object_path = object_path.clone();
@@ -505,6 +533,7 @@ impl GraphLinks {
                     } else {
                         Msg::AddLink {
                             port: port_id,
+                            channel,
                             node_name: node_name.clone(),
                             port_name: port_name.clone(),
                             object_path: object_path.clone(),

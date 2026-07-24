@@ -70,6 +70,7 @@ async fn handler(
                         order: p.order,
                         name: p.name.clone(),
                         channel: p.channel,
+                        kind: p.kind,
                         color: p.color,
                         gain: p.state.gain,
                         mute: p.state.mute,
@@ -94,6 +95,7 @@ async fn handler(
                         bus_id,
                         order: bus.order,
                         name: bus.name.clone(),
+                        kind: bus.kind,
                         gain: bus.gain,
                         analyze: bus.analyze,
                     }))?;
@@ -118,6 +120,7 @@ async fn handler(
                         solo: p.state.solo,
                         meter: p.meter_insertion,
                         insertion: p.insertion,
+                        channels: p.channels,
                     }))?;
                 }
                 ClientEvent::PortsReordered => {
@@ -168,6 +171,7 @@ async fn handler(
                         api::GraphLinkUpdatedEvent {
                             id,
                             port: gl.port,
+                            channel: gl.channel,
                             direction: gl.direction,
                             node_name: gl.node_name.clone(),
                             port_name: gl.port_name.clone(),
@@ -237,6 +241,7 @@ async fn handler(
                     order: p.order,
                     name: p.name.clone(),
                     channel: p.channel,
+                    kind: p.kind,
                     color: p.color,
                     gain: p.state.gain,
                     mute: p.state.mute,
@@ -261,6 +266,7 @@ async fn handler(
                         solo: bl.state.solo,
                         meter: bl.meter_insertion,
                         insertion: bl.insertion,
+                        channels: bl.channels,
                     }))?;
                 }
             }
@@ -394,6 +400,7 @@ impl ws::Handler for MyHandler {
                     request.direction,
                     request.name,
                     request.channel,
+                    request.kind,
                     request.color,
                 );
                 outgoing.write(api::Empty);
@@ -413,6 +420,11 @@ impl ws::Handler for MyHandler {
 
                     if port.channel != request.channel {
                         port.channel = request.channel;
+                        changed = true;
+                    }
+
+                    if port.kind != request.kind {
+                        port.kind = request.kind;
                         changed = true;
                     }
 
@@ -449,7 +461,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().add_bus(request.name);
+                self.client.shared().add_bus(request.name, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::UpdateBus => {
@@ -457,7 +469,9 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().edit_bus(request.bus_id, request.name);
+                self.client
+                    .shared()
+                    .edit_bus(request.bus_id, request.name, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveBus => {
@@ -489,19 +503,6 @@ impl ws::Handler for MyHandler {
                         state.gain = request.gain;
                         state.mute = request.mute;
                         state.solo = request.solo;
-                    });
-
-                outgoing.write(api::Empty);
-            }
-            api::Request::EnableLink => {
-                let Some(request) = incoming.read::<api::EnableLinkRequest>() else {
-                    return Ok(());
-                };
-
-                self.client
-                    .shared()
-                    .update_link(request.bus_id, request.link, move |p| {
-                        p.enabled = request.enabled;
                     });
 
                 outgoing.write(api::Empty);
@@ -565,6 +566,19 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::SetLinkChannels => {
+                let Some(request) = incoming.read::<api::SetLinkChannelsRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_link_channels(
+                    request.bus_id,
+                    request.link,
+                    request.channels,
+                );
+
+                outgoing.write(api::Empty);
+            }
             api::Request::CreateControlGroup => {
                 let Some(request) = incoming.read::<api::CreateControlGroupRequest>() else {
                     return Ok(());
@@ -611,6 +625,7 @@ impl ws::Handler for MyHandler {
 
                 self.client.shared().add_graph_link(
                     request.port,
+                    request.channel,
                     request.node_name,
                     request.port_name,
                     request.object_path,

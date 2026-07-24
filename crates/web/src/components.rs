@@ -39,3 +39,6 @@ pub(crate) use self::modal::Modal;
 
 mod config_modal;
 pub(crate) use self::config_modal::{ConfigModal, ConfigTarget};
+
+mod kind_select;
+pub(crate) use self::kind_select::KindSelect;

@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 
-use api::{AuxPort, Channel, Color, ControlTarget, Direction, PortId, SampleTarget};
+use api::{AuxPort, Channel, Color, ControlTarget, Direction, Kind, PortId, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::{ButtonLink, ControlGroups, LineLevels};
+use crate::components::{ButtonLink, ControlGroups, KindSelect, LineLevels};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -104,6 +104,7 @@ impl Component for Ports {
                         direction,
                         name: &port.name,
                         channel: port.channel,
+                        kind: port.kind,
                         color: port.color,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
@@ -119,6 +120,7 @@ impl Component for Ports {
                         port_id,
                         name: &port.name,
                         channel: port.channel,
+                        kind: port.kind,
                         color: port.color,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
@@ -200,6 +202,7 @@ impl Component for Ports {
                                     name={port.name.clone()}
                                     {direction}
                                     channel={port.channel}
+                                    kind={port.kind}
                                     color={port.color}
                                     {index}
                                     {length}
@@ -219,7 +222,12 @@ impl Component for Ports {
 
                             left = html! {
                                 <section class="rows">
-                                    <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
+                                    <section class="columns columns-center">
+                                        <span class="link text-block text-block-sm port-color" style={port.color.border_style()} title="Click to edit" onclick={onedit2}>{port.name.clone()}</span>
+                                        {port.kind.is_stereo().then(|| html! {
+                                            <span class="btn btn-input disabled" title="Two channels behind one fader">{"stereo"}</span>
+                                        })}
+                                    </section>
                                     <ControlGroups target={ControlTarget::Port { id: port_id }} onwebsocketerror={ctx.props().onwebsocketerror.clone()} />
                                 </section>
                             };
@@ -342,6 +350,8 @@ pub(crate) struct UpdatePortProps {
     pub(crate) direction: Direction,
     pub(crate) channel: Channel,
     #[prop_or_default]
+    pub(crate) kind: Kind,
+    #[prop_or_default]
     pub(crate) color: Color,
     pub(crate) edited: bool,
     pub(crate) length: usize,
@@ -358,8 +368,24 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
     let value = use_mut_ref(|| SavePort {
         name: props.name.clone(),
         channel: props.channel.clone(),
+        kind: props.kind,
         color: props.color,
         edited: props.edited,
+    });
+
+    // The layout is the one field that changes what the form looks like (a
+    // stereo port has no single channel mapping of its own), so it is held in
+    // state rather than only in the mutable value.
+    let kind = use_state_eq(|| props.kind);
+
+    let onchangekind = Callback::from({
+        let value = value.clone();
+        let kind = kind.clone();
+
+        move |next: Kind| {
+            value.borrow_mut().kind = next;
+            kind.set(next);
+        }
     });
 
     let oninput = Callback::from({
@@ -445,9 +471,15 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
             {onreorder}
             </section>
             <section class="inline-form">
-                <span class="btn btn-input disabled inline-label">{"Channel:"}</span>
-                <ChannelSelect class="btn btn-channel" value={value.channel} onchange={onchangechannel} />
+                <span class="btn btn-input disabled inline-label">{"Layout:"}</span>
+                <KindSelect value={*kind} onchange={onchangekind} />
             </section>
+            {(!kind.is_stereo()).then(|| html! {
+                <section class="inline-form">
+                    <span class="btn btn-input disabled inline-label">{"Channel:"}</span>
+                    <ChannelSelect class="btn btn-channel" value={value.channel} onchange={onchangechannel} />
+                </section>
+            })}
             <section class="inline-form">
                 <span class="btn btn-input disabled inline-label">{"Color:"}</span>
                 <input class="input" type="color" onchange={onchangecolor} value={value.color.to_string()} />
@@ -503,6 +535,7 @@ pub(crate) fn ReorderPort(props: &ReorderPortProps) -> Html {
 pub(crate) struct SavePort {
     pub(crate) name: String,
     pub(crate) channel: Channel,
+    pub(crate) kind: Kind,
     pub(crate) color: Color,
     pub(crate) edited: bool,
 }
@@ -544,6 +577,7 @@ pub(crate) fn AddPort(props: &AddPortProps) -> Html {
                 name={format!("{base}_{length}")}
                 direction={props.direction}
                 channel={Channel::Mono}
+                kind={Kind::Mono}
                 edited={false}
                 {length}
                 {onsave}

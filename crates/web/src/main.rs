@@ -202,6 +202,7 @@ impl Component for App {
                         order,
                         name,
                         channel,
+                        kind,
                         color,
                         gain,
                         mute,
@@ -215,6 +216,7 @@ impl Component for App {
                             port.order = order;
                             port.name = name.to_owned();
                             port.channel = channel;
+                            port.kind = kind;
                             port.color = color;
                             port.analyze = analyze;
                             port.meter = meter;
@@ -229,6 +231,7 @@ impl Component for App {
                                 order,
                                 name: name.to_owned(),
                                 channel,
+                                kind,
                                 color,
                                 analyze,
                                 meter,
@@ -246,6 +249,7 @@ impl Component for App {
                         bus_id,
                         order,
                         name,
+                        kind,
                         gain,
                         analyze,
                     }) => match self.global.buses().borrow_mut().entry(bus_id) {
@@ -255,12 +259,14 @@ impl Component for App {
                             if b.gain == gain
                                 && b.name == name
                                 && b.order == order
+                                && b.kind == kind
                                 && b.analyze == analyze
                             {
                                 return false;
                             }
 
                             b.name = name.clone();
+                            b.kind = kind;
                             b.gain = gain;
                             b.order = order;
                             b.analyze = analyze;
@@ -270,6 +276,7 @@ impl Component for App {
                                 id: bus_id,
                                 order,
                                 name: name.clone(),
+                                kind,
                                 gain,
                                 analyze,
                                 links: HashMap::new(),
@@ -289,6 +296,7 @@ impl Component for App {
                         solo,
                         meter,
                         insertion,
+                        channels,
                     }) => {
                         let mut buses = self.global.buses().borrow_mut();
 
@@ -301,6 +309,7 @@ impl Component for App {
                             link.solo = solo;
                             link.meter = meter;
                             link.insertion = insertion;
+                            link.channels = channels;
                         }
                     }
                     api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {
@@ -383,6 +392,7 @@ impl Component for App {
                     api::StateEvent::GraphLinkUpdated(api::GraphLinkUpdatedEvent {
                         id,
                         port,
+                        channel,
                         direction: _,
                         node_name,
                         port_name,
@@ -393,6 +403,7 @@ impl Component for App {
                             id,
                             state::GraphLink {
                                 port,
+                                channel,
                                 node_name,
                                 port_name,
                             },

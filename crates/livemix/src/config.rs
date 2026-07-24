@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
-    PortId,
+    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
+    Insertion, Kind, Link, PortId,
 };
 
 use crate::shared;
@@ -43,6 +43,7 @@ impl Config {
                 id: main_bus_id,
                 name: String::from("main"),
                 order: 0,
+                kind: Kind::Mono,
                 gain: 1.0,
                 analyze: false,
                 links: BTreeMap::new(),
@@ -65,6 +66,8 @@ pub(crate) struct Port {
     pub(crate) order: u32,
     /// The channel the port is assigned to.
     pub(crate) channel: Channel,
+    /// The channel layout of the port.
+    pub(crate) kind: Kind,
     /// The color of the port.
     pub(crate) color: Color,
     /// The name of the output port.
@@ -89,6 +92,7 @@ impl Port {
             self.order,
             self.name.clone(),
             self.channel,
+            self.kind,
             self.color,
             shared::State {
                 gain: self.gain,
@@ -116,6 +120,8 @@ pub(crate) struct BusLink {
     pub(crate) meter: Insertion,
     /// Where this route injects the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
+    /// Which source channels feed which channels of the bus.
+    pub(crate) channels: ChannelMap,
 }
 
 impl BusLink {
@@ -130,6 +136,7 @@ impl BusLink {
             },
             self.meter,
             self.insertion,
+            self.channels,
         )
     }
 }
@@ -142,6 +149,9 @@ pub(crate) struct Bus {
     pub(crate) name: String,
     /// Explicit ordering of the bus.
     pub(crate) order: u32,
+    /// The channel layout of the bus, which is the default routing its links
+    /// take. A link with an explicit channel map overrides it.
+    pub(crate) kind: Kind,
     /// Master gain on the bus.
     pub(crate) gain: f32,
     /// Whether frequency-domain analysis is enabled for the bus's links.
@@ -163,6 +173,8 @@ pub(crate) struct GraphLink {
     pub(crate) id: GraphLinkId,
     /// The livemix port this link is attached to.
     pub(crate) port: PortId,
+    /// Which channel of that port the link is attached to; `0` for a mono port.
+    pub(crate) channel: u32,
     /// The direction of the livemix port.
     pub(crate) direction: Direction,
     /// The `node.name` of the external endpoint.
@@ -180,6 +192,7 @@ impl GraphLink {
     pub(crate) fn to_shared(&self) -> shared::GraphLink {
         shared::GraphLink {
             port: self.port,
+            channel: self.channel,
             direction: self.direction,
             node_name: self.node_name.clone(),
             port_name: self.port_name.clone(),

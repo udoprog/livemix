@@ -32,6 +32,13 @@ slider {
 
     .levels {
         width: $slider-levels-width;
+
+        // A stereo target draws one meter per channel beside the fader they
+        // share; hairline them apart so the pair reads as two channels rather
+        // than one wide bar.
+        +.levels {
+            margin-left: 1px;
+        }
     }
 
     ports {

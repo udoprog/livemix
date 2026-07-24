@@ -6,8 +6,8 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, Channel, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Link,
-    PortId, SampleTarget,
+    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
+    Insertion, Kind, Link, MeterLevels, PortId, SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -80,6 +80,7 @@ impl Shared {
                 id: id.clone(),
                 order: b.order,
                 name: b.name.clone(),
+                kind: b.kind,
                 gain: b.gain,
                 analyze: b.analyze,
                 links: HashMap::new(),
@@ -233,7 +234,7 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn update_client_samples<'s>(
         &self,
-        samples: impl IntoIterator<Item = (&'s SampleTarget, f32)> + Clone,
+        samples: impl IntoIterator<Item = (&'s SampleTarget, MeterLevels)> + Clone,
     ) {
         self.inner.clients.lock().iter().for_each(|(_, client)| {
             if let Some(client) = client.upgrade() {
@@ -332,6 +333,7 @@ impl<'a> SharedState<'a> {
         direction: api::Direction,
         name: &str,
         channel: Channel,
+        kind: Kind,
         color: Color,
     ) {
         let mut ports = self.inner.ports.lock();
@@ -340,7 +342,15 @@ impl<'a> SharedState<'a> {
         let order = ports.len() as u32;
         ports.insert(
             port_id,
-            Port::new(direction, port_id, order, name.to_owned(), channel, color),
+            Port::new(
+                direction,
+                port_id,
+                order,
+                name.to_owned(),
+                channel,
+                kind,
+                color,
+            ),
         );
 
         self.inner.notify(ClientEvent::PortUpdated(port_id));
@@ -379,14 +389,43 @@ impl<'a> SharedState<'a> {
 
     /// Remove the given port.
     pub(crate) fn update_port(&self, port_id: PortId, edit: impl FnOnce(&mut Port) -> bool) {
-        let mut ports = self.inner.ports.lock();
+        let channels = {
+            let mut ports = self.inner.ports.lock();
 
-        let Some(port) = ports.get_mut(&port_id) else {
-            return;
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !edit(port) {
+                return;
+            }
+
+            port.kind.channels()
         };
 
-        if edit(port) {
-            self.inner.notify(ClientEvent::PortUpdated(port_id));
+        self.inner.notify(ClientEvent::PortUpdated(port_id));
+
+        // Narrowing a port (stereo -> mono) drops channels that graph links may
+        // still be attached to, so those links go with them rather than
+        // silently pointing at a channel that no longer exists.
+        let removed = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let removed = graph_links
+                .iter()
+                .filter(|(_, gl)| gl.port == port_id && gl.channel as usize >= channels)
+                .map(|(&id, _)| id)
+                .collect::<Vec<_>>();
+
+            for id in &removed {
+                graph_links.remove(id);
+            }
+
+            removed
+        };
+
+        for id in removed {
+            self.inner.notify(ClientEvent::GraphLinkRemoved(id));
         }
     }
 
@@ -497,12 +536,12 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the volume for a port.
-    pub(crate) fn add_bus(&self, name: &str) {
+    pub(crate) fn add_bus(&self, name: &str, kind: Kind) {
         let mut buses = self.inner.buses.lock();
 
         let bus_id = BusId::random();
         let order = buses.len() as u32;
-        buses.insert(bus_id, Bus::new(bus_id, order, name.to_owned()));
+        buses.insert(bus_id, Bus::new(bus_id, order, name.to_owned(), kind));
 
         self.inner.notify(ClientEvent::BusUpdated(bus_id));
     }
@@ -517,7 +556,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given bus.
-    pub(crate) fn edit_bus(&self, bus_id: BusId, name: &str) {
+    pub(crate) fn edit_bus(&self, bus_id: BusId, name: &str, kind: Kind) {
         let mut buses = self.inner.buses.lock();
 
         let Some(bus) = buses.get_mut(&bus_id) else {
@@ -528,6 +567,11 @@ impl<'a> SharedState<'a> {
 
         if bus.name != name {
             bus.name = name.to_owned();
+            changed = true;
+        }
+
+        if bus.kind != kind {
+            bus.kind = kind;
             changed = true;
         }
 
@@ -610,6 +654,38 @@ impl<'a> SharedState<'a> {
         self.update_link(bus_id, link, |l| l.insertion = insertion);
     }
 
+    /// Set which source channels of a bus route feed which channels of the bus.
+    ///
+    /// The route is enabled exactly while the map assigns something: ticking the
+    /// first channel of an unused route brings it into the mix, and unticking
+    /// its last one takes it back out. That keeps a mono route — a single cell —
+    /// behaving as the plain on/off toggle it has always been.
+    pub(crate) fn set_link_channels(&self, bus_id: BusId, link: Link, channels: ChannelMap) {
+        // The map runs from the source port's channels to the destination
+        // port's, which is exactly the grid the routing matrix presents.
+        let (from, to) = {
+            let ports = self.inner.ports.lock();
+
+            (
+                ports.get(&link.from).map_or(1, |p| p.kind.channels()),
+                ports.get(&link.to).map_or(1, |p| p.kind.channels()),
+            )
+        };
+
+        let through = self
+            .inner
+            .buses
+            .lock()
+            .get(&bus_id)
+            .map_or(1, |b| b.kind.channels());
+
+        self.update_link(bus_id, link, |l| {
+            l.channels = channels;
+            // An unset map always routes something, so resolve it first.
+            l.enabled = !channels.delivery(from, through, to).is_empty(from, to);
+        });
+    }
+
     /// Create a new control group with the given target in it.
     pub(crate) fn create_control_group(&self, target: ControlTarget) {
         let group_id = ControlGroupId::random();
@@ -675,6 +751,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn add_graph_link(
         &self,
         port: PortId,
+        channel: u32,
         node_name: &str,
         port_name: &str,
         object_path: Option<&str>,
@@ -682,11 +759,18 @@ impl<'a> SharedState<'a> {
         let direction = {
             let ports = self.inner.ports.lock();
 
-            let Some(port) = ports.get(&port) else {
+            let Some(p) = ports.get(&port) else {
                 return;
             };
 
-            port.direction
+            // A link can only attach to a channel the port actually has, so a
+            // stale request (e.g. the port was narrowed to mono meanwhile) is
+            // dropped rather than left dangling.
+            if channel as usize >= p.kind.channels() {
+                return;
+            }
+
+            p.direction
         };
 
         let id = GraphLinkId::random();
@@ -695,6 +779,7 @@ impl<'a> SharedState<'a> {
             id,
             GraphLink {
                 port,
+                channel,
                 direction,
                 node_name: node_name.to_owned(),
                 port_name: port_name.to_owned(),
@@ -863,6 +948,8 @@ pub struct BusLink {
     pub(crate) meter_insertion: Insertion,
     /// Where this route injects the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
+    /// Which source channels feed which channels of the bus.
+    pub(crate) channels: ChannelMap,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free meter level written by the audio backend.
@@ -881,13 +968,15 @@ impl BusLink {
         state: State,
         meter_insertion: Insertion,
         insertion: Insertion,
+        channels: ChannelMap,
     ) -> Self {
         Self {
             enabled,
             meter_insertion,
             insertion,
+            channels,
             control: AtomicState::shared(state),
-            meter: AtomicMeter::shared(0.0),
+            meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
             state,
         }
@@ -906,6 +995,7 @@ impl Default for BusLink {
             },
             Insertion::default(),
             Insertion::default(),
+            ChannelMap::AUTO,
         )
     }
 }
@@ -918,6 +1008,9 @@ pub struct Bus {
     pub(crate) order: u32,
     /// The name of the bus.
     pub(crate) name: String,
+    /// The channel layout of the bus, which is the default routing its links
+    /// take. A link with an explicit channel map overrides it.
+    pub(crate) kind: Kind,
     /// Master gain set on the bus.
     pub(crate) gain: f32,
     /// Whether frequency-domain analysis is enabled for this bus's links.
@@ -928,11 +1021,12 @@ pub struct Bus {
 
 impl Bus {
     #[inline]
-    fn new(id: BusId, order: u32, name: String) -> Self {
+    fn new(id: BusId, order: u32, name: String, kind: Kind) -> Self {
         Self {
             id,
             order,
             name,
+            kind,
             gain: 1.0,
             analyze: false,
             links: HashMap::new(),
@@ -1059,36 +1153,50 @@ impl AtomicSpectrum {
     }
 }
 
-/// A lock-free meter level for a single target.
+/// A lock-free meter level for a single target, one per channel.
 ///
 /// The audio backend computes a peak-meter envelope inline while processing and
 /// stores it here each cycle; the meter broadcaster reads the latest value at
-/// UI frame rate. A single scalar per target replaces the raw sample buffers
+/// UI frame rate. A single scalar per channel replaces the raw sample buffers
 /// that used to be shipped over a channel.
+///
+/// Both channels are packed into one atomic so a stereo target's levels are
+/// always read as a consistent pair, exactly like [`AtomicState`]. A mono target
+/// leaves the right channel at zero.
 #[derive(Debug)]
 pub struct AtomicMeter {
-    bits: AtomicU32,
+    bits: AtomicU64,
 }
 
 impl AtomicMeter {
-    /// Create a new shared meter cell seeded with `level`.
     #[inline]
-    pub(crate) fn shared(level: f32) -> Arc<Self> {
+    fn pack(levels: MeterLevels) -> u64 {
+        u64::from(levels.left.to_bits()) | (u64::from(levels.right.to_bits()) << 32)
+    }
+
+    /// Create a new shared meter cell seeded with `levels`.
+    #[inline]
+    pub(crate) fn shared(levels: MeterLevels) -> Arc<Self> {
         Arc::new(Self {
-            bits: AtomicU32::new(level.to_bits()),
+            bits: AtomicU64::new(Self::pack(levels)),
         })
     }
 
-    /// Store the latest meter level.
+    /// Store the latest meter levels.
     #[inline]
-    pub(crate) fn store(&self, level: f32) {
-        self.bits.store(level.to_bits(), Ordering::Relaxed);
+    pub(crate) fn store(&self, levels: MeterLevels) {
+        self.bits.store(Self::pack(levels), Ordering::Relaxed);
     }
 
-    /// Load the latest meter level.
+    /// Load the latest meter levels.
     #[inline]
-    pub(crate) fn load(&self) -> f32 {
-        f32::from_bits(self.bits.load(Ordering::Relaxed))
+    pub(crate) fn load(&self) -> MeterLevels {
+        let bits = self.bits.load(Ordering::Relaxed);
+
+        MeterLevels {
+            left: f32::from_bits(bits as u32),
+            right: f32::from_bits((bits >> 32) as u32),
+        }
     }
 }
 
@@ -1104,6 +1212,8 @@ pub struct Port {
     pub(crate) name: String,
     /// The channel the port is assigned to.
     pub(crate) channel: Channel,
+    /// The channel layout of the port.
+    pub(crate) kind: Kind,
     /// The color of the port.
     pub(crate) color: Color,
     /// The port state.
@@ -1129,6 +1239,7 @@ impl Port {
         order: u32,
         name: String,
         channel: Channel,
+        kind: Kind,
         color: Color,
     ) -> Self {
         Self::from_state(
@@ -1137,6 +1248,7 @@ impl Port {
             order,
             name,
             channel,
+            kind,
             color,
             State {
                 gain: 0.0,
@@ -1157,6 +1269,7 @@ impl Port {
         order: u32,
         name: String,
         channel: Channel,
+        kind: Kind,
         color: Color,
         state: State,
         analyze: bool,
@@ -1168,11 +1281,12 @@ impl Port {
             order,
             name,
             channel,
+            kind,
             color,
             analyze,
             meter_insertion,
             control: AtomicState::shared(state),
-            meter: AtomicMeter::shared(0.0),
+            meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
             state,
         }
@@ -1187,6 +1301,8 @@ impl Port {
 pub(crate) struct GraphLink {
     /// The livemix port this link is attached to.
     pub(crate) port: PortId,
+    /// Which channel of that port the link is attached to; `0` for a mono port.
+    pub(crate) channel: u32,
     /// The direction of the livemix port.
     pub(crate) direction: Direction,
     /// The `node.name` of the external endpoint.
@@ -1289,17 +1405,29 @@ impl Health {
 
 #[cfg(test)]
 mod tests {
+    use api::MeterLevels;
+
     use super::{AtomicMeter, AtomicState, State};
 
     #[test]
     fn atomic_meter_round_trips() {
-        for &level in &[0.0f32, 0.5, 1.0, 2.5, f32::MIN_POSITIVE, f32::MAX] {
-            let cell = AtomicMeter::shared(level);
-            assert_eq!(cell.load().to_bits(), level.to_bits());
+        const LEVELS: &[f32] = &[0.0, 0.5, 1.0, 2.5, f32::MIN_POSITIVE, f32::MAX];
 
-            let cell = AtomicMeter::shared(0.0);
-            cell.store(level);
-            assert_eq!(cell.load().to_bits(), level.to_bits());
+        // Both channels are packed into one word, so every pairing has to come
+        // back exactly as it went in.
+        for &left in LEVELS {
+            for &right in LEVELS {
+                let levels = MeterLevels { left, right };
+
+                let cell = AtomicMeter::shared(levels);
+                assert_eq!(cell.load().left.to_bits(), left.to_bits());
+                assert_eq!(cell.load().right.to_bits(), right.to_bits());
+
+                let cell = AtomicMeter::shared(MeterLevels::default());
+                cell.store(levels);
+                assert_eq!(cell.load().left.to_bits(), left.to_bits());
+                assert_eq!(cell.load().right.to_bits(), right.to_bits());
+            }
         }
     }
 
