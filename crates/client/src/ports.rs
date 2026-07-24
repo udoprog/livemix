@@ -315,8 +315,10 @@ impl PortBuffers {
 /// An allocated input buffer.
 #[must_use = "In order for the input buffer to be usable again you must call `need_data`"]
 pub struct PortInputBuffer<'a> {
-    /// The IO buffers for the port.
-    region: Region<ffi::IoBuffers>,
+    /// The mix whose IO area this buffer was read from.
+    mix: &'a PortMixInner,
+    /// The slot within the mix's IO area that was read.
+    slot: usize,
     /// The buffer that is being read.
     buffer: &'a Buffer,
 }
@@ -329,7 +331,7 @@ impl PortInputBuffer<'_> {
 
     /// Mark the input buffer as needing more data.
     pub unsafe fn need_data(self) {
-        unsafe { volatile!(self.region, status).replace(flags::Status::NEED_DATA) };
+        self.mix.replace_status(self.slot, flags::Status::NEED_DATA);
     }
 }
 
@@ -355,7 +357,8 @@ impl PortOutputBuffer<'_> {
 
     fn clear(&mut self) {
         for mix in self.mixes {
-            let status = unsafe { volatile!(mix.region, status).read() };
+            // Output ports are synchronous, so slot selection is a no-op here.
+            let status = mix.status(0);
 
             if !(status & Status::NEED_DATA) && !(status & Status::OK) {
                 self.buffers.free_output(mix.mix_id, self.buf.id);
@@ -374,28 +377,23 @@ impl PortOutputBuffer<'_> {
         // freeing inline here as we are iterating over mixes.
         let this = ManuallyDrop::new(self);
 
-        // SAFETY: Calling this function is unsafe.
-        unsafe {
-            // Associate the current buffer with active peer mixes.
-            for mix in this.mixes {
-                let status = volatile!(mix.region, status).read();
+        // Associate the current buffer with active peer mixes. Output ports are
+        // synchronous, so slot selection is a no-op (slot 0).
+        for mix in this.mixes {
+            let status = mix.status(0);
 
-                if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                    this.buffers.free_output(mix.mix_id, this.buf.id);
-                    continue;
-                }
+            if !(status & Status::NEED_DATA) && !(status & Status::OK) {
+                this.buffers.free_output(mix.mix_id, this.buf.id);
+                continue;
+            }
 
-                let (buffer_id, status) = unsafe {
-                    let buffer_id = volatile!(mix.region, buffer_id).replace(this.buf.id as i32);
-                    let status = volatile!(mix.region, status).replace(flags::Status::HAVE_DATA);
-                    (buffer_id, status)
-                };
+            let buffer_id = mix.replace_buffer_id(0, this.buf.id as i32);
+            let status = mix.replace_status(0, flags::Status::HAVE_DATA);
 
-                if status & Status::NEED_DATA
-                    && let Ok(buffer_id) = u32::try_from(buffer_id)
-                {
-                    this.buffers.free_output(mix.mix_id, buffer_id);
-                }
+            if status & Status::NEED_DATA
+                && let Ok(buffer_id) = u32::try_from(buffer_id)
+            {
+                this.buffers.free_output(mix.mix_id, buffer_id);
             }
         }
     }
@@ -408,14 +406,116 @@ impl Drop for PortOutputBuffer<'_> {
     }
 }
 
+/// A mix's IO area, either a single synchronous slot or an async double slot.
+pub(crate) enum MixIo {
+    /// A single `SPA_IO_Buffers` area handed over within one cycle.
+    Sync(Region<ffi::IoBuffers>),
+    /// A `SPA_IO_AsyncBuffers` area whose two slots alternate by cycle, so the
+    /// reader and writer are decoupled by a cycle.
+    Async(Region<ffi::IoAsyncBuffers>),
+}
+
 /// The IO area for a port.
 ///
 /// This is keyed by mix, since it might refer to multiple links.
 pub(crate) struct PortMixInner {
     /// The mix identifier.
     pub(crate) mix_id: MixId,
-    /// The memory region.
-    pub(crate) region: Region<ffi::IoBuffers>,
+    /// The IO area (synchronous or async).
+    pub(crate) io: MixIo,
+}
+
+impl PortMixInner {
+    /// The slot a *reader* uses this cycle (the newest fully-handed-over slot).
+    /// For a synchronous area `slot` is ignored.
+    #[inline]
+    fn read_slot(cycle: u32) -> usize {
+        (cycle & 1) as usize
+    }
+
+    /// Volatile-read the status flags of the given slot.
+    #[inline]
+    fn status(&self, slot: usize) -> Status {
+        unsafe {
+            match &self.io {
+                MixIo::Sync(r) => volatile!(r, status).read(),
+                MixIo::Async(r) => volatile!(r, buffers[slot].status).read(),
+            }
+        }
+    }
+
+    /// Volatile-read the buffer id of the given slot.
+    #[inline]
+    fn buffer_id(&self, slot: usize) -> i32 {
+        unsafe {
+            match &self.io {
+                MixIo::Sync(r) => volatile!(r, buffer_id).read(),
+                MixIo::Async(r) => volatile!(r, buffers[slot].buffer_id).read(),
+            }
+        }
+    }
+
+    /// Volatile-replace the status flags of the given slot, returning the old.
+    #[inline]
+    fn replace_status(&self, slot: usize, value: Status) -> Status {
+        unsafe {
+            match &self.io {
+                MixIo::Sync(r) => volatile!(r, status).replace(value),
+                MixIo::Async(r) => volatile!(r, buffers[slot].status).replace(value),
+            }
+        }
+    }
+
+    /// Volatile-replace the buffer id of the given slot, returning the old.
+    #[inline]
+    fn replace_buffer_id(&self, slot: usize, value: i32) -> i32 {
+        unsafe {
+            match &self.io {
+                MixIo::Sync(r) => volatile!(r, buffer_id).replace(value),
+                MixIo::Async(r) => volatile!(r, buffers[slot].buffer_id).replace(value),
+            }
+        }
+    }
+
+    /// Volatile-write the buffer id of the given slot.
+    #[inline]
+    fn write_buffer_id(&self, slot: usize, value: i32) {
+        unsafe {
+            match &self.io {
+                MixIo::Sync(r) => volatile!(r, buffer_id).write(value),
+                MixIo::Async(r) => volatile!(r, buffers[slot].buffer_id).write(value),
+            }
+        }
+    }
+
+    /// Free the backing region of this mix.
+    #[inline]
+    pub(crate) fn free(self, memory: &mut Memory) {
+        match self.io {
+            MixIo::Sync(region) => memory.free(region),
+            MixIo::Async(region) => memory.free(region),
+        }
+    }
+
+    /// For each slot marked `NEED_DATA` holding a valid buffer id, clear the id
+    /// (so it is only recycled once) and invoke `f` with it. A synchronous area
+    /// has a single slot; an async area has both checked.
+    #[inline]
+    fn recycle(&self, mut f: impl FnMut(usize)) {
+        let slots: &[usize] = match &self.io {
+            MixIo::Sync(_) => &[0],
+            MixIo::Async(_) => &[0, 1],
+        };
+
+        for &slot in slots {
+            if self.status(slot) & Status::NEED_DATA
+                && let Ok(buffer_id) = usize::try_from(self.buffer_id(slot))
+            {
+                self.write_buffer_id(slot, -1);
+                f(buffer_id);
+            }
+        }
+    }
 }
 
 /// The IO area for a port.
@@ -433,20 +533,25 @@ impl PortMix<'_> {
         self.mix.mix_id
     }
 
-    /// Test if the given mix has data.
-    pub fn have_data(&self) -> bool {
-        let status = unsafe { volatile!(self.mix.region, status).read() };
-        status & Status::HAVE_DATA
+    /// Test if the given mix has data available for the given graph `cycle`.
+    ///
+    /// For a synchronous area the cycle is ignored; for an async area it selects
+    /// the reader slot (`cycle & 1`).
+    pub fn have_data(&self, cycle: u32) -> bool {
+        let slot = PortMixInner::read_slot(cycle);
+        self.mix.status(slot) & Status::HAVE_DATA
     }
 
-    /// Get the next input buffer.
+    /// Get the next input buffer for the given graph `cycle`.
     ///
     /// The caller should check that the mix has data with
     /// [`PortMix::have_data`] before calling this function to avoid errors.
-    pub fn next_input(&self) -> Result<PortInputBuffer<'_>, NextBufferError> {
+    pub fn next_input(&self, cycle: u32) -> Result<PortInputBuffer<'_>, NextBufferError> {
         use NextBufferErrorKind::*;
 
-        if !self.have_data() {
+        let slot = PortMixInner::read_slot(cycle);
+
+        if !(self.mix.status(slot) & Status::HAVE_DATA) {
             return Err(NextBufferError::new(NoData));
         }
 
@@ -457,14 +562,15 @@ impl PortMix<'_> {
             }));
         };
 
-        let id = unsafe { volatile!(self.mix.region, buffer_id).read() };
+        let id = self.mix.buffer_id(slot);
 
         if let Ok(index) = usize::try_from(id)
             && let Some(buffer) = b.buffers.get(index)
         {
             return Ok(PortInputBuffer {
                 buffer,
-                region: self.mix.region.clone(),
+                mix: self.mix,
+                slot,
             });
         }
 
@@ -521,7 +627,7 @@ impl Port {
         memory.free_iter(self.io_position.take());
 
         for mix in self.mixes.drain(..) {
-            memory.free(mix.region);
+            mix.free(memory);
         }
 
         self.mix_info.clear();
@@ -606,21 +712,11 @@ impl Port {
         for buf in &self.buffers.buffers {
             // Recycle buffers before we try and acquire a new one.
             for mix in &self.mixes {
-                // SAFETY: The I/O region is presumably valid here.
-                let io = unsafe { mix.region.read() };
-
-                if io.status & Status::NEED_DATA
-                    && let Ok(buffer_id) = usize::try_from(io.buffer_id)
-                {
-                    // Ensure we only free it once.
-                    unsafe {
-                        volatile!(mix.region, buffer_id).write(-1);
-                    }
-
+                mix.recycle(|buffer_id| {
                     if let Some(buf) = buf.buffers.get(buffer_id) {
                         buf.clear_mix(mix.mix_id);
                     }
-                }
+                });
             }
         }
     }
@@ -630,21 +726,11 @@ impl Port {
         for buf in &self.buffers.buffers {
             // Recycle buffers before we try and acquire a new one.
             for mix in &self.mixes {
-                // SAFETY: The I/O region is presumably valid here.
-                let io = unsafe { mix.region.read() };
-
-                if io.status & Status::NEED_DATA
-                    && let Ok(buffer_id) = usize::try_from(io.buffer_id)
-                {
-                    // Ensure we only free it once.
-                    unsafe {
-                        volatile!(mix.region, buffer_id).write(-1);
-                    }
-
+                mix.recycle(|buffer_id| {
                     if let Some(buf) = buf.buffers.get(buffer_id) {
                         buf.clear_mix(mix.mix_id);
                     }
-                }
+                });
             }
         }
     }

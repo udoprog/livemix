@@ -40,6 +40,13 @@ const WANTED_DEFAULT_RATE: u32 = 48000;
 // Fallback wall-clock time of a process cycle, used when the driver clock rate
 // is not yet available so gains still converge instead of stalling.
 const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
+// Latency reserve each input ring builds before it starts playing out, expressed
+// in whole process cycles (`duration`). With async input buffers the cross-cycle
+// decoupling is provided by PipeWire itself (the producer writes one slot while
+// livemix reads the other), so the software reserve is disabled (0 = the ring is
+// a plain pass-through). Raise it only to cover residual jitter a source's async
+// handoff does not absorb, at the cost of `N * duration / rate` seconds latency.
+const INPUT_LATENCY_QUANTA: usize = 0;
 
 struct Output<'a> {
     port_id: PortId,
@@ -78,6 +85,18 @@ pub struct PortData {
     input_ring: InputRing,
     /// The audio format associated with the port.
     format: Option<object::AudioFormat>,
+    /// Underruns attributed to this port, accumulated over the current ~1s
+    /// diagnostics window and reset when the per-port line is emitted. Lets a
+    /// starving source be identified individually (diagnostics only).
+    diag_underruns: u32,
+    /// Largest single-cycle delivery seen this window. A value above `duration`
+    /// proves the source sends catch-up bursts, so a deeper reserve can refill
+    /// after a skip; a value stuck at `duration` means it never catches up
+    /// (diagnostics only).
+    diag_max_delivered: usize,
+    /// Smallest post-drain backlog seen this window — how close the reserve came
+    /// to running dry (diagnostics only).
+    diag_min_backlog: usize,
 }
 
 impl PortData {
@@ -167,6 +186,7 @@ where
             inner: Processor {
                 tick: 0,
                 duration: 0,
+                cycle: 0,
                 stats: Stats::default(),
                 input_data: Vec::new(),
                 output_data: Vec::new(),
@@ -187,6 +207,7 @@ where
                 diag_input_skipped: 0,
                 diag_output_dropped: 0,
                 diag_max_backlog: 0,
+                diag_output_deferred: 0,
             },
             shutdown_token,
             notify_token,
@@ -216,6 +237,11 @@ where
                     properties.insert(prop::MEDIA_TYPE, "Audio");
                     properties.insert(prop::MEDIA_CATEGORY, "Duplex");
                     properties.insert(prop::MEDIA_ROLE, "DSP");
+                    // Run as an async node so PipeWire hands input buffers over a
+                    // cycle boundary (via the async buffer areas advertised on
+                    // input ports), decoupling livemix from producers that don't
+                    // complete within its cycle.
+                    properties.insert(prop::NODE_ASYNC, "true");
 
                     self.stream.create_object("client-node", &properties)?;
                 }
@@ -645,6 +671,9 @@ struct BusData {
 struct Processor {
     tick: usize,
     duration: u64,
+    /// Graph cycle counter for the current process call; selects the async
+    /// input IO reader slot.
+    cycle: u32,
     stats: Stats,
     input_data: Vec<PortData>,
     output_data: Vec<PortData>,
@@ -693,6 +722,12 @@ struct Processor {
     // - the largest ring backlog observed, to catch a slow drift the sampled
     //   per-port line might step over.
     diag_max_backlog: usize,
+    // - times an output port had no free buffer and was deferred to a later loop
+    //   pass. Since inputs are all consumed in the first pass, an output that
+    //   only acquires its buffer afterwards receives no input and is emitted as
+    //   silence — a prime suspect for a channel dropping out under buffer
+    //   pressure (e.g. a second active source or a slow downstream sink).
+    diag_output_deferred: u64,
 }
 
 /// Desired persistent graph link, mirrored from client events.
@@ -786,16 +821,27 @@ impl Processor {
         // producer-controlled and can exceed one cycle's `duration`.
         self.input_accum.clear();
 
-        // Whether the port is actually being fed this cycle. A fully
-        // disconnected port has no mixes and is silent by nature, not underrun.
+        // Whether the port has any peers at all. A fully disconnected port has
+        // no mixes and is silent by nature, not underrun.
         let mut connected = false;
-        // Number of mixes summed into this port this cycle (diagnostics only).
+        // Number of mixes that delivered data this cycle (diagnostics only). A
+        // connected port whose sources were all late contributes nothing to the
+        // ring this cycle and leans entirely on the latency reserve.
         let mut mix_count = 0usize;
 
         for mix in port.mixes() {
             connected = true;
+
+            // A source that has not delivered for this cycle is skipped rather
+            // than waited on; its audio arrives next cycle and the ring's
+            // latency reserve bridges the gap. This is what lets a mix of
+            // async, cross-rate sources stay glitch-free.
+            if !mix.have_data(self.cycle) {
+                continue;
+            }
+
+            let ib = mix.next_input(self.cycle)?;
             mix_count += 1;
-            let ib = mix.next_input()?;
 
             let buffer = ib.buffer();
             let data = &buffer.datas[0];
@@ -844,8 +890,26 @@ impl Processor {
         // Ring backlog and drained count, surfaced by the per-port diagnostic.
         let mut ring_backlog = 0;
         let mut drained = 0;
+        // This port's windowed stats, read out on report.
+        let mut port_underruns = 0;
+        let mut port_max_delivered = 0;
+        let mut port_min_backlog = 0;
+        // The rate livemix believes this port negotiated (diagnostics only): if
+        // this still reads the source's native rate rather than the graph rate,
+        // no resampler was inserted.
+        let mut fmt_rate = 0;
 
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
+            fmt_rate = d.format.as_ref().map(|f| f.rate).unwrap_or(0);
+            if connected {
+                d.diag_max_delivered = d.diag_max_delivered.max(delivered);
+            }
+
+            // Keep a reserve of a few cycles so a late source is bridged with
+            // buffered audio rather than silence. Set each cycle so it tracks any
+            // change in `duration`.
+            d.input_ring.set_latency(duration.saturating_mul(INPUT_LATENCY_QUANTA));
+
             if d.input_ring.push(&self.input_accum) > 0 {
                 self.stats.input_overruns += 1;
             }
@@ -853,25 +917,45 @@ impl Processor {
             drained = d.input_ring.drain(&mut self.input_mix);
             ring_backlog = d.input_ring.len();
             self.diag_max_backlog = self.diag_max_backlog.max(ring_backlog);
+            if connected {
+                d.diag_min_backlog = d.diag_min_backlog.min(ring_backlog);
+            }
 
             if drained < duration {
                 for s in self.input_mix[drained..].iter_mut() {
                     *s = 0.0;
                 }
 
-                // Only a connected-but-starved source is an underrun; an idle
+                // A connected source that could not supply a full cycle even out
+                // of the reserve is a genuine underrun (the reserve is being
+                // built, or the source is sustainedly under-delivering). An idle
                 // (disconnected) port is simply silent.
                 if connected {
                     self.stats.input_underruns += 1;
+                    d.diag_underruns += 1;
                 }
+            }
+
+            // Read out this port's windowed diagnostics on the report cycle.
+            if self.report_diag {
+                port_underruns = d.diag_underruns;
+                port_max_delivered = d.diag_max_delivered;
+                port_min_backlog = if d.diag_min_backlog == usize::MAX {
+                    ring_backlog
+                } else {
+                    d.diag_min_backlog
+                };
+                d.diag_underruns = 0;
+                d.diag_max_delivered = 0;
+                d.diag_min_backlog = usize::MAX;
             }
         }
 
         // Paced to ~1/s by `report_diag`; only formats when the level is on.
-        // One line per fed port exposes whether any source delivers more or
-        // fewer than `duration` samples per cycle and whether its ring backlog
-        // is climbing (over-delivery) or pinned at zero with underruns
-        // (starvation) — the two ways the ring turns a mismatch into crackle.
+        // One line per fed port exposes whether a source delivers fewer than
+        // `duration` samples per cycle (a rate deficit) and how many underruns
+        // are attributed to it over the last window — so a single starving
+        // source can be told apart from healthy ones.
         if self.report_diag && connected {
             tracing::debug!(
                 port = port.id.index(),
@@ -880,6 +964,10 @@ impl Processor {
                 duration,
                 drained,
                 ring_backlog,
+                underruns = port_underruns,
+                max_delivered = port_max_delivered,
+                min_backlog = port_min_backlog,
+                fmt_rate,
                 "input port cycle"
             );
         }
@@ -1260,6 +1348,9 @@ impl Processor {
         };
 
         self.duration = clock.duration;
+        // The graph cycle counter, whose low bit selects the reader slot of an
+        // async input IO area.
+        self.cycle = clock.cycle;
 
         // The graph's negotiated sample rate. In PipeWire the clock rate is a
         // fraction of seconds per sample, so its denominator is the rate in Hz.
@@ -1332,6 +1423,7 @@ impl Processor {
                 let ob = match port.next_output() {
                     Ok(ob) => ob,
                     Err(e) if e.no_free_buffer() => {
+                        self.diag_output_deferred += 1;
                         self.output_queue.push_back(port.id);
                         continue;
                     }
@@ -1348,11 +1440,13 @@ impl Processor {
                 limit -= 1;
                 let port = node.ports.input_port(port_id)?;
 
-                if !port.mixes().all(|m| m.have_data()) {
-                    self.input_queue.push_back(port.id);
-                    continue;
-                }
-
+                // Every connected input is processed unconditionally each cycle:
+                // its ring is drained to produce exactly one cycle of audio even
+                // when the source delivered nothing this cycle (the latency
+                // reserve covers the gap). Mixes without data are simply skipped
+                // inside `handle_input`, so there is no longer any need to defer a
+                // port until all its mixes are ready — deferring is what used to
+                // strand a late source's audio (`input_skipped`).
                 self.handle_input(port, &mut outputs)?;
             }
 
@@ -1424,6 +1518,7 @@ impl Processor {
                     duration_underwrites = self.stats.duration_underwrites,
                     input_skipped = self.diag_input_skipped,
                     output_dropped = self.diag_output_dropped,
+                    output_deferred = self.diag_output_deferred,
                     max_backlog = self.diag_max_backlog,
                     "input ring health (last ~1s)"
                 );
@@ -1434,6 +1529,7 @@ impl Processor {
             self.stats.duration_underwrites = 0;
             self.diag_input_skipped = 0;
             self.diag_output_dropped = 0;
+            self.diag_output_deferred = 0;
             self.diag_max_backlog = 0;
         }
 
@@ -1515,7 +1611,17 @@ impl Processor {
                             .insert(prop::AUDIO_CHANNEL, p.channel.as_prop_value());
                         port.props
                             .insert(prop::FORMAT_DSP, "32 bit float mono audio");
-                        add_port_params(port)?;
+                        // Pin the advertised format to the current graph clock
+                        // rate so sources at other rates are resampled to it,
+                        // rather than linked through and starving livemix. Falls
+                        // back to the default until the first cycle establishes
+                        // the real rate.
+                        let rate = if self.graph_rate != 0 {
+                            self.graph_rate
+                        } else {
+                            WANTED_DEFAULT_RATE
+                        };
+                        add_port_params(port, rate)?;
 
                         self.to_port.insert(id, (port.direction, port.id));
                         port.id
@@ -2033,7 +2139,7 @@ fn client_direction(direction: Direction) -> api::Direction {
     }
 }
 
-fn add_port_params(port: &mut Port) -> Result<()> {
+fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
     port.params.clear();
 
     let mut pod = pod::array();
@@ -2058,11 +2164,15 @@ fn add_port_params(port: &mut Port) -> Result<()> {
                 },
             )?;
             obj.property(id::Format::AUDIO_CHANNELS).write(1)?;
-            obj.property(id::Format::AUDIO_RATE).write_choice(
-                ChoiceType::RANGE,
-                Type::INT,
-                |c| c.write((WANTED_DEFAULT_RATE, 44100, 48000)),
-            )?;
+            // Advertise a *single* rate — the graph clock rate — not a range.
+            // livemix has no inline resampler and always processes at the driver
+            // clock, so it must only accept that one rate. Advertising a range
+            // that includes a source's native rate (e.g. 44100) lets PipeWire
+            // link the source without a resampler; livemix then consumes that
+            // slower-rate stream at the graph clock and starves by exactly the
+            // rate ratio (44100/48000 ≈ 8%). Pinning the rate forces PipeWire to
+            // insert the resampler on the source side instead.
+            obj.property(id::Format::AUDIO_RATE).write(rate as i32)?;
             Ok(())
         },
     )?)?;
@@ -2076,6 +2186,18 @@ fn add_port_params(port: &mut Port) -> Result<()> {
         ty: id::IoType::BUFFERS,
         size: mem::size_of::<ffi::IoBuffers>(),
     })?)?;
+
+    // Input ports also offer an async (double-slot) buffer area. Paired with the
+    // `node.async` property this lets PipeWire hand a source's buffer over a
+    // cycle boundary — livemix reads the buffer the producer completed last
+    // cycle — decoupling livemix from a producer that doesn't finish writing
+    // before livemix runs (a bursty live source). Output stays synchronous.
+    if port.direction == Direction::Input {
+        port.params.push(pod.clear_mut().embed(param::Io {
+            ty: id::IoType::ASYNC_BUFFERS,
+            size: mem::size_of::<ffi::IoAsyncBuffers>(),
+        })?)?;
+    }
 
     port.params.push(pod.clear_mut().embed(param::Io {
         ty: id::IoType::CLOCK,

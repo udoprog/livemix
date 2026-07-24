@@ -35,6 +35,7 @@ properties! {
     LINK_INPUT_PORT = "link.input.port";
     LINK_OUTPUT_NODE = "link.output.node";
     LINK_OUTPUT_PORT = "link.output.port";
+    NODE_ASYNC = "node.async";
     NODE_DESCRIPTION = "node.description";
     NODE_ID = "node.id";
     NODE_NAME = "node.name";

@@ -49,6 +49,10 @@ impl ExampleApplication {
             bail!("Clock duration is not configured on node")
         };
 
+        // This example uses synchronous buffer areas, so the cycle only matters
+        // for async areas; pass it through for correctness regardless.
+        let cycle = node.clock().map(|c| c.cycle).unwrap_or(0);
+
         for port in node.ports.input_ports() {
             let Some(format) = self.formats.get(&(port.direction, port.id)) else {
                 continue;
@@ -60,11 +64,11 @@ impl ExampleApplication {
             }
 
             for mix in port.mixes() {
-                if !mix.have_data() {
+                if !mix.have_data(cycle) {
                     continue;
                 }
 
-                let ib = mix.next_input()?;
+                let ib = mix.next_input(cycle)?;
 
                 let b = match self.inputs.entry((port.id, mix.id())) {
                     Entry::Occupied(mut e) => {

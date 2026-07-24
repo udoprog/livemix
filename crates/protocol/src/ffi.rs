@@ -428,6 +428,22 @@ pub struct IoBuffers {
     pub buffer_id: i32,
 }
 
+/// Async IO area to exchange buffers across a cycle boundary.
+///
+/// Two [`IoBuffers`] slots are alternated by graph cycle so a producer and
+/// consumer can run one cycle apart instead of handing a buffer over within a
+/// single cycle: writers write to `buffers[(cycle + 1) & 1]` while readers read
+/// from `buffers[cycle & 1]`. This is the mechanism a JACK client uses to
+/// decouple itself from upstream nodes.
+///
+/// This is the equivalent of `struct spa_io_async_buffers`.
+#[repr(C)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct IoAsyncBuffers {
+    /// The two per-cycle buffer slots.
+    pub buffers: [IoBuffers; 2],
+}
+
 /// Describes essential buffer header metadata such as flags and timestamps.
 ///
 /// This is the equivalent of `struct spa_meta_header`.

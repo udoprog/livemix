@@ -34,6 +34,9 @@ pub struct Clock {
     pub rate: ffi::Fraction,
     /// Duration of the current cycle, in samples.
     pub duration: u64,
+    /// Graph cycle counter, incremented each cycle. Its low bit selects the
+    /// active slot of an async buffer IO area.
+    pub cycle: u32,
 }
 
 impl Clock {
@@ -243,7 +246,12 @@ impl ClientNode {
         let io_position = self.io_position.as_ref()?;
         let rate = unsafe { volatile!(io_position, clock.rate).read() };
         let duration = unsafe { volatile!(io_position, clock.duration).read() };
-        Some(Clock { rate, duration })
+        let cycle = unsafe { volatile!(io_position, clock.cycle).read() };
+        Some(Clock {
+            rate,
+            duration,
+            cycle,
+        })
     }
 
     /// Start processing for this node.

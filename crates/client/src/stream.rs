@@ -38,7 +38,7 @@ use crate::activation::PeerActivation;
 use crate::buffer::{self, Buffer};
 use crate::events::{self, ObjectKind, StreamEvent};
 use crate::ports::PortMixInfo;
-use crate::ports::{PortMix, PortMixInner, PortParam};
+use crate::ports::{MixIo, PortMix, PortMixInner, PortParam};
 use crate::ptr::{atomic, volatile};
 use crate::utils;
 use crate::{
@@ -1669,18 +1669,38 @@ impl Stream {
                 }
             }
             id::IoType::BUFFERS => {
-                /// Free everything on the specified mix since the I/O area has
-                /// changed and there are no other recourses for freeing
-                /// reserved buffers.
+                // Free everything on the specified mix since the I/O area has
+                // changed and there are no other recourses for freeing reserved
+                // buffers.
                 port.buffers.free_all(mix_id);
+
+                // A given mix uses either a sync or an async area, never both, so
+                // drop any prior area for this mix before installing a new one.
+                for buf in port.mixes.extract_if(.., |b| b.mix_id == mix_id) {
+                    buf.free(&mut self.memory);
+                }
 
                 if let Some(mem_id) = mem_id {
                     let region = self.memory.map(mem_id, offset, size)?.cast()?;
-                    port.mixes.push(PortMixInner { mix_id, region });
-                } else {
-                    for buf in port.mixes.extract_if(.., |b| b.mix_id == mix_id) {
-                        self.memory.free(buf.region);
-                    }
+                    port.mixes.push(PortMixInner {
+                        mix_id,
+                        io: MixIo::Sync(region),
+                    });
+                }
+            }
+            id::IoType::ASYNC_BUFFERS => {
+                port.buffers.free_all(mix_id);
+
+                for buf in port.mixes.extract_if(.., |b| b.mix_id == mix_id) {
+                    buf.free(&mut self.memory);
+                }
+
+                if let Some(mem_id) = mem_id {
+                    let region = self.memory.map(mem_id, offset, size)?.cast()?;
+                    port.mixes.push(PortMixInner {
+                        mix_id,
+                        io: MixIo::Async(region),
+                    });
                 }
             }
             id => {
