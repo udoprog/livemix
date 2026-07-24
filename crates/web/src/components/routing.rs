@@ -4,6 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::components::{LineLevels, TextLink, Toggle};
+use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -30,6 +31,8 @@ pub(crate) struct Routing {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     set_link_channels: ws::Request,
 }
 
@@ -48,12 +51,18 @@ impl Component for Routing {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
 
         Self {
             ws,
             _ws_handle,
             global,
             _global_handle,
+            errors,
+            _errors_handle,
             set_link_channels: ws::Request::default(),
         }
     }
@@ -77,18 +86,13 @@ impl Component for Routing {
                 self.global = global;
                 true
             }
-            Msg::OnResponse(Err(error)) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
-            }
-            Msg::OnResponse(Ok(packet)) => {
-                let Ok(api::Empty) = packet.decode() else {
-                    return false;
-                };
-
-                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
-                false
-            }
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::SetLinkChannels(bus_id, link, channels) => {
                 self.set_link_channels = self
                     .ws
@@ -252,5 +256,19 @@ impl Component for Routing {
                 {for buses}
             </div>
         }
+    }
+}
+
+impl Routing {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingRouting, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingRouting, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
     }
 }

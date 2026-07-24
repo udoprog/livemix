@@ -6,7 +6,8 @@ mod l10n;
 mod state;
 mod ui;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 
 use api::{BusId, Direction, PortId};
 use musli_web::web03::prelude::*;
@@ -19,7 +20,7 @@ use yew_router::prelude::*;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale};
 use crate::state::{Entry, GlobalHealth, GlobalTimings};
-use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, WindowManager};
+use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{Buses, GraphLinks, Mix, NavExtra, NavLink, Ports, Routing};
 pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
@@ -62,6 +63,8 @@ enum Msg {
     Error(Error),
     ClearError,
     SetLang(Locale),
+    /// Open a host's plugin window, or close it if it is already open.
+    TogglePluginWindow(api::ChainHost),
 }
 
 impl From<ws::Error> for Msg {
@@ -94,6 +97,21 @@ struct App {
     errors: ErrorSink,
     onclearerror: Callback<()>,
     onsetlang: Callback<Locale>,
+    /// Which hosts have their plugin window open. View state, so it lives here
+    /// rather than in the shared model: the mixer opens one and the window
+    /// manager renders it, and this is what both of them see.
+    plugin_windows: Rc<BTreeSet<api::ChainHost>>,
+}
+
+impl App {
+    /// Close a host's editor when that host no longer exists.
+    fn close_plugin_window(&mut self, host: api::ChainHost) {
+        let mut open = (*self.plugin_windows).clone();
+
+        if open.remove(&host) {
+            self.plugin_windows = Rc::new(open);
+        }
+    }
 }
 
 impl Component for App {
@@ -142,6 +160,7 @@ impl Component for App {
             errors: ErrorSink::new(link.callback(Msg::Error)),
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
+            plugin_windows: Rc::new(BTreeSet::new()),
         }
     }
 
@@ -183,6 +202,10 @@ impl Component for App {
                         self.global.graph_links().borrow_mut().clear();
                         self.global.external_ports().borrow_mut().clear();
                         self.global.runtime_links().borrow_mut().clear();
+                        // Hosts are re-announced after a reconnect. Do not
+                        // leave windows pointing at the previous graph while
+                        // that happens.
+                        self.plugin_windows = Rc::new(BTreeSet::new());
                         self.ready = false;
                     }
                     api::StateEvent::Started => {
@@ -195,6 +218,9 @@ impl Component for App {
                     }
                     api::StateEvent::PortRemoved(api::PortRemovedEvent { port_id }) => {
                         self.global.ports().borrow_mut().remove(&port_id);
+                        let host = api::ChainHost::Port { id: port_id };
+                        self.global.plugins().borrow_mut().remove_host(host);
+                        self.close_plugin_window(host);
                     }
                     api::StateEvent::PortUpdated(api::PortUpdatedEvent {
                         direction,
@@ -257,15 +283,21 @@ impl Component for App {
                         name,
                         kind,
                         gain,
+                        mute,
+                        solo,
+                        meter,
                         analyze,
                     }) => match self.global.buses().borrow_mut().entry(bus_id) {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
-                            if b.gain == gain
+                            if b.master.gain == gain
+                                && b.master.mute == mute
+                                && b.master.solo == solo
                                 && b.name == name
                                 && b.order == order
                                 && b.kind == kind
+                                && b.meter == meter
                                 && b.analyze == analyze
                             {
                                 return false;
@@ -273,9 +305,12 @@ impl Component for App {
 
                             b.name = name.clone();
                             b.kind = kind;
-                            b.gain = gain;
                             b.order = order;
+                            b.meter = meter;
                             b.analyze = analyze;
+                            b.master.gain = gain;
+                            b.master.mute = mute;
+                            b.master.solo = solo;
                         }
                         Entry::Vacant(e) => {
                             e.insert(state::Bus {
@@ -283,15 +318,48 @@ impl Component for App {
                                 order,
                                 name: name.clone(),
                                 kind,
-                                gain,
+                                meter,
                                 analyze,
+                                master: BusLink {
+                                    enabled: true,
+                                    gain,
+                                    mute,
+                                    solo,
+                                    ..BusLink::default()
+                                },
                                 links: HashMap::new(),
                             });
                         }
                     },
                     api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }) => {
-                        let mut buses = self.global.buses().borrow_mut();
-                        _ = buses.remove(&bus_id).is_some();
+                        _ = self.global.buses().borrow_mut().remove(&bus_id).is_some();
+                        let host = api::ChainHost::Bus { id: bus_id };
+                        self.global.plugins().borrow_mut().remove_host(host);
+                        self.close_plugin_window(host);
+                    }
+                    api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
+                        host,
+                        id,
+                        kind,
+                        insertion,
+                        order,
+                        enabled,
+                        settings,
+                    }) => {
+                        self.global.plugins().borrow_mut().update(
+                            host,
+                            state::Plugin {
+                                id,
+                                kind,
+                                insertion,
+                                order,
+                                enabled,
+                                settings: settings.into_iter().collect(),
+                            },
+                        );
+                    }
+                    api::StateEvent::PluginRemoved(api::PluginRemovedEvent { host, id }) => {
+                        self.global.plugins().borrow_mut().remove(host, id);
                     }
                     api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id,
@@ -476,7 +544,7 @@ impl Component for App {
                 true
             }
             Msg::OutputSamples(Ok(packet)) => {
-                let api::SamplesBody { samples } = match packet.decode_event() {
+                let api::SamplesBody { samples, plugins } = match packet.decode_event() {
                     Ok(body) => body,
                     Err(error) => {
                         self.error =
@@ -485,7 +553,11 @@ impl Component for App {
                     }
                 };
 
-                self.samples.samples().borrow_mut().replace(&samples);
+                {
+                    let mut borrow = self.samples.samples().borrow_mut();
+                    borrow.replace(&samples);
+                    borrow.replace_plugins(&plugins);
+                }
 
                 if self.ready {
                     self.samples.bump();
@@ -540,6 +612,16 @@ impl Component for App {
 
                 self.l10n = self.l10n.with_lang(lang);
                 l10n::store(lang);
+                true
+            }
+            Msg::TogglePluginWindow(host) => {
+                let mut open = (*self.plugin_windows).clone();
+
+                if !open.remove(&host) {
+                    open.insert(host);
+                }
+
+                self.plugin_windows = Rc::new(open);
                 true
             }
         }
@@ -614,11 +696,17 @@ impl Component for App {
             }
         });
 
+        let plugin_windows = PluginWindows::new(
+            self.plugin_windows.clone(),
+            ctx.link().callback(Msg::TogglePluginWindow),
+        );
+
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<ws::Handle> context={self.service.handle()}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
+                    <ContextProvider<PluginWindows> context={plugin_windows}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         <BrowserRouter>
                             <section class="container">
@@ -651,6 +739,7 @@ impl Component for App {
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
+                    </ContextProvider<PluginWindows>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<ws::Handle>>
                 </ContextProvider<GlobalSamples>>

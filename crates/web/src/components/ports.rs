@@ -8,6 +8,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::components::{ButtonLink, ControlGroups, KindSelect, LineLevels};
+use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -31,6 +32,8 @@ pub(crate) struct Ports {
     edited: HashSet<PortId>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     global: Global,
     _global_handle: ContextHandle<Global>,
     add_port: ws::Request,
@@ -54,11 +57,17 @@ impl Component for Ports {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
 
         Self {
             edited: HashSet::new(),
             ws,
             _ws_handle: _ws_handle,
+            errors,
+            _errors_handle,
             global,
             _global_handle: _state_handle,
             add_port: ws::Request::default(),
@@ -84,18 +93,13 @@ impl Component for Ports {
                 self.ws = ws;
                 false
             }
-            Msg::OnResponse(Err(error)) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
-            }
-            Msg::OnResponse(Ok(packet)) => {
-                let Ok(api::Empty) = packet.decode() else {
-                    return false;
-                };
-
-                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
-                false
-            }
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::AddPort(direction, port) => {
                 self.add_port = self
                     .ws
@@ -285,6 +289,20 @@ impl Component for Ports {
         if ctx.props().ready {
             crate::e2e::page("page-ports");
         }
+    }
+}
+
+impl Ports {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingPort, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingPort, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
     }
 }
 

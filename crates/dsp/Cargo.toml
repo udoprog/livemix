@@ -1,0 +1,7 @@
+[package]
+name = "dsp"
+edition = "2024"
+publish = false
+
+[dependencies]
+api = { path = "../api", default-features = false }

@@ -5,6 +5,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::Modal;
+use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, gain};
 
 /// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
@@ -15,6 +16,8 @@ pub(crate) enum ConfigTarget {
     Port(PortId),
     /// A bus route from one port to another.
     BusLink(BusId, Link),
+    /// A bus configuration.
+    Bus(BusId),
 }
 
 pub(crate) enum Msg {
@@ -37,6 +40,8 @@ pub(crate) struct ConfigModal {
     _global_handle: ContextHandle<Global>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     request: ws::Request,
 }
 
@@ -54,12 +59,18 @@ impl Component for ConfigModal {
             .link()
             .context(ctx.link().callback(Msg::SetWs))
             .expect_throw("missing ws");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
 
         Self {
             global,
             _global_handle,
             ws,
             _ws_handle,
+            errors,
+            _errors_handle,
             request: ws::Request::default(),
         }
     }
@@ -74,8 +85,13 @@ impl Component for ConfigModal {
                 self.ws = ws;
                 true
             }
-            Msg::OnResponse(Ok(_)) => false,
-            Msg::OnResponse(Err(_)) => false,
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::SetMeter(meter) => {
                 self.request = match ctx.props().target {
                     ConfigTarget::Port(port_id) => self
@@ -92,6 +108,12 @@ impl Component for ConfigModal {
                             link,
                             meter,
                         })
+                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                        .send(),
+                    ConfigTarget::Bus(bus_id) => self
+                        .ws
+                        .request()
+                        .body(api::SetBusMeterRequest { bus_id, meter })
                         .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                         .send(),
                 };
@@ -189,6 +211,20 @@ impl Component for ConfigModal {
     }
 }
 
+impl ConfigModal {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingConfig, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingConfig, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
+    }
+}
+
 /// The settings the dialog shows for whatever it was opened on.
 struct Current {
     title: AttrValue,
@@ -238,6 +274,19 @@ impl ConfigModal {
                     title,
                     meter: bl.map(|l| l.meter).unwrap_or_default(),
                     insertion: Some(bl.map(|l| l.insertion).unwrap_or_default()),
+                    trim: None,
+                }
+            }
+            ConfigTarget::Bus(bus_id) => {
+                let buses = self.global.buses().borrow();
+                let b = buses.get(&bus_id);
+
+                Current {
+                    title: b
+                        .map(|b| AttrValue::from(b.name.clone()))
+                        .unwrap_or_else(|| AttrValue::from("Bus")),
+                    meter: b.map(|b| b.meter).unwrap_or_default(),
+                    insertion: None,
                     trim: None,
                 }
             }

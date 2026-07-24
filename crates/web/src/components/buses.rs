@@ -7,6 +7,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{ButtonLink, KindSelect};
+use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
@@ -39,6 +40,8 @@ pub(crate) struct Buses {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     edited: HashSet<BusId>,
     add_bus: ws::Request,
     update_bus: ws::Request,
@@ -60,12 +63,18 @@ impl Component for Buses {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
 
         Self {
             ws,
             _ws_handle,
             global,
             _global_handle,
+            errors,
+            _errors_handle,
             edited: HashSet::new(),
             add_bus: ws::Request::default(),
             remove_bus: ws::Request::default(),
@@ -85,21 +94,16 @@ impl Component for Buses {
                 true
             }
             Msg::WebSocketError(error) => {
-                ctx.props().onwebsocketerror.emit(error);
+                self.errors.emit(Error::from(error));
                 false
             }
-            Msg::OnResponse(Err(error)) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
-            }
-            Msg::OnResponse(Ok(packet)) => {
-                let Ok(api::Empty) = packet.decode() else {
-                    return false;
-                };
-
-                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
-                false
-            }
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::AddBus(bus) => {
                 self.add_bus = self
                     .ws
@@ -256,6 +260,20 @@ impl Component for Buses {
         if ctx.props().ready {
             crate::e2e::page("page-buses");
         }
+    }
+}
+
+impl Buses {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingBus, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingBus, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
     }
 }
 

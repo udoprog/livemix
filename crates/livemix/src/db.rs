@@ -12,15 +12,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
-    Insertion, Kind, Link, PortId,
+    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
+    GraphLinkId, Insertion, Kind, Link, PluginId, PluginKind, PluginValue, PortId,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
-use crate::config::{Bus, BusLink, Config, ControlGroup, GraphLink, Port};
+use crate::config::{Bus, BusLink, Config, ControlGroup, GraphLink, Plugin, Port};
 use crate::shared::ClientEvent;
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
@@ -43,6 +43,9 @@ struct Migrations;
 /// Kind discriminant for a [`ControlTarget`] stored in `control_targets.kind`.
 const TARGET_PORT: i64 = 0;
 const TARGET_BUS_LINK: i64 = 1;
+/// A bus master. Uses the same `bus_id` column as a bus link, with the two port
+/// columns left null — the master is the bus itself, not a route through it.
+const TARGET_BUS: i64 = 2;
 
 /// Read-only prepared statements.
 #[derive(Statements)]
@@ -68,8 +71,8 @@ struct Read {
             Insertion,
         ),
     >,
-    #[sql = "SELECT id, name, ord, kind, gain, analyze FROM buses"]
-    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, i64)>,
+    #[sql = "SELECT id, name, ord, kind, gain, mute, solo, meter, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, i64, i64, Insertion, i64)>,
     #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, balance, mute, solo, meter, insertion, channels FROM bus_links"]
     select_bus_links: TypedStatement<
         (),
@@ -115,6 +118,23 @@ struct Read {
             i64,
         ),
     >,
+
+    // Plugins live in one pair of tables per host kind. The two pairs are
+    // deliberately identical in shape and kept adjacent, so that anything true
+    // of one is visibly true of the other.
+    //
+    // `kind` is read as text and parsed by the loader rather than by a column
+    // decoder: a plugin whose kind we do not recognize has to be skipped, and a
+    // decoder can only fail the whole query.
+    #[sql = "SELECT id, port_id, kind, insertion, ord, enabled FROM port_plugins"]
+    select_port_plugins: TypedStatement<(), (PluginId, PortId, String, Insertion, i64, i64)>,
+    #[sql = "SELECT plugin_id, key, value FROM port_plugin_settings"]
+    select_port_plugin_settings: TypedStatement<(), (PluginId, String, PluginValue)>,
+
+    #[sql = "SELECT id, bus_id, kind, insertion, ord, enabled FROM bus_plugins"]
+    select_bus_plugins: TypedStatement<(), (PluginId, BusId, String, Insertion, i64, i64)>,
+    #[sql = "SELECT plugin_id, key, value FROM bus_plugin_settings"]
+    select_bus_plugin_settings: TypedStatement<(), (PluginId, String, PluginValue)>,
 }
 
 /// Read/write prepared statements. Embeds the read statements so a write guard
@@ -153,10 +173,12 @@ struct Write {
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
     update_port_order: TypedStatement<(i64, PortId), ()>,
 
-    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, analyze) VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, mute, solo, meter, analyze)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord,"]
-    #[sql = "kind = excluded.kind, gain = excluded.gain, analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, bool), ()>,
+    #[sql = "kind = excluded.kind, gain = excluded.gain, mute = excluded.mute,"]
+    #[sql = "solo = excluded.solo, meter = excluded.meter, analyze = excluded.analyze"]
+    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, bool, bool, Insertion, bool), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_links WHERE bus_id = ?"]
@@ -211,6 +233,10 @@ struct Write {
     delete_port_target_all: TypedStatement<(PortId,), ()>,
     #[sql = "DELETE FROM control_targets WHERE kind = 1 AND bus_id = ? AND from_port = ? AND to_port = ?"]
     delete_bus_link_target_all: TypedStatement<(BusId, PortId, PortId), ()>,
+    #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 2 AND bus_id = ?"]
+    delete_bus_target: TypedStatement<(ControlGroupId, BusId), ()>,
+    #[sql = "DELETE FROM control_targets WHERE kind = 2 AND bus_id = ?"]
+    delete_bus_target_all: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM control_groups WHERE id NOT IN (SELECT DISTINCT group_id FROM control_targets)"]
     delete_empty_groups: TypedStatement<(), ()>,
 
@@ -238,6 +264,31 @@ struct Write {
     delete_graph_link: TypedStatement<(GraphLinkId,), ()>,
     #[sql = "DELETE FROM graph_links WHERE port_id = ?"]
     delete_graph_links_for_port: TypedStatement<(PortId,), ()>,
+
+    // See the read statements: one pair of tables per host kind, identical in
+    // shape. A plugin's settings go with it through the foreign key's cascade,
+    // so there is no statement that deletes them on their own.
+    #[sql = "INSERT INTO port_plugins (id, port_id, kind, insertion, ord, enabled)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET port_id = excluded.port_id, kind = excluded.kind,"]
+    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled"]
+    upsert_port_plugin: TypedStatement<(PluginId, PortId, PluginKind, Insertion, i64, bool), ()>,
+    #[sql = "DELETE FROM port_plugins WHERE id = ?"]
+    delete_port_plugin: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO port_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_port_plugin_setting: TypedStatement<(PluginId, String, PluginValue), ()>,
+
+    #[sql = "INSERT INTO bus_plugins (id, bus_id, kind, insertion, ord, enabled)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind,"]
+    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled"]
+    upsert_bus_plugin: TypedStatement<(PluginId, BusId, PluginKind, Insertion, i64, bool), ()>,
+    #[sql = "DELETE FROM bus_plugins WHERE id = ?"]
+    delete_bus_plugin: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO bus_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, PluginValue), ()>,
 }
 
 /// A single persisted change, produced by draining client events and applied to
@@ -267,6 +318,9 @@ enum Op {
         ord: i64,
         kind: Kind,
         gain: f64,
+        mute: bool,
+        solo: bool,
+        meter: Insertion,
         analyze: bool,
     },
     RemoveBus(BusId),
@@ -298,6 +352,26 @@ enum Op {
         enabled: bool,
     },
     RemoveGraphLink(GraphLinkId),
+    /// The host decides which table the row goes in; the statement it is
+    /// executed against is chosen in [`apply_ops`], so no SQL is polymorphic.
+    UpsertPlugin {
+        host: ChainHost,
+        id: PluginId,
+        kind: PluginKind,
+        insertion: Insertion,
+        ord: i64,
+        enabled: bool,
+    },
+    RemovePlugin {
+        host: ChainHost,
+        id: PluginId,
+    },
+    UpsertPluginSetting {
+        host: ChainHost,
+        id: PluginId,
+        key: String,
+        value: PluginValue,
+    },
 }
 
 /// Handle to the configuration database.
@@ -357,31 +431,24 @@ impl Db {
 
     /// Persist the buses of a freshly created default configuration.
     async fn persist_initial(&self, config: &Config) -> Result<()> {
-        let buses: Vec<(BusId, String, i64, Kind, f64, bool)> = config
+        let buses: Vec<Op> = config
             .buses
             .values()
-            .map(|b| {
-                (
-                    b.id,
-                    b.name.clone(),
-                    b.order as i64,
-                    b.kind,
-                    b.gain as f64,
-                    b.analyze,
-                )
+            .map(|b| Op::UpsertBus {
+                id: b.id,
+                name: b.name.clone(),
+                ord: b.order as i64,
+                kind: b.kind,
+                gain: b.gain as f64,
+                mute: b.mute,
+                solo: b.solo,
+                meter: b.meter,
+                analyze: b.analyze,
             })
             .collect();
 
         let mut w = self.pool.clone().exclusive().await?;
-
-        spawn_blocking(move || {
-            for (id, name, ord, kind, gain, analyze) in buses {
-                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
-            }
-            Ok::<_, anyhow::Error>(())
-        })
-        .await??;
-
+        spawn_blocking(move || apply_ops(&mut w, buses)).await??;
         Ok(())
     }
 
@@ -424,7 +491,10 @@ impl Db {
                             name: b.name.clone(),
                             ord: b.order as i64,
                             kind: b.kind,
-                            gain: b.gain as f64,
+                            gain: b.state.gain as f64,
+                            mute: b.state.mute,
+                            solo: b.state.solo,
+                            meter: b.meter_insertion,
                             analyze: b.analyze,
                         });
                     }
@@ -489,6 +559,23 @@ impl Db {
                     }
                 }
                 ClientEvent::GraphLinkRemoved(id) => ops.push(Op::RemoveGraphLink(id)),
+                ClientEvent::PluginsChanged(host) => {
+                    // A structural change re-states the whole chain rather than
+                    // a delta: a chain is a handful of rows, and re-stating it
+                    // is what keeps `ord` consistent after a reorder without
+                    // having to work out which slots actually moved.
+                    let plugins = state.plugins().lock();
+
+                    if let Some(chain) = plugins.get(&host) {
+                        for p in chain {
+                            push_plugin_ops(&mut ops, host, p);
+                        }
+                    }
+                }
+                ClientEvent::PluginRemoved(host, id) => {
+                    // The settings go with it through the foreign key's cascade.
+                    ops.push(Op::RemovePlugin { host, id });
+                }
                 ClientEvent::ExternalPortDiscovered(_)
                 | ClientEvent::ExternalPortRemoved(_)
                 | ClientEvent::RuntimeLinksChanged => {
@@ -527,6 +614,18 @@ impl Db {
             let buses = state.shared_buses();
 
             for b in buses.values() {
+                ops.push(Op::UpsertBus {
+                    id: b.id,
+                    name: b.name.clone(),
+                    ord: b.order as i64,
+                    kind: b.kind,
+                    gain: b.state.gain as f64,
+                    mute: b.state.mute,
+                    solo: b.state.solo,
+                    meter: b.meter_insertion,
+                    analyze: b.analyze,
+                });
+
                 for (link, bl) in b.links.iter() {
                     ops.push(Op::UpsertLink {
                         bus_id: b.id,
@@ -541,6 +640,26 @@ impl Db {
                         insertion: bl.insertion,
                         channels: bl.channels,
                     });
+                }
+            }
+
+            drop(buses);
+
+            // Turning a plugin's knob is the same kind of change as turning a
+            // fader, so it rides the same coalescing flag: a drag becomes one
+            // batched write per burst rather than one per pixel.
+            let plugins = state.plugins().lock();
+
+            for (&host, chain) in plugins.iter() {
+                for p in chain {
+                    for (key, value) in p.settings() {
+                        ops.push(Op::UpsertPluginSetting {
+                            host,
+                            id: p.id,
+                            key: key.clone(),
+                            value: value.clone(),
+                        });
+                    }
                 }
             }
         }
@@ -667,9 +786,13 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 ord,
                 kind,
                 gain,
+                mute,
+                solo,
+                meter,
                 analyze,
             } => {
-                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
+                w.upsert_bus
+                    .execute((id, name, ord, kind, gain, mute, solo, meter, analyze))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -723,6 +846,16 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                             Some(link.to),
                         ))?;
                     }
+                    ControlTarget::Bus { id } => {
+                        w.insert_control_target.execute((
+                            group_id,
+                            TARGET_BUS,
+                            None::<PortId>,
+                            Some(id),
+                            None::<PortId>,
+                            None::<PortId>,
+                        ))?;
+                    }
                 }
             }
             Op::UnassignTarget(group_id, target) => {
@@ -737,6 +870,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                     ControlTarget::BusLink { id, link } => {
                         w.delete_bus_link_target_all
                             .execute((id, link.from, link.to))?;
+                    }
+                    ControlTarget::Bus { id } => {
+                        w.delete_bus_target_all.execute((id,))?;
                     }
                 }
                 w.delete_empty_groups.execute(())?;
@@ -765,10 +901,69 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Op::RemoveGraphLink(id) => {
                 w.delete_graph_link.execute((id,))?;
             }
+            Op::UpsertPlugin {
+                host,
+                id,
+                kind,
+                insertion,
+                ord,
+                enabled,
+            } => match host {
+                ChainHost::Port { id: port_id } => {
+                    w.upsert_port_plugin
+                        .execute((id, port_id, kind, insertion, ord, enabled))?;
+                }
+                ChainHost::Bus { id: bus_id } => {
+                    w.upsert_bus_plugin
+                        .execute((id, bus_id, kind, insertion, ord, enabled))?;
+                }
+            },
+            Op::RemovePlugin { host, id } => match host {
+                ChainHost::Port { .. } => {
+                    w.delete_port_plugin.execute((id,))?;
+                }
+                ChainHost::Bus { .. } => {
+                    w.delete_bus_plugin.execute((id,))?;
+                }
+            },
+            Op::UpsertPluginSetting {
+                host,
+                id,
+                key,
+                value,
+            } => match host {
+                ChainHost::Port { .. } => {
+                    w.upsert_port_plugin_setting.execute((id, key, value))?;
+                }
+                ChainHost::Bus { .. } => {
+                    w.upsert_bus_plugin_setting.execute((id, key, value))?;
+                }
+            },
         }
     }
 
     Ok(())
+}
+
+/// Queue the row for a plugin and a row for each of its settings.
+fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin) {
+    ops.push(Op::UpsertPlugin {
+        host,
+        id: p.id,
+        kind: p.kind,
+        insertion: p.insertion,
+        ord: p.order as i64,
+        enabled: p.enabled,
+    });
+
+    for (key, value) in p.settings() {
+        ops.push(Op::UpsertPluginSetting {
+            host,
+            id: p.id,
+            key: key.clone(),
+            value: value.clone(),
+        });
+    }
 }
 
 /// Delete a single target from a specific control group.
@@ -784,6 +979,9 @@ fn delete_target_in_group(
         ControlTarget::BusLink { id, link } => {
             w.delete_bus_link_target
                 .execute((group_id, id, link.from, link.to))?;
+        }
+        ControlTarget::Bus { id } => {
+            w.delete_bus_target.execute((group_id, id))?;
         }
     }
 
@@ -833,7 +1031,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = std::collections::BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, name, ord, kind, gain, analyze)) = q.next()? {
+    while let Some((id, name, ord, kind, gain, mute, solo, meter, analyze)) = q.next()? {
         buses.insert(
             id,
             Bus {
@@ -842,6 +1040,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 order: ord as u32,
                 kind,
                 gain: gain as f32,
+                mute: mute != 0,
+                solo: solo != 0,
+                meter,
                 analyze: analyze != 0,
                 links: std::collections::BTreeMap::new(),
             },
@@ -913,6 +1114,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
                     link: Link::new(from, to),
                 }
             }
+            TARGET_BUS => {
+                let Some(id) = bus_id else {
+                    continue;
+                };
+                ControlTarget::Bus { id }
+            }
             _ => continue,
         };
 
@@ -944,12 +1151,83 @@ fn load_all(r: &mut Read) -> Result<Config> {
         });
     }
 
+    // Settings are read in one pass per table and joined onto their plugins in
+    // memory, rather than a query per plugin.
+    let mut port_settings = load_settings(r.select_port_plugin_settings.query()?)?;
+    let mut plugins: std::collections::BTreeMap<ChainHost, Vec<Plugin>> =
+        std::collections::BTreeMap::new();
+    let mut q = r.select_port_plugins.query()?;
+
+    while let Some((id, port_id, kind, insertion, ord, enabled)) = q.next()? {
+        let Ok(kind) = PluginKind::from_str(&kind) else {
+            tracing::warn!(?id, kind, "Skipping port plugin of unknown kind");
+            continue;
+        };
+
+        plugins
+            .entry(ChainHost::Port { id: port_id })
+            .or_default()
+            .push(Plugin {
+                id,
+                kind,
+                insertion,
+                order: ord as u32,
+                enabled: enabled != 0,
+                settings: port_settings.remove(&id).unwrap_or_default(),
+            });
+    }
+
+    let mut bus_settings = load_settings(r.select_bus_plugin_settings.query()?)?;
+    let mut q = r.select_bus_plugins.query()?;
+
+    while let Some((id, bus_id, kind, insertion, ord, enabled)) = q.next()? {
+        let Ok(kind) = PluginKind::from_str(&kind) else {
+            tracing::warn!(?id, kind, "Skipping bus plugin of unknown kind");
+            continue;
+        };
+
+        plugins
+            .entry(ChainHost::Bus { id: bus_id })
+            .or_default()
+            .push(Plugin {
+                id,
+                kind,
+                insertion,
+                order: ord as u32,
+                enabled: enabled != 0,
+                settings: bus_settings.remove(&id).unwrap_or_default(),
+            });
+    }
+
+    // Chain order is what the audio path processes in, so it is established
+    // here rather than being assumed of the rows.
+    for chain in plugins.values_mut() {
+        chain.sort_by_key(|p| (p.order, p.id));
+    }
+
     Ok(Config {
         ports,
         buses,
         control_groups,
         graph_links,
+        plugins,
     })
+}
+
+/// Collect a settings table into a map per plugin.
+fn load_settings(
+    mut q: sqll::BoundStatement<'_, (), (PluginId, String, PluginValue)>,
+) -> Result<std::collections::BTreeMap<PluginId, std::collections::BTreeMap<String, PluginValue>>> {
+    let mut settings: std::collections::BTreeMap<
+        PluginId,
+        std::collections::BTreeMap<String, PluginValue>,
+    > = std::collections::BTreeMap::new();
+
+    while let Some((plugin_id, key, value)) = q.next()? {
+        settings.entry(plugin_id).or_default().insert(key, value);
+    }
+
+    Ok(settings)
 }
 
 #[cfg(test)]
@@ -1159,6 +1437,269 @@ mod tests {
         Ok(())
     }
 
+    /// A minimal port row, for tests that only need a host to hang things off.
+    fn test_port(id: u64) -> Op {
+        Op::UpsertPort {
+            id: PortId::new(id),
+            direction: "in".to_owned(),
+            ord: 0,
+            channel: "FL".to_owned(),
+            kind: Kind::Mono,
+            color: "#000000".to_owned(),
+            name: String::new(),
+            gain: 1.0,
+            trim: 1.0,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            analyze: false,
+            meter: Insertion::PostFader,
+        }
+    }
+
+    fn test_bus(id: u64) -> Op {
+        Op::UpsertBus {
+            id: BusId::new(id),
+            name: String::new(),
+            ord: 0,
+            kind: Kind::Mono,
+            gain: 1.0,
+            mute: false,
+            solo: false,
+            meter: Insertion::PostFader,
+            analyze: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn plugins_roundtrip_on_both_kinds_of_host() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+
+        let port_host = ChainHost::Port {
+            id: PortId::new(10),
+        };
+        let bus_host = ChainHost::Bus { id: BusId::new(1) };
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    test_port(10),
+                    test_bus(1),
+                    Op::UpsertPlugin {
+                        host: port_host,
+                        id: PluginId::new(100),
+                        kind: PluginKind::Eq,
+                        insertion: Insertion::PreFader,
+                        ord: 0,
+                        enabled: true,
+                    },
+                    Op::UpsertPluginSetting {
+                        host: port_host,
+                        id: PluginId::new(100),
+                        key: "highpass.freq".to_owned(),
+                        value: PluginValue::Float(120.0),
+                    },
+                    Op::UpsertPluginSetting {
+                        host: port_host,
+                        id: PluginId::new(100),
+                        key: "highpass.enabled".to_owned(),
+                        value: PluginValue::Int(1),
+                    },
+                    Op::UpsertPlugin {
+                        host: bus_host,
+                        id: PluginId::new(200),
+                        kind: PluginKind::Compressor,
+                        insertion: Insertion::PostFader,
+                        ord: 3,
+                        enabled: false,
+                    },
+                ],
+            )?;
+        }
+
+        let config = db.load().await?;
+
+        let port_chain = &config.plugins[&port_host];
+        assert_eq!(port_chain.len(), 1);
+        assert_eq!(port_chain[0].kind, PluginKind::Eq);
+        assert_eq!(port_chain[0].insertion, Insertion::PreFader);
+        assert!(port_chain[0].enabled);
+
+        // An `ANY` column keeps what it was given: a discrete parameter must not
+        // come back as a real, or it stops being discrete.
+        assert_eq!(
+            port_chain[0].settings.get("highpass.freq"),
+            Some(&PluginValue::Float(120.0))
+        );
+        assert_eq!(
+            port_chain[0].settings.get("highpass.enabled"),
+            Some(&PluginValue::Int(1))
+        );
+
+        let bus_chain = &config.plugins[&bus_host];
+        assert_eq!(bus_chain.len(), 1);
+        assert_eq!(bus_chain[0].kind, PluginKind::Compressor);
+        assert_eq!(bus_chain[0].order, 3);
+        assert!(!bus_chain[0].enabled);
+        assert!(bus_chain[0].settings.is_empty());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn removing_a_plugin_takes_its_settings_with_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+
+        let host = ChainHost::Port {
+            id: PortId::new(10),
+        };
+
+        let settings = || -> Result<i64> {
+            let c = OpenOptions::new()
+                .read_write()
+                .no_mutex()
+                .open(dir.path().join("config.db"))?;
+            let mut q = c.prepare("SELECT COUNT(*) FROM port_plugin_settings")?;
+            Ok(q.next::<i64>()?.unwrap_or(0))
+        };
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    test_port(10),
+                    Op::UpsertPlugin {
+                        host,
+                        id: PluginId::new(100),
+                        kind: PluginKind::Expander,
+                        insertion: Insertion::PreFader,
+                        ord: 0,
+                        enabled: true,
+                    },
+                    Op::UpsertPluginSetting {
+                        host,
+                        id: PluginId::new(100),
+                        key: "threshold".to_owned(),
+                        value: PluginValue::Float(-30.0),
+                    },
+                ],
+            )?;
+        }
+
+        assert_eq!(settings()?, 1);
+
+        // The settings have no removal op of their own; they go with the plugin
+        // through the foreign key's cascade.
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::RemovePlugin {
+                    host,
+                    id: PluginId::new(100),
+                }],
+            )?;
+        }
+
+        assert_eq!(settings()?, 0);
+        assert!(db.load().await?.plugins.is_empty());
+
+        // ...and so does removing the host itself.
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertPlugin {
+                        host,
+                        id: PluginId::new(101),
+                        kind: PluginKind::Eq,
+                        insertion: Insertion::PreFader,
+                        ord: 0,
+                        enabled: true,
+                    },
+                    Op::UpsertPluginSetting {
+                        host,
+                        id: PluginId::new(101),
+                        key: "output.gain".to_owned(),
+                        value: PluginValue::Float(3.0),
+                    },
+                    Op::RemovePort(PortId::new(10)),
+                ],
+            )?;
+        }
+
+        assert_eq!(settings()?, 0);
+        assert!(db.load().await?.plugins.is_empty());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_plugin_of_an_unknown_kind_is_skipped_rather_than_failing_the_load() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        let db = Db::open(&path)?;
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, vec![test_port(10)])?;
+        }
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:reverb')",
+            )?;
+        }
+
+        // The rest of the configuration still loads; only the row we cannot
+        // instantiate is dropped.
+        let config = db.load().await?;
+        assert_eq!(config.ports.len(), 1);
+        assert!(config.plugins.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bus_master_state_roundtrips() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertBus {
+                    id: BusId::new(1),
+                    name: "main".to_owned(),
+                    ord: 0,
+                    kind: Kind::Stereo,
+                    gain: 0.25,
+                    mute: true,
+                    solo: false,
+                    meter: Insertion::PreFader,
+                    analyze: true,
+                }],
+            )?;
+        }
+
+        let config = db.load().await?;
+        let bus = &config.buses[&BusId::new(1)];
+
+        assert!((bus.gain - 0.25).abs() < f32::EPSILON);
+        assert!(bus.mute);
+        assert!(!bus.solo);
+        assert_eq!(bus.meter, Insertion::PreFader);
+        assert!(bus.analyze);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn deleting_a_port_cascades_to_dependents() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -1192,6 +1733,9 @@ mod tests {
                         ord: 0,
                         kind: Kind::Stereo,
                         gain: 1.0,
+                        mute: false,
+                        solo: false,
+                        meter: Insertion::PostFader,
                         analyze: false,
                     },
                     port(10),

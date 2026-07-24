@@ -8,4 +8,4 @@ mod language_selector;
 pub(crate) use self::language_selector::LanguageSelector;
 
 mod window;
-pub(crate) use self::window::WindowManager;
+pub(crate) use self::window::{PluginWindows, WindowManager};

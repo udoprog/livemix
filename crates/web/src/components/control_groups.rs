@@ -6,6 +6,7 @@ use musli_web::web03::prelude::*;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
+use crate::error::{Error, ErrorSink, Message};
 use crate::state::Global;
 
 pub(crate) enum Msg {
@@ -45,6 +46,8 @@ pub(crate) struct ControlGroups {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     create_control_group: ws::Request,
     update_control_group: ws::Request,
     remove_control_group: ws::Request,
@@ -65,6 +68,10 @@ impl Component for ControlGroups {
             .link()
             .context::<Global>(ctx.link().callback(Msg::SetGlobal))
             .expect("missing global");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect("missing error sink");
 
         Self {
             open: false,
@@ -73,6 +80,8 @@ impl Component for ControlGroups {
             _ws_handle,
             global,
             _global_handle,
+            errors,
+            _errors_handle,
             create_control_group: ws::Request::default(),
             update_control_group: ws::Request::default(),
             remove_control_group: ws::Request::default(),
@@ -91,21 +100,16 @@ impl Component for ControlGroups {
                 true
             }
             Msg::WebSocketError(error) => {
-                ctx.props().onwebsocketerror.emit(error);
+                self.errors.emit(Error::from(error));
                 false
             }
-            Msg::OnResponse(Err(error)) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
-            }
-            Msg::OnResponse(Ok(packet)) => {
-                let Ok(api::Empty) = packet.decode() else {
-                    return false;
-                };
-
-                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
-                false
-            }
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::ToggleMenu(open, coordinates) => {
                 self.open = open;
                 self.coordinates = coordinates;
@@ -183,6 +187,20 @@ impl Component for ControlGroups {
                 />
             </control-group>
         }
+    }
+}
+
+impl ControlGroups {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingControlGroups, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingControlGroups, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
     }
 }
 
@@ -419,10 +437,19 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
 
                 html! {
                     <span class="member-token bus-token" title={format!("Bus '{}': {} → {}", name, from_port, to_port)}>
-                        {format!("{}→{}", 
+                        {format!("{}→{}",
                             summarize(from_port),
                             summarize(to_port)
                         )}
+                    </span>
+                }
+            }
+            ControlTarget::Bus { id } => {
+                let name = buses.get(id).map(|b| b.name.as_str()).unwrap_or("?");
+
+                html! {
+                    <span class="member-token bus-token" title={format!("Bus master: {name}")}>
+                        {summarize(name).to_string()}
                     </span>
                 }
             }

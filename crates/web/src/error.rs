@@ -89,6 +89,24 @@ pub(crate) enum Message {
     DecodingState,
     #[display("Decoding output samples")]
     DecodingSamples,
+    #[display("Updating plugin chain")]
+    UpdatingPlugins,
+    #[display("Updating channel configuration")]
+    UpdatingConfig,
+    #[display("Updating mix state")]
+    UpdatingMix,
+    #[display("Updating port")]
+    UpdatingPort,
+    #[display("Updating bus")]
+    UpdatingBus,
+    #[display("Updating routing")]
+    UpdatingRouting,
+    #[display("Updating graph links")]
+    UpdatingGraphLinks,
+    #[display("Updating control groups")]
+    UpdatingControlGroups,
+    #[display("Closing realtime analyzer")]
+    ClosingRta,
 }
 
 impl Message {
@@ -103,6 +121,15 @@ impl Message {
             Message::PositioningMenu => "err-positioning-menu",
             Message::DecodingState => "err-decoding-state",
             Message::DecodingSamples => "err-decoding-samples",
+            Message::UpdatingPlugins => "err-updating-plugins",
+            Message::UpdatingConfig => "err-updating-config",
+            Message::UpdatingMix => "err-updating-mix",
+            Message::UpdatingPort => "err-updating-port",
+            Message::UpdatingBus => "err-updating-bus",
+            Message::UpdatingRouting => "err-updating-routing",
+            Message::UpdatingGraphLinks => "err-updating-graph-links",
+            Message::UpdatingControlGroups => "err-updating-control-groups",
+            Message::ClosingRta => "err-closing-rta",
         }
     }
 }

@@ -34,6 +34,11 @@ pub(crate) use self::visuals::{Levels, LineLevels, SampleSource};
 mod rta;
 pub(crate) use self::rta::Rta;
 
+mod plugin_curve;
+
+mod plugins;
+pub(crate) use self::plugins::Plugins;
+
 mod control_groups;
 pub(crate) use self::control_groups::ControlGroups;
 

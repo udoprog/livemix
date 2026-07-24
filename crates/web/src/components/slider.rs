@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use api::{Channel, Color, ControlTarget};
+use api::{ChainHost, Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -69,6 +69,17 @@ pub(crate) struct Props {
     /// Fired when the configuration ("CFG") button is clicked.
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
+    /// The plugin chain this fader sits in the middle of, when it has one. A
+    /// bus route does not: it is a signal on its way through, not a place
+    /// processing can be inserted.
+    #[prop_or_default]
+    pub(crate) chain_host: Option<ChainHost>,
+    /// Whether the plugin window for [`Self::chain_host`] is currently open.
+    #[prop_or_default]
+    pub(crate) plugins_open: bool,
+    /// Fired when the plugin ("FX") button is clicked.
+    #[prop_or_default]
+    pub(crate) onplugins: Callback<()>,
     #[prop_or_default]
     pub(crate) control_target: Option<ControlTarget>,
 }
@@ -238,10 +249,26 @@ impl Component for Slider {
             <config data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</config>
         };
 
+        // A fader with no chain host has no inserts to open: a bus route is a
+        // signal passing through, not somewhere processing can sit.
+        let plugins = ctx.props().chain_host.map(|_| {
+            let onplugins = {
+                let onplugins = ctx.props().onplugins.clone();
+                Callback::from(move |_: MouseEvent| onplugins.emit(()))
+            };
+
+            let classes = classes!("plugin-toggle", ctx.props().plugins_open.then_some("active"));
+
+            html! {
+                <plugins class={classes} data-test="plugins" title="Plugin chain" onclick={onplugins}>{"FX"}</plugins>
+            }
+        });
+
         // Generate data-test attributes for slider root based on control target
         let data_target_type = match ctx.props().control_target {
             Some(ControlTarget::Port { .. }) => "port",
             Some(ControlTarget::BusLink { .. }) => "bus-link",
+            Some(ControlTarget::Bus { .. }) => "bus",
             _ => "unknown",
         };
 
@@ -404,6 +431,7 @@ impl Component for Slider {
         html! {
             <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
                 {config}
+                {plugins}
                 {trim}
                 {balance}
 

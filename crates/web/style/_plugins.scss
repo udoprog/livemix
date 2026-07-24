@@ -1,0 +1,251 @@
+@use 'sass:color';
+@use 'variables' as *;
+
+// The editor is deliberately a two-column layout: the chain remains visible
+// while adjusting a slot, but it collapses cleanly in narrow docked windows.
+.plugin-window {
+    display: grid;
+    grid-template-columns: minmax(12rem, 16rem) minmax(20rem, 1fr);
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.plugin-chains {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.plugin-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.plugin-section-title {
+    font-size: 0.85em;
+    text-transform: uppercase;
+    color: color.scale($heading-color, $lightness: -18%);
+}
+
+.plugin-slots {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.plugin-slot {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr) 1.5rem 1.5rem 1.5rem;
+    align-items: center;
+    min-height: 2rem;
+    padding: 0.15rem;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    cursor: pointer;
+
+    &:hover,
+    &.selected {
+        background: color.scale($input-background, $lightness: 12%);
+    }
+
+    &.selected {
+        border-color: $link-color;
+    }
+
+    &.bypassed {
+        opacity: 0.55;
+    }
+}
+
+.plugin-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plugin-power,
+.plugin-move,
+.plugin-remove {
+    min-width: 0;
+    min-height: 1.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: $border-radius;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.12);
+    }
+}
+
+.plugin-power {
+    color: $link-color;
+}
+
+.plugin-remove:hover {
+    color: #ff8585;
+}
+
+.plugin-adds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.plugin-add {
+    flex: 1 1 auto;
+    height: 1.8rem;
+    padding: 0.25rem 0.45rem;
+    font-size: 0.75em;
+}
+
+.plugin-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    min-width: 0;
+}
+
+.plugin-editor-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.plugin-editor-head h5 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plugin-params {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.35rem 0.6rem;
+}
+
+.plugin-param {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(6rem, 2fr) auto;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    font-size: 0.78em;
+}
+
+.plugin-param-name,
+.plugin-param-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plugin-param-value {
+    min-width: 4.7rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: color.scale($text-color, $lightness: -20%);
+}
+
+.plugin-param input[type='range'] {
+    min-width: 0;
+    width: 100%;
+}
+
+.plugin-empty {
+    display: grid;
+    place-items: center;
+    min-height: 10rem;
+    padding: 1rem;
+    color: color.scale($text-color, $lightness: -35%);
+    text-align: center;
+}
+
+.plugin-eq-plot,
+.transfer-plot {
+    display: block;
+    width: 100%;
+    max-height: 15rem;
+    background: color.scale($input-background, $lightness: -40%);
+    border-radius: $border-radius;
+}
+
+.plugin-curve,
+.transfer-curve {
+    fill: none;
+    stroke: $link-color;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.plugin-eq-bypassed,
+.transfer-bypassed {
+    opacity: 0.45;
+}
+
+.plugin-grid {
+    stroke: rgba(255, 255, 255, 0.12);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.plugin-grid-label {
+    fill: rgba(255, 255, 255, 0.45);
+    font-size: 9px;
+}
+
+.transfer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.6rem;
+}
+
+.transfer-readout {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0.15rem 0.45rem;
+    font-size: 0.78em;
+    font-variant-numeric: tabular-nums;
+}
+
+.transfer-readout-label {
+    color: color.scale($text-color, $lightness: -35%);
+}
+
+.transfer-unity {
+    stroke: rgba(255, 255, 255, 0.38);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.transfer-threshold,
+.transfer-drop {
+    stroke: rgba(255, 255, 255, 0.42);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    vector-effect: non-scaling-stroke;
+}
+
+.transfer-point {
+    fill: $link-color;
+}
+
+@media (max-width: 42rem) {
+    .plugin-window {
+        grid-template-columns: 1fr;
+    }
+
+    .transfer {
+        grid-template-columns: 1fr;
+    }
+}

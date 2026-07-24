@@ -1,0 +1,194 @@
+//! The builtin plugins and the chains they run in.
+//!
+//! A chain is the only thing the audio path knows about: a host — an input port,
+//! an output port, a bus's contribution to one destination — hands its blocks to
+//! [`Chain::process`] and gets them back processed. What is in the chain, and
+//! what each slot does with the block, is entirely behind the [`Plugin`] trait.
+//!
+//! Parameters reach a plugin as a dense `[f32]` in descriptor order, refreshed
+//! only when the control plane says they moved (see [`Chain::advance`]). Nothing
+//! here hashes a key, allocates, or takes a lock while audio is being processed;
+//! the one exception is a block-size change, which grows a scratch buffer
+//! exactly as [`crate::audio_backend`]'s own accumulators do.
+
+mod chain;
+mod compressor;
+mod dynamics;
+mod eq;
+mod expander;
+
+pub(crate) use self::chain::Inserts;
+
+use api::{MAX_CHANNELS, PluginKind};
+
+/// Everything a plugin needs to know about the block it has been handed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ctx {
+    /// The graph's sample rate in Hz.
+    pub(crate) rate: f32,
+    /// How many samples each block holds.
+    pub(crate) frames: usize,
+}
+
+/// The main audio of a plugin, processed in place.
+///
+/// At most [`MAX_CHANNELS`] blocks, each exactly [`Ctx::frames`] long. Built
+/// from whatever the host has — a port's channel accumulators, a bus's scratch —
+/// without moving any samples.
+pub(crate) struct Blocks<'a> {
+    channels: [Option<&'a mut [f32]>; MAX_CHANNELS],
+    len: usize,
+}
+
+impl<'a> Blocks<'a> {
+    /// Collect up to [`MAX_CHANNELS`] blocks. Anything beyond that is dropped:
+    /// the mixer cannot produce it, and silently processing a prefix is better
+    /// than a panic on the audio thread.
+    pub(crate) fn new(blocks: impl Iterator<Item = &'a mut [f32]>) -> Self {
+        let mut channels: [Option<&'a mut [f32]>; MAX_CHANNELS] = [const { None }; MAX_CHANNELS];
+        let mut len = 0;
+
+        for (slot, block) in channels.iter_mut().zip(blocks) {
+            *slot = Some(block);
+            len += 1;
+        }
+
+        Self { channels, len }
+    }
+
+    /// How many channels this signal carries.
+    #[inline]
+    pub(crate) fn channels(&self) -> usize {
+        self.len
+    }
+
+    /// One channel, for reading.
+    #[inline]
+    pub(crate) fn get(&self, channel: usize) -> Option<&[f32]> {
+        Some(self.channels.get(channel)?.as_deref()?)
+    }
+
+    /// One channel, for writing.
+    #[inline]
+    pub(crate) fn get_mut(&mut self, channel: usize) -> Option<&mut [f32]> {
+        Some(self.channels.get_mut(channel)?.as_deref_mut()?)
+    }
+}
+
+/// A signal a plugin only listens to.
+///
+/// Read-only by construction, which is what keeps a control input from ever
+/// being mistaken for audio to process and pass on.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Signal<'a> {
+    channels: [Option<&'a [f32]>; MAX_CHANNELS],
+    len: usize,
+}
+
+impl Signal<'_> {
+    /// How many channels this signal carries.
+    #[inline]
+    pub(crate) fn channels(&self) -> usize {
+        self.len
+    }
+
+    /// One channel of it.
+    #[inline]
+    pub(crate) fn get(&self, channel: usize) -> Option<&[f32]> {
+        Some(self.channels.get(channel)?.as_ref()?)
+    }
+}
+
+/// Where a plugin's control input comes from this cycle.
+///
+/// Sidechain sends are not routed yet, so every control input currently resolves
+/// to `Internal` and a detector always has a signal to work from. When something
+/// does route one, it fills in `External` — no signature here changes.
+#[derive(Default, Clone, Copy)]
+pub(crate) enum Control<'a> {
+    /// Detect off the plugin's own audio input.
+    #[default]
+    Internal,
+    /// Detect off a patched send carrying a control signal.
+    ///
+    /// Nothing routes a send yet, so nothing constructs this — which is the
+    /// point. The audio path already handles it, so routing one later is a
+    /// matter of filling it in rather than reshaping the trait around it.
+    #[expect(dead_code)]
+    External(Signal<'a>),
+}
+
+/// The auxiliary inputs of a plugin, indexed by its descriptor's input list.
+///
+/// Input `0` is always the main audio and is never in here — it arrives as
+/// [`Blocks`], because it is the thing being processed rather than something
+/// being listened to.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Aux<'a> {
+    inputs: [Control<'a>; dsp::MAX_INPUTS],
+}
+
+impl<'a> Aux<'a> {
+    /// What is feeding one of the plugin's inputs.
+    #[inline]
+    pub(crate) fn get(&self, input: usize) -> Control<'a> {
+        self.inputs.get(input).copied().unwrap_or_default()
+    }
+}
+
+/// What a plugin is doing to the signal, for its visualization.
+///
+/// A plugin that has nothing to show — an equalizer, whose curve the browser
+/// draws from its parameters alone — simply never sets it.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Levels {
+    reported: Option<(f32, f32)>,
+}
+
+impl Levels {
+    /// Report the operating point: the detector's level entering the plugin and
+    /// the level leaving it, both in dBFS.
+    #[inline]
+    pub(crate) fn set(&mut self, input_db: f32, output_db: f32) {
+        self.reported = Some((input_db, output_db));
+    }
+
+    /// The reported operating point, if there was one.
+    #[inline]
+    pub(crate) fn get(self) -> Option<(f32, f32)> {
+        self.reported
+    }
+}
+
+/// One builtin plugin.
+pub(crate) trait Plugin: Send {
+    /// Recompute derived state — filter coefficients, time constants — from the
+    /// parameter block.
+    ///
+    /// Called only when a parameter or the sample rate actually changed, never
+    /// per block and never per sample, which is what keeps the expensive parts
+    /// of a filter design off the hot path.
+    fn reconfigure(&mut self, params: &[f32], ctx: &Ctx);
+
+    /// Process one block in place.
+    fn process(&mut self, audio: &mut Blocks<'_>, aux: &Aux<'_>, ctx: &Ctx, levels: &mut Levels);
+
+    /// Forget history — filter memory, envelopes — so the plugin starts from
+    /// silence.
+    ///
+    /// Called when a bypassed plugin is engaged again: resuming with the memory
+    /// of a signal from minutes ago would be an audible thump.
+    fn reset(&mut self);
+}
+
+/// Instantiate a builtin plugin.
+///
+/// The returned plugin has no configuration yet; the chain calls
+/// [`Plugin::reconfigure`] before it processes anything.
+pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
+    match kind {
+        PluginKind::Eq => Box::new(eq::Eq::default()),
+        PluginKind::Compressor => Box::new(compressor::Compressor::default()),
+        PluginKind::Expander => Box::new(expander::Expander::default()),
+    }
+}

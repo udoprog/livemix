@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use api::{BusId, Color, ControlTarget, Direction, PortId};
+use api::{BusId, ChainHost, Color, ControlTarget, Direction, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -8,6 +8,8 @@ use yew::virtual_dom::VList;
 use yew_router::prelude::*;
 
 use crate::components::{ConfigModal, ConfigTarget, SampleSource, Slider};
+use crate::error::{Error, ErrorSink, Message};
+use crate::ui::PluginWindows;
 use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,6 +22,9 @@ pub(crate) struct MixPortState {
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetWs(ws::Handle),
+    SetPluginWindows(PluginWindows),
+    /// Open a host's plugin window, or close it if it is already open.
+    TogglePlugins(ChainHost),
     OnResponse(Result<ws::RawPacket, ws::Error>),
     SelectBus(BusId),
     SelectIO,
@@ -46,6 +51,10 @@ pub(crate) struct Mix {
     _global_handle: ContextHandle<Global>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
+    plugin_windows: PluginWindows,
+    _plugin_windows_handle: ContextHandle<PluginWindows>,
     navigator: Navigator,
     update_state: ws::Request,
     set_trim: ws::Request,
@@ -69,6 +78,15 @@ impl Component for Mix {
             .link()
             .context(ctx.link().callback(Msg::SetWs))
             .expect_throw("missing ws");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
+
+        let (plugin_windows, _plugin_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetPluginWindows))
+            .expect_throw("missing plugin windows");
 
         let navigator = ctx.link().navigator().expect("missing navigator");
 
@@ -77,6 +95,10 @@ impl Component for Mix {
             _global_handle,
             ws,
             _ws_handle,
+            errors,
+            _errors_handle,
+            plugin_windows,
+            _plugin_windows_handle,
             navigator,
             update_state: ws::Request::default(),
             set_trim: ws::Request::default(),
@@ -102,18 +124,21 @@ impl Component for Mix {
                 self.ws = ws;
                 true
             }
-            Msg::OnResponse(Err(error)) => {
-                ctx.props().onwebsocketerror.emit(error);
+            Msg::SetPluginWindows(plugin_windows) => {
+                self.plugin_windows = plugin_windows;
+                true
+            }
+            Msg::TogglePlugins(host) => {
+                self.plugin_windows.toggle(host);
                 false
             }
-            Msg::OnResponse(Ok(packet)) => {
-                let Ok(api::Empty) = packet.decode() else {
-                    return false;
-                };
-
-                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
-                false
-            }
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::SelectBus(bus_id) => {
                 self.navigator.push(&Route::MixBus { bus_id });
                 true
@@ -293,6 +318,8 @@ impl Component for Mix {
                             }
 
                             let control_target = Some(ControlTarget::Port { id: port_id });
+                            let host = ChainHost::Port { id: port_id };
+                            let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
 
                             // Only an input port is trimmed; an output port has
                             // nothing ahead of its strip to correct.
@@ -324,6 +351,9 @@ impl Component for Mix {
                                     {onanalyze}
                                     analyze={p.analyze}
                                     {onconfig}
+                                    chain_host={host}
+                                    plugins_open={self.plugin_windows.is_open(host)}
+                                    {onplugins}
                                     {control_target} />
                             })
                         })}
@@ -367,12 +397,64 @@ impl Component for Mix {
             links.sort_by_key(|(_, from, to)| (from.order, from.id, to.order, to.id));
 
             let bus_id = bus.id;
+            let host = ChainHost::Bus { id: bus_id };
+
+            // The bus master leads its group: everything to its right is a
+            // route feeding it, and the master is what they all pass through.
+            let master = {
+                let base = MixPortState {
+                    gain: bus.master.gain,
+                    mute: bus.master.mute,
+                    solo: bus.master.solo,
+                };
+
+                let target = ControlTarget::Bus { id: bus_id };
+
+                let ongain = ctx
+                    .link()
+                    .callback(move |gain| Msg::UpdateState(target, MixPortState { gain, ..base }));
+                let onmute = ctx
+                    .link()
+                    .callback(move |mute| Msg::UpdateState(target, MixPortState { mute, ..base }));
+                let onsolo = ctx
+                    .link()
+                    .callback(move |solo| Msg::UpdateState(target, MixPortState { solo, ..base }));
+                let onanalyze = ctx
+                    .link()
+                    .callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
+                let onconfig = ctx
+                    .link()
+                    .callback(move |_| Msg::OpenConfig(ConfigTarget::Bus(bus_id)));
+                let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
+
+                html! {
+                    <Slider
+                        {ongain}
+                        gain={bus.master.gain}
+                        disabled={!ctx.props().ready}
+                        from={bus.name.clone()}
+                        channels={bus.kind.channels()}
+                        sample_source={SampleSource::BusMaster(bus_id)}
+                        {onmute}
+                        mute={bus.master.mute}
+                        {onsolo}
+                        solo={bus.master.solo}
+                        {onanalyze}
+                        analyze={bus.analyze}
+                        {onconfig}
+                        chain_host={host}
+                        plugins_open={self.plugin_windows.is_open(host)}
+                        {onplugins}
+                        control_target={target} />
+                }
+            };
 
             inner.push(html! {
                 <group>
                     <h4 class="mix-title">{bus.name.clone()}</h4>
 
                     <sliders>
+                        {master}
                         {for links.into_iter().flat_map(|(link, from, to)| {
                             let state = bus.links.get(&link)?;
 
@@ -470,5 +552,19 @@ impl Component for Mix {
                 {config_modal}
             </workspace>
         }
+    }
+}
+
+impl Mix {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingMix, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingMix, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
     }
 }

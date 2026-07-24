@@ -7,6 +7,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{LineLevels, Toggle};
+use crate::error::{Error, ErrorSink, Message};
 
 /// A row in a matrix: an external port endpoint.
 /// `(node.name identity, node display label, port.name, object.path)`.
@@ -52,6 +53,8 @@ pub(crate) struct GraphLinks {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     request: ws::Request,
     /// The external node group (by `node.name`) whose live links are expanded.
     selected: Option<String>,
@@ -72,12 +75,18 @@ impl Component for GraphLinks {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
 
         Self {
             ws,
             _ws_handle,
             global,
             _global_handle,
+            errors,
+            _errors_handle,
             request: ws::Request::default(),
             selected: None,
         }
@@ -108,18 +117,13 @@ impl Component for GraphLinks {
 
                 true
             }
-            Msg::OnResponse(Err(error)) => {
-                ctx.props().onwebsocketerror.emit(error);
-                false
-            }
-            Msg::OnResponse(Ok(packet)) => {
-                let Ok(api::Empty) = packet.decode() else {
-                    return false;
-                };
-
-                crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
-                false
-            }
+            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.errors.emit(error);
+                    false
+                }
+            },
             Msg::AddLink {
                 port,
                 channel,
@@ -255,6 +259,20 @@ impl Component for GraphLinks {
             self.selected.as_deref(),
             detail.as_ref(),
         )
+    }
+}
+
+impl GraphLinks {
+    fn try_update(&self, msg: Msg) -> Result<(), Error> {
+        let Msg::OnResponse(response) = msg else {
+            unreachable!("only response messages are fallible")
+        };
+        let packet = response.map_err(|error| Error::new(Message::UpdatingGraphLinks, error))?;
+        let api::Empty = packet
+            .decode()
+            .map_err(|error| Error::new(Message::UpdatingGraphLinks, error))?;
+        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
+        Ok(())
     }
 }
 

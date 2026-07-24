@@ -9,8 +9,8 @@ use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
 use api::{
-    BusId as ApiBusId, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS, MeterLevels,
-    PortId as ApiPortId,
+    BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS,
+    MeterLevels, PortId as ApiPortId,
 };
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
@@ -32,6 +32,7 @@ use tokio::io::unix::AsyncFd;
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
+use crate::plugins::{Aux, Blocks, Ctx, Inserts};
 use crate::shared::{
     AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, ClientEvent, ExternalPort, Health,
     RuntimeLink, Timings,
@@ -287,14 +288,7 @@ impl Analysis {
     /// applies the scale as it accumulates, so a scaled copy of the block is
     /// never materialized.
     fn feed(&mut self, channel: usize, block: &[f32], scale: f32) {
-        let Some(meter) = self.meters.get_mut(channel) else {
-            return;
-        };
-
-        let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
-        meter.attack(peak * scale);
-
-        self.channels = self.channels.max(channel + 1);
+        self.feed_meter(channel, block, scale);
 
         if self.analyze
             && let Some(ring) = self.rings.get_mut(channel)
@@ -305,6 +299,26 @@ impl Analysis {
                 ring.push_scaled(block, scale);
             }
         }
+    }
+
+    /// Fold `block` into the channel's meter only, leaving the analysis window
+    /// alone.
+    ///
+    /// Used where one target is metered from several signals in turn — a bus's
+    /// contribution to each of its destinations. The meter is a peak, so feeding
+    /// it repeatedly shows the loudest of them, which is what a bus master meter
+    /// should read. A spectrum window has no such reading: pushing several
+    /// signals into it would interleave them into a spectrum of nothing, so only
+    /// the leading signal goes through [`Analysis::feed`].
+    fn feed_meter(&mut self, channel: usize, block: &[f32], scale: f32) {
+        let Some(meter) = self.meters.get_mut(channel) else {
+            return;
+        };
+
+        let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        meter.attack(peak * scale);
+
+        self.channels = self.channels.max(channel + 1);
     }
 
     /// Publish the current meter levels to their shared cell for the UI.
@@ -411,6 +425,54 @@ impl PortChannel {
     }
 }
 
+/// A `duration`-long scratch buffer per channel, reused across cycles.
+///
+/// Used where a signal has to be materialized to be processed: the post-fader
+/// tap of an input port, and a bus's contribution to one destination.
+#[derive(Default)]
+struct Scratch {
+    channels: [Vec<f32>; MAX_CHANNELS],
+    /// How many leading channels are live this cycle.
+    len: usize,
+}
+
+impl Scratch {
+    /// Size the scratch for `channels` channels of `duration` samples, zeroed.
+    ///
+    /// Resizing allocates the first time and whenever the quantum grows, exactly
+    /// as [`PortChannel::begin`] does; in steady state it is a memset.
+    #[inline]
+    fn begin(&mut self, channels: usize, duration: usize) {
+        self.len = channels.min(MAX_CHANNELS);
+
+        for c in self.channels.iter_mut().take(self.len) {
+            c.clear();
+            c.resize(duration, 0.0);
+        }
+    }
+
+    /// The live channels, for processing in place.
+    #[inline]
+    fn blocks(&mut self) -> Blocks<'_> {
+        Blocks::new(
+            self.channels
+                .iter_mut()
+                .take(self.len)
+                .map(Vec::as_mut_slice),
+        )
+    }
+
+    /// One channel, for reading.
+    #[inline]
+    fn get(&self, channel: usize) -> Option<&[f32]> {
+        if channel >= self.len {
+            return None;
+        }
+
+        self.channels.get(channel).map(Vec::as_slice)
+    }
+}
+
 /// The processing state of one livemix input port.
 #[derive(Default)]
 struct InputPort {
@@ -431,9 +493,46 @@ struct InputPort {
     /// the balanced signal.
     balance: Balance,
     analysis: Analysis,
+    /// This port's plugin chains, around its fader.
+    inserts: Inserts,
+    /// The post-fader signal, materialized only when there is a post-fader chain
+    /// to run over it.
+    ///
+    /// The input fader is otherwise never written into a block — it is folded
+    /// into each route's gain in [`Processor::mix_buses`] — so a post-fader
+    /// insert has nothing to process until one exists. Pre-fader routes keep
+    /// reading the untouched block either way.
+    post: Scratch,
+    /// Whether `post` holds this cycle's post-fader signal.
+    post_ready: bool,
 }
 
 impl InputPort {
+    /// The source-fader gain a route still has to apply, given where it taps.
+    ///
+    /// A post-fader route normally folds the fader into its own gain, because
+    /// the faded signal is never written anywhere. When a post-fader chain has
+    /// materialized it, the fader is already in the block and there is nothing
+    /// left to fold.
+    #[inline]
+    fn source_ramp(&self, insertion: Insertion) -> (f32, f32) {
+        if !insertion.is_post_fader() || self.post_ready {
+            return (1.0, 1.0);
+        }
+
+        (self.dynamics.gain.previous(), self.dynamics.gain.current())
+    }
+
+    /// The block a route reads for one source channel.
+    #[inline]
+    fn source_block(&self, insertion: Insertion, channel: usize) -> Option<&[f32]> {
+        if insertion.is_post_fader() && self.post_ready {
+            return self.post.get(channel);
+        }
+
+        Some(self.channels.get(channel)?.buffer.as_slice())
+    }
+
     fn clear(&mut self) {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
@@ -442,6 +541,8 @@ impl InputPort {
         self.trim = Trim::default();
         self.balance = Balance::default();
         self.analysis.clear();
+        self.inserts.clear();
+        self.post_ready = false;
     }
 }
 
@@ -461,6 +562,8 @@ struct OutputPort {
     /// Applied with the output fader, over the finished mix.
     balance: Balance,
     analysis: Analysis,
+    /// This port's plugin chains, around its fader.
+    inserts: Inserts,
 }
 
 impl OutputPort {
@@ -470,6 +573,7 @@ impl OutputPort {
         self.ready = false;
         self.dynamics = Dynamics::default();
         self.analysis.clear();
+        self.inserts.clear();
     }
 }
 
@@ -897,20 +1001,30 @@ impl<T> Matrix<T> {
     fn iter(&self) -> impl Iterator<Item = &T> {
         self.data.iter().flat_map(|row| row.iter())
     }
+
+    /// Every row, so a column-wise summary can be built from them.
+    #[inline]
+    fn iter_rows(&self) -> impl Iterator<Item = &[T]> {
+        self.data.iter().map(Vec::as_slice)
+    }
 }
 
 impl<T> Matrix<T>
 where
     [T]: Bits,
 {
+    /// Whether one crosspoint is set.
     #[inline]
-    fn iter_outputs(&self, x: usize) -> impl Iterator<Item = PortId> + '_ {
+    fn test_bit(&self, x: usize, y: usize) -> bool {
+        let Ok(y) = u32::try_from(y) else {
+            return false;
+        };
+
         self.data
             .get(x)
             .map(Vec::as_slice)
             .unwrap_or_default()
-            .iter_ones()
-            .map(PortId::new)
+            .test_bit(y)
     }
 }
 
@@ -970,6 +1084,21 @@ where
     }
 }
 
+/// A bus's processing state for one destination output port.
+///
+/// A bus is a matrix of crosspoints, not a summing bus, so the only signal it
+/// has that a plugin could act on is its contribution to a particular
+/// destination. That is what this holds — which means a bus feeding several
+/// destinations runs its chain once per destination, with shared parameters and
+/// independent state. For the single-destination bus that is exactly what one
+/// would expect; for several, each destination gets its own compressor
+/// responding to what actually reaches it.
+#[derive(Default)]
+struct BusDest {
+    /// The chains around the bus master fader.
+    inserts: Inserts,
+}
+
 struct BusData {
     /// The associated bus identifier.
     id: ApiBusId,
@@ -977,9 +1106,21 @@ struct BusData {
     routes: Matrix<u64>,
     // The state of every route in the bus, indexed by (input, output).
     links: Matrix<BusMix>,
-    // Master gain applied to every route in the bus, smoothed like any other
-    // fader so a master move does not click.
-    gain: GainSmoother,
+    // The output slots this bus feeds: the union of every enabled row of
+    // `routes`, recomputed on the control plane so the mix can walk
+    // destinations without scanning the whole matrix.
+    dests: Vec<u64>,
+    // Per-destination processing state, indexed by output slot.
+    dest_state: Vec<BusDest>,
+    // The bus's contribution to the destination currently being mixed. One
+    // buffer set is enough: destinations are processed one after another.
+    scratch: Scratch,
+    // Master state of the bus: the gain applied to every route through it, plus
+    // its mute and solo. Polled from its own lock-free cell exactly like a port
+    // fader.
+    dynamics: Dynamics,
+    // Peak metering and analysis of the bus master signal.
+    analysis: Analysis,
     // The channel layout of the bus. It decides how a route with no channel
     // map of its own reaches its destination: a mono bus sums a stereo source
     // on the way through, a stereo bus keeps both channels apart. A route that
@@ -987,6 +1128,254 @@ struct BusData {
     kind: Kind,
     // Whether frequency-domain analysis is enabled for this bus's routes.
     analyze: bool,
+}
+
+impl BusData {
+    /// Recompute the set of output slots this bus feeds.
+    ///
+    /// Runs on the control plane whenever a route is enabled or disabled, so the
+    /// mix can walk destinations directly instead of scanning every crosspoint.
+    fn rebuild_dests(&mut self) {
+        let BusData {
+            routes,
+            dests,
+            dest_state,
+            ..
+        } = self;
+
+        dests.clear();
+
+        for row in routes.iter_rows() {
+            if dests.len() < row.len() {
+                dests.resize(row.len(), 0);
+            }
+
+            for (acc, word) in dests.iter_mut().zip(row) {
+                *acc |= *word;
+            }
+        }
+
+        // Every destination needs somewhere to keep its chains. Grown here, on
+        // the control plane, so the mix never allocates. Sized to the highest
+        // destination rather than to the bitset's word granularity: a chain is
+        // instantiated per destination, and rounding up to 64 of them would
+        // build dozens for slots that route nothing.
+        let needed = dests
+            .as_slice()
+            .iter_ones()
+            .max()
+            .map_or(0, |index| index as usize + 1);
+
+        if dest_state.len() < needed {
+            dest_state.resize_with(needed, BusDest::default);
+        }
+    }
+
+    /// Mix this bus's contribution to one destination, run the chains around its
+    /// master fader, and add the result into the destination's accumulator.
+    ///
+    /// Returns whether a signal was actually produced, which is what decides
+    /// which destination counts as the leading one for analysis.
+    fn mix_destination(
+        &mut self,
+        output_id: usize,
+        inputs: &[InputPort],
+        outputs: &mut [OutputPort],
+        duration: usize,
+        rate: u32,
+        leading: bool,
+    ) -> bool {
+        // The gain ramps linearly across the block's `duration` samples, so a
+        // gain change is spread over every sample instead of stepping at the
+        // block boundary (which is what causes zipper-noise crackle).
+        let ramp_len = duration.max(1) as f32;
+
+        let BusData {
+            routes,
+            links,
+            dest_state,
+            scratch,
+            dynamics,
+            analysis,
+            kind,
+            ..
+        } = self;
+
+        let bus_channels = kind.channels();
+
+        // Every route into this destination is metered first, whether or not the
+        // destination takes part this cycle: the signal is real either way, and
+        // a meter that went dark because a sink was busy would be lying.
+        for (input_id, input) in inputs.iter().enumerate() {
+            if !input.active || input.dynamics.mute || !routes.test_bit(input_id, output_id) {
+                continue;
+            }
+
+            let Some(link) = links.get_mut(input_id, output_id) else {
+                continue;
+            };
+
+            let (_, source_end) = input.source_ramp(link.insertion);
+            let (_, link_end) = link.dynamics.ramp();
+
+            // This route's meter and analyzer see the source at the route's
+            // insertion point, a level per source channel, with the route's own
+            // fader folded in when the meter taps after it (so a muted
+            // post-fader route reads zero). Metering the source rather than any
+            // folded form of it keeps the meter honest whatever the channel map
+            // does with those channels afterwards.
+            let scale = source_end.abs() * link.analysis.tap(link_end);
+
+            for s in 0..input.channels.len() {
+                let Some(block) = input.source_block(link.insertion, s) else {
+                    continue;
+                };
+
+                link.analysis.feed(s, block, scale);
+            }
+        }
+
+        let Some(output) = outputs.get_mut(output_id) else {
+            return false;
+        };
+
+        if !output.ready {
+            return false;
+        }
+
+        let output_channels = output.channels.len();
+
+        // The bus's contribution is materialized at the *destination's* width,
+        // so the channel map and the per-route balance are resolved exactly as
+        // they were before any of this existed. The bus's own layout still
+        // decides what a route folds through on the way, which is all it ever
+        // did.
+        scratch.begin(output_channels, duration);
+
+        for (input_id, input) in inputs.iter().enumerate() {
+            // A silent or muted source contributes nothing anywhere, including
+            // through its pre-fader routes.
+            if !input.active || input.dynamics.mute || !routes.test_bit(input_id, output_id) {
+                continue;
+            }
+
+            let Some(link) = links.get_mut(input_id, output_id) else {
+                continue;
+            };
+
+            let source_channels = input.channels.len();
+            let (source_start, source_end) = input.source_ramp(link.insertion);
+            let (link_start, link_end) = link.dynamics.ramp();
+
+            // Premultiply the source and route gains at the block's start and
+            // end; the per-sample value is interpolated between them. The bus
+            // master is deliberately *not* folded in here — it belongs after the
+            // pre-fader chain, on the summed signal.
+            let gain_start = source_start * link_start;
+            let gain_end = source_end * link_end;
+
+            // Delivery goes from a source channel straight to a destination
+            // channel, through the bus only while the route's map is unset.
+            let delivery = link
+                .channels
+                .delivery(source_channels, bus_channels, output_channels);
+
+            for d in 0..output_channels {
+                let Some(out) = scratch.channels.get_mut(d) else {
+                    continue;
+                };
+
+                // The route's balance sets how much of it lands on each side of
+                // what it feeds, so it is applied per destination channel — the
+                // channels it actually sits between. A mono destination has no
+                // sides, so it is left alone.
+                let (balance_start, balance_end) = link.balance.ramp(d, output_channels);
+
+                let start = gain_start * balance_start;
+                let end = gain_end * balance_end;
+                let step = (end - start) / ramp_len;
+
+                // Every source channel mapped onto this destination channel is
+                // accumulated in turn, each carrying the same ramp.
+                for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
+                    let Some(block) = input.source_block(link.insertion, s) else {
+                        continue;
+                    };
+
+                    let mut gain = start;
+
+                    for (o, i) in out.iter_mut().zip(block) {
+                        *o += *i * gain;
+                        gain += step;
+                    }
+                }
+            }
+        }
+
+        let ctx = Ctx {
+            rate: rate as f32,
+            frames: duration,
+        };
+
+        let aux = Aux::default();
+
+        let Some(dest) = dest_state.get_mut(output_id) else {
+            return false;
+        };
+
+        // Only the leading destination publishes what its plugins are doing:
+        // every destination runs its own copy of the chain, and a transfer
+        // curve flickering between two of them would show neither.
+        dest.inserts.set_publish(leading);
+        dest.inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
+
+        // The bus master sits between the two chains, ramped over the summed
+        // signal rather than premultiplied into each route — which is what makes
+        // it an insertion point at all.
+        let (bus_start, bus_end) = dynamics.ramp();
+        let bus_step = (bus_end - bus_start) / ramp_len;
+
+        for c in scratch.channels.iter_mut().take(scratch.len) {
+            let mut gain = bus_start;
+
+            for s in c.iter_mut() {
+                *s *= gain;
+                gain += bus_step;
+            }
+        }
+
+        dest.inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
+
+        // The bus master's own meter and analyzer see the finished bus signal.
+        // A stereo bus is metered a channel at a time, like every other target.
+        for channel in 0..scratch.len {
+            let Some(block) = scratch.get(channel) else {
+                continue;
+            };
+
+            if leading {
+                analysis.feed(channel, block, 1.0);
+            } else {
+                analysis.feed_meter(channel, block, 1.0);
+            }
+        }
+
+        for d in 0..output_channels {
+            let (Some(out), Some(block)) = (output.channels.get_mut(d), scratch.get(d)) else {
+                continue;
+            };
+
+            if !out.active {
+                continue;
+            }
+
+            for (o, i) in out.buffer.iter_mut().zip(block) {
+                *o += *i;
+            }
+        }
+
+        true
+    }
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -1249,23 +1638,37 @@ impl Processor {
     /// Called exactly once per cycle, before any audio is touched, so every gain
     /// used below is the one belonging to this block.
     fn advance_dynamics(&mut self, cycle_nanos: u64) {
+        // Plugin parameters are polled in the same pass as every fader, so all
+        // of a block's configuration is settled before any of it is processed.
+        let ctx = Ctx {
+            rate: self.graph_rate as f32,
+            frames: self.duration,
+        };
+
         for d in self.inputs.iter_mut() {
             d.dynamics.advance(cycle_nanos);
             d.trim.advance(cycle_nanos);
             d.balance.advance(cycle_nanos);
             d.analysis.decay(cycle_nanos);
+            d.inserts.advance(&ctx);
         }
 
         for d in self.outputs.iter_mut() {
             d.dynamics.advance(cycle_nanos);
             d.balance.advance(cycle_nanos);
             d.analysis.decay(cycle_nanos);
+            d.inserts.advance(&ctx);
         }
 
         for bus in self.buses.iter_mut() {
-            // The bus master has no per-change event of its own on the audio
-            // thread; its target is set from `BusUpdated` and ramped here.
-            bus.gain.advance(cycle_nanos);
+            bus.dynamics.advance(cycle_nanos);
+            bus.analysis.decay(cycle_nanos);
+
+            // Every destination runs its own copy of the bus's chain, so every
+            // copy has to be brought up to date.
+            for dest in bus.dest_state.iter_mut() {
+                dest.inserts.advance(&ctx);
+            }
 
             for link in bus.links.iter_mut() {
                 link.dynamics.advance(cycle_nanos);
@@ -1395,6 +1798,13 @@ impl Processor {
         // at the fader or ahead of it depending on the insertion point.
         let ramp_len = duration.max(1) as f32;
 
+        let ctx = Ctx {
+            rate: graph_rate as f32,
+            frames: duration,
+        };
+
+        let aux = Aux::default();
+
         for d in inputs.iter_mut() {
             let InputPort {
                 channels,
@@ -1403,9 +1813,13 @@ impl Processor {
                 trim,
                 balance,
                 analysis,
+                inserts,
+                post,
+                post_ready,
                 ..
             } = d;
 
+            *post_ready = false;
             *active = channels.iter().any(|c| c.active);
 
             if !*active {
@@ -1440,11 +1854,51 @@ impl Processor {
                 }
             }
 
+            // The pre-fader chain sits where trim and balance leave off, so the
+            // port's meter, its analyzer and every route it feeds all see what
+            // it does. That is what "pre-fader insert" means.
+            if inserts.pre.is_active() {
+                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+                inserts.pre.process(&mut blocks, &aux, &ctx);
+            }
+
             let scale = analysis.tap(dynamics.gain.current());
 
             for (channel, c) in channels.iter().enumerate() {
                 analysis.feed(channel, &c.buffer, scale);
             }
+
+            // The input fader is otherwise never written into a block — it is
+            // folded into each route's gain when the mix runs — so a post-fader
+            // insert has nothing to process until the faded signal is
+            // materialized. That only happens when there is a chain to run over
+            // it; without one, nothing here costs anything and every route reads
+            // the block exactly as it always did.
+            if !inserts.post.is_active() {
+                continue;
+            }
+
+            let count = channels.len();
+            post.begin(count, duration);
+
+            let (fader_start, fader_end) = dynamics.ramp();
+            let fader_step = (fader_end - fader_start) / ramp_len;
+
+            for (channel, c) in channels.iter().enumerate() {
+                let Some(out) = post.channels.get_mut(channel) else {
+                    continue;
+                };
+
+                let mut gain = fader_start;
+
+                for (o, i) in out.iter_mut().zip(&c.buffer) {
+                    *o = *i * gain;
+                    gain += fader_step;
+                }
+            }
+
+            inserts.post.process(&mut post.blocks(), &aux, &ctx);
+            *post_ready = true;
         }
 
         Ok(())
@@ -1565,11 +2019,13 @@ impl Processor {
     /// Because the inputs are already read and the outputs already acquired,
     /// this is a pure in-memory mix: no route can arrive too late for the buffer
     /// it feeds, and no output can be finalized before a route reaches it.
+    ///
+    /// Walks destinations rather than sources, because a bus's master fader,
+    /// its chains and its meter all act on what the bus delivers to one
+    /// destination — the only signal a bus of crosspoints actually has.
     fn mix_buses(&mut self) {
-        // The gain ramps linearly across the block's `duration` samples, so a
-        // gain change is spread over every sample instead of stepping at the
-        // block boundary (which is what causes zipper-noise crackle).
-        let ramp_len = self.duration.max(1) as f32;
+        let duration = self.duration;
+        let rate = self.graph_rate;
 
         let Processor {
             inputs,
@@ -1579,183 +2035,128 @@ impl Processor {
         } = self;
 
         for bus in buses.iter_mut() {
-            let BusData {
-                routes,
-                links,
-                gain,
-                kind,
-                ..
-            } = bus;
+            // The bus master is one target with as many signals as it has
+            // destinations. Its peak meter takes the loudest of them (every
+            // destination attacks it in turn), while its analyzer and its
+            // plugins' operating points come from the lowest-numbered
+            // destination alone — a spectrum window fed from several signals at
+            // once would not be a spectrum of anything.
+            let mut leading = true;
 
-            let (bus_start, bus_end) = (gain.previous(), gain.current());
-            let bus_channels = kind.channels();
+            for output_id in 0..outputs.len() {
+                let Ok(bit) = u32::try_from(output_id) else {
+                    break;
+                };
 
-            for (input_id, input) in inputs.iter().enumerate() {
-                // A silent or muted source contributes nothing anywhere,
-                // including through its pre-fader routes.
-                if !input.active || input.dynamics.mute {
+                if !bus.dests.test_bit(bit) {
                     continue;
                 }
 
-                let source_channels = input.channels.len();
-
-                for output_id in routes.iter_outputs(input_id) {
-                    let Some(link) = links.get_mut(input_id, output_id.index()) else {
-                        continue;
-                    };
-
-                    // A pre-fader route taps the source ahead of the input
-                    // port's fader; a post-fader route includes it.
-                    let (source_start, source_end) = if link.insertion.is_post_fader() {
-                        (
-                            input.dynamics.gain.previous(),
-                            input.dynamics.gain.current(),
-                        )
-                    } else {
-                        (1.0, 1.0)
-                    };
-
-                    let (link_start, link_end) = link.dynamics.ramp();
-
-                    // This route's meter and analyzer see the source at the
-                    // route's insertion point, a level per source channel, with
-                    // the route's own fader folded in when the meter taps after
-                    // it (so a muted post-fader route reads zero). Metering the
-                    // source rather than any folded form of it keeps the meter
-                    // honest whatever the channel map does with those channels
-                    // afterwards. Metered even when the destination is not
-                    // taking part this cycle, since the signal is real.
-                    let scale = source_end.abs() * link.analysis.tap(link_end);
-
-                    for (s, c) in input.channels.iter().enumerate() {
-                        link.analysis.feed(s, &c.buffer, scale);
-                    }
-
-                    let Some(output) = outputs.get_mut(output_id.index()) else {
-                        continue;
-                    };
-
-                    if !output.ready {
-                        continue;
-                    }
-
-                    // Premultiply every gain at the block's start and end; the
-                    // per-sample value is interpolated between them. The output
-                    // fader is deliberately *not* folded in here: it is linear,
-                    // so applying it once over the finished mix is equivalent
-                    // and cheaper. The route's balance is not folded in either —
-                    // it differs per destination channel, so it joins below.
-                    let gain_start = source_start * link_start * bus_start;
-                    let gain_end = source_end * link_end * bus_end;
-
-                    let output_channels = output.channels.len();
-
-                    // Delivery goes from a source channel straight to a
-                    // destination channel, through the bus only while the
-                    // route's map is unset.
-                    let delivery =
-                        link.channels
-                            .delivery(source_channels, bus_channels, output_channels);
-
-                    for d in 0..output_channels {
-                        let Some(out) = output.channels.get_mut(d) else {
-                            continue;
-                        };
-
-                        if !out.active {
-                            continue;
-                        }
-
-                        // The route's balance sets how much of it lands on each
-                        // side of what it feeds, so it is applied per
-                        // destination channel — the channels it actually sits
-                        // between. A mono destination has no sides, so it is
-                        // left alone.
-                        let (balance_start, balance_end) = link.balance.ramp(d, output_channels);
-
-                        let start = gain_start * balance_start;
-                        let end = gain_end * balance_end;
-                        let step = (end - start) / ramp_len;
-
-                        // Every source channel mapped onto this destination
-                        // channel is accumulated in turn, each carrying the same
-                        // ramp.
-                        for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
-                            let Some(c) = input.channels.get(s) else {
-                                continue;
-                            };
-
-                            let mut gain = start;
-
-                            for (o, i) in out.buffer.iter_mut().zip(&c.buffer) {
-                                *o += *i * gain;
-                                gain += step;
-                            }
-                        }
-                    }
+                if bus.mix_destination(output_id, inputs, outputs, duration, rate, leading) {
+                    leading = false;
                 }
             }
         }
     }
 
-    /// Phase 4: apply the output fader, meter, mute, and hand each acquired
-    /// buffer back to PipeWire.
+    /// Phase 4: run the output chains, apply the fader, meter, mute, and hand
+    /// each acquired buffer back to PipeWire.
+    ///
+    /// Runs in two passes. The first finishes each port as a whole, because a
+    /// stereo plugin needs both of its channels at once and the acquired buffers
+    /// arrive one channel at a time; the second is nothing but the handover.
     fn write_outputs(
         &mut self,
         acquired: &mut bumpalo::collections::Vec<'_, Output<'_>>,
     ) -> Result<()> {
         let ramp_len = self.duration.max(1) as f32;
+        let duration = self.duration;
+        let graph_rate = self.graph_rate;
 
         let Processor {
             outputs, window, ..
         } = self;
+
+        let ctx = Ctx {
+            rate: graph_rate as f32,
+            frames: duration,
+        };
+
+        let aux = Aux::default();
+
+        for d in outputs.iter_mut() {
+            let OutputPort {
+                channels,
+                ready,
+                dynamics,
+                balance,
+                analysis,
+                inserts,
+                ..
+            } = d;
+
+            if !*ready {
+                continue;
+            }
+
+            // The pre-fader chain runs over the finished mix, before the meter
+            // taps it, so a pre-fader meter shows what the chain did.
+            if inserts.pre.is_active() {
+                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+                inserts.pre.process(&mut blocks, &aux, &ctx);
+            }
+
+            let count = channels.len();
+
+            for (channel, c) in channels.iter_mut().enumerate() {
+                // Balance rides along with the fader: it is a per-channel trim
+                // of the same finished mix, so folding it in costs nothing over
+                // applying the fader alone, and a post-fader meter sees it for
+                // the same reason it sees the fader.
+                let (balance_start, balance_end) = balance.ramp(channel, count);
+                let gain_start = dynamics.gain.previous() * balance_start;
+                let gain_end = dynamics.gain.current() * balance_end;
+
+                // Meter and analyze the finished mix before mute is applied, so
+                // a muted output still shows its level, scaling by the fader
+                // when the meter taps after it. Each channel is metered on its
+                // own; the fader, mute and analysis settings are shared by the
+                // whole port.
+                let scale = analysis.tap(gain_end);
+                analysis.feed(channel, &c.buffer, scale);
+
+                // The output fader ramps across the finished mix.
+                let gain_step = (gain_end - gain_start) / ramp_len;
+                let mut gain = gain_start;
+
+                for s in c.buffer.iter_mut() {
+                    *s *= gain;
+                    gain += gain_step;
+                }
+            }
+
+            // The post-fader chain is the last thing to touch the signal before
+            // mute, so a limiter placed here governs what actually leaves.
+            if inserts.post.is_active() {
+                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+                inserts.post.process(&mut blocks, &aux, &ctx);
+            }
+
+            if dynamics.mute {
+                for c in channels.iter_mut() {
+                    c.buffer.fill(0.0);
+                }
+            }
+        }
 
         for Output { slot, channel, ob } in acquired.drain(..) {
             let Some(d) = outputs.get_mut(slot) else {
                 continue;
             };
 
-            let OutputPort {
-                channels,
-                dynamics,
-                balance,
-                analysis,
-                ..
-            } = d;
-
-            let count = channels.len();
-
-            let Some(c) = channels.get_mut(channel) else {
+            let Some(c) = d.channels.get_mut(channel) else {
                 continue;
             };
-
-            // Balance rides along with the fader: it is a per-channel trim of
-            // the same finished mix, so folding it in costs nothing over
-            // applying the fader alone, and a post-fader meter sees it for the
-            // same reason it sees the fader.
-            let (balance_start, balance_end) = balance.ramp(channel, count);
-            let gain_start = dynamics.gain.previous() * balance_start;
-            let gain_end = dynamics.gain.current() * balance_end;
-
-            // Meter and analyze the finished mix before mute is applied, so a
-            // muted output still shows its level, scaling by the fader when the
-            // meter taps after it. Each channel is metered on its own; the
-            // fader, mute and analysis settings are shared by the whole port.
-            let scale = analysis.tap(gain_end);
-            analysis.feed(channel, &c.buffer, scale);
-
-            // The output fader ramps across the finished mix.
-            let gain_step = (gain_end - gain_start) / ramp_len;
-            let mut gain = gain_start;
-
-            for s in c.buffer.iter_mut() {
-                *s *= gain;
-                gain += gain_step;
-            }
-
-            if dynamics.mute {
-                c.buffer.fill(0.0);
-            }
 
             let b = ob.buffer();
             let data = &b.datas[0];
@@ -1799,6 +2200,8 @@ impl Processor {
         }
 
         for bus in &self.buses {
+            bus.analysis.publish();
+
             for link in bus.links.iter() {
                 link.analysis.publish();
             }
@@ -1833,6 +2236,8 @@ impl Processor {
         }
 
         for bus in buses.iter_mut() {
+            bus.analysis.compute(spectrum);
+
             for link in bus.links.iter_mut() {
                 link.analysis.compute(spectrum);
             }
@@ -1951,6 +2356,55 @@ impl Processor {
         Ok(())
     }
 
+    /// Adopt a host's plugin chain as the control plane currently describes it.
+    ///
+    /// A bus gets one copy of the chain per destination it feeds: the only
+    /// signal a bus of crosspoints has is what it delivers to a particular
+    /// destination, so that is what its plugins act on. Parameters are shared
+    /// between the copies; their state — filter memory, envelopes — is not.
+    ///
+    /// Runs on the control plane between cycles, where allocating and locking
+    /// are already the norm.
+    fn attach_plugins(&mut self, host: ChainHost, chain: &[crate::shared::Plugin]) {
+        match host {
+            ChainHost::Port { id } => {
+                let Some(mapping) = self.to_port.get(&id) else {
+                    return;
+                };
+
+                let Some(slot) = mapping.slot() else {
+                    return;
+                };
+
+                let inserts = match mapping.direction {
+                    Direction::Input => self.inputs.get_mut(slot).map(|d| &mut d.inserts),
+                    Direction::Output => self.outputs.get_mut(slot).map(|d| &mut d.inserts),
+                };
+
+                if let Some(inserts) = inserts {
+                    inserts.attach(chain);
+                }
+            }
+            ChainHost::Bus { id } => {
+                let Some(bus_id) = self.to_bus.get(&id) else {
+                    return;
+                };
+
+                let Some(bus) = self.buses.get_mut(bus_id.index()) else {
+                    return;
+                };
+
+                for output_id in bus.dests.as_slice().iter_ones() {
+                    let Some(dest) = bus.dest_state.get_mut(output_id as usize) else {
+                        continue;
+                    };
+
+                    dest.inserts.attach(chain);
+                }
+            }
+        }
+    }
+
     fn update_from_client(
         &mut self,
         client: &SharedClient,
@@ -1969,6 +2423,12 @@ impl Processor {
         };
 
         let mut node_changed = false;
+
+        // Chains are adopted after the event loop rather than inside it: several
+        // events imply the same host, the shared `plugins` map has to be locked
+        // to read one, and a host that has only just come into existence has no
+        // slot to attach to until its own event has been handled.
+        let mut attach: Vec<ChainHost> = Vec::new();
 
         while let Some(ev) = client.next() {
             tracing::trace!(?ev, "Processing client event");
@@ -2120,6 +2580,12 @@ impl Processor {
                     }
 
                     self.to_port.insert(id, mapping);
+                    // A port that has only just appeared has a chain waiting for
+                    // it in shared state with no event of its own, so every port
+                    // update re-adopts one. Rebuilding reuses slots by
+                    // identifier, so doing so repeatedly costs nothing and
+                    // resets no filter.
+                    attach.push(ChainHost::Port { id });
                 }
                 ClientEvent::PortRemoved(port_id) => {
                     let Some(mapping) = self.to_port.remove(&port_id) else {
@@ -2171,54 +2637,67 @@ impl Processor {
                     }
                 }
                 ClientEvent::BusUpdated(bus_id) => {
-                    let gain;
-                    let analyze;
-                    let kind;
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
 
-                    {
-                        let shared = client.shared();
-                        let buses = shared.shared_buses();
-
-                        let Some(bus) = buses.get(&bus_id) else {
-                            continue;
-                        };
-
-                        gain = bus.gain;
-                        analyze = bus.analyze;
-                        kind = bus.kind;
-                    }
-
-                    if let Some(id) = self.to_bus.get(&bus_id) {
-                        let Some(d) = self.buses.get_mut(id.index()) else {
-                            continue;
-                        };
-
-                        // The master ramps to its new value like any other
-                        // fader; the analysis toggle and the channel layout are
-                        // bus-wide settings that every route in it follows.
-                        d.gain.set_target(gain);
-                        d.analyze = analyze;
-                        d.kind = kind;
-
-                        for link in d.links.iter_mut() {
-                            link.analysis.analyze = analyze;
-                        }
-
+                    let Some(bus) = buses.get(&bus_id) else {
                         continue;
+                    };
+
+                    let analyze = bus.analyze;
+
+                    let index = match self.to_bus.get(&bus_id) {
+                        Some(id) => id.index(),
+                        None => {
+                            let at = self.buses.len();
+
+                            self.buses.push(BusData {
+                                id: bus_id,
+                                routes: Matrix::new(),
+                                links: Matrix::new(),
+                                dests: Vec::new(),
+                                dest_state: Vec::new(),
+                                scratch: Scratch::default(),
+                                dynamics: Dynamics::default(),
+                                analysis: Analysis::default(),
+                                kind: bus.kind,
+                                analyze,
+                            });
+
+                            self.to_bus.insert(bus_id, BusId(at));
+                            at
+                        }
+                    };
+
+                    let Some(d) = self.buses.get_mut(index) else {
+                        continue;
+                    };
+
+                    // The master is a fader like any other: attached to its
+                    // lock-free cell once, then polled and ramped every cycle. A
+                    // freshly seen bus snaps to its gain, an existing one ramps.
+                    let is_new = d.dynamics.control.is_none();
+                    d.dynamics.attach(
+                        &bus.control,
+                        bus.state.gain,
+                        bus.state.mute,
+                        bus.state.solo,
+                        is_new,
+                    );
+
+                    d.analysis
+                        .attach(&bus.meter, &bus.spectrum, bus.meter_insertion, analyze);
+
+                    // The analysis toggle and the channel layout are bus-wide
+                    // settings that every route in it follows.
+                    d.analyze = analyze;
+                    d.kind = bus.kind;
+
+                    for link in d.links.iter_mut() {
+                        link.analysis.analyze = analyze;
                     }
 
-                    let at = self.buses.len();
-
-                    self.buses.push(BusData {
-                        id: bus_id,
-                        routes: Matrix::new(),
-                        links: Matrix::new(),
-                        gain: GainSmoother::new(gain),
-                        kind,
-                        analyze,
-                    });
-
-                    self.to_bus.insert(bus_id, BusId(at));
+                    attach.push(ChainHost::Bus { id: bus_id });
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     let Some(bus_id) = self.to_bus.remove(&bus_id) else {
@@ -2316,6 +2795,20 @@ impl Processor {
                     } else {
                         bus_data.routes.clear_bit(from as u32, to as u32);
                     }
+
+                    // The set of destinations is what the mix walks, so it is
+                    // recomputed here rather than derived from the matrix every
+                    // cycle.
+                    bus_data.rebuild_dests();
+
+                    // A destination that has just appeared needs its own copy of
+                    // the bus's chain.
+                    attach.push(ChainHost::Bus { id: bus_id });
+                }
+                ClientEvent::PluginsChanged(host) => attach.push(host),
+                ClientEvent::PluginRemoved(..) => {
+                    // Always followed by a `PluginsChanged` for the same host,
+                    // which is what adopts the chain the removal left behind.
                 }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }
                 ClientEvent::BusesReordered { .. } => { /* not interested */ }
@@ -2360,6 +2853,19 @@ impl Processor {
                 | ClientEvent::RuntimeLinksChanged => {
                     // Produced by this backend from the graph model; ignore the echo.
                 }
+            }
+        }
+
+        if !attach.is_empty() {
+            attach.sort_unstable();
+            attach.dedup();
+
+            let shared = client.shared();
+            let plugins = shared.plugins().lock();
+
+            for host in attach {
+                let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
+                self.attach_plugins(host, chain);
             }
         }
 

@@ -4,6 +4,8 @@ mod bundle;
 mod audio_backend;
 pub(crate) use audio_backend::AudioBackend;
 
+mod plugins;
+
 pub(crate) mod web;
 
 mod shared;

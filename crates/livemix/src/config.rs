@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction, GraphLinkId,
-    Insertion, Kind, Link, PortId,
+    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
+    GraphLinkId, Insertion, Kind, Link, PluginId, PluginKind, PluginValue, PortId,
 };
 
 use crate::shared;
@@ -23,6 +23,10 @@ pub(crate) struct Config {
     pub(crate) control_groups: Vec<ControlGroup>,
     /// Persistent links to external PipeWire ports.
     pub(crate) graph_links: Vec<GraphLink>,
+    /// Plugin chains, keyed by what they are attached to. Each host's plugins
+    /// are in chain order, pre-fader chain and post-fader chain interleaved —
+    /// the insertion point on each is what separates them.
+    pub(crate) plugins: BTreeMap<ChainHost, Vec<Plugin>>,
 }
 
 impl Config {
@@ -33,6 +37,7 @@ impl Config {
             buses: BTreeMap::new(),
             control_groups: Vec::new(),
             graph_links: Vec::new(),
+            plugins: BTreeMap::new(),
         };
 
         let main_bus_id = BusId::random();
@@ -45,6 +50,9 @@ impl Config {
                 order: 0,
                 kind: Kind::Mono,
                 gain: 1.0,
+                mute: false,
+                solo: false,
+                meter: Insertion::PostFader,
                 analyze: false,
                 links: BTreeMap::new(),
             },
@@ -167,10 +175,48 @@ pub(crate) struct Bus {
     pub(crate) kind: Kind,
     /// Master gain on the bus.
     pub(crate) gain: f32,
+    /// If the bus master is muted.
+    pub(crate) mute: bool,
+    /// If the bus master is soloed.
+    pub(crate) solo: bool,
+    /// Where the bus master's meter (and analyzer) taps its signal.
+    pub(crate) meter: Insertion,
     /// Whether frequency-domain analysis is enabled for the bus's links.
     pub(crate) analyze: bool,
     /// Links.
     pub(crate) links: BTreeMap<Link, BusLink>,
+}
+
+/// One instantiated plugin as it was stored.
+#[derive(Debug, Clone)]
+pub(crate) struct Plugin {
+    /// The plugin identifier, unique within its host's own table.
+    pub(crate) id: PluginId,
+    /// Which builtin plugin this is.
+    pub(crate) kind: PluginKind,
+    /// Which of the host's two chains it sits in.
+    pub(crate) insertion: Insertion,
+    /// Its position within that chain.
+    pub(crate) order: u32,
+    /// Whether it processes, as opposed to being bypassed in place.
+    pub(crate) enabled: bool,
+    /// Every setting stored for it. A parameter that has never been written is
+    /// simply absent, and falls back to its descriptor's default.
+    pub(crate) settings: BTreeMap<String, PluginValue>,
+}
+
+impl Plugin {
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Plugin {
+        shared::Plugin::from_state(
+            self.id,
+            self.kind,
+            self.insertion,
+            self.order,
+            self.enabled,
+            self.settings.clone(),
+        )
+    }
 }
 
 #[derive(Default, Clone, Debug)]

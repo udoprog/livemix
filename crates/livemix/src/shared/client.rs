@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{
-    BusId, ControlGroupId, ControlTarget, GraphLinkId, Link, MeterLevels, PortId, SampleTarget,
+    BusId, ChainHost, ControlGroupId, ControlTarget, GraphLinkId, Link, MeterLevels, PluginId,
+    PortId, SampleTarget,
 };
 use parking_lot::Mutex;
 use system::EventFd;
@@ -68,6 +69,16 @@ pub enum ClientEvent {
     ExternalPortRemoved(ExternalPort),
     /// The set of live links the backend maintains has changed.
     RuntimeLinksChanged,
+    /// A host's plugin chain changed structurally — a plugin added, moved,
+    /// bypassed, or shifted between the pre-fader and post-fader chains.
+    ///
+    /// Parameter changes deliberately do *not* come this way: they reach the
+    /// audio backend through the lock-free parameter block, and observers
+    /// through the coalescing dirty flag, exactly as a fader does.
+    PluginsChanged(ChainHost),
+    /// A plugin has been removed. Always followed by a `PluginsChanged` for the
+    /// same host, so the deletion lands before the chain is re-stated.
+    PluginRemoved(ChainHost, PluginId),
 }
 
 #[derive(Default)]

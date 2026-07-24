@@ -73,7 +73,7 @@ slider {
         }
     }
 
-    channel, config, analyze {
+    channel, config, analyze, plugins {
         border-radius: $border-radius;
         padding-top: $border-radius;
         padding-bottom: $border-radius;
@@ -227,7 +227,7 @@ workspace {
     gap: $gap;
     padding: $padding;
 
-    channel, config, analyze {
+    channel, config, analyze, plugins {
         @include block-variant($button-color, slider-channel);
     }
 
@@ -251,7 +251,12 @@ workspace {
         @include block-variant($button-color, slider-config, $hover: true);
     }
 
-    channel, mute, solo, analyze, config {
+    plugins {
+        cursor: pointer;
+        @include block-variant($button-color, slider-plugins, $hover: true);
+    }
+
+    channel, mute, solo, analyze, config, plugins {
         display: flex;
         align-items: center;
         justify-content: center;
