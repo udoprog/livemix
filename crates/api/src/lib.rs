@@ -1263,6 +1263,12 @@ pub struct HealthEvent {
     pub input_size_mismatch: u64,
     /// An acquired output buffer was too small to hold a whole cycle.
     pub output_size_mismatch: u64,
+    /// A downstream peer had not consumed the block it was handed last time
+    /// before the next one overwrote it, so a whole cycle was dropped unread.
+    pub output_stalled: u64,
+    /// An output port took no part in the cycle because its format was not
+    /// negotiated or it had no buffers yet, so its peers saw a stale block.
+    pub output_inactive: u64,
 }
 
 /// Add a new port.

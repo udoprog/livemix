@@ -14,7 +14,7 @@ use client::{
     ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Port, PortId,
     PortOutputBuffer, Stats, Stream,
 };
-use pod::{ChoiceType, Type};
+use pod::{ChoiceType, Id, Type};
 use protocol::Connection;
 use protocol::ffi;
 use protocol::flags::ChunkFlags;
@@ -37,6 +37,15 @@ use crate::spectrum::{SpectrumEngine, SpectrumRing};
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
 const WANTED_DEFAULT_RATE: u32 = 48000;
+/// The largest quantum livemix is prepared to run, matching PipeWire's default
+/// `clock.quantum-limit`. Buffer sizes are advertised against this so a
+/// negotiated buffer always holds a whole cycle.
+const QUANTUM_LIMIT: u32 = 8192;
+/// The processing latency livemix adds, in quanta.
+///
+/// The node is async, so a block read in one cycle is handed to consumers in the
+/// next: exactly one quantum, independent of rate or buffer size.
+const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 // Fallback wall-clock time of a process cycle, used when the driver clock rate
 // is not yet available so gains still converge instead of stalling.
 const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
@@ -1075,6 +1084,7 @@ impl Processor {
     ) -> Result<()> {
         let duration = self.duration;
         let graph_rate = self.graph_rate;
+        let cycle = self.cycle;
 
         let Processor {
             outputs, window, ..
@@ -1091,14 +1101,40 @@ impl Processor {
                 continue;
             };
 
+            // Sitting out a cycle only costs something when somebody is
+            // listening: a port with no links has no peer to re-read a stale
+            // block, so it is idle rather than unhealthy and must not be
+            // counted. Otherwise every unlinked port would tick the counter
+            // 48000/quantum times a second and bury the real signal.
+            let has_peers = port.mixes().next().is_some();
+
+            // Counted rather than skipped in silence: the port has peers, and
+            // every cycle it sits out is a cycle in which they re-read the block
+            // they already have. Brief during link setup, but sustained counts
+            // mean a port that never finished negotiating -- which is otherwise
+            // inaudible in every other counter.
             if !format_matches(d.format.as_ref(), port.id, graph_rate) {
+                if has_peers {
+                    window.output_inactive += 1;
+                }
+
                 continue;
             }
 
-            let ob = match port.next_output() {
+            let ob = match port.next_output(cycle) {
                 Ok(ob) => ob,
                 Err(e) if e.no_free_buffer() => {
                     window.output_xruns += 1;
+                    continue;
+                }
+                // A port whose buffers have not been negotiated yet cannot
+                // produce anything, but that is a setup state rather than a
+                // missed cycle and must not be reported as an xrun.
+                Err(e) if e.no_buffers() => {
+                    if has_peers {
+                        window.output_inactive += 1;
+                    }
+
                     continue;
                 }
                 Err(e) => return Err(anyhow!(e)),
@@ -1226,7 +1262,9 @@ impl Processor {
     ) -> Result<()> {
         let ramp_len = self.duration.max(1) as f32;
 
-        let Processor { outputs, .. } = self;
+        let Processor {
+            outputs, window, ..
+        } = self;
 
         for Output { port_id, ob } in acquired.drain(..) {
             let Some(d) = outputs.get_mut(port_id.index()) else {
@@ -1272,7 +1310,13 @@ impl Processor {
                 flags: ChunkFlags::NONE,
             });
 
-            ob.have_data();
+            // The handover reports peers that had not read the block they were
+            // given before this one replaced it. Nothing else observes that: a
+            // buffer was free, the publish succeeded, and the pool never ran
+            // dry, so every other counter stays at zero while whole cycles are
+            // dropped unread by a sink that cannot keep pace.
+            let handover = ob.have_data();
+            window.output_stalled += u64::from(handover.stalled);
         }
 
         Ok(())
@@ -1338,7 +1382,15 @@ impl Processor {
     #[tracing::instrument(skip(self, alloc, node))]
     fn process(&mut self, alloc: &bumpalo::Bump, node: &ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
-        node.start_process(&mut self.stats)?;
+
+        // A cycle we were not triggered for is not ours to run: the previous
+        // cycle's output buffers have not been recycled, and `end_process` will
+        // decline to signal any peer, so anything acquired here would be
+        // stranded. Settle the activation state and wait for the next wakeup.
+        if !node.start_process(&mut self.stats)? {
+            node.end_process(&mut self.stats)?;
+            return Ok(());
+        }
 
         #[cfg(feature = "log-timings")]
         if let Some(a) = &node.activation {
@@ -1413,6 +1465,8 @@ impl Processor {
                     output_xruns = self.window.output_xruns,
                     input_size_mismatch = self.window.input_size_mismatch,
                     output_size_mismatch = self.window.output_size_mismatch,
+                    output_stalled = self.window.output_stalled,
+                    output_inactive = self.window.output_inactive,
                     "dsp health (last ~1s)"
                 );
             }
@@ -2101,17 +2155,25 @@ fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
         size: mem::size_of::<ffi::IoBuffers>(),
     })?)?;
 
-    // Input ports also offer an async (double-slot) buffer area. Paired with the
-    // `node.async` property this lets PipeWire hand a source's buffer over a
-    // cycle boundary — livemix reads the buffer the producer completed last
-    // cycle — decoupling livemix from a producer that doesn't finish writing
-    // before livemix runs (a bursty live source). Output stays synchronous.
-    if port.direction == Direction::Input {
-        port.params.push(pod.clear_mut().embed(param::Io {
-            ty: id::IoType::ASYNC_BUFFERS,
-            size: mem::size_of::<ffi::IoAsyncBuffers>(),
-        })?)?;
-    }
+    // Every port offers an async (double-slot) buffer area alongside the plain
+    // one, so PipeWire can hand buffers over a cycle boundary in both
+    // directions: livemix reads what a producer completed last cycle, and a
+    // consumer reads what livemix completed last cycle.
+    //
+    // This must not be restricted to input ports. PipeWire only sets
+    // `PW_IMPL_PORT_FLAG_ASYNC` on a port that enumerates `SPA_IO_AsyncBuffers`
+    // here (`check_param_io` in pipewire's `impl-port.c`), and a link is async
+    // only when *both* of its ports carry that flag (`impl-link.c`). Advertising
+    // it on inputs alone therefore leaves every livemix->sink link synchronous
+    // no matter what `node.async` says, which forces the sink to consume within
+    // the same cycle livemix produced. PipeWire's own comment on that path spells
+    // out that same-cycle handover is only safe when the peer has *reliable*
+    // scheduling; a bluetooth sink does not, and crackles. `pipewire-jack`
+    // advertises both areas on every port with no direction check.
+    port.params.push(pod.clear_mut().embed(param::Io {
+        ty: id::IoType::ASYNC_BUFFERS,
+        size: mem::size_of::<ffi::IoAsyncBuffers>(),
+    })?)?;
 
     port.params.push(pod.clear_mut().embed(param::Io {
         ty: id::IoType::CLOCK,
@@ -2135,13 +2197,26 @@ fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
 
             obj.property(id::ParamBuffers::BLOCKS).write(1i32)?;
 
+            // A SPA range choice is written (default, min, max) and the default
+            // has to lie inside the range -- this previously advertised a
+            // default of 512 against a minimum of 8192, which is not a range
+            // any peer can intersect meaningfully.
+            //
+            // The default is the value that actually decides the outcome:
+            // PipeWire parses this property as a plain Int (so it reads the
+            // choice's default, not its bounds) and then takes the largest
+            // default across both ends of the link, in `pw_buffers_negotiate`.
+            // It therefore has to cover the largest quantum livemix could be
+            // asked to run, exactly as PipeWire's own ports size theirs against
+            // `clock.quantum-limit`. The minimum stays at the smallest block
+            // livemix would accept.
             obj.property(id::ParamBuffers::SIZE).write_choice(
                 ChoiceType::RANGE,
                 Type::INT,
                 |choice| {
                     choice.write((
+                        QUANTUM_LIMIT * mem::size_of::<f32>() as u32,
                         WANTED_BUFFER_SAMPLES * mem::size_of::<f32>() as u32,
-                        8192,
                         i32::MAX,
                     ))
                 },
@@ -2152,6 +2227,25 @@ fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
             Ok(())
         },
     )?)?;
+
+    // Report the latency this port contributes so PipeWire can accumulate it
+    // along the graph. Without this the node is a hole in that accumulation:
+    // livemix is async, so it really does delay audio by a full cycle, and
+    // every consumer downstream was being told nothing about it. The delay is
+    // exactly one quantum whatever the rate or buffer size, so it is expressed
+    // in quanta and the rate/nanosecond fields are left at zero.
+    port.params.push(pod.clear_mut().embed(param::Latency {
+        direction: Id(match port.direction {
+            Direction::Input => 0,
+            Direction::Output => 1,
+        }),
+        min_quantum: PROCESS_LATENCY_QUANTUM,
+        max_quantum: PROCESS_LATENCY_QUANTUM,
+        min_rate: 0,
+        max_rate: 0,
+        min_ns: 0,
+        max_ns: 0,
+    })?)?;
 
     port.params.set_writable(id::Param::FORMAT);
     Ok(())

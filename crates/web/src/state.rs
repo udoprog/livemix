@@ -462,6 +462,8 @@ pub(crate) struct GlobalHealth {
     pub(crate) output_xruns: u64,
     pub(crate) input_size_mismatch: u64,
     pub(crate) output_size_mismatch: u64,
+    pub(crate) output_stalled: u64,
+    pub(crate) output_inactive: u64,
 }
 
 impl GlobalHealth {
@@ -477,12 +479,21 @@ impl GlobalHealth {
             output_size_mismatch: self
                 .output_size_mismatch
                 .saturating_sub(baseline.output_size_mismatch),
+            output_stalled: self.output_stalled.saturating_sub(baseline.output_stalled),
+            output_inactive: self
+                .output_inactive
+                .saturating_sub(baseline.output_inactive),
         }
     }
 
     /// Total glitch events; zero means clean.
     pub(crate) fn total(&self) -> u64 {
-        self.input_xruns + self.output_xruns + self.input_size_mismatch + self.output_size_mismatch
+        self.input_xruns
+            + self.output_xruns
+            + self.input_size_mismatch
+            + self.output_size_mismatch
+            + self.output_stalled
+            + self.output_inactive
     }
 }
 

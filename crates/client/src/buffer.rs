@@ -60,6 +60,9 @@ impl Data {
     }
 }
 
+/// The number of distinct mixes a single buffer can be reserved against.
+const MIX_BITS: usize = u128::BITS as usize;
+
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Buffer {
@@ -96,14 +99,26 @@ impl Buffer {
         self.mixes.get() == 0
     }
 
+    /// The bit in [`Buffer::mixes`] tracking the given mix.
+    ///
+    /// Mix ids are assigned per port and recycled as links come and go, so in
+    /// practice they stay well below [`MIX_BITS`]. Ids beyond that -- including
+    /// [`MixId::INVALID`] -- fold onto the last bit rather than shifting out of
+    /// range, which would panic in a debug build. Sharing a bit is safe in the
+    /// direction that matters: it can only keep a buffer reserved for longer
+    /// than necessary, never hand it out while a peer still holds it.
+    #[inline]
+    fn mix_bit(mix_id: MixId) -> u128 {
+        1 << (mix_id.into_u32() as usize).min(MIX_BITS - 1)
+    }
+
     /// Insert mixes that are used by this buffer.
     #[inline]
     pub(crate) fn insert_mixes(&self, mixes: impl IntoIterator<Item = MixId>) {
         let mut value = self.mixes.get();
 
         for mix_id in mixes {
-            // Set the bit corresponding to the mix id.
-            value |= 1 << mix_id.into_u32();
+            value |= Self::mix_bit(mix_id);
         }
 
         self.mixes.set(value);
@@ -112,7 +127,7 @@ impl Buffer {
     /// Indicate that the buffer is no longer used by the given mix.
     #[inline]
     pub(crate) fn clear_mix(&self, mix_id: MixId) {
-        let value = self.mixes.get() & !(1 << mix_id.into_u32());
+        let value = self.mixes.get() & !Self::mix_bit(mix_id);
         self.mixes.set(value);
     }
 }

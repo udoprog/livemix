@@ -43,7 +43,13 @@ impl ExampleApplication {
     #[tracing::instrument(skip(self, node))]
     fn process(&mut self, node: &mut ClientNode) -> Result<()> {
         self.tick = self.tick.wrapping_add(1);
-        node.start_process(&mut self.stats)?;
+
+        // A cycle we were not triggered for is not ours to run; settle the
+        // activation state and wait for the next wakeup.
+        if !node.start_process(&mut self.stats)? {
+            node.end_process(&mut self.stats)?;
+            return Ok(());
+        }
 
         let Some(duration) = node.duration() else {
             bail!("Clock duration is not configured on node")
@@ -119,7 +125,7 @@ impl ExampleApplication {
                 continue;
             }
 
-            let ob = port.next_output()?;
+            let ob = port.next_output(cycle)?;
 
             let accumulator = self.accumulators.entry(port.id).or_default();
 

@@ -728,6 +728,36 @@ pod::macros::id! {
         #[constant = libspa_sys::SPA_PARAM_IO_size]
         SIZE = 2,
     }
+
+    /// properties for SPA_TYPE_OBJECT_ParamLatency.
+    ///
+    /// Equivalent to `enum spa_param_latency`.
+    #[example = DIRECTION]
+    #[module = protocol::id]
+    pub struct ParamLatency {
+        UNKNOWN,
+        /// direction, input/output (Id enum spa_direction).
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_direction]
+        DIRECTION = 1,
+        /// min latency relative to quantum (Float).
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_minQuantum]
+        MIN_QUANTUM = 2,
+        /// max latency relative to quantum (Float).
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_maxQuantum]
+        MAX_QUANTUM = 3,
+        /// min latency (Int) relative to graph rate.
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_minRate]
+        MIN_RATE = 4,
+        /// max latency (Int) relative to graph rate.
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_maxRate]
+        MAX_RATE = 5,
+        /// min latency (Long) in nanoseconds.
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_minNs]
+        MIN_NS = 6,
+        /// max latency (Long) in nanoseconds.
+        #[constant = libspa_sys::SPA_PARAM_LATENCY_maxNs]
+        MAX_NS = 7,
+    }
 }
 
 impl AudioFormat {

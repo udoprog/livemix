@@ -342,6 +342,8 @@ impl Component for App {
                                 output_xruns: health.output_xruns,
                                 input_size_mismatch: health.input_size_mismatch,
                                 output_size_mismatch: health.output_size_mismatch,
+                                output_stalled: health.output_stalled,
+                                output_inactive: health.output_inactive,
                             },
                         };
                     }
@@ -788,6 +790,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         {row("status-health-output-xruns", "status-health-output-xruns-hint", health.output_xruns)}
                         {row("status-health-input-size", "status-health-input-size-hint", health.input_size_mismatch)}
                         {row("status-health-output-size", "status-health-output-size-hint", health.output_size_mismatch)}
+                        {row("status-health-output-stalled", "status-health-output-stalled-hint", health.output_stalled)}
+                        {row("status-health-output-inactive", "status-health-output-inactive-hint", health.output_inactive)}
                         <button class="btn" onclick={on_health_reset.clone()}>
                             {l10n.text("status-health-reset")}
                         </button>

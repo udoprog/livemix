@@ -304,6 +304,8 @@ async fn handler(
                             output_xruns: t.health.output_xruns,
                             input_size_mismatch: t.health.input_size_mismatch,
                             output_size_mismatch: t.health.output_size_mismatch,
+                            output_stalled: t.health.output_stalled,
+                            output_inactive: t.health.output_inactive,
                         },
                     }))?;
                 }

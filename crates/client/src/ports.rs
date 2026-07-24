@@ -29,7 +29,7 @@ use crate::Parameters;
 use crate::buffer::Buffer;
 use crate::id::ParseIdError;
 use crate::memory::Memory;
-use crate::ptr::volatile;
+use crate::ptr::atomic;
 use crate::{Buffers, Direction, Region};
 
 /// An error indicating that a port associated with the specified id is missing.
@@ -56,10 +56,22 @@ pub struct NextBufferError {
 }
 
 impl NextBufferError {
-    /// Test if the error is due to there being no free buffers.
+    /// Test if the error is due to every buffer in the pool being in flight.
+    ///
+    /// This is distinct from [`NextBufferError::no_buffers`]: the pool exists
+    /// but is exhausted, which means the port really did miss the cycle.
     #[inline]
     pub fn no_free_buffer(&self) -> bool {
         matches!(self.kind, NextBufferErrorKind::NoFreeBuffer)
+    }
+
+    /// Test if the error is due to the port having no buffers negotiated yet.
+    ///
+    /// A port that has not been through `use_buffers` cannot produce anything,
+    /// but that is a setup state rather than a missed cycle.
+    #[inline]
+    pub fn no_buffers(&self) -> bool {
+        matches!(self.kind, NextBufferErrorKind::NoBuffers)
     }
 }
 
@@ -92,6 +104,9 @@ impl fmt::Display for NextBufferError {
             NextBufferErrorKind::NoFreeBuffer => {
                 write!(f, "No free buffer available")
             }
+            NextBufferErrorKind::NoBuffers => {
+                write!(f, "No buffers have been negotiated for the port")
+            }
         }
     }
 }
@@ -120,6 +135,7 @@ enum NextBufferErrorKind {
     OutputBufferMismatch { len: usize },
     BufferMixMismatch { expected: MixId, actual: MixId },
     NoFreeBuffer,
+    NoBuffers,
 }
 
 /// The identifier of a port.
@@ -335,12 +351,37 @@ impl PortInputBuffer<'_> {
     }
 }
 
+/// The outcome of handing a finished block to the peers of an output port.
+///
+/// Returned by [`PortOutputBuffer::have_data`] so a caller can meter how the
+/// handover actually went, which is not otherwise observable: publishing into a
+/// slot is unconditional, so a peer that never read the previous block leaves no
+/// trace behind unless the displaced status is inspected.
+#[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
+pub struct Handover {
+    /// The number of peer mixes the block was published to.
+    pub peers: u32,
+    /// The number of peer mixes whose *previous* block was still marked
+    /// `HAVE_DATA` when this one was published.
+    ///
+    /// That peer never consumed the block sitting in the slot, so a whole cycle
+    /// of audio was overwritten before it was ever read. A consumer that cannot
+    /// keep up with the graph -- a bluetooth sink is the usual case -- shows up
+    /// here and nowhere else, since the pool never runs dry and no buffer is
+    /// ever missing.
+    pub stalled: u32,
+}
+
 /// An output buffer related to a port.
 #[must_use = "In order for the output buffer to be used, `have_data` must be called"]
 pub struct PortOutputBuffer<'a> {
     mixes: &'a [PortMixInner],
     buffers: &'a Buffers,
     buf: &'a Buffer,
+    /// The graph cycle this buffer was acquired for, which selects the slot of
+    /// an async IO area.
+    cycle: u32,
 }
 
 impl PortOutputBuffer<'_> {
@@ -355,47 +396,63 @@ impl PortOutputBuffer<'_> {
         self.buf
     }
 
+    /// Return the buffer to the pool without handing it to any peer.
+    ///
+    /// [`Port::next_output`] reserved this buffer against every mix, so all of
+    /// those reservations have to come back or the buffer is lost for the
+    /// lifetime of the port.
     fn clear(&mut self) {
         for mix in self.mixes {
-            // Output ports are synchronous, so slot selection is a no-op here.
-            let status = mix.status(0);
-
-            if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                self.buffers.free_output(mix.mix_id, self.buf.id);
-            }
+            self.buffers.free_output(mix.mix_id, self.buf.id);
         }
     }
 
     /// Mark the current buffer as having data.
     ///
+    /// Returns a [`Handover`] describing how the publish went, so a caller can
+    /// meter peers that are failing to keep up.
+    ///
     /// # Safety
     ///
     /// The caller must ensure that the port buffers and mixes this buffer is
     /// associated with have not been changed.
-    pub fn have_data(self) {
+    pub fn have_data(self) -> Handover {
         // Prevent the reference from being dropped, since we implement the
         // freeing inline here as we are iterating over mixes.
         let this = ManuallyDrop::new(self);
 
-        // Associate the current buffer with active peer mixes. Output ports are
-        // synchronous, so slot selection is a no-op (slot 0).
-        for mix in this.mixes {
-            let status = mix.status(0);
+        let mut handover = Handover::default();
 
-            if !(status & Status::NEED_DATA) && !(status & Status::OK) {
-                this.buffers.free_output(mix.mix_id, this.buf.id);
-                continue;
+        for mix in this.mixes {
+            let slot = mix.slot(this.cycle);
+
+            // The buffer id has to land before the status that advertises it,
+            // or a peer can observe HAVE_DATA pointing at the previous buffer.
+            let buffer_id = mix.replace_buffer_id(slot, this.buf.id as i32);
+            let previous = mix.replace_status(slot, flags::Status::HAVE_DATA);
+
+            handover.peers += 1;
+
+            // The slot still advertised the previous block, so the peer never
+            // took it and it is being overwritten unread. Distinct from an
+            // exhausted pool: a buffer was available and the handover itself
+            // succeeded, only nobody consumed the last one.
+            if previous & flags::Status::HAVE_DATA {
+                handover.stalled += 1;
             }
 
-            let buffer_id = mix.replace_buffer_id(0, this.buf.id as i32);
-            let status = mix.replace_status(0, flags::Status::HAVE_DATA);
-
-            if status & Status::NEED_DATA
-                && let Ok(buffer_id) = u32::try_from(buffer_id)
-            {
+            // Whatever buffer id we just displaced is no longer reachable by
+            // the peer through this slot, so its reservation on this mix is
+            // released -- the same unconditional recycle pipewire-jack performs
+            // at the top of `get_buffer_output`. Ids the peer handed back
+            // explicitly were already recycled and left as `-1`, so this cannot
+            // release the same buffer twice.
+            if let Ok(buffer_id) = u32::try_from(buffer_id) {
                 this.buffers.free_output(mix.mix_id, buffer_id);
             }
         }
+
+        handover
     }
 }
 
@@ -421,69 +478,89 @@ pub(crate) enum MixIo {
 pub(crate) struct PortMixInner {
     /// The mix identifier.
     pub(crate) mix_id: MixId,
+    /// The direction of the port this mix belongs to.
+    ///
+    /// An async IO area is shared verbatim between the two ends of a link, and
+    /// which of its two slots a given end touches in a cycle is decided by that
+    /// end's own direction. See [`PortMixInner::slot`].
+    pub(crate) direction: Direction,
     /// The IO area (synchronous or async).
     pub(crate) io: MixIo,
 }
 
 impl PortMixInner {
-    /// The slot a *reader* uses this cycle (the newest fully-handed-over slot).
-    /// For a synchronous area `slot` is ignored.
+    /// The slot this end of the link touches during graph `cycle`.
+    ///
+    /// `spa_io_async_buffers` decouples the two ends by a cycle: writers write
+    /// to `(cycle + 1) & 1` and readers read from `cycle & 1`, so the block
+    /// written in one cycle is picked up in the next. Since an output port is
+    /// the writer and an input port the reader, the slot follows from the
+    /// port's own direction.
+    ///
+    /// A synchronous area has a single slot, and the result is ignored.
     #[inline]
-    fn read_slot(cycle: u32) -> usize {
-        (cycle & 1) as usize
+    fn slot(&self, cycle: u32) -> usize {
+        match self.direction {
+            Direction::Input => (cycle & 1) as usize,
+            Direction::Output => ((cycle & 1) ^ 1) as usize,
+        }
     }
 
-    /// Volatile-read the status flags of the given slot.
+    /// Atomically read the status flags of the given slot.
+    ///
+    /// The status is the handover flag for the whole IO area, so it is read and
+    /// written atomically to order it against the buffer id beside it and the
+    /// audio data it refers to.
     #[inline]
     fn status(&self, slot: usize) -> Status {
         unsafe {
             match &self.io {
-                MixIo::Sync(r) => volatile!(r, status).read(),
-                MixIo::Async(r) => volatile!(r, buffers[slot].status).read(),
+                MixIo::Sync(r) => atomic!(r, status).load(),
+                MixIo::Async(r) => atomic!(r, buffers[slot].status).load(),
             }
         }
     }
 
-    /// Volatile-read the buffer id of the given slot.
+    /// Atomically read the buffer id of the given slot.
     #[inline]
     fn buffer_id(&self, slot: usize) -> i32 {
         unsafe {
             match &self.io {
-                MixIo::Sync(r) => volatile!(r, buffer_id).read(),
-                MixIo::Async(r) => volatile!(r, buffers[slot].buffer_id).read(),
+                MixIo::Sync(r) => atomic!(r, buffer_id).load(),
+                MixIo::Async(r) => atomic!(r, buffers[slot].buffer_id).load(),
             }
         }
     }
 
-    /// Volatile-replace the status flags of the given slot, returning the old.
+    /// Atomically replace the status flags of the given slot, returning the old.
     #[inline]
     fn replace_status(&self, slot: usize, value: Status) -> Status {
         unsafe {
             match &self.io {
-                MixIo::Sync(r) => volatile!(r, status).replace(value),
-                MixIo::Async(r) => volatile!(r, buffers[slot].status).replace(value),
+                MixIo::Sync(r) => atomic!(r, status).swap(value),
+                MixIo::Async(r) => atomic!(r, buffers[slot].status).swap(value),
             }
         }
     }
 
-    /// Volatile-replace the buffer id of the given slot, returning the old.
+    /// Atomically replace the buffer id of the given slot, returning the old.
     #[inline]
     fn replace_buffer_id(&self, slot: usize, value: i32) -> i32 {
         unsafe {
             match &self.io {
-                MixIo::Sync(r) => volatile!(r, buffer_id).replace(value),
-                MixIo::Async(r) => volatile!(r, buffers[slot].buffer_id).replace(value),
+                MixIo::Sync(r) => atomic!(r, buffer_id).swap(value),
+                MixIo::Async(r) => atomic!(r, buffers[slot].buffer_id).swap(value),
             }
         }
     }
 
-    /// Volatile-write the buffer id of the given slot.
+    /// Atomically write the buffer id of the given slot.
     #[inline]
     fn write_buffer_id(&self, slot: usize, value: i32) {
         unsafe {
             match &self.io {
-                MixIo::Sync(r) => volatile!(r, buffer_id).write(value),
-                MixIo::Async(r) => volatile!(r, buffers[slot].buffer_id).write(value),
+                MixIo::Sync(r) => atomic!(r, buffer_id).store(value),
+                MixIo::Async(r) => atomic!(r, buffers[slot].buffer_id).store(value),
             }
         }
     }
@@ -536,9 +613,9 @@ impl PortMix<'_> {
     /// Test if the given mix has data available for the given graph `cycle`.
     ///
     /// For a synchronous area the cycle is ignored; for an async area it selects
-    /// the reader slot (`cycle & 1`).
+    /// the slot this end reads from.
     pub fn have_data(&self, cycle: u32) -> bool {
-        let slot = PortMixInner::read_slot(cycle);
+        let slot = self.mix.slot(cycle);
         self.mix.status(slot) & Status::HAVE_DATA
     }
 
@@ -549,7 +626,7 @@ impl PortMix<'_> {
     pub fn next_input(&self, cycle: u32) -> Result<PortInputBuffer<'_>, NextBufferError> {
         use NextBufferErrorKind::*;
 
-        let slot = PortMixInner::read_slot(cycle);
+        let slot = self.mix.slot(cycle);
 
         if !(self.mix.status(slot) & Status::HAVE_DATA) {
             return Err(NextBufferError::new(NoData));
@@ -659,11 +736,14 @@ impl Port {
         }
     }
 
-    /// Get the next free buffer in the set.
-    pub fn next_output(&self) -> Result<PortOutputBuffer<'_>, NextBufferError> {
+    /// Get the next free buffer in the set for the given graph `cycle`.
+    ///
+    /// The cycle selects the slot of an async IO area, so the buffer can only be
+    /// handed over for the cycle it was acquired for.
+    pub fn next_output(&self, cycle: u32) -> Result<PortOutputBuffer<'_>, NextBufferError> {
         let buffers = match &self.buffers.buffers[..] {
             [] => {
-                return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
+                return Err(NextBufferError::new(NextBufferErrorKind::NoBuffers));
             }
             [buffers] => buffers,
             buffers => {
@@ -683,19 +763,17 @@ impl Port {
             ));
         }
 
-        let buf = 'buf: {
-            let Some(buf) = buffers.buffers.iter().filter(|b| b.is_free()).next() else {
-                return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
-            };
-
-            buf.insert_mixes(self.mixes.iter().map(|m| m.mix_id));
-            buf
+        let Some(buf) = buffers.buffers.iter().find(|b| b.is_free()) else {
+            return Err(NextBufferError::new(NextBufferErrorKind::NoFreeBuffer));
         };
+
+        buf.insert_mixes(self.mixes.iter().map(|m| m.mix_id));
 
         Ok(PortOutputBuffer {
             mixes: &self.mixes,
             buffers,
             buf,
+            cycle,
         })
     }
 
@@ -707,22 +785,8 @@ impl Port {
         }
     }
 
-    /// Free all output buffers.
+    /// Reclaim every output buffer a peer has handed back.
     pub(crate) fn recycle_output_buffers(&self) {
-        for buf in &self.buffers.buffers {
-            // Recycle buffers before we try and acquire a new one.
-            for mix in &self.mixes {
-                mix.recycle(|buffer_id| {
-                    if let Some(buf) = buf.buffers.get(buffer_id) {
-                        buf.clear_mix(mix.mix_id);
-                    }
-                });
-            }
-        }
-    }
-
-    /// Free all output buffers.
-    pub(crate) fn reset_ports(&self) {
         for buf in &self.buffers.buffers {
             // Recycle buffers before we try and acquire a new one.
             for mix in &self.mixes {

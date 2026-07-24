@@ -255,7 +255,17 @@ impl ClientNode {
     }
 
     /// Start processing for this node.
-    pub fn start_process(&self, stats: &mut Stats) -> Result<()> {
+    ///
+    /// Returns whether this node actually owns the cycle. A node that was not
+    /// in the `TRIGGERED` state was not woken for this cycle -- the wakeup was
+    /// spurious, or the graph moved on without us -- and the caller must skip
+    /// processing entirely rather than run a half cycle.
+    ///
+    /// Running anyway would acquire output buffers without having recycled the
+    /// previous cycle's, and [`ClientNode::end_process`] would then decline to
+    /// signal any peer, so nothing would ever hand those buffers back.
+    #[must_use = "A cycle that was not triggered must not be processed"]
+    pub fn start_process(&self, stats: &mut Stats) -> Result<bool> {
         self.then.set(NonZeroU64::new(utils::get_monotonic_nsec()?));
 
         let Some(na) = &self.activation else {
@@ -265,7 +275,7 @@ impl ClientNode {
         unsafe {
             if !atomic!(na, status).compare_exchange(Activation::TRIGGERED, Activation::AWAKE) {
                 stats.not_self_triggered += 1;
-                return Ok(());
+                return Ok(false);
             }
 
             let awake_time = volatile!(na, awake_time)
@@ -277,7 +287,7 @@ impl ClientNode {
             port.recycle_output_buffers();
         }
 
-        Ok(())
+        Ok(true)
     }
 
     /// Recycle buffers that have been processed.
@@ -296,9 +306,12 @@ impl ClientNode {
         let now = utils::get_monotonic_nsec()?;
 
         unsafe {
-            let was_awake = unsafe {
-                atomic!(na, status).compare_exchange(Activation::AWAKE, Activation::FINISHED)
-            };
+            // The status is driven to FINISHED unconditionally, so a node that
+            // missed its AWAKE transition still ends the cycle in a state the
+            // next trigger can move out of. Only the peer signalling is gated on
+            // having actually owned the cycle.
+            let was_awake =
+                unsafe { atomic!(na, status).swap(Activation::FINISHED) } == Activation::AWAKE;
 
             if was_awake {
                 for a in &self.peer_activations {
@@ -325,8 +338,14 @@ impl ClientNode {
                 None
             };
 
-            let prev_finish_time = volatile!(na, finish_time)
-                .replace(self.then.get().map(NonZeroU64::get).unwrap_or_default());
+            // `now`, not the timestamp taken in `start_process`: that one was
+            // already published as `awake_time`, so reusing it here would make
+            // every cycle look like it completed instantly. PipeWire derives
+            // this node's cpu load from `finish_time - signal_time` (see
+            // `calculate_stats` in pipewire's `impl-node.c`) and pw-top shows
+            // `finish_time - awake_time` as the BUSY column, both of which read
+            // as a constant zero when the start time is written back here.
+            let prev_finish_time = volatile!(na, finish_time).replace(now);
             volatile!(na, prev_finish_time).write(prev_finish_time);
 
             Ok(delta)

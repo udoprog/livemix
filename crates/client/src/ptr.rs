@@ -74,6 +74,7 @@ mod sealed_into_atomic {
     impl Sealed for consts::Activation {}
     impl Sealed for flags::Status {}
     impl Sealed for u32 {}
+    impl Sealed for i32 {}
     impl Sealed for u64 {}
 }
 
@@ -123,6 +124,21 @@ impl IntoAtomic for flags::Status {
 impl IntoAtomic for u32 {
     type Repr = u32;
     type Atomic = AtomicU32;
+
+    #[inline]
+    fn into_repr(self) -> Self::Repr {
+        self
+    }
+
+    #[inline]
+    fn from_repr(repr: Self::Repr) -> Self {
+        repr
+    }
+}
+
+impl IntoAtomic for i32 {
+    type Repr = i32;
+    type Atomic = AtomicI32;
 
     #[inline]
     fn into_repr(self) -> Self::Repr {

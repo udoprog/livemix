@@ -1249,6 +1249,12 @@ pub(crate) struct Timings {
 /// cycle runs is silence, and a buffer that is not the expected length has been
 /// truncated or padded. The counters name exactly those two failures, on each
 /// side of the mix.
+///
+/// Two further counters cover failures that leave no gap behind and so are
+/// invisible to the four above: a peer that never reads what it was handed
+/// ([`Health::output_stalled`]), and a port that silently takes no part in the
+/// cycle at all ([`Health::output_inactive`]). Both can run for minutes while
+/// every other counter reads zero.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Health {
     /// A connected input mix had no data ready when the cycle ran, so it
@@ -1261,6 +1267,12 @@ pub(crate) struct Health {
     pub(crate) input_size_mismatch: u64,
     /// An acquired output buffer was too small to hold a whole cycle.
     pub(crate) output_size_mismatch: u64,
+    /// A downstream peer had not consumed the block it was handed last time
+    /// before the next one overwrote it, so a whole cycle was dropped unread.
+    pub(crate) output_stalled: u64,
+    /// An output port took no part in the cycle because its format was not
+    /// negotiated or it had no buffers yet, so its peers saw a stale block.
+    pub(crate) output_inactive: u64,
 }
 
 impl Health {
@@ -1270,6 +1282,8 @@ impl Health {
         self.output_xruns += other.output_xruns;
         self.input_size_mismatch += other.input_size_mismatch;
         self.output_size_mismatch += other.output_size_mismatch;
+        self.output_stalled += other.output_stalled;
+        self.output_inactive += other.output_inactive;
     }
 }
 

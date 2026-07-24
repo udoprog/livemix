@@ -1684,6 +1684,7 @@ impl Stream {
                     let region = self.memory.map(mem_id, offset, size)?.cast()?;
                     port.mixes.push(PortMixInner {
                         mix_id,
+                        direction: port.direction,
                         io: MixIo::Sync(region),
                     });
                 }
@@ -1699,6 +1700,7 @@ impl Stream {
                     let region = self.memory.map(mem_id, offset, size)?.cast()?;
                     port.mixes.push(PortMixInner {
                         mix_id,
+                        direction: port.direction,
                         io: MixIo::Async(region),
                     });
                 }
