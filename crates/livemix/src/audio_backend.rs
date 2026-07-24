@@ -182,6 +182,11 @@ where
                 graph: GraphLinkReconciler::default(),
                 spectrum: SpectrumEngine::new(),
                 graph_rate: 0,
+                report_accum_nanos: 0,
+                report_diag: false,
+                diag_input_skipped: 0,
+                diag_output_dropped: 0,
+                diag_max_backlog: 0,
             },
             shutdown_token,
             notify_token,
@@ -668,6 +673,26 @@ struct Processor {
     // The graph's negotiated sample rate (Hz) as of the last processed cycle,
     // published to shared state so the UI can label spectrum frequencies.
     graph_rate: u32,
+    // Wall-clock nanoseconds accumulated since the last diagnostics emission.
+    // Rolls over roughly every second to pace the once-per-second logging below
+    // independently of the clock rate/quantum.
+    report_accum_nanos: u64,
+    // Set on cycles where the ~1s diagnostics window has elapsed; read by
+    // `handle_input` so it can emit a per-port line on the same cycle. Only ever
+    // acted on when the `livemix::audio_backend` debug level is enabled.
+    report_diag: bool,
+    // Diagnostics accumulated across the whole ~1s window (not sampled on the
+    // report cycle), so intermittent glitches are not missed:
+    // - connected input ports that were never processed in a cycle because their
+    //   upstream had no data ready (`have_data() == false`); these contribute
+    //   silence and are NOT counted as ring underruns.
+    diag_input_skipped: u64,
+    // - routed contributions dropped because the target output buffer had already
+    //   been finalized earlier in the same cycle (premature finalize).
+    diag_output_dropped: u64,
+    // - the largest ring backlog observed, to catch a slow drift the sampled
+    //   per-port line might step over.
+    diag_max_backlog: usize,
 }
 
 /// Desired persistent graph link, mirrored from client events.
@@ -764,9 +789,12 @@ impl Processor {
         // Whether the port is actually being fed this cycle. A fully
         // disconnected port has no mixes and is silent by nature, not underrun.
         let mut connected = false;
+        // Number of mixes summed into this port this cycle (diagnostics only).
+        let mut mix_count = 0usize;
 
         for mix in port.mixes() {
             connected = true;
+            mix_count += 1;
             let ib = mix.next_input()?;
 
             let buffer = ib.buffer();
@@ -806,18 +834,28 @@ impl Processor {
         // as silence — which also drives a disconnected port's meter and
         // analyzer toward zero, since an empty mix produces a silent block.
         let duration = self.duration as usize;
+        // Samples this cycle's producers delivered, before the ring absorbs
+        // them. A value that consistently differs from `duration` is the
+        // buffer-size mismatch we are hunting; captured here for diagnostics.
+        let delivered = self.input_accum.len();
         self.input_mix.clear();
         self.input_mix.resize(duration, 0.0);
+
+        // Ring backlog and drained count, surfaced by the per-port diagnostic.
+        let mut ring_backlog = 0;
+        let mut drained = 0;
 
         if let Some(d) = self.input_data.get_mut(port.id.index()) {
             if d.input_ring.push(&self.input_accum) > 0 {
                 self.stats.input_overruns += 1;
             }
 
-            let got = d.input_ring.drain(&mut self.input_mix);
+            drained = d.input_ring.drain(&mut self.input_mix);
+            ring_backlog = d.input_ring.len();
+            self.diag_max_backlog = self.diag_max_backlog.max(ring_backlog);
 
-            if got < duration {
-                for s in self.input_mix[got..].iter_mut() {
+            if drained < duration {
+                for s in self.input_mix[drained..].iter_mut() {
                     *s = 0.0;
                 }
 
@@ -827,6 +865,23 @@ impl Processor {
                     self.stats.input_underruns += 1;
                 }
             }
+        }
+
+        // Paced to ~1/s by `report_diag`; only formats when the level is on.
+        // One line per fed port exposes whether any source delivers more or
+        // fewer than `duration` samples per cycle and whether its ring backlog
+        // is climbing (over-delivery) or pinned at zero with underruns
+        // (starvation) — the two ways the ring turns a mismatch into crackle.
+        if self.report_diag && connected {
+            tracing::debug!(
+                port = port.id.index(),
+                mixes = mix_count,
+                delivered,
+                duration,
+                drained,
+                ring_backlog,
+                "input port cycle"
+            );
         }
 
         // Peak of this port's drained input block, fed (pre-fader) into the
@@ -908,6 +963,15 @@ impl Processor {
                     };
 
                     let Some(ob) = &output.ob else {
+                        // No buffer held right now. If the output was already
+                        // written this cycle (`init > 0`) it means it was
+                        // finalized before this input got to contribute — a
+                        // dropped mix, i.e. the premature-finalize path. A
+                        // never-written output (`init == 0`) is just idle here.
+                        if output.init > 0 {
+                            self.diag_output_dropped += 1;
+                        }
+
                         continue;
                     };
 
@@ -1210,6 +1274,13 @@ impl Processor {
 
         self.advance_dynamics(cycle_nanos);
 
+        // Pace the input diagnostics to roughly one emission per second so a
+        // troubleshooting session (`RUST_LOG=livemix::audio_backend=debug`) gets
+        // a readable per-port picture instead of one line per cycle. The flag is
+        // consumed by `handle_input` below and cleared at the end of the cycle.
+        self.report_accum_nanos = self.report_accum_nanos.saturating_add(cycle_nanos);
+        self.report_diag = self.report_accum_nanos >= 1_000_000_000;
+
         for port in node.ports.output_ports() {
             let (gain_start, gain_end) = self
                 .output_data
@@ -1285,12 +1356,19 @@ impl Processor {
                 self.handle_input(port, &mut outputs)?;
             }
 
-            // Do one round of output processing, but only to output buffers which
-            // have been written to so that they can be re-routed internally if
-            // necessary.
-            for output in outputs.iter_mut().filter(|o| o.init > 0) {
-                if let Some(ob) = output.ob.take() {
-                    self.handle_output(output, ob)?;
+            // Finalize written outputs only once every input that was ready this
+            // cycle has drained (the input queue is empty). Finalizing while
+            // inputs are still pending closes an output buffer before a
+            // late-arriving input can sum into it, discarding that input's audio
+            // — seen as `output_dropped` in the diagnostics with cross-rate
+            // sources whose data lands mid-cycle. Routing is strictly
+            // input→output (no output feeds a livemix input), so nothing depends
+            // on an output being finalized mid-loop.
+            if self.input_queue.is_empty() {
+                for output in outputs.iter_mut().filter(|o| o.init > 0) {
+                    if let Some(ob) = output.ob.take() {
+                        self.handle_output(output, ob)?;
+                    }
                 }
             }
 
@@ -1307,8 +1385,11 @@ impl Processor {
             last = Some((self.input_queue.len(), self.output_queue.len()));
         }
 
-        // Drain any input ports that never produced data this cycle; their
-        // meters just release toward zero.
+        // Any input ports still queued here were connected but never had data
+        // ready this cycle, so they were never processed: they contribute
+        // silence to whatever they route to (a gap), and — because the ring was
+        // never drained — this is invisible to the underrun counter. Count it.
+        self.diag_input_skipped += self.input_queue.len() as u64;
         self.input_queue.clear();
 
         for mut output in outputs.drain(..) {
@@ -1324,6 +1405,37 @@ impl Processor {
         // Run any due FFTs and publish the resulting spectra. Skipped entirely
         // for targets without analysis enabled.
         self.compute_spectra();
+
+        // Roughly once per second, emit accumulated input-ring health so a
+        // crackle can be pinned to under-delivery (underruns), over-delivery
+        // (overruns / a climbing backlog, logged per port in `handle_input`) or
+        // short output writes. Costs nothing unless the level is enabled; the
+        // counters are reset here so each line reflects the elapsed window.
+        if self.report_diag {
+            self.report_accum_nanos = 0;
+            self.report_diag = false;
+
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                tracing::debug!(
+                    duration = self.duration,
+                    graph_rate = self.graph_rate,
+                    input_underruns = self.stats.input_underruns,
+                    input_overruns = self.stats.input_overruns,
+                    duration_underwrites = self.stats.duration_underwrites,
+                    input_skipped = self.diag_input_skipped,
+                    output_dropped = self.diag_output_dropped,
+                    max_backlog = self.diag_max_backlog,
+                    "input ring health (last ~1s)"
+                );
+            }
+
+            self.stats.input_underruns = 0;
+            self.stats.input_overruns = 0;
+            self.stats.duration_underwrites = 0;
+            self.diag_input_skipped = 0;
+            self.diag_output_dropped = 0;
+            self.diag_max_backlog = 0;
+        }
 
         if let Some(timing) = node.end_process(&mut self.stats)? {
             self.timings.push_back(timing);

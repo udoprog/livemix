@@ -107,7 +107,10 @@ impl InputRing {
     }
 
     /// Number of samples currently buffered.
-    #[cfg(test)]
+    ///
+    /// A steadily climbing backlog means the source is over-delivering relative
+    /// to the drain rate; a value pinned at zero with underruns means it is
+    /// starving. Surfaced by the audio backend's per-second diagnostics.
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.len
