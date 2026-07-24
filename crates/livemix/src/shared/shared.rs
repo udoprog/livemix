@@ -1237,24 +1237,40 @@ pub(crate) struct Timings {
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,
-    /// Health counters accumulated over the last ~1s window, published alongside
-    /// the processing timings so the UI can show DSP health, not just latency.
+    /// Cumulative health counters, published alongside the processing timings
+    /// so the UI can show DSP health, not just latency.
     pub(crate) health: Health,
 }
 
-/// DSP health counters over a ~1s window. Any non-zero value is an audible
-/// glitch: a source starved (`input_underruns`), an output emitted short
-/// (`duration_underwrites`), a connected input never processed in a cycle
-/// (`input_skipped`), a routed contribution dropped onto an already-finalized
-/// output (`output_dropped`), or an output port left without a free buffer
-/// (`output_deferred`).
+/// DSP health counters. Any non-zero value is an audible glitch.
+///
+/// Every buffer in a process cycle is exactly one cycle (`node.duration`) long,
+/// and the cycle cannot wait for anything: audio that is not there when the
+/// cycle runs is silence, and a buffer that is not the expected length has been
+/// truncated or padded. The counters name exactly those two failures, on each
+/// side of the mix.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Health {
-    pub(crate) input_underruns: u64,
-    pub(crate) duration_underwrites: u64,
-    pub(crate) input_skipped: u64,
-    pub(crate) output_dropped: u64,
-    pub(crate) output_deferred: u64,
+    /// A connected input mix had no data ready when the cycle ran, so it
+    /// contributed silence.
+    pub(crate) input_xruns: u64,
+    /// An output port had no free buffer when the cycle ran, so it produced
+    /// nothing at all.
+    pub(crate) output_xruns: u64,
+    /// An input mix delivered a block that was not exactly one cycle long.
+    pub(crate) input_size_mismatch: u64,
+    /// An acquired output buffer was too small to hold a whole cycle.
+    pub(crate) output_size_mismatch: u64,
+}
+
+impl Health {
+    /// Fold a window's counters into these cumulative totals.
+    pub(crate) fn accumulate(&mut self, other: &Health) {
+        self.input_xruns += other.input_xruns;
+        self.output_xruns += other.output_xruns;
+        self.input_size_mismatch += other.input_size_mismatch;
+        self.output_size_mismatch += other.output_size_mismatch;
+    }
 }
 
 #[cfg(test)]

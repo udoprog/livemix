@@ -20,16 +20,14 @@ status-dsp = DSP
 status-health = Health
 status-health-open = DSP health — click for details
 status-health-reset = Reset counters
-status-health-underruns = Underruns
-status-health-underruns-hint = A connected source could not supply a full block of audio this cycle, so silence was played. Usually a source that stalled or fell behind.
-status-health-underwrites = Underwrites
-status-health-underwrites-hint = An output port was filled with less than a full cycle of audio and the remainder was silenced. Points at the mix or output stage running short.
-status-health-skipped = Skipped inputs
-status-health-skipped-hint = A connected input was never processed in a cycle because its data was not ready in time, contributing silence for that cycle.
-status-health-dropped = Dropped routes
-status-health-dropped-hint = A source's contribution was discarded because the output it feeds had already been finalized earlier in the same cycle.
-status-health-deferred = Deferred outputs
-status-health-deferred-hint = An output port had no free buffer and its processing was pushed to a later pass, risking a short or silent output. Often a slow downstream sink.
+status-health-input-xruns = Input xruns
+status-health-input-xruns-hint = A connected source had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind.
+status-health-output-xruns = Output xruns
+status-health-output-xruns-hint = An output port had no free buffer when the cycle ran, so it produced nothing at all that cycle. Often a slow downstream sink.
+status-health-input-size = Input size mismatch
+status-health-input-size-hint = A source delivered a block that was not exactly one cycle long, so audio was truncated or padded with silence. Points at a rate or quantum disagreement.
+status-health-output-size = Output size mismatch
+status-health-output-size-hint = An output buffer was too small to hold a whole cycle, so the tail of the block was dropped. Points at a negotiated buffer size below the graph quantum.
 
 ## Toolbar / shared
 

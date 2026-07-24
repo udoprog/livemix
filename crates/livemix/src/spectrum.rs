@@ -150,6 +150,21 @@ impl SpectrumRing {
         }
     }
 
+    /// Append a block of samples scaled by `gain`, overwriting the oldest.
+    ///
+    /// This is what lets a tap analyze a gain-adjusted view of a signal — a
+    /// post-fader meter on a pre-fader block, say — without materializing a
+    /// scaled copy of the block on the audio thread.
+    #[inline]
+    pub(crate) fn push_scaled(&mut self, samples: &[f32], gain: f32) {
+        for &s in samples {
+            self.data[self.pos] = s * gain;
+            self.pos = (self.pos + 1) % FFT_SIZE;
+            self.filled = (self.filled + 1).min(FFT_SIZE);
+            self.since_hop += 1;
+        }
+    }
+
     /// Whether a fresh window is ready to analyze. Resets the hop counter so the
     /// next window is analyzed once another [`HOP`] samples have arrived.
     #[inline]
@@ -224,5 +239,34 @@ mod tests {
         assert_eq!(peak, bin, "peak bin {peak} should be {bin}");
         // A full-scale tone should read close to unit amplitude.
         assert!(mags[bin] > 0.8, "amplitude {} too low", mags[bin]);
+    }
+
+    #[test]
+    fn push_scaled_scales_the_spectrum() {
+        let mut engine = SpectrumEngine::new();
+
+        let samples: Vec<f32> = (0..FFT_SIZE)
+            .map(|n| (std::f32::consts::TAU * 64.0 * n as f32 / FFT_SIZE as f32).sin())
+            .collect();
+
+        let mut plain = SpectrumRing::default();
+        plain.push(&samples);
+        assert!(plain.take_ready());
+        let plain = *engine.analyze(&plain);
+
+        let mut scaled = SpectrumRing::default();
+        scaled.push_scaled(&samples, 0.25);
+        assert!(scaled.take_ready());
+        let scaled = *engine.analyze(&scaled);
+
+        // Scaling the samples must scale every magnitude by the same factor,
+        // which is what lets a post-fader tap reuse a pre-fader block.
+        for (i, (p, s)) in plain.iter().zip(&scaled).enumerate() {
+            assert!(
+                (p * 0.25 - s).abs() < 1e-5,
+                "bin {i}: {} scaled should be {s}",
+                p * 0.25
+            );
+        }
     }
 }

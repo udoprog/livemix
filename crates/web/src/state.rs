@@ -458,11 +458,10 @@ pub(crate) struct GlobalTimings {
 /// so the backend never has to be told to zero them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GlobalHealth {
-    pub(crate) input_underruns: u64,
-    pub(crate) duration_underwrites: u64,
-    pub(crate) input_skipped: u64,
-    pub(crate) output_dropped: u64,
-    pub(crate) output_deferred: u64,
+    pub(crate) input_xruns: u64,
+    pub(crate) output_xruns: u64,
+    pub(crate) input_size_mismatch: u64,
+    pub(crate) output_size_mismatch: u64,
 }
 
 impl GlobalHealth {
@@ -470,27 +469,20 @@ impl GlobalHealth {
     /// at zero. Used to show "events since the last reset".
     pub(crate) fn since(&self, baseline: &GlobalHealth) -> GlobalHealth {
         GlobalHealth {
-            input_underruns: self
-                .input_underruns
-                .saturating_sub(baseline.input_underruns),
-            duration_underwrites: self
-                .duration_underwrites
-                .saturating_sub(baseline.duration_underwrites),
-            input_skipped: self.input_skipped.saturating_sub(baseline.input_skipped),
-            output_dropped: self.output_dropped.saturating_sub(baseline.output_dropped),
-            output_deferred: self
-                .output_deferred
-                .saturating_sub(baseline.output_deferred),
+            input_xruns: self.input_xruns.saturating_sub(baseline.input_xruns),
+            output_xruns: self.output_xruns.saturating_sub(baseline.output_xruns),
+            input_size_mismatch: self
+                .input_size_mismatch
+                .saturating_sub(baseline.input_size_mismatch),
+            output_size_mismatch: self
+                .output_size_mismatch
+                .saturating_sub(baseline.output_size_mismatch),
         }
     }
 
     /// Total glitch events; zero means clean.
     pub(crate) fn total(&self) -> u64 {
-        self.input_underruns
-            + self.duration_underwrites
-            + self.input_skipped
-            + self.output_dropped
-            + self.output_deferred
+        self.input_xruns + self.output_xruns + self.input_size_mismatch + self.output_size_mismatch
     }
 }
 

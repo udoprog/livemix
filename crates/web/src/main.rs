@@ -338,11 +338,10 @@ impl Component for App {
                             min,
                             max,
                             health: GlobalHealth {
-                                input_underruns: health.input_underruns,
-                                duration_underwrites: health.duration_underwrites,
-                                input_skipped: health.input_skipped,
-                                output_dropped: health.output_dropped,
-                                output_deferred: health.output_deferred,
+                                input_xruns: health.input_xruns,
+                                output_xruns: health.output_xruns,
+                                input_size_mismatch: health.input_size_mismatch,
+                                output_size_mismatch: health.output_size_mismatch,
                             },
                         };
                     }
@@ -785,11 +784,10 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                     on_close={on_health_close.clone()}
                 >
                     <div class="rows gap-sm health-menu">
-                        {row("status-health-underruns", "status-health-underruns-hint", health.input_underruns)}
-                        {row("status-health-underwrites", "status-health-underwrites-hint", health.duration_underwrites)}
-                        {row("status-health-skipped", "status-health-skipped-hint", health.input_skipped)}
-                        {row("status-health-dropped", "status-health-dropped-hint", health.output_dropped)}
-                        {row("status-health-deferred", "status-health-deferred-hint", health.output_deferred)}
+                        {row("status-health-input-xruns", "status-health-input-xruns-hint", health.input_xruns)}
+                        {row("status-health-output-xruns", "status-health-output-xruns-hint", health.output_xruns)}
+                        {row("status-health-input-size", "status-health-input-size-hint", health.input_size_mismatch)}
+                        {row("status-health-output-size", "status-health-output-size-hint", health.output_size_mismatch)}
                         <button class="btn" onclick={on_health_reset.clone()}>
                             {l10n.text("status-health-reset")}
                         </button>

@@ -14,13 +14,6 @@ pub struct Stats {
     pub signal_ok: usize,
     pub signal_ok_set: HashSet<u32>,
     pub wrong_format: usize,
-    pub duration_underwrites: usize,
-    /// Cycles where an input ring could not supply a full `duration` block and
-    /// had to be zero-filled (source starved / under-delivering).
-    pub input_underruns: usize,
-    /// Cycles where an input ring was full and had to drop the oldest samples
-    /// (source over-delivering faster than it is drained).
-    pub input_overruns: usize,
     pub timing_sum: u64,
     pub timing_count: usize,
 }
@@ -39,9 +32,6 @@ impl Stats {
         self.signal_ok_set
             .extend(mem::take(&mut other.signal_ok_set));
         self.wrong_format += mem::take(&mut other.wrong_format);
-        self.duration_underwrites += mem::take(&mut other.duration_underwrites);
-        self.input_underruns += mem::take(&mut other.input_underruns);
-        self.input_overruns += mem::take(&mut other.input_overruns);
         self.timing_sum += mem::take(&mut other.timing_sum);
         self.timing_count += mem::take(&mut other.timing_count);
     }
@@ -70,17 +60,6 @@ impl Stats {
         if self.wrong_format > 0 {
             tracing::warn!(self.wrong_format);
             self.wrong_format = 0;
-        }
-
-        if self.duration_underwrites > 0 {
-            tracing::warn!(self.duration_underwrites);
-            self.duration_underwrites = 0;
-        }
-
-        if self.input_underruns > 0 || self.input_overruns > 0 {
-            tracing::warn!(self.input_underruns, self.input_overruns);
-            self.input_underruns = 0;
-            self.input_overruns = 0;
         }
 
         if self.timing_count > 0 {

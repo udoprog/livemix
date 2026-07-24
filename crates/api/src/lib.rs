@@ -1250,19 +1250,19 @@ pub struct TimingsEvent {
     pub health: HealthEvent,
 }
 
-/// DSP health counters over a ~1s window, surfaced alongside the timings.
+/// Cumulative DSP health counters, surfaced alongside the timings.
 #[derive(Debug, Default, Encode, Decode)]
 pub struct HealthEvent {
-    /// Cycles a connected source could not supply a full block (starved).
-    pub input_underruns: u64,
-    /// Cycles an output port was emitted shorter than a full cycle.
-    pub duration_underwrites: u64,
-    /// Cycles a connected input was never processed (its data was not ready).
-    pub input_skipped: u64,
-    /// Routed contributions dropped onto an already-finalized output buffer.
-    pub output_dropped: u64,
-    /// Cycles an output port had no free buffer and was deferred.
-    pub output_deferred: u64,
+    /// A connected input mix had no data ready when the cycle ran, so it
+    /// contributed silence.
+    pub input_xruns: u64,
+    /// An output port had no free buffer when the cycle ran, so it produced
+    /// nothing at all.
+    pub output_xruns: u64,
+    /// An input mix delivered a block that was not exactly one cycle long.
+    pub input_size_mismatch: u64,
+    /// An acquired output buffer was too small to hold a whole cycle.
+    pub output_size_mismatch: u64,
 }
 
 /// Add a new port.

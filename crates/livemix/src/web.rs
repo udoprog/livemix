@@ -300,11 +300,10 @@ async fn handler(
                         min: t.min,
                         max: t.max,
                         health: api::HealthEvent {
-                            input_underruns: t.health.input_underruns,
-                            duration_underwrites: t.health.duration_underwrites,
-                            input_skipped: t.health.input_skipped,
-                            output_dropped: t.health.output_dropped,
-                            output_deferred: t.health.output_deferred,
+                            input_xruns: t.health.input_xruns,
+                            output_xruns: t.health.output_xruns,
+                            input_size_mismatch: t.health.input_size_mismatch,
+                            output_size_mismatch: t.health.output_size_mismatch,
                         },
                     }))?;
                 }
