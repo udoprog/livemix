@@ -68,9 +68,9 @@ struct Read {
             Insertion,
         ),
     >,
-    #[sql = "SELECT id, name, ord, kind, gain, balance, analyze FROM buses"]
-    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, f64, i64)>,
-    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion, channels FROM bus_links"]
+    #[sql = "SELECT id, name, ord, kind, gain, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, i64)>,
+    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, balance, mute, solo, meter, insertion, channels FROM bus_links"]
     select_bus_links: TypedStatement<
         (),
         (
@@ -78,6 +78,7 @@ struct Read {
             PortId,
             PortId,
             i64,
+            f64,
             f64,
             i64,
             i64,
@@ -152,11 +153,10 @@ struct Write {
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
     update_port_order: TypedStatement<(i64, PortId), ()>,
 
-    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, balance, analyze) VALUES (?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, analyze) VALUES (?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord,"]
-    #[sql = "kind = excluded.kind, gain = excluded.gain, balance = excluded.balance,"]
-    #[sql = "analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, f64, bool), ()>,
+    #[sql = "kind = excluded.kind, gain = excluded.gain, analyze = excluded.analyze"]
+    upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, bool), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_links WHERE bus_id = ?"]
@@ -164,18 +164,19 @@ struct Write {
     #[sql = "UPDATE buses SET ord = ? WHERE id = ?"]
     update_bus_order: TypedStatement<(i64, BusId), ()>,
 
-    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, mute, solo, meter, insertion, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, balance, mute, solo, meter, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, from_port, to_port) DO UPDATE SET"]
-    #[sql = "enabled = excluded.enabled, gain = excluded.gain, mute = excluded.mute,"]
-    #[sql = "solo = excluded.solo, meter = excluded.meter, insertion = excluded.insertion,"]
-    #[sql = "channels = excluded.channels"]
+    #[sql = "enabled = excluded.enabled, gain = excluded.gain, balance = excluded.balance,"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo, meter = excluded.meter,"]
+    #[sql = "insertion = excluded.insertion, channels = excluded.channels"]
     upsert_bus_link: TypedStatement<
         (
             BusId,
             PortId,
             PortId,
             bool,
+            f64,
             f64,
             bool,
             bool,
@@ -266,7 +267,6 @@ enum Op {
         ord: i64,
         kind: Kind,
         gain: f64,
-        balance: f64,
         analyze: bool,
     },
     RemoveBus(BusId),
@@ -277,6 +277,7 @@ enum Op {
         to: PortId,
         enabled: bool,
         gain: f64,
+        balance: f64,
         mute: bool,
         solo: bool,
         meter: Insertion,
@@ -356,7 +357,7 @@ impl Db {
 
     /// Persist the buses of a freshly created default configuration.
     async fn persist_initial(&self, config: &Config) -> Result<()> {
-        let buses: Vec<(BusId, String, i64, Kind, f64, f64, bool)> = config
+        let buses: Vec<(BusId, String, i64, Kind, f64, bool)> = config
             .buses
             .values()
             .map(|b| {
@@ -366,7 +367,6 @@ impl Db {
                     b.order as i64,
                     b.kind,
                     b.gain as f64,
-                    b.balance as f64,
                     b.analyze,
                 )
             })
@@ -375,9 +375,8 @@ impl Db {
         let mut w = self.pool.clone().exclusive().await?;
 
         spawn_blocking(move || {
-            for (id, name, ord, kind, gain, balance, analyze) in buses {
-                w.upsert_bus
-                    .execute((id, name, ord, kind, gain, balance, analyze))?;
+            for (id, name, ord, kind, gain, analyze) in buses {
+                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
             }
             Ok::<_, anyhow::Error>(())
         })
@@ -426,7 +425,6 @@ impl Db {
                             ord: b.order as i64,
                             kind: b.kind,
                             gain: b.gain as f64,
-                            balance: b.balance as f64,
                             analyze: b.analyze,
                         });
                     }
@@ -442,6 +440,7 @@ impl Db {
                             to: link.to,
                             enabled: bl.enabled,
                             gain: bl.state.gain as f64,
+                            balance: bl.balance as f64,
                             mute: bl.state.mute,
                             solo: bl.state.solo,
                             meter: bl.meter_insertion,
@@ -528,16 +527,6 @@ impl Db {
             let buses = state.shared_buses();
 
             for b in buses.values() {
-                ops.push(Op::UpsertBus {
-                    id: b.id,
-                    name: b.name.clone(),
-                    ord: b.order as i64,
-                    kind: b.kind,
-                    gain: b.gain as f64,
-                    balance: b.balance as f64,
-                    analyze: b.analyze,
-                });
-
                 for (link, bl) in b.links.iter() {
                     ops.push(Op::UpsertLink {
                         bus_id: b.id,
@@ -545,6 +534,7 @@ impl Db {
                         to: link.to,
                         enabled: bl.enabled,
                         gain: bl.state.gain as f64,
+                        balance: bl.balance as f64,
                         mute: bl.state.mute,
                         solo: bl.state.solo,
                         meter: bl.meter_insertion,
@@ -677,11 +667,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 ord,
                 kind,
                 gain,
-                balance,
                 analyze,
             } => {
-                w.upsert_bus
-                    .execute((id, name, ord, kind, gain, balance, analyze))?;
+                w.upsert_bus.execute((id, name, ord, kind, gain, analyze))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -696,6 +684,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 to,
                 enabled,
                 gain,
+                balance,
                 mute,
                 solo,
                 meter,
@@ -703,7 +692,8 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 channels,
             } => {
                 w.upsert_bus_link.execute((
-                    bus_id, from, to, enabled, gain, mute, solo, meter, insertion, channels,
+                    bus_id, from, to, enabled, gain, balance, mute, solo, meter, insertion,
+                    channels,
                 ))?;
             }
             Op::AssignTarget(group_id, target) => {
@@ -843,7 +833,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = std::collections::BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, name, ord, kind, gain, balance, analyze)) = q.next()? {
+    while let Some((id, name, ord, kind, gain, analyze)) = q.next()? {
         buses.insert(
             id,
             Bus {
@@ -852,7 +842,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 order: ord as u32,
                 kind,
                 gain: gain as f32,
-                balance: api::clamp_balance(balance as f32),
                 analyze: analyze != 0,
                 links: std::collections::BTreeMap::new(),
             },
@@ -861,8 +850,19 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_bus_links.query()?;
 
-    while let Some((bus_id, from, to, enabled, gain, mute, solo, meter, insertion, channels)) =
-        q.next()?
+    while let Some((
+        bus_id,
+        from,
+        to,
+        enabled,
+        gain,
+        balance,
+        mute,
+        solo,
+        meter,
+        insertion,
+        channels,
+    )) = q.next()?
     {
         if let Some(bus) = buses.get_mut(&bus_id) {
             bus.links.insert(
@@ -870,6 +870,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 BusLink {
                     enabled: enabled != 0,
                     gain: gain as f32,
+                    balance: api::clamp_balance(balance as f32),
                     mute: mute != 0,
                     solo: solo != 0,
                     meter,
@@ -1035,7 +1036,6 @@ mod tests {
         assert_eq!(p.kind, Kind::Mono);
         assert_eq!(p.trim, 1.0);
         assert_eq!(p.balance, 0.0);
-        assert_eq!(config.buses[&BusId::new(1)].balance, 0.0);
 
         assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Mono);
 
@@ -1047,6 +1047,7 @@ mod tests {
         assert_eq!(bl.meter, Insertion::PostFader);
         assert_eq!(bl.insertion, Insertion::PostFader);
         assert_eq!(bl.channels, ChannelMap::AUTO);
+        assert_eq!(bl.balance, 0.0);
         Ok(())
     }
 
@@ -1191,7 +1192,6 @@ mod tests {
                         ord: 0,
                         kind: Kind::Stereo,
                         gain: 1.0,
-                        balance: 0.0,
                         analyze: false,
                     },
                     port(10),
@@ -1202,6 +1202,7 @@ mod tests {
                         to: PortId::new(20),
                         enabled: true,
                         gain: 1.0,
+                        balance: 0.0,
                         mute: false,
                         solo: false,
                         meter: Insertion::PostFader,

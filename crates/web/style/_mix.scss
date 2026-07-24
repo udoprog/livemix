@@ -109,8 +109,7 @@ slider {
     }
 }
 
-// A balance knob appears both inside a strip and on its own above a bus, so it
-// carries its own block styling rather than inheriting a strip's.
+// A balance knob sits inside a strip, beside the fader it belongs to.
 balance {
     display: flex;
     flex-direction: column;
@@ -129,19 +128,6 @@ balance {
     .balance-value {
         font-weight: bold;
     }
-
-    // Above a bus there is a whole column to fill rather than one strip's width.
-    &.balance-wide {
-        flex-direction: row;
-        justify-content: center;
-        align-items: center;
-        gap: 0.5em;
-        padding: 0.25em 0.5em;
-
-        input[type=range].balance {
-            flex: 1;
-        }
-    }
 }
 
 .mix {
@@ -159,6 +145,7 @@ groups {
     display: flex;
     flex-direction: row;
     gap: $gap;
+    align-items: end;
 }
 
 group {

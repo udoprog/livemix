@@ -486,6 +486,9 @@ struct BusMix {
     /// natural fold through the bus applies.
     channels: ChannelMap,
     dynamics: Dynamics,
+    /// How this route sits between the channels it is delivered into, applied
+    /// alongside its own fader.
+    balance: Balance,
     analysis: Analysis,
 }
 
@@ -974,9 +977,6 @@ struct BusData {
     routes: Matrix<u64>,
     // The state of every route in the bus, indexed by (input, output).
     links: Matrix<BusMix>,
-    // Balance across the bus's channels, applied to what it delivers into each
-    // side of its destination.
-    balance: Balance,
     // Master gain applied to every route in the bus, smoothed like any other
     // fader so a master move does not click.
     gain: GainSmoother,
@@ -1266,10 +1266,10 @@ impl Processor {
             // The bus master has no per-change event of its own on the audio
             // thread; its target is set from `BusUpdated` and ramped here.
             bus.gain.advance(cycle_nanos);
-            bus.balance.advance(cycle_nanos);
 
             for link in bus.links.iter_mut() {
                 link.dynamics.advance(cycle_nanos);
+                link.balance.advance(cycle_nanos);
                 link.analysis.decay(cycle_nanos);
             }
         }
@@ -1583,7 +1583,6 @@ impl Processor {
                 routes,
                 links,
                 gain,
-                balance,
                 kind,
                 ..
             } = bus;
@@ -1644,7 +1643,7 @@ impl Processor {
                     // per-sample value is interpolated between them. The output
                     // fader is deliberately *not* folded in here: it is linear,
                     // so applying it once over the finished mix is equivalent
-                    // and cheaper. The bus's balance is not folded in either —
+                    // and cheaper. The route's balance is not folded in either —
                     // it differs per destination channel, so it joins below.
                     let gain_start = source_start * link_start * bus_start;
                     let gain_end = source_end * link_end * bus_end;
@@ -1667,14 +1666,12 @@ impl Processor {
                             continue;
                         }
 
-                        // A bus's balance sets how much of it lands on each side
-                        // of what it feeds. It is applied here, per destination
-                        // channel, rather than to a mix of the bus's own — the
-                        // bus has no buffer of its own to balance, and for the
-                        // ordinary stereo-bus-into-stereo-port path the two
-                        // channels are the same ones anyway. A mono destination
-                        // has no sides, so it is left alone.
-                        let (balance_start, balance_end) = balance.ramp(d, output_channels);
+                        // The route's balance sets how much of it lands on each
+                        // side of what it feeds, so it is applied per
+                        // destination channel — the channels it actually sits
+                        // between. A mono destination has no sides, so it is
+                        // left alone.
+                        let (balance_start, balance_end) = link.balance.ramp(d, output_channels);
 
                         let start = gain_start * balance_start;
                         let end = gain_end * balance_end;
@@ -2175,8 +2172,6 @@ impl Processor {
                 }
                 ClientEvent::BusUpdated(bus_id) => {
                     let gain;
-                    let balance;
-                    let balance_control;
                     let analyze;
                     let kind;
 
@@ -2189,8 +2184,6 @@ impl Processor {
                         };
 
                         gain = bus.gain;
-                        balance = bus.balance;
-                        balance_control = bus.balance_control.clone();
                         analyze = bus.analyze;
                         kind = bus.kind;
                     }
@@ -2204,7 +2197,6 @@ impl Processor {
                         // fader; the analysis toggle and the channel layout are
                         // bus-wide settings that every route in it follows.
                         d.gain.set_target(gain);
-                        d.balance.attach(&balance_control, balance, false);
                         d.analyze = analyze;
                         d.kind = kind;
 
@@ -2217,15 +2209,11 @@ impl Processor {
 
                     let at = self.buses.len();
 
-                    let mut bus_balance = Balance::default();
-                    bus_balance.attach(&balance_control, balance, true);
-
                     self.buses.push(BusData {
                         id: bus_id,
                         routes: Matrix::new(),
                         links: Matrix::new(),
                         gain: GainSmoother::new(gain),
-                        balance: bus_balance,
                         kind,
                         analyze,
                     });
@@ -2312,6 +2300,8 @@ impl Processor {
                             d.state.solo,
                             is_new,
                         );
+
+                        data.balance.attach(&d.balance_control, d.balance, is_new);
 
                         data.analysis
                             .attach(&d.meter, &d.spectrum, d.meter_insertion, analyze);

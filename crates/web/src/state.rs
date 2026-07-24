@@ -17,9 +17,6 @@ pub(crate) struct Bus {
     /// take. A link with an explicit channel map overrides it.
     pub(crate) kind: Kind,
     pub(crate) gain: f32,
-    /// How the bus's output sits between its channels, from -1 (fully left)
-    /// through 0 (centred) to +1 (fully right). Only a stereo bus applies it.
-    pub(crate) balance: f32,
     /// Whether spectrum analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
     pub(crate) links: HashMap<Link, BusLink>,
@@ -79,6 +76,9 @@ impl Port {
 pub(crate) struct BusLink {
     pub(crate) enabled: bool,
     pub(crate) gain: f32,
+    /// How the route sits between the channels it is delivered into, from -1
+    /// (fully left) through 0 (centred) to +1 (fully right).
+    pub(crate) balance: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
     /// Where the link's meter (and analyzer) taps its signal.

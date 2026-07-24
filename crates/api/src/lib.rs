@@ -104,9 +104,9 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type SetBusBalance;
-    impl Endpoint for SetBusBalance {
-        impl Request for SetBusBalanceRequest;
+    pub type SetLinkBalance;
+    impl Endpoint for SetLinkBalance {
+        impl Request for SetLinkBalanceRequest;
         type Response<'de> = Empty;
     }
 
@@ -1586,6 +1586,9 @@ pub struct LinkUpdatedEvent {
     pub enabled: bool,
     /// The gain to set.
     pub gain: f32,
+    /// How the route sits between the channels it is delivered into, from -1
+    /// (fully left) through 0 (centred) to +1 (fully right).
+    pub balance: f32,
     /// Whether the port is muted.
     pub mute: bool,
     /// Whether the port is soloed.
@@ -1619,9 +1622,6 @@ pub struct BusUpdatedEvent {
     pub kind: Kind,
     /// The gain of the bus.
     pub gain: f32,
-    /// The balance across the bus's channels. Only a stereo bus has sides to
-    /// balance; a mono bus always reports centre.
-    pub balance: f32,
     /// Whether frequency-domain (spectrum) analysis is enabled for the bus's
     /// links.
     pub analyze: bool,
@@ -1853,7 +1853,7 @@ pub fn clamp_balance(balance: f32) -> f32 {
     balance.clamp(MIN_BALANCE, MAX_BALANCE)
 }
 
-/// The gain a `balance` applies to one channel of a stereo signal.
+/// The gain a `balance` applies to one of the two channels it sits between.
 ///
 /// Turning towards one side attenuates the other and leaves the side turned
 /// towards at unity, so moving the control never makes the signal louder than it
@@ -1877,11 +1877,13 @@ pub struct SetPortBalanceRequest {
     pub balance: f32,
 }
 
-/// Set the balance of a stereo bus.
+/// Set the balance of a bus route.
 #[derive(Debug, Encode, Decode)]
-pub struct SetBusBalanceRequest {
-    /// The bus to update.
+pub struct SetLinkBalanceRequest {
+    /// The bus the link belongs to.
     pub bus_id: BusId,
+    /// The link to update.
+    pub link: Link,
     /// The balance to apply, in [`MIN_BALANCE`]..=[`MAX_BALANCE`].
     pub balance: f32,
 }

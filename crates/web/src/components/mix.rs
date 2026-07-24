@@ -7,7 +7,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 use yew_router::prelude::*;
 
-use crate::components::{BalanceKnob, ConfigModal, ConfigTarget, SampleSource, Slider};
+use crate::components::{ConfigModal, ConfigTarget, SampleSource, Slider};
 use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,7 +26,7 @@ pub(crate) enum Msg {
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
     SetPortBalance(PortId, f32),
-    SetBusBalance(BusId, f32),
+    SetLinkBalance(BusId, api::Link, f32),
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
     OpenConfig(ConfigTarget),
@@ -163,8 +163,12 @@ impl Component for Mix {
 
                 true
             }
-            Msg::SetBusBalance(bus_id, balance) => {
-                let req = api::SetBusBalanceRequest { bus_id, balance };
+            Msg::SetLinkBalance(bus_id, link, balance) => {
+                let req = api::SetLinkBalanceRequest {
+                    bus_id,
+                    link,
+                    balance,
+                };
 
                 self.set_balance = self
                     .ws
@@ -364,25 +368,9 @@ impl Component for Mix {
 
             let bus_id = bus.id;
 
-            let bus_balance = bus.kind.is_stereo().then(|| {
-                let onbalance = ctx
-                    .link()
-                    .callback(move |balance| Msg::SetBusBalance(bus_id, balance));
-
-                html! {
-                    <BalanceKnob
-                        class="balance-wide"
-                        balance={bus.balance}
-                        disabled={!ctx.props().ready}
-                        {onbalance} />
-                }
-            });
-
             inner.push(html! {
                 <group>
                     <h4 class="mix-title">{bus.name.clone()}</h4>
-
-                    {bus_balance}
 
                     <sliders>
                         {for links.into_iter().flat_map(|(link, from, to)| {
@@ -397,15 +385,23 @@ impl Component for Mix {
                             let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { gain, ..base }));
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { solo, ..base }));
+                            let onbalance = ctx.link().callback(move |balance| Msg::SetLinkBalance(bus_id, link, balance));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::BusLink(bus_id, link)));
 
                             let control_target = Some(ControlTarget::BusLink { id: bus_id, link });
 
+                            // A route is balanced between the channels it is
+                            // delivered into, so it is the destination that has
+                            // to have two sides.
+                            let balance = to.kind.is_stereo().then_some(state.balance);
+
                             Some(html! {
                                 <Slider
                                     {ongain}
                                     gain={state.gain}
+                                    {balance}
+                                    {onbalance}
                                     disabled={!ctx.props().ready}
                                     from={from.name.clone()}
                                     from_color={from.color}

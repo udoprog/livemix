@@ -257,14 +257,12 @@ impl Component for App {
                         name,
                         kind,
                         gain,
-                        balance,
                         analyze,
                     }) => match self.global.buses().borrow_mut().entry(bus_id) {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
                             if b.gain == gain
-                                && b.balance == balance
                                 && b.name == name
                                 && b.order == order
                                 && b.kind == kind
@@ -276,7 +274,6 @@ impl Component for App {
                             b.name = name.clone();
                             b.kind = kind;
                             b.gain = gain;
-                            b.balance = balance;
                             b.order = order;
                             b.analyze = analyze;
                         }
@@ -287,7 +284,6 @@ impl Component for App {
                                 name: name.clone(),
                                 kind,
                                 gain,
-                                balance,
                                 analyze,
                                 links: HashMap::new(),
                             });
@@ -302,6 +298,7 @@ impl Component for App {
                         link,
                         enabled,
                         gain,
+                        balance,
                         mute,
                         solo,
                         meter,
@@ -315,6 +312,7 @@ impl Component for App {
 
                             link.enabled = enabled;
                             link.gain = gain;
+                            link.balance = balance;
                             link.mute = mute;
                             link.solo = solo;
                             link.meter = meter;

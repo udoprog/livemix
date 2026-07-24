@@ -99,7 +99,6 @@ async fn handler(
                         name: bus.name.clone(),
                         kind: bus.kind,
                         gain: bus.gain,
-                        balance: bus.balance,
                         analyze: bus.analyze,
                     }))?;
                 }
@@ -119,6 +118,7 @@ async fn handler(
                         link,
                         enabled: p.enabled,
                         gain: p.state.gain,
+                        balance: p.balance,
                         mute: p.state.mute,
                         solo: p.state.solo,
                         meter: p.meter_insertion,
@@ -261,22 +261,13 @@ async fn handler(
             let buses = shared.shared_buses();
 
             for b in buses.values() {
-                server.broadcast(api::StateEvent::BusUpdated(api::BusUpdatedEvent {
-                    bus_id: b.id,
-                    order: b.order,
-                    name: b.name.clone(),
-                    kind: b.kind,
-                    gain: b.gain,
-                    balance: b.balance,
-                    analyze: b.analyze,
-                }))?;
-
                 for (link, bl) in b.links.iter() {
                     server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id: b.id,
                         link: *link,
                         enabled: bl.enabled,
                         gain: bl.state.gain,
+                        balance: bl.balance,
                         mute: bl.state.mute,
                         solo: bl.state.solo,
                         meter: bl.meter_insertion,
@@ -581,14 +572,16 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetBusBalance => {
-                let Some(request) = incoming.read::<api::SetBusBalanceRequest>() else {
+            api::Request::SetLinkBalance => {
+                let Some(request) = incoming.read::<api::SetLinkBalanceRequest>() else {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_bus_balance(request.bus_id, request.balance);
+                self.client.shared().set_link_balance(
+                    request.bus_id,
+                    request.link,
+                    request.balance,
+                );
 
                 outgoing.write(api::Empty);
             }

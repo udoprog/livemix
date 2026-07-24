@@ -82,8 +82,6 @@ impl Shared {
                 name: b.name.clone(),
                 kind: b.kind,
                 gain: b.gain,
-                balance: b.balance,
-                balance_control: AtomicValue::shared(b.balance),
                 analyze: b.analyze,
                 links: HashMap::new(),
             };
@@ -541,26 +539,28 @@ impl<'a> SharedState<'a> {
         self.inner.mark_observers_state_dirty();
     }
 
-    /// Set the balance of a bus.
+    /// Set the balance of a bus route.
     ///
-    /// Takes the same coalescing path as [`Self::set_port_balance`]. Only a
-    /// stereo bus has sides to balance, so a mono bus ignores it.
-    pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
+    /// Takes the same coalescing path as [`Self::set_port_balance`]. Whether a
+    /// route has sides to sit between is decided by what it is delivered into,
+    /// which the mix already resolves per destination channel, so no layout is
+    /// checked here.
+    pub(crate) fn set_link_balance(&self, bus_id: BusId, link: Link, balance: f32) {
         let balance = api::clamp_balance(balance);
 
         {
             let mut buses = self.inner.buses.lock();
 
-            let Some(bus) = buses.get_mut(&bus_id) else {
+            let Some(bus_link) = buses.get_mut(&bus_id).and_then(|b| b.links.get_mut(&link)) else {
                 return;
             };
 
-            if !bus.kind.is_stereo() || bus.balance == balance {
+            if bus_link.balance == balance {
                 return;
             }
 
-            bus.balance = balance;
-            bus.balance_control.store(balance);
+            bus_link.balance = balance;
+            bus_link.balance_control.store(balance);
         }
 
         self.inner.mark_observers_state_dirty();
@@ -1024,6 +1024,11 @@ pub struct BusLink {
     pub(crate) enabled: bool,
     /// The state of the bus link.
     pub(crate) state: State,
+    /// How this route sits between the channels it is delivered into, from -1
+    /// (fully left) through 0 (centred) to +1 (fully right). Balance lives on
+    /// the route rather than the bus: a bus is a set of routes with faders of
+    /// their own, and balance belongs beside a fader.
+    pub(crate) balance: f32,
     /// Where this link's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
     /// Where this route injects the source signal, relative to the source fader.
@@ -1032,6 +1037,8 @@ pub struct BusLink {
     pub(crate) channels: ChannelMap,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free mirror of `balance` read by the audio backend.
+    pub(crate) balance_control: Arc<AtomicValue>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when the owning
@@ -1046,6 +1053,7 @@ impl BusLink {
     pub(crate) fn new(
         enabled: bool,
         state: State,
+        balance: f32,
         meter_insertion: Insertion,
         insertion: Insertion,
         channels: ChannelMap,
@@ -1056,9 +1064,11 @@ impl BusLink {
             insertion,
             channels,
             control: AtomicState::shared(state),
+            balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
             state,
+            balance,
         }
     }
 }
@@ -1073,6 +1083,7 @@ impl Default for BusLink {
                 mute: false,
                 solo: false,
             },
+            0.0,
             Insertion::default(),
             Insertion::default(),
             ChannelMap::AUTO,
@@ -1093,11 +1104,6 @@ pub struct Bus {
     pub(crate) kind: Kind,
     /// Master gain set on the bus.
     pub(crate) gain: f32,
-    /// How the bus's output sits between its channels; see [`Port::balance`].
-    /// Only a stereo bus has sides to balance.
-    pub(crate) balance: f32,
-    /// Lock-free mirror of `balance` read by the audio backend.
-    pub(crate) balance_control: Arc<AtomicValue>,
     /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
     /// Bus port settings.
@@ -1113,8 +1119,6 @@ impl Bus {
             name,
             kind,
             gain: 1.0,
-            balance: 0.0,
-            balance_control: AtomicValue::shared(0.0),
             analyze: false,
             links: HashMap::new(),
         }

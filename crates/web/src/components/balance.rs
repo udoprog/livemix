@@ -13,17 +13,13 @@ pub(crate) struct Props {
     /// Fired when the knob moves, with the desired balance.
     #[prop_or_default]
     pub(crate) onbalance: Callback<f32>,
-    /// Extra classes for the wrapper, so a strip and a bus header can size the
-    /// same control differently.
-    #[prop_or_default]
-    pub(crate) class: Classes,
 }
 
 /// A balance knob: a two-sided slider detented at the centre, with a readout
 /// that recentres when clicked.
 ///
-/// Only a stereo target has sides to balance, so callers render this only for
-/// one; there is nothing sensible for it to do on a mono signal.
+/// Balance only means something where there are two channels to sit between, so
+/// callers render this only for a target that has them.
 pub(crate) struct BalanceKnob {
     node: NodeRef,
 }
@@ -56,9 +52,7 @@ impl Component for BalanceKnob {
             self.sync(ctx);
         }
 
-        ctx.props().balance != old.balance
-            || ctx.props().disabled != old.disabled
-            || ctx.props().class != old.class
+        ctx.props().balance != old.balance || ctx.props().disabled != old.disabled
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
@@ -104,10 +98,8 @@ impl Component for BalanceKnob {
         let oncentre = ctx.link().callback(|_: MouseEvent| Msg::Set(0));
         let label = gain::to_balance_label(ctx.props().balance).to_string();
 
-        let class = classes!("balance", ctx.props().class.clone());
-
         html! {
-            <balance {class} data-test="balance" title="Balance between the left and right channels">
+            <balance data-test="balance" title="Balance between the left and right channels">
                 <span class="balance-label">{"BAL"}</span>
                 <span class="balance-value clickable" title="Click to centre" onclick={oncentre}>
                     {label}
