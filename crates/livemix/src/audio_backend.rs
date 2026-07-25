@@ -37,7 +37,7 @@ use crate::shared::{
     AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, ClientEvent, ExternalPort, Health,
     RuntimeLink, Timings,
 };
-use crate::spectrum::{SpectrumEngine, SpectrumRing};
+use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 
 const TIMING_SAMPLES: usize = 128;
 const WANTED_BUFFER_SAMPLES: u32 = 128;
@@ -244,7 +244,7 @@ struct Analysis {
     insertion: Insertion,
     /// Whether frequency-domain analysis is enabled.
     analyze: bool,
-    /// Sliding sample window per channel, fed into the FFT when analysis is
+    /// Fractional-octave filter bank per channel, advanced when analysis is
     /// enabled.
     rings: [SpectrumRing; MAX_CHANNELS],
     /// How many channels were fed this cycle.
@@ -287,16 +287,16 @@ impl Analysis {
     /// A peak scales linearly (`peak(x * g) == peak(x) * |g|`) and the ring
     /// applies the scale as it accumulates, so a scaled copy of the block is
     /// never materialized.
-    fn feed(&mut self, channel: usize, block: &[f32], scale: f32) {
+    fn feed(&mut self, channel: usize, block: &[f32], scale: f32, config: SpectrumConfig) {
         self.feed_meter(channel, block, scale);
 
         if self.analyze
             && let Some(ring) = self.rings.get_mut(channel)
         {
             if scale == 1.0 {
-                ring.push(block);
+                ring.push(block, config);
             } else {
-                ring.push_scaled(block, scale);
+                ring.push_scaled(block, scale, config);
             }
         }
     }
@@ -332,9 +332,8 @@ impl Analysis {
         }
     }
 
-    /// Run the FFT over every channel whose window has advanced by a full hop,
-    /// publishing the resulting magnitudes as one frame. Costs nothing when
-    /// analysis is disabled.
+    /// Publish every channel whose logarithmic filter bank has advanced by a
+    /// full hop. Costs nothing when analysis is disabled.
     ///
     /// The channels are fed the same number of samples each cycle, so they come
     /// ready together; a channel that is not is simply left out of the count
@@ -364,7 +363,7 @@ impl Analysis {
         }
 
         if let Some(cell) = &self.cell {
-            cell.store(engine.mags(ready), ready);
+            cell.store(engine.mags(ready), ready, engine.bands());
         }
     }
 
@@ -1182,7 +1181,7 @@ impl BusData {
         inputs: &[InputPort],
         outputs: &mut [OutputPort],
         duration: usize,
-        rate: u32,
+        spectrum: SpectrumConfig,
         leading: bool,
     ) -> bool {
         // The gain ramps linearly across the block's `duration` samples, so a
@@ -1231,7 +1230,7 @@ impl BusData {
                     continue;
                 };
 
-                link.analysis.feed(s, block, scale);
+                link.analysis.feed(s, block, scale, spectrum);
             }
         }
 
@@ -1313,7 +1312,7 @@ impl BusData {
         }
 
         let ctx = Ctx {
-            rate: rate as f32,
+            rate: spectrum.rate as f32,
             frames: duration,
         };
 
@@ -1354,7 +1353,7 @@ impl BusData {
             };
 
             if leading {
-                analysis.feed(channel, block, 1.0);
+                analysis.feed(channel, block, 1.0, spectrum);
             } else {
                 analysis.feed_meter(channel, block, 1.0);
             }
@@ -1454,7 +1453,7 @@ struct Processor {
     timings: VecDeque<u64>,
     // Reconciles persistent graph links against the live PipeWire graph.
     graph: GraphLinkReconciler,
-    // Shared FFT machinery reused across every analyzed target.
+    // Shared analyzer configuration and output staging.
     spectrum: SpectrumEngine,
     // The graph's negotiated sample rate (Hz) as of the last processed cycle,
     // published to shared state so the UI can label spectrum frequencies.
@@ -1689,6 +1688,7 @@ impl Processor {
         let cycle = self.cycle;
         let duration = self.duration;
         let graph_rate = self.graph_rate;
+        let spectrum = self.spectrum.config(graph_rate);
         let report_diag = self.report_diag;
 
         let Processor {
@@ -1865,7 +1865,7 @@ impl Processor {
             let scale = analysis.tap(dynamics.gain.current());
 
             for (channel, c) in channels.iter().enumerate() {
-                analysis.feed(channel, &c.buffer, scale);
+                analysis.feed(channel, &c.buffer, scale, spectrum);
             }
 
             // The input fader is otherwise never written into a block — it is
@@ -2026,6 +2026,7 @@ impl Processor {
     fn mix_buses(&mut self) {
         let duration = self.duration;
         let rate = self.graph_rate;
+        let spectrum = self.spectrum.config(rate);
 
         let Processor {
             inputs,
@@ -2052,7 +2053,7 @@ impl Processor {
                     continue;
                 }
 
-                if bus.mix_destination(output_id, inputs, outputs, duration, rate, leading) {
+                if bus.mix_destination(output_id, inputs, outputs, duration, spectrum, leading) {
                     leading = false;
                 }
             }
@@ -2072,6 +2073,7 @@ impl Processor {
         let ramp_len = self.duration.max(1) as f32;
         let duration = self.duration;
         let graph_rate = self.graph_rate;
+        let spectrum = self.spectrum.config(graph_rate);
 
         let Processor {
             outputs, window, ..
@@ -2123,7 +2125,7 @@ impl Processor {
                 // own; the fader, mute and analysis settings are shared by the
                 // whole port.
                 let scale = analysis.tap(gain_end);
-                analysis.feed(channel, &c.buffer, scale);
+                analysis.feed(channel, &c.buffer, scale, spectrum);
 
                 // The output fader ramps across the finished mix.
                 let gain_step = (gain_end - gain_start) / ramp_len;
@@ -2208,8 +2210,7 @@ impl Processor {
         }
     }
 
-    /// Run the FFT for any analyzed target whose window has advanced by a hop,
-    /// publishing the magnitudes to its shared cell.
+    /// Publish any analyzed target whose filter bank has advanced by a hop.
     ///
     /// The comparatively expensive transform is confined to this once-per-cycle
     /// pass (the hot path only accumulates samples), and it runs only for
@@ -2313,8 +2314,8 @@ impl Processor {
         // processing) to their shared cells for the UI to read.
         self.publish_meters();
 
-        // Run any due FFTs and publish the resulting spectra. Skipped entirely
-        // for targets without analysis enabled.
+        // Publish any due analyzer frames. Skipped entirely for targets without
+        // analysis enabled.
         self.compute_spectra();
 
         // Roughly once per second, fold the window's health into the monotonic
@@ -2864,6 +2865,15 @@ impl Processor {
                     key,
                     value,
                 } => self.set_plugin_setting(host, plugin_id, &key, &value),
+                ClientEvent::AnalyzerSettingChanged {
+                    client_id,
+                    view_id,
+                    key,
+                    value,
+                } => self.spectrum.set_setting(client_id, view_id, key, value),
+                ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
+                    self.spectrum.remove_view(client_id, view_id);
+                }
                 ClientEvent::PluginRemoved(..) => {
                     // Always followed by a `PluginsChanged` for the same host,
                     // which is what adopts the chain the removal left behind.

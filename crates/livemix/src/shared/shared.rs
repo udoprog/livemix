@@ -145,6 +145,7 @@ impl Shared {
                 external_ports: Mutex::new(BTreeMap::new()),
                 runtime_links: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
+                analyzer_views: Mutex::new(HashMap::new()),
                 clients: Mutex::new(Slab::new()),
             }),
         })
@@ -230,6 +231,15 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn plugins(&self) -> &Mutex<HashMap<ChainHost, Vec<Plugin>>> {
         &self.inner.plugins
+    }
+
+    /// Live analyzer requirements, keyed by the browser client and rendered
+    /// view that owns them.
+    #[inline]
+    pub(crate) fn analyzer_views(
+        &self,
+    ) -> &Mutex<HashMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>> {
+        &self.inner.analyzer_views
     }
 
     /// Replace the live link set, notifying observers if it changed.
@@ -1029,6 +1039,59 @@ impl<'a> SharedState<'a> {
         });
     }
 
+    /// Set one normalized requirement for a rendered analyzer.
+    ///
+    /// Like plugin settings, invalid keys and values stop at this boundary and
+    /// unchanged values do not wake the audio backend.
+    pub(crate) fn set_analyzer_setting(
+        &self,
+        client_id: usize,
+        view_id: u32,
+        key: &str,
+        value: &PluginValue,
+    ) {
+        let Ok(key) = key.parse::<ConfigKey>() else {
+            return;
+        };
+        let Some(value) = crate::spectrum::normalize_setting(&key, value) else {
+            return;
+        };
+
+        {
+            let mut views = self.inner.analyzer_views.lock();
+            let settings = views.entry((client_id, view_id)).or_default();
+
+            if settings.get(&key) == Some(&value) {
+                return;
+            }
+
+            settings.insert(key.clone(), value.clone());
+        }
+
+        self.inner.notify(ClientEvent::AnalyzerSettingChanged {
+            client_id,
+            view_id,
+            key,
+            value,
+        });
+    }
+
+    /// Stop considering one rendered analyzer's requirements.
+    pub(crate) fn remove_analyzer_view(&self, client_id: usize, view_id: u32) {
+        if self
+            .inner
+            .analyzer_views
+            .lock()
+            .remove(&(client_id, view_id))
+            .is_none()
+        {
+            return;
+        }
+
+        self.inner
+            .notify(ClientEvent::AnalyzerViewRemoved { client_id, view_id });
+    }
+
     /// Create a new control group with the given target in it.
     pub(crate) fn create_control_group(&self, target: ControlTarget) {
         let group_id = ControlGroupId::random();
@@ -1209,6 +1272,8 @@ pub(super) struct Inner {
     // Plugin chains, keyed by what they are attached to. Each host's chain is
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
+    // Non-persistent analyzer requirements, one settings map per rendered view.
+    analyzer_views: Mutex<HashMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
@@ -1218,6 +1283,27 @@ impl Inner {
     #[inline]
     pub(super) fn remove_client(&self, index: usize) {
         self.clients.lock().remove(index);
+
+        let removed = {
+            let mut views = self.analyzer_views.lock();
+            let ids = views
+                .keys()
+                .filter_map(|&(client_id, view_id)| (client_id == index).then_some(view_id))
+                .collect::<Vec<_>>();
+
+            for view_id in &ids {
+                views.remove(&(index, *view_id));
+            }
+
+            ids
+        };
+
+        for view_id in removed {
+            self.notify(ClientEvent::AnalyzerViewRemoved {
+                client_id: index,
+                view_id,
+            });
+        }
     }
 
     pub(super) fn notify(&self, event: ClientEvent) {
@@ -1695,11 +1781,12 @@ impl AtomicPluginLevels {
 /// A near-lock-free store of the latest spectrum magnitudes for a single
 /// target.
 ///
-/// The audio backend computes a windowed FFT inline while processing and stores
-/// the per-bin magnitudes here; the spectrum broadcaster reads them at UI frame
-/// rate. Unlike a meter level, a spectrum is a small array rather than a scalar,
-/// so it is guarded by a mutex — but the audio thread only ever `try_lock`s and
-/// skips the (rare) frame where the reader holds the lock, so it never blocks.
+/// The audio backend advances a logarithmic filter bank inline while processing
+/// and stores its per-band magnitudes here; the spectrum broadcaster reads them
+/// at UI frame rate. Unlike a meter level, a spectrum is a small array rather
+/// than a scalar, so it is guarded by a mutex — but the audio thread only ever
+/// `try_lock`s and skips the (rare) frame where the reader holds the lock, so it
+/// never blocks.
 pub struct AtomicSpectrum {
     inner: Mutex<Spectra>,
 }
@@ -1712,6 +1799,8 @@ struct Spectra {
     /// How many leading channels of `data` are live. Zero until the first frame
     /// is published.
     channels: usize,
+    /// Number of native logarithmic bands in each channel block.
+    bands: usize,
 }
 
 impl std::fmt::Debug for AtomicSpectrum {
@@ -1730,6 +1819,7 @@ impl AtomicSpectrum {
             inner: Mutex::new(Spectra {
                 data: vec![0.0; api::MAX_CHANNELS * crate::spectrum::BINS].into_boxed_slice(),
                 channels: 0,
+                bands: 0,
             }),
         })
     }
@@ -1741,22 +1831,23 @@ impl AtomicSpectrum {
     /// The whole multi-channel frame is stored at once, so a reader never sees
     /// one channel from this hop beside another from the last.
     #[inline]
-    pub(crate) fn store(&self, mags: &[f32], channels: usize) {
+    pub(crate) fn store(&self, mags: &[f32], channels: usize, bands: usize) {
         if let Some(mut inner) = self.inner.try_lock() {
             let n = inner.data.len().min(mags.len());
             inner.data[..n].copy_from_slice(&mags[..n]);
             inner.channels = channels.min(api::MAX_CHANNELS);
+            inner.bands = bands.min(crate::spectrum::BINS);
         }
     }
 
     /// Append the latest magnitudes onto `out`, returning how many values were
     /// appended and over how many channels they are spread.
     #[inline]
-    pub(crate) fn extend_into(&self, out: &mut Vec<f32>) -> (usize, usize) {
+    pub(crate) fn extend_into(&self, out: &mut Vec<f32>) -> (usize, usize, usize) {
         let inner = self.inner.lock();
-        let len = (inner.channels * crate::spectrum::BINS).min(inner.data.len());
+        let len = (inner.channels * inner.bands).min(inner.data.len());
         out.extend_from_slice(&inner.data[..len]);
-        (len, inner.channels)
+        (len, inner.channels, inner.bands)
     }
 }
 

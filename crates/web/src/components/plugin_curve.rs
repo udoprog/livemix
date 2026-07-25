@@ -31,6 +31,9 @@ pub(crate) struct Viewport {
     pub(crate) f_min: f64,
     /// The frequency at the right edge.
     pub(crate) f_max: f64,
+    /// Fraction reserved for the linear DC-to-20 Hz band before the
+    /// logarithmic portion begins.
+    pub(crate) zero_fraction: f64,
     /// How many dB below the top of the plot the bottom sits.
     pub(crate) floor_db: f64,
     /// How many dB above unity the plot can show. Zero for the analyzer, whose
@@ -42,17 +45,15 @@ impl Viewport {
     /// A frequency as an x in viewBox units, on a perceptual axis.
     pub(crate) fn x_of(&self, freq: f64) -> f64 {
         if self.f_min <= 0.0 {
-            // A pure logarithmic axis cannot contain DC. log1p gives the RTA a
-            // real 0 Hz origin while becoming logarithmic above the bottom of
-            // the audible range.
-            const KNEE_HZ: f64 = 20.0;
-            let span = (self.f_max / KNEE_HZ).ln_1p();
+            let start = f64::from(api::MIN_LOG_FREQUENCY);
+            let zero = self.zero_fraction.clamp(0.0, 1.0);
 
-            if span <= 0.0 {
-                return 0.0;
+            if freq <= start || self.f_max <= start {
+                return (freq.max(0.0) / start).clamp(0.0, 1.0) * zero * self.width;
             }
 
-            return ((freq.max(0.0) / KNEE_HZ).ln_1p() / span).clamp(0.0, 1.0) * self.width;
+            let logarithmic = (freq / start).ln() / (self.f_max / start).ln();
+            return (zero + (1.0 - zero) * logarithmic.clamp(0.0, 1.0)) * self.width;
         }
 
         let span = (self.f_max / self.f_min).ln();
@@ -67,9 +68,16 @@ impl Viewport {
     /// The frequency at a fraction across the plot.
     pub(crate) fn freq_at(&self, fraction: f64) -> f64 {
         if self.f_min <= 0.0 {
-            const KNEE_HZ: f64 = 20.0;
-            let span = (self.f_max / KNEE_HZ).ln_1p();
-            return KNEE_HZ * (span * fraction.clamp(0.0, 1.0)).exp_m1();
+            let start = f64::from(api::MIN_LOG_FREQUENCY);
+            let zero = self.zero_fraction.clamp(0.0, 1.0);
+            let fraction = fraction.clamp(0.0, 1.0);
+
+            if fraction <= zero || self.f_max <= start {
+                return start * fraction / zero.max(f64::EPSILON);
+            }
+
+            let logarithmic = (fraction - zero) / (1.0 - zero).max(f64::EPSILON);
+            return start * (self.f_max / start).powf(logarithmic);
         }
 
         self.f_min * (self.f_max / self.f_min).powf(fraction)
@@ -445,6 +453,7 @@ mod tests {
             height: 100.0,
             f_min: 0.0,
             f_max: 20_000.0,
+            zero_fraction: 1.0 / api::DEFAULT_SPECTRUM_BANDS as f64,
             floor_db: 72.0,
             ceiling_db: 18.0,
         };

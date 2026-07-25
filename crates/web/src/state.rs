@@ -353,10 +353,10 @@ impl ControlGroups {
 /// One target's latest magnitudes, holding every analyzed channel end to end.
 #[derive(Debug)]
 struct TargetSpectrum {
-    /// How many equal-length blocks `bins` is divided into.
+    /// How many equal-length blocks `magnitudes` is divided into.
     channels: usize,
     /// Every channel's magnitudes, concatenated.
-    bins: Vec<f32>,
+    magnitudes: Vec<f32>,
 }
 
 impl TargetSpectrum {
@@ -367,8 +367,9 @@ impl TargetSpectrum {
             return None;
         }
 
-        let per = self.bins.len().checked_div(self.channels)?;
-        self.bins.get(channel * per..channel.checked_add(1)? * per)
+        let per = self.magnitudes.len().checked_div(self.channels)?;
+        self.magnitudes
+            .get(channel * per..channel.checked_add(1)? * per)
     }
 }
 
@@ -380,8 +381,10 @@ pub(crate) struct Samples {
     /// Arrives alongside the meters because it changes at the same rate.
     plugins: HashMap<PluginId, PluginLevels>,
     /// The graph's sample rate in Hz as of the latest spectra frame, used to
-    /// label spectrum bin frequencies. Zero until the first frame arrives.
+    /// define the spectrum's Nyquist limit. Zero until the first frame arrives.
     sample_rate: u32,
+    /// Native logarithmic frequency ranges shared by every spectrum channel.
+    spectrum_bands: Vec<api::SpectrumBand>,
 }
 
 impl Samples {
@@ -391,6 +394,7 @@ impl Samples {
             spectra: HashMap::new(),
             plugins: HashMap::new(),
             sample_rate: 0,
+            spectrum_bands: Vec::new(),
         }
     }
 
@@ -424,15 +428,26 @@ impl Samples {
     /// Replace the per-target spectrum magnitudes for the targets in `spectra`,
     /// recording the graph sample rate the frame was measured at.
     #[inline]
-    pub(crate) fn replace_spectra(&mut self, sample_rate: u32, spectra: &[api::Spectrum]) {
+    pub(crate) fn replace_spectra(
+        &mut self,
+        sample_rate: u32,
+        bands: &[api::SpectrumBand],
+        spectra: &[api::Spectrum],
+    ) {
         self.sample_rate = sample_rate;
+        self.spectrum_bands.clear();
+        self.spectrum_bands.extend_from_slice(bands);
+        // Every wire frame is a complete snapshot. Clearing also prevents a
+        // target's previous-resolution magnitudes from surviving the brief
+        // transition while the audio thread rebuilds its filter bank.
+        self.spectra.clear();
 
         for s in spectra {
             self.spectra.insert(
                 s.target,
                 TargetSpectrum {
                     channels: s.channels as usize,
-                    bins: s.bins.clone(),
+                    magnitudes: s.magnitudes.clone(),
                 },
             );
         }
@@ -457,6 +472,11 @@ impl Samples {
     #[inline]
     pub(crate) fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    #[inline]
+    pub(crate) fn spectrum_bands(&self) -> &[api::SpectrumBand] {
+        &self.spectrum_bands
     }
 }
 

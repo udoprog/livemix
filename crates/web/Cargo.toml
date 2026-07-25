@@ -35,6 +35,7 @@ features = [
     "MouseEvent",
     "Navigator",
     "Performance",
+    "ResizeObserver",
     "Storage",
     "Window",
 ]

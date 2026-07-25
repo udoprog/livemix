@@ -81,6 +81,15 @@ pub enum ClientEvent {
         key: crate::plugins::ConfigKey,
         value: api::PluginValue,
     },
+    /// One rendered analyzer view changed a normalized requirement.
+    AnalyzerSettingChanged {
+        client_id: usize,
+        view_id: u32,
+        key: crate::plugins::ConfigKey,
+        value: api::PluginValue,
+    },
+    /// A rendered analyzer disappeared or its client disconnected.
+    AnalyzerViewRemoved { client_id: usize, view_id: u32 },
     /// A plugin has been removed. Always followed by a `PluginsChanged` for the
     /// same host, so the deletion lands before the chain is re-stated.
     PluginRemoved(ChainHost, PluginId),
@@ -282,6 +291,20 @@ impl SharedClient {
         for &host in shared.plugins().lock().keys() {
             queue.push_back(ClientEvent::PluginsChanged(host));
         }
+
+        // Analyzer requirements are live rather than persisted, but a newly
+        // attached audio backend still needs the complete current set before
+        // it can apply later deltas correctly.
+        for (&(client_id, view_id), settings) in shared.analyzer_views().lock().iter() {
+            for (key, value) in settings {
+                queue.push_back(ClientEvent::AnalyzerSettingChanged {
+                    client_id,
+                    view_id,
+                    key: key.clone(),
+                    value: value.clone(),
+                });
+            }
+        }
     }
 
     /// Get the next event for the client.
@@ -324,7 +347,7 @@ impl SharedClient {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ChainHost, Insertion, PluginId, PluginKind};
+    use api::{ChainHost, Insertion, PluginId, PluginKind, PluginValue};
 
     use super::ClientEvent;
     use crate::config::{Config, Plugin};
@@ -363,5 +386,29 @@ mod tests {
             .unwrap();
 
         assert!(bus < plugins);
+    }
+
+    #[test]
+    fn initialize_replays_existing_analyzer_requirements() {
+        let shared = Shared::from_config(&Config::new()).unwrap();
+        let owner = shared.notify_client();
+        owner
+            .shared()
+            .set_analyzer_setting(owner.index(), 7, "bands", &PluginValue::Int(96));
+
+        let observer = shared.notify_client();
+        observer.initialize();
+
+        assert!(std::iter::from_fn(|| observer.next()).any(|event| {
+            matches!(
+                event,
+                ClientEvent::AnalyzerSettingChanged {
+                    client_id,
+                    view_id: 7,
+                    ref key,
+                    value: PluginValue::Int(96),
+                } if client_id == owner.index() && key.matches("bands")
+            )
+        }));
     }
 }

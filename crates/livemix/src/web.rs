@@ -247,6 +247,11 @@ async fn handler(
                         id,
                     }))?;
                 }
+                ClientEvent::AnalyzerSettingChanged { .. }
+                | ClientEvent::AnalyzerViewRemoved { .. } => {
+                    // This web connection originated analyzer requirements; the
+                    // audio backend is their only observer.
+                }
             }
         }
 
@@ -415,14 +420,32 @@ async fn handler(
                     // wire boundary; everything upstream of it is allocation
                     // free.
                     if client.take_spectra(&mut spectra) {
+                        let sample_rate = client.shared().graph_rate();
+                        let band_count = spectra
+                            .iter()
+                            .map(|(_, _, bands, _)| bands)
+                            .filter(|&bands| {
+                                (api::MIN_SPECTRUM_BANDS..=api::MAX_SPECTRUM_BANDS)
+                                    .contains(&bands)
+                            })
+                            .max()
+                            .unwrap_or(api::DEFAULT_SPECTRUM_BANDS);
+
                         server.broadcast(api::SpectraBody {
-                            sample_rate: client.shared().graph_rate(),
+                            sample_rate,
+                            bands: (0..band_count)
+                                .map(|index| api::spectrum_band(index, band_count, sample_rate))
+                                .collect(),
                             spectra: spectra
                                 .iter()
-                                .map(|(target, channels, bins)| api::Spectrum {
+                                // A resolution change reaches each target on its
+                                // next audio block. Avoid pairing an older frame
+                                // with the new shared band layout meanwhile.
+                                .filter(|(_, _, bands, _)| *bands == band_count)
+                                .map(|(target, channels, _, magnitudes)| api::Spectrum {
                                     target,
                                     channels: channels as u32,
-                                    bins: bins.to_vec(),
+                                    magnitudes: magnitudes.to_vec(),
                                 })
                                 .collect(),
                         })?;
@@ -783,6 +806,31 @@ impl ws::Handler for MyHandler {
                     request.key,
                     &request.value,
                 );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetAnalyzerSetting => {
+                let Some(request) = incoming.read::<api::SetAnalyzerSettingRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_analyzer_setting(
+                    self.client.index(),
+                    request.view_id,
+                    request.key,
+                    &request.value,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveAnalyzerView => {
+                let Some(request) = incoming.read::<api::RemoveAnalyzerViewRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .remove_analyzer_view(self.client.index(), request.view_id);
 
                 outgoing.write(api::Empty);
             }

@@ -592,7 +592,9 @@ impl Db {
                 }
                 ClientEvent::ExternalPortDiscovered(_)
                 | ClientEvent::ExternalPortRemoved(_)
-                | ClientEvent::RuntimeLinksChanged => {
+                | ClientEvent::RuntimeLinksChanged
+                | ClientEvent::AnalyzerSettingChanged { .. }
+                | ClientEvent::AnalyzerViewRemoved { .. } => {
                     // Live-only graph state; never persisted.
                 }
             }

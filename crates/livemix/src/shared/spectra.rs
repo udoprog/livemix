@@ -1,7 +1,7 @@
 //! Allocation-free exchange of spectrum frames from the sampler to each client.
 //!
 //! A [`SpectraFrame`] is shaped like the wire payload — a list of `(target,
-//! bins)` — but is always filled by *reusing* its existing allocations, so
+//! magnitudes)` — but is always filled by *reusing* its existing allocations, so
 //! steady-state publishing never touches the allocator even as the set of
 //! analyzed targets changes.
 //!
@@ -24,13 +24,15 @@ use super::shared::AtomicSpectrum;
 pub(crate) struct SpectraHeader {
     /// The target these magnitudes belong to.
     pub(crate) target: SampleTarget,
-    /// Start of this target's bins within the frame's data buffer.
+    /// Start of this target's magnitudes within the frame's data buffer.
     offset: usize,
     /// Number of values, spread evenly across `channels`.
     len: usize,
     /// How many channels those values cover. A stereo target publishes one
     /// spectrum per channel, concatenated.
     channels: usize,
+    /// Number of native logarithmic bands in each channel block.
+    bands: usize,
 }
 
 /// A reusable frame of per-target spectrum magnitudes, stored as two flat
@@ -61,13 +63,14 @@ impl SpectraFrame {
         self.headers.is_empty()
     }
 
-    /// Iterate the frame's entries as `(target, channels, bins)` triples.
+    /// Iterate the frame's entries as `(target, channels, bands, values)`.
     #[inline]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (SampleTarget, usize, &[f32])> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (SampleTarget, usize, usize, &[f32])> {
         self.headers.iter().map(|h| {
             (
                 h.target,
                 h.channels,
+                h.bands,
                 self.data
                     .get(h.offset..h.offset.saturating_add(h.len))
                     .unwrap_or_default(),
@@ -80,12 +83,13 @@ impl SpectraFrame {
     #[inline]
     pub(crate) fn push_cell(&mut self, target: SampleTarget, cell: &AtomicSpectrum) {
         let offset = self.data.len();
-        let (len, channels) = cell.extend_into(&mut self.data);
+        let (len, channels, bands) = cell.extend_into(&mut self.data);
         self.headers.push(SpectraHeader {
             target,
             offset,
             len,
             channels,
+            bands,
         });
     }
 
@@ -196,6 +200,7 @@ mod tests {
                 offset,
                 len: bins.len(),
                 channels: *channels,
+                bands: bins.len() / (*channels).max(1),
             });
         }
     }
@@ -203,7 +208,7 @@ mod tests {
     fn collect(frame: &SpectraFrame) -> Vec<(SampleTarget, usize, Vec<f32>)> {
         frame
             .iter()
-            .map(|(t, channels, bins)| (t, channels, bins.to_vec()))
+            .map(|(t, channels, _, bins)| (t, channels, bins.to_vec()))
             .collect()
     }
 

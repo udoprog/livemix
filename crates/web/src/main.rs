@@ -575,6 +575,7 @@ impl Component for App {
             Msg::Spectra(Ok(packet)) => {
                 let api::SpectraBody {
                     sample_rate,
+                    bands,
                     spectra,
                 } = match packet.decode_event() {
                     Ok(body) => body,
@@ -588,7 +589,7 @@ impl Component for App {
                 self.samples
                     .samples()
                     .borrow_mut()
-                    .replace_spectra(sample_rate, &spectra);
+                    .replace_spectra(sample_rate, &bands, &spectra);
 
                 if self.ready {
                     self.samples.bump();

@@ -1,27 +1,29 @@
 //! The realtime analyzer (RTA) panel.
 //!
 //! Combines every channel that has analysis enabled into one coloured bar per
-//! band on a shared perceptual-frequency axis, in the style of an X32's
-//! on-screen RTA. Hovering a frequency band reveals that band's frequency range
-//! and the level, in dB, of every enabled analyzer in a readout pinned to the
-//! bottom-right.
+//! frequency band on a shared perceptual-frequency axis, in the style of an
+//! X32's on-screen RTA. Hovering a band reveals its frequency range and the
+//! level, in dB, of every enabled analyzer.
 //!
 //! Ports contribute one trace each; a bus contributes one trace per enabled link
 //! (that is what the audio engine publishes). A stereo source is analyzed a
-//! channel at a time, so it draws a trace per side, labelled `L` and `R` the way
-//! the mixer labels them. Bin magnitudes and the graph sample rate arrive over
-//! the same channel as the meters; the sample rate is what lets each bin be
-//! labelled with a real frequency.
+//! channel at a time, so its level readout has one entry per side, labelled `L`
+//! and `R` the way the mixer labels them. Native band magnitudes and their exact
+//! frequency ranges arrive together.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{ChainHost, SampleTarget};
-use wasm_bindgen::UnwrapThrowExt;
-use web_sys::{Element, MouseEvent, Performance};
+use api::{ChainHost, PluginValue, SampleTarget};
+use musli_web::web03::prelude::*;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, UnwrapThrowExt};
+use web_sys::{Element, MouseEvent, Performance, ResizeObserver};
 use yew::prelude::*;
 
 use crate::components::plugin_curve::{EqOverlay, Viewport};
+use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -29,12 +31,14 @@ use crate::{Global, GlobalSamples};
 const VB_W: f64 = 1000.0;
 const VB_H: f64 = 300.0;
 
+const BAND1: f32 = -20.0;
+const BAND2: f32 = -10.0;
+
 /// Dynamic range of the display, in dB below full scale. `0 dB` sits at the top
 /// of the plot, `-FLOOR_DB` at the bottom.
-const FLOOR_DB: f64 = 72.0;
+const FLOOR_DB: f64 = 60.0;
 
-/// Number of perceptual-frequency bars across the display.
-const RTA_BANDS: usize = 60;
+static NEXT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Distinct trace colours, cycled by series index. A dedicated palette keeps
 /// overlaid traces legible regardless of the channels' own (often similar)
@@ -44,7 +48,7 @@ const PALETTE: [&str; 8] = [
 ];
 
 /// dB gridlines drawn across the plot.
-const DB_LINES: [f64; 4] = [0.0, -24.0, -48.0, -72.0];
+const DB_LINES: &[f64] = &[0.0, -10.0, -20.0, -30.0, -40.0, -50.0, -60.0];
 
 /// Frequency gridlines/labels (Hz), drawn only where they fall within range.
 const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
@@ -134,54 +138,40 @@ struct Series {
     equalizers: Vec<crate::state::Plugin>,
 }
 
-/// A perceptual-frequency band backed by one disjoint range of FFT bins.
+/// One native logarithmic range and its exact horizontal extent.
 struct Band {
-    lo: usize,
-    hi: usize,
     f_lo: f64,
     f_hi: f64,
     t_lo: f64,
     t_hi: f64,
 }
 
-/// Build display bands without pretending the FFT has more low-frequency
-/// resolution than it does. Perceptual slot boundaries that round to the same
-/// FFT bin are merged into one wider bar; every resulting bin range is
-/// non-overlapping and contiguous.
-fn analyzer_bands(view: &Viewport, bin_count: usize) -> Vec<Band> {
-    let bin_hz = view.f_max / bin_count as f64;
-    let mut bands = Vec::with_capacity(RTA_BANDS);
-    let mut lo = 0;
-    let mut start_slot = 0;
+fn analyzer_bands(view: &Viewport, ranges: &[api::SpectrumBand]) -> Vec<Band> {
+    ranges
+        .iter()
+        .map(|range| Band {
+            f_lo: f64::from(range.lower_hz),
+            f_hi: f64::from(range.upper_hz),
+            t_lo: view.x_of(f64::from(range.lower_hz)) / view.width,
+            t_hi: view.x_of(f64::from(range.upper_hz)) / view.width,
+        })
+        .collect()
+}
 
-    for end_slot in 1..=RTA_BANDS {
-        let t_hi = end_slot as f64 / RTA_BANDS as f64;
-        let hi = ((view.freq_at(t_hi) / bin_hz).round() as usize).min(bin_count);
-
-        if hi <= lo {
-            continue;
-        }
-
-        bands.push(Band {
-            lo,
-            hi,
-            f_lo: lo as f64 * bin_hz,
-            f_hi: hi as f64 * bin_hz,
-            t_lo: start_slot as f64 / RTA_BANDS as f64,
-            t_hi,
-        });
-        lo = hi;
-        start_slot = end_slot;
-    }
-
-    bands
+fn bands_for_width(width: f64) -> usize {
+    let bands = (width / 6.0).round() as usize;
+    let quantized = bands.div_ceil(4) * 4;
+    quantized.clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS)
 }
 
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetSamples(GlobalSamples),
+    SetWs(ws::Handle),
     Hover(Option<f64>),
     SetRelease(Release),
+    Resize(f64),
+    AnalyzerResponse(Result<ws::RawPacket, ws::Error>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -206,6 +196,10 @@ pub(crate) struct Rta {
     _global_handle: ContextHandle<Global>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
+    ws: ws::Handle,
+    _ws_handle: ContextHandle<ws::Handle>,
+    errors: ErrorSink,
+    _errors_handle: ContextHandle<ErrorSink>,
     hover: Option<f64>,
     svg_ref: NodeRef,
     release: Release,
@@ -213,6 +207,12 @@ pub(crate) struct Rta {
     /// Browser monotonic clock, acquired once rather than looked up for every
     /// spectrum frame.
     performance: Option<Performance>,
+    view_id: u32,
+    requested_bands: usize,
+    registered: bool,
+    setting: ws::Request,
+    resize_observer: Option<ResizeObserver>,
+    resize_callback: Option<Closure<dyn FnMut()>>,
 }
 
 impl Component for Rta {
@@ -228,29 +228,139 @@ impl Component for Rta {
             .link()
             .context(ctx.link().callback(Msg::SetSamples))
             .expect_throw("missing global samples");
+        let (ws, _ws_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetWs))
+            .expect_throw("missing ws");
+        let (errors, _errors_handle) = ctx
+            .link()
+            .context::<ErrorSink>(Callback::noop())
+            .expect_throw("missing error sink");
 
         Self {
             global,
             _global_handle,
             samples,
             _samples_handle,
+            ws,
+            _ws_handle,
+            errors,
+            _errors_handle,
             hover: None,
             svg_ref: NodeRef::default(),
             release: Release::Medium,
             released: RefCell::new(ReleaseDisplay::default()),
             performance: web_sys::window().and_then(|window| window.performance()),
+            view_id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
+            requested_bands: api::DEFAULT_SPECTRUM_BANDS,
+            registered: false,
+            setting: ws::Request::default(),
+            resize_observer: None,
+            resize_callback: None,
         }
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetGlobal(global) => self.global = global,
             Msg::SetSamples(samples) => self.samples = samples,
+            Msg::SetWs(ws) => {
+                self.ws = ws;
+                self.registered = false;
+
+                if let Some(element) = self.svg_ref.cast::<Element>() {
+                    ctx.link()
+                        .send_message(Msg::Resize(element.get_bounding_client_rect().width()));
+                }
+            }
             Msg::Hover(hover) => self.hover = hover,
             Msg::SetRelease(release) => self.release = release,
+            Msg::Resize(width) => {
+                let bands = bands_for_width(width);
+
+                if self.registered && bands == self.requested_bands {
+                    return false;
+                }
+
+                self.requested_bands = bands;
+                self.registered = true;
+                self.setting = self
+                    .ws
+                    .request()
+                    .body(api::SetAnalyzerSettingRequest {
+                        view_id: self.view_id,
+                        key: "bands",
+                        value: PluginValue::Int(bands as i64),
+                    })
+                    .on_raw_packet(ctx.link().callback(Msg::AnalyzerResponse))
+                    .send();
+                return false;
+            }
+            Msg::AnalyzerResponse(response) => {
+                let result = response
+                    .map_err(|error| Error::new(Message::UpdatingConfig, error))
+                    .and_then(|packet| {
+                        let api::Empty = packet
+                            .decode()
+                            .map_err(|error| Error::new(Message::UpdatingConfig, error))?;
+                        Ok(())
+                    });
+
+                if let Err(error) = result {
+                    self.errors.emit(error);
+                }
+
+                return false;
+            }
         }
 
         true
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if self.resize_observer.is_none() {
+            let svg_ref = self.svg_ref.clone();
+            let link = ctx.link().clone();
+            let callback = Closure::new(move || {
+                let Some(element) = svg_ref.cast::<Element>() else {
+                    return;
+                };
+
+                link.send_message(Msg::Resize(element.get_bounding_client_rect().width()));
+            });
+            let observer = ResizeObserver::new(callback.as_ref().unchecked_ref())
+                .expect_throw("resize observer");
+
+            self.resize_observer = Some(observer);
+            self.resize_callback = Some(callback);
+        }
+
+        // The main analyzer initially renders a waiting state without an SVG.
+        // Observe on every render so the plot is picked up as soon as its first
+        // spectrum arrives; observing the same element again is idempotent.
+        if let (Some(observer), Some(element)) = (
+            self.resize_observer.as_ref(),
+            self.svg_ref.cast::<Element>(),
+        ) {
+            observer.observe(&element);
+        }
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        if let Some(observer) = self.resize_observer.take() {
+            observer.disconnect();
+        }
+
+        // Sending is synchronous; dropping the returned handle only discards
+        // the response callback while this component is going away.
+        _ = self
+            .ws
+            .request()
+            .body(api::RemoveAnalyzerViewRequest {
+                view_id: self.view_id,
+            })
+            .on_raw_packet(Callback::noop())
+            .send();
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -354,9 +464,7 @@ impl Component for Rta {
             })
             .collect();
 
-        // The number of published bins fixes the FFT size (`FFT_SIZE = 2 * bins`).
-        // Find it from any channel that already has a spectrum.
-        let bin_count = traces
+        let published_count = traces
             .iter()
             .filter_map(|(t, channel, ..)| borrow.spectrum(*t, *channel))
             .map(<[f32]>::len)
@@ -364,30 +472,34 @@ impl Component for Rta {
 
         // The main analyzer waits for real spectrum data. An embedded equalizer
         // can draw its response immediately, before its first analyzer frame.
-        if (bin_count.is_none() && ctx.props().target.is_none()) || sample_rate <= 0.0 {
+        if (published_count.is_none() && ctx.props().target.is_none()) || sample_rate <= 0.0 {
             return html! {
                 <div class="rta">
                     <div class="rta-empty">{"Waiting for audio…"}</div>
                 </div>
             };
         }
-        let n = bin_count.unwrap_or(2048);
 
         let f_max = sample_rate / 2.0;
+        let ranges = if borrow.spectrum_bands().len() == published_count.unwrap_or_default() {
+            borrow.spectrum_bands().to_vec()
+        } else {
+            (0..self.requested_bands)
+                .map(|index| api::spectrum_band(index, self.requested_bands, sample_rate as u32))
+                .collect()
+        };
 
-        // Define the display before making its bands. This is important at the low
-        // edge: deriving bands from FFT-bin logarithms and then drawing them on a
-        // zero-origin axis leaves a large empty interval after DC.
         let view = Viewport {
             width: VB_W,
             height: VB_H,
             f_min: 0.0,
             f_max,
+            zero_fraction: 1.0 / ranges.len().max(1) as f64,
             floor_db: FLOOR_DB,
             ceiling_db: ctx.props().ceiling_db,
         };
 
-        let bands = analyzer_bands(&view, n);
+        let bands = analyzer_bands(&view, &ranges);
 
         let x_of = |f: f64| view.x_of(f);
         let y_of = |db: f64| view.y_of(db);
@@ -405,20 +517,16 @@ impl Component for Rta {
             .iter()
             .enumerate()
             .filter_map(|(i, (target, channel, name, host))| {
-                let bins = borrow.spectrum(*target, *channel)?;
+                let magnitudes = borrow.spectrum(*target, *channel)?;
 
-                if bins.len() < 3 {
+                if magnitudes.len() < 3 {
                     return None;
                 }
 
-                let incoming = bands
+                let incoming = magnitudes
                     .iter()
-                    .map(|b| {
-                        let hi = b.hi.min(bins.len());
-                        let lo = b.lo.min(hi.saturating_sub(1));
-                        let mag = bins[lo..hi].iter().copied().fold(0.0f32, f32::max);
-                        20.0 * mag.max(1e-6).log10()
-                    })
+                    .take(bands.len())
+                    .map(|&mag| 20.0 * mag.max(1e-6).log10())
                     .collect();
                 let db = released.apply((*target, *channel), incoming, elapsed, self.release);
 
@@ -447,7 +555,7 @@ impl Component for Rta {
         let db_lines = if ctx.props().ceiling_db > 0.0 {
             let mut lines = Vec::with_capacity(DB_LINES.len() + 1);
             lines.push(ctx.props().ceiling_db);
-            lines.extend(DB_LINES);
+            lines.extend(DB_LINES.iter().copied());
             lines
         } else {
             DB_LINES.to_vec()
@@ -509,7 +617,7 @@ impl Component for Rta {
         // The analyzer has one bar per frequency band. Multiple enabled sources
         // contribute their loudest value to it; their individual values remain in
         // the hover readout below.
-        let gap = VB_W / RTA_BANDS as f64 * 0.14;
+        let gap = VB_W / bands.len().max(1) as f64 * 0.14;
         let bars = bands.iter().enumerate().map(|(band_index, band)| {
             let db = series
                 .iter()
@@ -569,8 +677,7 @@ impl Component for Rta {
 
         let readout = match hover {
             Some(t) => {
-                // Map the hover fraction back to a frequency, then to its band.
-                let freq = view.freq_at(t);
+                // Map the hover fraction to the variable-width band occupying it.
                 let bi = bands
                     .iter()
                     .position(|b| t < b.t_hi)
@@ -722,12 +829,12 @@ fn magnitude_color(db: f32) -> String {
     const ORANGE: [u8; 3] = [255, 152, 0];
     const RED: [u8; 3] = [244, 52, 52];
 
-    let (from, to, amount) = if db <= -20.0 {
+    let (from, to, amount) = if db <= BAND1 {
         (BLUE, BLUE, 0.0)
-    } else if db < -10.0 {
-        (BLUE, ORANGE, (db + 20.0) / 10.0)
+    } else if db < BAND2 {
+        (BLUE, ORANGE, (db - BAND1) / (BAND2 - BAND1))
     } else {
-        (ORANGE, RED, ((db + 10.0) / 10.0).clamp(0.0, 1.0))
+        (ORANGE, RED, ((db - BAND2) / (0.0 - BAND2)).clamp(0.0, 1.0))
     };
 
     let mix = |channel: usize| {
@@ -740,7 +847,10 @@ fn magnitude_color(db: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Release, ReleaseDisplay, magnitude_color};
+    use super::{
+        BAND1, BAND2, FLOOR_DB, Release, ReleaseDisplay, Viewport, analyzer_bands, bands_for_width,
+        magnitude_color,
+    };
     use api::{PortId, SampleTarget};
 
     #[test]
@@ -754,11 +864,11 @@ mod tests {
         );
         assert_eq!(
             display.apply((target, 0), vec![-10.0], 0.1, Release::Medium),
-            vec![-10.0]
+            vec![BAND2]
         );
         assert_eq!(
             display.apply((target, 0), vec![-50.0], 0.1, Release::Medium),
-            vec![-22.0]
+            vec![BAND1]
         );
     }
 
@@ -769,5 +879,35 @@ mod tests {
         assert_eq!(magnitude_color(-15.0), "rgb(150, 145, 128)");
         assert_eq!(magnitude_color(-10.0), "rgb(255, 152, 0)");
         assert_eq!(magnitude_color(0.0), "rgb(244, 52, 52)");
+    }
+
+    #[test]
+    fn native_bands_are_contiguous_in_frequency_and_display_space() {
+        let view = Viewport {
+            width: 1000.0,
+            height: 300.0,
+            f_min: 0.0,
+            f_max: 24_000.0,
+            zero_fraction: 1.0 / api::DEFAULT_SPECTRUM_BANDS as f64,
+            floor_db: FLOOR_DB,
+            ceiling_db: 0.0,
+        };
+        let ranges = (0..api::DEFAULT_SPECTRUM_BANDS)
+            .map(|index| api::spectrum_band(index, api::DEFAULT_SPECTRUM_BANDS, 48_000))
+            .collect::<Vec<_>>();
+        let bands = analyzer_bands(&view, &ranges);
+
+        assert_eq!(bands.first().map(|band| band.f_lo), Some(0.0));
+        assert_eq!(bands.last().map(|band| band.f_hi), Some(24_000.0));
+        assert!(bands.windows(2).all(|pair| {
+            (pair[0].f_hi - pair[1].f_lo).abs() < 0.01 && (pair[0].t_hi - pair[1].t_lo).abs() < 1e-9
+        }));
+    }
+
+    #[test]
+    fn rendered_width_selects_a_bounded_quantized_resolution() {
+        assert_eq!(bands_for_width(96.0), api::MIN_SPECTRUM_BANDS);
+        assert_eq!(bands_for_width(380.0), 64);
+        assert_eq!(bands_for_width(10_000.0), api::MAX_SPECTRUM_BANDS);
     }
 }

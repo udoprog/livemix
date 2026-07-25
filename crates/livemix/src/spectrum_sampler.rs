@@ -17,9 +17,9 @@ const FRAME: Duration = Duration::from_millis(33);
 /// them out to all clients.
 ///
 /// Only targets with analysis enabled are read, so when nothing is being
-/// analyzed this does no work beyond the timer tick. The FFT itself is computed
-/// inline in the audio backend and published to lock-free cells; this component
-/// only snapshots those cells, mirroring [`GainSampler`].
+/// analyzed this does no work beyond the timer tick. The logarithmic filter
+/// bank is advanced inline in the audio backend and published to shared cells;
+/// this component only snapshots those cells, mirroring [`GainSampler`].
 ///
 /// The per-frame snapshot is built into a reused [`SpectraFrame`] and handed to
 /// each client's double-buffered exchange, so a steady stream of frames never

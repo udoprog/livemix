@@ -1,195 +1,203 @@
-//! Frequency-domain (spectrum) analysis for mixer channels.
+//! Native logarithmic spectrum analysis for mixer channels.
 //!
-//! A [`SpectrumRing`] accumulates the most recent [`FFT_SIZE`] samples of a
-//! single signal in a circular buffer, cheaply, inside the realtime audio
-//! process cycle. Periodically — every [`HOP`] samples — the shared
-//! [`SpectrumEngine`] runs a windowed FFT over that buffer and produces per-bin
-//! magnitudes, which are published to the UI just like the peak meters.
+//! A conventional FFT produces equally spaced frequencies and has to reuse
+//! low bins when a logarithmic display asks for more resolution than it
+//! contains. This analyzer instead runs a configurable fractional-octave
+//! filter bank. Every published value is measured by its own band-pass filter
+//! (with a DC-to-20 Hz low-pass for the first band), so adjacent logarithmic
+//! bars never alias the same linear bin.
 //!
-//! The design mirrors the metering pipeline: cheap accumulation happens inline
-//! per target, while the comparatively expensive transform runs at most once per
-//! cycle in a dedicated pass. The FFT plan, window and scratch buffers all live
-//! on the [`SpectrumEngine`] and are reused across every analyzed target, so no
-//! allocation happens on the audio thread and only opted-in targets pay the
-//! transform cost.
+//! Filter state lives with each analyzed signal and is advanced only while that
+//! target has analysis enabled. Coefficients and state use fixed-capacity
+//! arrays, so changing the active band count or processing audio never allocates
+//! on the realtime thread.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
-use api::MAX_CHANNELS;
-use rustfft::num_complex::Complex;
-use rustfft::{Fft, FftPlanner};
+use api::{MAX_CHANNELS, PluginValue};
 
-/// The number of time-domain samples per analysis window.
-///
-/// At a 48 kHz graph rate this is a frequency resolution of ~11.7 Hz per bin,
-/// which gives the low end enough detail for the analyzer to be useful while
-/// configuring equalizers.
-pub(crate) const FFT_SIZE: usize = 4096;
+use crate::plugins::ConfigKey;
 
-/// The number of magnitude bins published per frame: DC up to (but excluding)
-/// the Nyquist frequency.
-pub(crate) const BINS: usize = FFT_SIZE / 2;
+/// Fixed storage capacity used by the shared spectrum cells.
+pub(crate) const BINS: usize = api::MAX_SPECTRUM_BANDS;
 
-/// How many new samples must arrive before a fresh window is analyzed. At
-/// 48 kHz this is about 21 ms, fast enough to keep the 30 fps display supplied
-/// with fresh data without transforming every process cycle.
+/// How many new samples pass before a fresh set of magnitudes can be published.
+/// At 48 kHz this is about 21 ms, comfortably faster than the 30 fps UI stream.
 const HOP: usize = 1024;
 
-/// Shared FFT machinery, reused across every analyzed target on the audio
-/// thread. Holds the plan, the analysis window and all scratch buffers so that
-/// [`analyze`] never allocates.
-///
-/// [`analyze`]: SpectrumEngine::analyze
-pub(crate) struct SpectrumEngine {
-    fft: Arc<dyn Fft<f32>>,
-    /// Periodic Hann window applied before the transform.
-    window: Box<[f32; FFT_SIZE]>,
-    /// Coherent-gain normalization so a full-scale sinusoid reads about 1.0.
-    scale: f32,
-    /// Reused complex work buffer the transform runs in-place over.
-    buf: Box<[Complex<f32>; FFT_SIZE]>,
-    /// Reused FFT scratch buffer.
-    scratch: Box<[Complex<f32>]>,
-    /// Reused magnitude output, one channel's [`BINS`] after another.
-    ///
-    /// A multi-channel target is analyzed a channel at a time into this one
-    /// buffer, so its whole frame is assembled here and published in a single
-    /// store, and no per-target scratch is needed.
-    mags: Box<[f32; MAX_CHANNELS * BINS]>,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpectrumConfig {
+    pub(crate) rate: u32,
+    pub(crate) bands: usize,
 }
 
-impl SpectrumEngine {
-    /// Plan the FFT and precompute the window. Allocates once, off the audio
-    /// thread's hot path.
-    pub(crate) fn new() -> Self {
-        let fft = FftPlanner::new().plan_fft_forward(FFT_SIZE);
-        let scratch =
-            vec![Complex::new(0.0, 0.0); fft.get_inplace_scratch_len()].into_boxed_slice();
+/// Validate and normalize one analyzer setting at the control-plane boundary.
+pub(crate) fn normalize_setting(key: &ConfigKey, value: &PluginValue) -> Option<PluginValue> {
+    if !key.matches("bands") {
+        return None;
+    }
 
-        let mut window = Box::new([0.0f32; FFT_SIZE]);
-        let mut sum = 0.0f32;
+    let bands = value.as_i64()?;
+    let bands = usize::try_from(bands)
+        .ok()?
+        .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
+    Some(PluginValue::Int(bands as i64))
+}
 
-        for (i, w) in window.iter_mut().enumerate() {
-            let v = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_SIZE as f32).cos();
-            *w = v;
-            sum += v;
+#[derive(Clone, Copy, Default)]
+struct Coeffs {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    envelope: f32,
+}
+
+impl Coeffs {
+    fn for_band(index: usize, bands: usize, rate: u32) -> Self {
+        let range = api::spectrum_band(index, bands, rate);
+        let rate = rate.max(1) as f32;
+        let bandwidth = (range.upper_hz - range.lower_hz).max(0.1);
+
+        if index == 0 {
+            let omega = std::f32::consts::TAU * range.upper_hz / rate;
+            let (sin, cos) = omega.sin_cos();
+            let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+            let a0 = 1.0 + alpha;
+
+            return Self {
+                b0: (1.0 - cos) * 0.5 / a0,
+                b1: (1.0 - cos) / a0,
+                b2: (1.0 - cos) * 0.5 / a0,
+                a1: -2.0 * cos / a0,
+                a2: (1.0 - alpha) / a0,
+                envelope: envelope_coefficient(bandwidth, rate),
+            };
         }
 
-        // A single-bin sinusoid spreads across the positive and negative
-        // frequencies, so the amplitude is `2 / sum(window)` per magnitude.
-        let scale = if sum > 0.0 { 2.0 / sum } else { 0.0 };
+        let center = (range.lower_hz * range.upper_hz).sqrt();
+        let q = (center / bandwidth).max(0.1);
+        let omega = std::f32::consts::TAU * center / rate;
+        let (sin, cos) = omega.sin_cos();
+        let alpha = sin / (2.0 * q);
+        let a0 = 1.0 + alpha;
 
+        // RBJ constant-peak-gain band pass. A sinusoid at the geometric centre
+        // reads at unity after the filter and envelope have settled.
         Self {
-            fft,
-            window,
-            scale,
-            buf: Box::new([Complex::new(0.0, 0.0); FFT_SIZE]),
-            scratch,
-            mags: Box::new([0.0; MAX_CHANNELS * BINS]),
+            b0: alpha / a0,
+            b1: 0.0,
+            b2: -alpha / a0,
+            a1: -2.0 * cos / a0,
+            a2: (1.0 - alpha) / a0,
+            envelope: envelope_coefficient(bandwidth, rate),
         }
-    }
-
-    /// Window and transform the samples currently held in `ring`, writing the
-    /// resulting magnitudes into `channel`'s slot of the shared output.
-    ///
-    /// Read the result back with [`SpectrumEngine::mags`]; it stays valid until
-    /// the next call for that channel.
-    pub(crate) fn analyze(&mut self, ring: &SpectrumRing, channel: usize) {
-        let Some(out) = self
-            .mags
-            .get_mut(channel * BINS..channel.saturating_add(1) * BINS)
-        else {
-            return;
-        };
-
-        // `pos` is the next write slot, i.e. the oldest sample once the ring is
-        // full, so reading forward from it yields oldest-to-newest order.
-        let pos = ring.pos;
-
-        for (i, slot) in self.buf.iter_mut().enumerate() {
-            let s = ring.data[(pos + i) % FFT_SIZE];
-            *slot = Complex::new(s * self.window[i], 0.0);
-        }
-
-        self.fft
-            .process_with_scratch(&mut self.buf[..], &mut self.scratch);
-
-        for (k, m) in out.iter_mut().enumerate() {
-            *m = self.buf[k].norm() * self.scale;
-        }
-    }
-
-    /// The magnitudes produced for the first `channels` channels, as one
-    /// contiguous run of `channels * BINS` values.
-    #[inline]
-    pub(crate) fn mags(&self, channels: usize) -> &[f32] {
-        let len = channels.min(MAX_CHANNELS) * BINS;
-        &self.mags[..len]
     }
 }
 
-/// Per-target circular accumulator of the most recent [`FFT_SIZE`] samples.
-///
-/// Pushing samples is cheap and happens inline while processing; the transform
-/// is deferred to [`SpectrumEngine::analyze`] once [`take_ready`] reports a full
-/// hop has elapsed.
-///
-/// [`take_ready`]: SpectrumRing::take_ready
+#[inline]
+fn envelope_coefficient(bandwidth: f32, rate: f32) -> f32 {
+    (1.0 - (-std::f32::consts::TAU * bandwidth / rate).exp()).clamp(0.0, 1.0)
+}
+
+#[derive(Clone, Copy, Default)]
+struct BandFilter {
+    coeffs: Coeffs,
+    z1: f32,
+    z2: f32,
+    power: f32,
+}
+
+impl BandFilter {
+    #[inline]
+    fn process(&mut self, sample: f32) {
+        // Transposed direct-form II keeps two history values and is well
+        // behaved for the high-Q filters at the bottom of the analyzer.
+        let output = self.coeffs.b0 * sample + self.z1;
+        self.z1 = self.coeffs.b1 * sample - self.coeffs.a1 * output + self.z2;
+        self.z2 = self.coeffs.b2 * sample - self.coeffs.a2 * output;
+
+        let square = output * output;
+        self.power += self.coeffs.envelope * (square - self.power);
+    }
+
+    #[inline]
+    fn magnitude(&self) -> f32 {
+        // Convert sinusoidal mean-square back to peak amplitude.
+        (2.0 * self.power.max(0.0)).sqrt()
+    }
+}
+
+/// Per-channel fractional-octave analyzer state.
 #[derive(Clone)]
 pub(crate) struct SpectrumRing {
-    data: Box<[f32; FFT_SIZE]>,
-    /// Next write position; also the oldest sample once the buffer is full.
-    pos: usize,
-    /// Number of samples written so far, capped at [`FFT_SIZE`].
-    filled: usize,
-    /// Samples accumulated since the last analyzed window.
+    filters: Box<[BandFilter; BINS]>,
+    rate: u32,
+    bands: usize,
     since_hop: usize,
 }
 
 impl Default for SpectrumRing {
-    #[inline]
     fn default() -> Self {
         Self {
-            data: Box::new([0.0; FFT_SIZE]),
-            pos: 0,
-            filled: 0,
+            filters: Box::new([BandFilter::default(); BINS]),
+            rate: 0,
+            bands: 0,
             since_hop: 0,
         }
     }
 }
 
 impl SpectrumRing {
-    /// Append a block of samples to the ring, overwriting the oldest.
-    #[inline]
-    pub(crate) fn push(&mut self, samples: &[f32]) {
-        for &s in samples {
-            self.data[self.pos] = s;
-            self.pos = (self.pos + 1) % FFT_SIZE;
-            self.filled = (self.filled + 1).min(FFT_SIZE);
-            self.since_hop += 1;
+    fn configure(&mut self, config: SpectrumConfig) {
+        let bands = config
+            .bands
+            .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
+
+        if self.rate == config.rate && self.bands == bands {
+            return;
+        }
+
+        self.rate = config.rate;
+        self.bands = bands;
+        self.since_hop = 0;
+
+        for (index, filter) in self.filters.iter_mut().enumerate() {
+            *filter = if index < bands {
+                BandFilter {
+                    coeffs: Coeffs::for_band(index, bands, config.rate),
+                    ..BandFilter::default()
+                }
+            } else {
+                BandFilter::default()
+            };
         }
     }
 
-    /// Append a block of samples scaled by `gain`, overwriting the oldest.
-    ///
-    /// This is what lets a tap analyze a gain-adjusted view of a signal — a
-    /// post-fader meter on a pre-fader block, say — without materializing a
-    /// scaled copy of the block on the audio thread.
     #[inline]
-    pub(crate) fn push_scaled(&mut self, samples: &[f32], gain: f32) {
-        for &s in samples {
-            self.data[self.pos] = s * gain;
-            self.pos = (self.pos + 1) % FFT_SIZE;
-            self.filled = (self.filled + 1).min(FFT_SIZE);
-            self.since_hop += 1;
-        }
+    pub(crate) fn push(&mut self, samples: &[f32], config: SpectrumConfig) {
+        self.push_scaled(samples, 1.0, config);
     }
 
-    /// Whether a fresh window is ready to analyze. Resets the hop counter so the
-    /// next window is analyzed once another [`HOP`] samples have arrived.
+    #[inline]
+    pub(crate) fn push_scaled(&mut self, samples: &[f32], gain: f32, config: SpectrumConfig) {
+        self.configure(config);
+
+        for &sample in samples {
+            let sample = sample * gain;
+
+            for filter in self.filters.iter_mut().take(self.bands) {
+                filter.process(sample);
+            }
+        }
+
+        self.since_hop = self.since_hop.saturating_add(samples.len());
+    }
+
     #[inline]
     pub(crate) fn take_ready(&mut self) -> bool {
-        if self.filled >= FFT_SIZE && self.since_hop >= HOP {
+        if self.bands > 0 && self.since_hop >= HOP {
             self.since_hop = 0;
             true
         } else {
@@ -197,131 +205,240 @@ impl SpectrumRing {
         }
     }
 
-    /// Reset the ring to silence, e.g. when a port is cleared.
+    #[inline]
+    fn magnitudes(&self) -> impl Iterator<Item = f32> + '_ {
+        self.filters
+            .iter()
+            .take(self.bands)
+            .map(BandFilter::magnitude)
+    }
+
     #[inline]
     pub(crate) fn reset(&mut self) {
-        self.data.fill(0.0);
-        self.pos = 0;
-        self.filled = 0;
+        self.filters.fill(BandFilter::default());
+        self.rate = 0;
+        self.bands = 0;
         self.since_hop = 0;
+    }
+}
+
+/// Shared output staging and aggregate configuration for every analyzer view.
+pub(crate) struct SpectrumEngine {
+    mags: Box<[f32; MAX_CHANNELS * BINS]>,
+    views: BTreeMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>,
+    bands: usize,
+}
+
+impl SpectrumEngine {
+    pub(crate) fn new() -> Self {
+        Self {
+            mags: Box::new([0.0; MAX_CHANNELS * BINS]),
+            views: BTreeMap::new(),
+            bands: api::DEFAULT_SPECTRUM_BANDS,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn config(&self, rate: u32) -> SpectrumConfig {
+        SpectrumConfig {
+            rate,
+            bands: self.bands,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn bands(&self) -> usize {
+        self.bands
+    }
+
+    pub(crate) fn set_setting(
+        &mut self,
+        client_id: usize,
+        view_id: u32,
+        key: ConfigKey,
+        value: PluginValue,
+    ) {
+        let settings = self.views.entry((client_id, view_id)).or_default();
+
+        if settings.get(&key) == Some(&value) {
+            return;
+        }
+
+        settings.insert(key, value);
+        self.reconfigure();
+    }
+
+    pub(crate) fn remove_view(&mut self, client_id: usize, view_id: u32) {
+        if self.views.remove(&(client_id, view_id)).is_some() {
+            self.reconfigure();
+        }
+    }
+
+    fn reconfigure(&mut self) {
+        self.bands = self
+            .views
+            .values()
+            .flat_map(BTreeMap::iter)
+            .filter(|(key, _)| key.matches("bands"))
+            .filter_map(|(_, value)| value.as_i64())
+            .filter_map(|bands| usize::try_from(bands).ok())
+            .max()
+            .unwrap_or(api::DEFAULT_SPECTRUM_BANDS)
+            .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
+    }
+
+    pub(crate) fn analyze(&mut self, ring: &SpectrumRing, channel: usize) {
+        let Some(out) = self
+            .mags
+            .get_mut(channel * self.bands..channel.saturating_add(1) * self.bands)
+        else {
+            return;
+        };
+
+        for (out, magnitude) in out.iter_mut().zip(ring.magnitudes()) {
+            *out = magnitude;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn mags(&self, channels: usize) -> &[f32] {
+        let len = channels.min(MAX_CHANNELS) * self.bands;
+        &self.mags[..len]
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BINS, FFT_SIZE, HOP, SpectrumEngine, SpectrumRing};
+    use api::PluginValue;
 
-    #[test]
-    fn ring_not_ready_until_full() {
+    use super::{HOP, SpectrumEngine, SpectrumRing, normalize_setting};
+    use crate::plugins::ConfigKey;
+
+    const RATE: u32 = 48_000;
+
+    fn tone(frequency: f32, samples: usize) -> Vec<f32> {
+        (0..samples)
+            .map(|n| (std::f32::consts::TAU * frequency * n as f32 / RATE as f32).sin())
+            .collect()
+    }
+
+    fn analyze(frequency: f32, gain: f32) -> Vec<f32> {
+        let mut engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
         let mut ring = SpectrumRing::default();
-        ring.push(&vec![0.0; FFT_SIZE - 1]);
-        assert!(!ring.take_ready());
-        ring.push(&[0.0]);
+        ring.push_scaled(&tone(frequency, RATE as usize), gain, config);
         assert!(ring.take_ready());
+        engine.analyze(&ring, 0);
+        engine.mags(1).to_vec()
+    }
+
+    fn peak(values: &[f32]) -> usize {
+        values
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .map(|(index, _)| index)
+            .unwrap()
     }
 
     #[test]
     fn ring_ready_every_hop() {
+        let engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
         let mut ring = SpectrumRing::default();
-        ring.push(&vec![0.0; FFT_SIZE]);
-        assert!(ring.take_ready());
-        // Not ready again until another hop has been pushed.
-        ring.push(&vec![0.0; HOP - 1]);
+        ring.push(&vec![0.0; HOP - 1], config);
         assert!(!ring.take_ready());
-        ring.push(&[0.0]);
+        ring.push(&[0.0], config);
         assert!(ring.take_ready());
     }
 
     #[test]
-    fn detects_a_pure_tone() {
-        let mut engine = SpectrumEngine::new();
-        let mut ring = SpectrumRing::default();
+    fn detects_a_pure_tone_in_its_native_band() {
+        let frequency = 1_000.0;
+        let mags = analyze(frequency, 1.0);
+        let band = peak(&mags);
+        let range = api::spectrum_band(band, mags.len(), RATE);
 
-        // A sinusoid at exactly bin 64 so it lands cleanly in one bin.
-        let bin = 64usize;
-        let samples: Vec<f32> = (0..FFT_SIZE)
-            .map(|n| (std::f32::consts::TAU * bin as f32 * n as f32 / FFT_SIZE as f32).sin())
-            .collect();
+        assert!(
+            range.lower_hz <= frequency && frequency <= range.upper_hz,
+            "{frequency} Hz peaked in {}–{} Hz",
+            range.lower_hz,
+            range.upper_hz
+        );
+        assert!(
+            (0.8..=1.2).contains(&mags[band]),
+            "centre magnitude {} should be close to unity",
+            mags[band]
+        );
+    }
 
-        ring.push(&samples);
-        assert!(ring.take_ready());
+    #[test]
+    fn distinct_low_tones_land_in_distinct_bands() {
+        let low = analyze(25.0, 1.0);
+        let high = analyze(40.0, 1.0);
+        assert_ne!(peak(&low), peak(&high));
+    }
 
-        engine.analyze(&ring, 0);
-        let mags = engine.mags(1);
-        assert_eq!(mags.len(), BINS);
+    #[test]
+    fn push_scaled_scales_the_spectrum() {
+        let plain = analyze(1_000.0, 1.0);
+        let scaled = analyze(1_000.0, 0.25);
+        let band = peak(&plain);
 
-        let peak = mags
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-            .map(|(i, _)| i)
-            .unwrap();
-
-        assert_eq!(peak, bin, "peak bin {peak} should be {bin}");
-        // A full-scale tone should read close to unit amplitude.
-        assert!(mags[bin] > 0.8, "amplitude {} too low", mags[bin]);
+        assert!(
+            (plain[band] * 0.25 - scaled[band]).abs() < 1e-3,
+            "{} scaled should be {}",
+            plain[band] * 0.25,
+            scaled[band]
+        );
     }
 
     #[test]
     fn channels_land_in_their_own_slots() {
         let mut engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
 
-        let tone = |bin: usize| -> Vec<f32> {
-            (0..FFT_SIZE)
-                .map(|n| (std::f32::consts::TAU * bin as f32 * n as f32 / FFT_SIZE as f32).sin())
-                .collect()
-        };
-
-        let peak_of = |mags: &[f32]| -> usize {
-            mags.iter()
-                .enumerate()
-                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                .map(|(i, _)| i)
-                .unwrap()
-        };
-
-        for (channel, bin) in [(0usize, 64usize), (1, 128)] {
+        for (channel, frequency) in [(0, 500.0), (1, 2_000.0)] {
             let mut ring = SpectrumRing::default();
-            ring.push(&tone(bin));
+            ring.push(&tone(frequency, RATE as usize), config);
             assert!(ring.take_ready());
             engine.analyze(&ring, channel);
         }
 
-        // Both channels are still there afterwards, each with its own tone.
+        let bands = engine.bands();
         let mags = engine.mags(2);
-        assert_eq!(mags.len(), 2 * BINS);
-        assert_eq!(peak_of(&mags[..BINS]), 64);
-        assert_eq!(peak_of(&mags[BINS..]), 128);
+        assert_ne!(peak(&mags[..bands]), peak(&mags[bands..]));
     }
 
     #[test]
-    fn push_scaled_scales_the_spectrum() {
+    fn active_views_select_the_highest_requested_resolution() {
+        let key = "bands".parse::<ConfigKey>().unwrap();
         let mut engine = SpectrumEngine::new();
 
-        let samples: Vec<f32> = (0..FFT_SIZE)
-            .map(|n| (std::f32::consts::TAU * 64.0 * n as f32 / FFT_SIZE as f32).sin())
-            .collect();
+        engine.set_setting(1, 1, key.clone(), PluginValue::Int(96));
+        engine.set_setting(1, 2, key.clone(), PluginValue::Int(48));
+        assert_eq!(engine.bands(), 96);
 
-        let mut plain = SpectrumRing::default();
-        plain.push(&samples);
-        assert!(plain.take_ready());
-        engine.analyze(&plain, 0);
-        let plain = engine.mags(1).to_vec();
+        engine.remove_view(1, 1);
+        assert_eq!(engine.bands(), 48);
+        engine.remove_view(1, 2);
+        assert_eq!(engine.bands(), api::DEFAULT_SPECTRUM_BANDS);
+    }
 
-        let mut scaled = SpectrumRing::default();
-        scaled.push_scaled(&samples, 0.25);
-        assert!(scaled.take_ready());
-        engine.analyze(&scaled, 0);
-        let scaled = engine.mags(1).to_vec();
+    #[test]
+    fn analyzer_settings_are_normalized_at_the_boundary() {
+        let key = "bands".parse::<ConfigKey>().unwrap();
+        assert_eq!(
+            normalize_setting(&key, &PluginValue::Int(1)),
+            Some(PluginValue::Int(api::MIN_SPECTRUM_BANDS as i64))
+        );
+        assert_eq!(
+            normalize_setting(&key, &PluginValue::Int(10_000)),
+            Some(PluginValue::Int(api::MAX_SPECTRUM_BANDS as i64))
+        );
 
-        // Scaling the samples must scale every magnitude by the same factor,
-        // which is what lets a post-fader tap reuse a pre-fader block.
-        for (i, (p, s)) in plain.iter().zip(&scaled).enumerate() {
-            assert!(
-                (p * 0.25 - s).abs() < 1e-5,
-                "bin {i}: {} scaled should be {s}",
-                p * 0.25
-            );
-        }
+        let unknown = "window".parse::<ConfigKey>().unwrap();
+        assert_eq!(normalize_setting(&unknown, &PluginValue::Int(64)), None);
+        assert_eq!(normalize_setting(&key, &PluginValue::Float(64.0)), None);
     }
 }

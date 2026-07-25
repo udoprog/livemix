@@ -188,6 +188,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetAnalyzerSetting;
+    impl Endpoint for SetAnalyzerSetting {
+        impl<'de> Request for SetAnalyzerSettingRequest<'de>;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveAnalyzerView;
+    impl Endpoint for RemoveAnalyzerView {
+        impl Request for RemoveAnalyzerViewRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type CreateControlGroup;
     impl Endpoint for CreateControlGroup {
         impl Request for CreateControlGroupRequest;
@@ -2266,6 +2278,24 @@ pub struct SetPluginSettingRequest<'de> {
     pub value: PluginValue,
 }
 
+/// Incrementally configure one rendered analyzer view.
+#[derive(Debug, Encode, Decode)]
+pub struct SetAnalyzerSettingRequest<'de> {
+    /// Browser-local identifier for the component publishing this requirement.
+    pub view_id: u32,
+    /// Normalized by the backend using the same structural key parser as plugin
+    /// settings.
+    pub key: &'de str,
+    /// The requested value. Currently `bands` is an integer.
+    pub value: PluginValue,
+}
+
+/// Stop considering a rendered analyzer view's requirements.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveAnalyzerViewRequest {
+    pub view_id: u32,
+}
+
 /// A plugin has been added, moved, or otherwise changed structurally.
 ///
 /// Carries the whole instance rather than a delta: an instance is small, and a
@@ -2557,17 +2587,63 @@ pub struct SamplesBody {
 /// A frame of frequency-domain (spectrum) magnitudes for the targets that have
 /// analysis enabled.
 ///
-/// Each entry pairs a target with its per-bin magnitudes, from DC up to (but not
-/// including) the Nyquist frequency. The number of bins is fixed by the audio
-/// engine's FFT size; the client scales each bin for display. `sample_rate`
-/// gives the graph's sample rate in Hz so the client can label each bin's
-/// frequency (`freq(k) = k * sample_rate / (2 * bins.len())`).
+/// Each entry pairs a target with magnitudes measured directly in the
+/// logarithmic frequency ranges described by `bands`.
 #[derive(Debug, Encode, Decode)]
 pub struct SpectraBody {
     /// The graph's negotiated sample rate in Hz, or `0` if not yet known.
     pub sample_rate: u32,
+    /// Shared frequency ranges for every channel block in `spectra`.
+    pub bands: Vec<SpectrumBand>,
     /// The spectra collected this frame, one entry per analyzed target.
     pub spectra: Vec<Spectrum>,
+}
+
+pub const DEFAULT_SPECTRUM_BANDS: usize = 60;
+pub const MAX_SPECTRUM_BANDS: usize = 160;
+pub const MIN_SPECTRUM_BANDS: usize = 16;
+pub const MIN_LOG_FREQUENCY: f32 = 20.0;
+
+/// One native analyzer band's frequency range.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+pub struct SpectrumBand {
+    pub lower_hz: f32,
+    pub upper_hz: f32,
+}
+
+/// Construct one of the analyzer's equal-width display bands.
+///
+/// The first band covers DC through 20 Hz. The rest are constant-ratio bands
+/// through Nyquist, so a view can reserve one slot for the zero-frequency
+/// origin and use a logarithmic axis everywhere above it.
+pub fn spectrum_band(index: usize, bands: usize, sample_rate: u32) -> SpectrumBand {
+    let bands = bands.clamp(MIN_SPECTRUM_BANDS, MAX_SPECTRUM_BANDS);
+    let index = index.min(bands - 1);
+    let nyquist = sample_rate as f32 * 0.5;
+
+    if nyquist <= MIN_LOG_FREQUENCY {
+        let width = nyquist / bands as f32;
+        return SpectrumBand {
+            lower_hz: index as f32 * width,
+            upper_hz: (index + 1) as f32 * width,
+        };
+    }
+
+    if index == 0 {
+        return SpectrumBand {
+            lower_hz: 0.0,
+            upper_hz: MIN_LOG_FREQUENCY,
+        };
+    }
+
+    let logarithmic = bands - 1;
+    let ratio = nyquist / MIN_LOG_FREQUENCY;
+    let at = |edge: usize| MIN_LOG_FREQUENCY * ratio.powf(edge as f32 / logarithmic as f32);
+
+    SpectrumBand {
+        lower_hz: at(index - 1),
+        upper_hz: at(index),
+    }
 }
 
 /// One analyzed target's magnitudes for a single frame.
@@ -2581,15 +2657,15 @@ pub struct SpectraBody {
 pub struct Spectrum {
     /// The target the magnitudes belong to.
     pub target: SampleTarget,
-    /// How many channels' worth of magnitudes `bins` holds.
+    /// How many channels' worth of magnitudes `magnitudes` holds.
     pub channels: u32,
-    /// Per-bin magnitudes, `channels` blocks of equal length.
-    pub bins: Vec<f32>,
+    /// Per-band magnitudes, `channels` blocks of equal length.
+    pub magnitudes: Vec<f32>,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelMap, MAX_CHANNELS};
+    use super::{ChannelMap, DEFAULT_SPECTRUM_BANDS, MAX_CHANNELS, spectrum_band};
 
     /// The source channels the map lands on each destination channel, so a map
     /// can be checked as the routing it describes.
@@ -2601,6 +2677,22 @@ mod tests {
 
     fn folding(from: usize, to: usize) -> Vec<Vec<usize>> {
         routing(ChannelMap::fold(from, to), from, to)
+    }
+
+    #[test]
+    fn spectrum_bands_cover_dc_through_nyquist_without_gaps() {
+        let bands = (0..DEFAULT_SPECTRUM_BANDS)
+            .map(|index| spectrum_band(index, DEFAULT_SPECTRUM_BANDS, 48_000))
+            .collect::<Vec<_>>();
+
+        assert_eq!(bands[0].lower_hz, 0.0);
+        assert_eq!(bands[0].upper_hz, 20.0);
+        assert!((bands.last().unwrap().upper_hz - 24_000.0).abs() < 0.01);
+        assert!(
+            bands
+                .windows(2)
+                .all(|pair| (pair[0].upper_hz - pair[1].lower_hz).abs() < 0.01)
+        );
     }
 
     #[test]
