@@ -847,12 +847,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         ("signal-slash", "danger", l10n.text("status-disconnected"))
     };
 
-    let started = if props.ready {
-        html! { <span class="text-success">{l10n.text("status-ready")}</span> }
-    } else {
-        html! { <span class="text-warning">{l10n.text("status-not-ready")}</span> }
-    };
-
     let timings = props.ready.then(|| {
         let t = global.timings().borrow();
 
@@ -934,11 +928,9 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     html! {
         <status>
             <div id="connection" class="columns">
-                <span class="item-inline" title={title}>
+                <span class="item-inline" {title}>
                     <span class={classes!("icon", icon, icon_color)} />
                 </span>
-                <span>{"/"}</span>
-                {started}
 
                 if let Some(error) = &props.error {
                     <span class="text">{"/"}</span>

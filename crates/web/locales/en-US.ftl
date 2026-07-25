@@ -14,8 +14,6 @@ nav-outputs = Outputs
 
 status-connected = Connected
 status-disconnected = Disconnected
-status-ready = Ready
-status-not-ready = Not ready
 status-dsp = DSP
 status-health = Health
 status-health-open = DSP health — click for details

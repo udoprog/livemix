@@ -29,7 +29,7 @@ mod nav_extra;
 pub(crate) use self::nav_extra::NavExtra;
 
 mod visuals;
-pub(crate) use self::visuals::{Levels, LineLevels, SampleSource};
+pub(crate) use self::visuals::{Level, LineLevels, SampleSource};
 
 mod rta;
 pub(crate) use self::rta::{Attack, Release, Rta};

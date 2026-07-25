@@ -3,13 +3,15 @@
 @use 'mixins' as *;
 
 slider {
+    display: flex;
+    flex-direction: column;
+    gap: $gap;
+
     font-size: $font-size-sm;
     border-radius: $border-radius;
     gap: $gap;
-    width: $slider-width;
 
-    $slider-knob-width: $slider-width * 0.9;
-    $slider-levels-width: $slider-width - $slider-knob-width;
+    width: $slider-width;
 
     // Optional strip controls keep their slot so every fader has identical
     // vertical geometry. Unavailable controls remain recognizable but cannot
@@ -18,36 +20,6 @@ slider {
         opacity: 0.5;
         pointer-events: none;
         cursor: default;
-    }
-
-    input[type=range].gain {
-        $height: round(calc(($slider-width * $slider-base-height) / $slider-base-width));
-        $thumb-height: round(calc($height * $thumb-factor));
-        $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
-
-        height: $height;
-        width: $slider-width;
-
-        &::-webkit-slider-thumb {
-            width: $thumb-width;
-            height: $thumb-height;
-        }
-
-        &::-moz-range-thumb {
-            width: $thumb-width;
-            height: $thumb-height;
-        }
-    }
-
-    .levels {
-        width: $slider-levels-width;
-
-        // A stereo target draws one meter per channel beside the fader they
-        // share; hairline them apart so the pair reads as two channels rather
-        // than one wide bar.
-        +.levels {
-            margin-left: 1px;
-        }
     }
 
     ports {
@@ -83,14 +55,14 @@ slider {
     }
 
     channel, config, analyze, plugins {
-        height: calc($slider-width / 2);
+        height: $input-height;
         border-radius: $border-radius;
         user-select: none;
     }
 
     mute, solo {
         border-radius: $border-radius;
-        height: $slider-width;
+        height: $input-height;
         user-select: none;
     }
 
@@ -175,24 +147,13 @@ sliders {
     gap: $gap;
 }
 
-slider {
-    display: flex;
-    flex-direction: column;
-    gap: $gap;
-}
-
-levels {
+level {
     position: relative;
     width: 4px;
     background-color: #00000000;
     background: url('/assets/levels.svg') no-repeat center center;
     background-size: auto 100%;
     overflow: hidden;
-
-    &.adjust {
-        top: 6%;
-        height: 88%;
-    }
 
     &.vertical-adjust {
         margin-right: 4px;
@@ -297,15 +258,76 @@ workspace {
         font-weight: bold;
     }
 
-    .gain-value {
-        font-weight: bold;
-        text-align: center;
-    }
-
-    .knob {
+    knob {
         display: flex;
         flex-direction: row;
         background-color: $input-background;
+        gap: 0.125em;
+
+        $height: round(calc(($knob-width * $slider-base-height) / $slider-base-width));
+        $thumb-height: round(calc($height * $thumb-factor));
+        $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
+
+        height: $height;
+
+        .thumb {
+            flex: 1;
+            margin: 0;
+            padding: 0;
+
+            -webkit-appearance: none;
+            appearance: none;
+            writing-mode: vertical-lr;
+            direction: rtl;
+
+            vertical-align: bottom;
+
+            background-color: $input-background;
+            background-image: url('/assets/notches.svg');
+            background-repeat: no-repeat;
+            background-position-x: center;
+            background-position-y: center;
+            background-size: auto 100%;
+
+            &::-webkit-slider-thumb {
+                height: $thumb-height;
+                width: $thumb-width;
+            }
+
+            &::-moz-range-thumb {
+                height: $thumb-height;
+                width: $thumb-width;
+            }
+
+            &::-webkit-slider-runnable-track {
+                -webkit-appearance: none;
+                appearance: none;
+            }
+
+            &::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                appearance: none;
+                background: url('/assets/thumb.svg') no-repeat center center;
+                background-size: auto 100%;
+                border: 0;
+                border-radius: $border-radius;
+                cursor: pointer;
+            }
+
+            &::-moz-range-thumb {
+                appearance: none;
+                background: url('/assets/thumb.svg') no-repeat center center;
+                background-size: auto 100%;
+                border: 0;
+                border-radius: $border-radius;
+                cursor: pointer;
+            }
+        }
+    }
+
+    .gain-value {
+        font-weight: bold;
+        text-align: center;
     }
 
     input[type=range].trim, input[type=range].balance {
@@ -342,50 +364,6 @@ workspace {
             border: 0;
             border-radius: 2px;
             background: $button-color;
-            cursor: pointer;
-        }
-    }
-
-    input[type=range].gain {
-        flex: 1;
-        margin: 0;
-        padding: 0;
-
-        -webkit-appearance: none;
-        appearance: none;
-        writing-mode: vertical-lr;
-        direction: rtl;
-
-        vertical-align: bottom;
-
-        background-color: $input-background;
-        background-image: url('/assets/notches.svg');
-        background-repeat: no-repeat;
-        background-position-x: center;
-        background-position-y: center;
-        background-size: auto 100%;
-
-        &::-webkit-slider-runnable-track {
-            -webkit-appearance: none;
-            appearance: none;
-        }
-
-        &::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            appearance: none;
-            background: url('/assets/thumb.svg') no-repeat center center;
-            background-size: auto 100%;
-            border: 0;
-            border-radius: $border-radius;
-            cursor: pointer;
-        }
-
-        &::-moz-range-thumb {
-            appearance: none;
-            background: url('/assets/thumb.svg') no-repeat center center;
-            background-size: auto 100%;
-            border: 0;
-            border-radius: $border-radius;
             cursor: pointer;
         }
     }

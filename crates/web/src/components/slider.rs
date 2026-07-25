@@ -4,7 +4,7 @@ use api::{ChainHost, Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{BalanceKnob, ControlGroups, Levels, SampleSource};
+use crate::components::{BalanceKnob, ControlGroups, Level, SampleSource};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -481,7 +481,7 @@ impl Component for Slider {
         };
 
         html! {
-            <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
+            <slider data-test="slider" data-target-type={data_target_type} class={format!("slider-{}", ctx.props().channels)}>
                 <ports>
                     {from}
                     <span class="connect">
@@ -504,15 +504,12 @@ impl Component for Slider {
 
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
-                <section class="knob">
-                    <Levels
-                        class="adjust"
-                        sample_source={ctx.props().sample_source}
-                        channels={ctx.props().channels} />
+                <knob>
+                    <Level sample_source={ctx.props().sample_source} channel={0} />
 
                     <input
                         ref={&self.node}
-                        class="gain"
+                        class="thumb"
                         type="range"
                         min="0"
                         max={MAX_STRING}
@@ -521,7 +518,13 @@ impl Component for Slider {
                         {oninput}
                         {onchange}
                         {onmousedown} />
-                </section>
+
+                    if ctx.props().channels > 1 {
+                        <Level sample_source={ctx.props().sample_source} channel={1} />
+                    } else {
+                        <level />
+                    }
+                </knob>
             </slider>
         }
     }

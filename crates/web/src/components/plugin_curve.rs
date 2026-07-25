@@ -399,9 +399,11 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     html! {
         <div class="transfer-level-group">
             <span class="transfer-readout-label">{props.label}</span>
-            <levels {class}>
+
+            <level {class}>
                 <cover style={format!("height: {cover}%")} />
-            </levels>
+            </level>
+
             <span class="transfer-readout-value">
                 { if props.active { fmt_db(props.value_db) } else { "—".to_owned() } }
             </span>
