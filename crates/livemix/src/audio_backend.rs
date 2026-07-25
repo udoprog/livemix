@@ -3119,6 +3119,7 @@ impl Processor {
                     // Always followed by a `PluginsChanged` for the same host,
                     // which is what adopts the chain the removal left behind.
                 }
+                ClientEvent::ConfigChanged(_) => { /* not interested */ }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }
                 ClientEvent::BusesReordered { .. } => { /* not interested */ }
                 ClientEvent::ControlTargetAssigned(_, _) => { /* not interested */ }

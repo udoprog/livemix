@@ -16,6 +16,8 @@ use crate::shared;
 /// after the shared state has been constructed.
 #[derive(Debug)]
 pub(crate) struct Config {
+    /// Application-level JSON configuration values.
+    pub(crate) config: BTreeMap<String, String>,
     /// Ports.
     pub(crate) ports: Vec<Port>,
     /// Buses.
@@ -34,6 +36,10 @@ impl Config {
     /// Construct a new default config with a single `main` bus.
     pub(crate) fn new() -> Self {
         let mut config = Self {
+            config: BTreeMap::from([(
+                "layout".to_owned(),
+                r#"{"version":1,"windows":[]}"#.to_owned(),
+            )]),
             ports: Vec::new(),
             buses: BTreeMap::new(),
             control_groups: Vec::new(),

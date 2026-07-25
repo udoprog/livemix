@@ -320,6 +320,8 @@ impl Component for Mix {
                             let control_target = Some(ControlTarget::Port { id: port_id });
                             let host = ChainHost::Port { id: port_id };
                             let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
+                            let enabled_plugins =
+                                self.global.plugins().borrow().enabled_count(host);
 
                             // Only an input port is trimmed; an output port has
                             // nothing ahead of its strip to correct.
@@ -353,6 +355,7 @@ impl Component for Mix {
                                     {onconfig}
                                     chain_host={host}
                                     plugins_open={self.plugin_windows.is_open(host)}
+                                    {enabled_plugins}
                                     {onplugins}
                                     {control_target} />
                             })
@@ -398,6 +401,7 @@ impl Component for Mix {
 
             let bus_id = bus.id;
             let host = ChainHost::Bus { id: bus_id };
+            let enabled_plugins = self.global.plugins().borrow().enabled_count(host);
 
             // The bus master leads its group: everything to its right is a
             // route feeding it, and the master is what they all pass through.
@@ -444,6 +448,7 @@ impl Component for Mix {
                         {onconfig}
                         chain_host={host}
                         plugins_open={self.plugin_windows.is_open(host)}
+                        {enabled_plugins}
                         {onplugins}
                         control_target={target} />
                 }

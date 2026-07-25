@@ -77,6 +77,9 @@ pub(crate) struct Props {
     /// Whether the plugin window for [`Self::chain_host`] is currently open.
     #[prop_or_default]
     pub(crate) plugins_open: bool,
+    /// Number of effects currently engaged (not bypassed) on the chain host.
+    #[prop_or_default]
+    pub(crate) enabled_plugins: usize,
     /// Fired when the plugin ("FX") button is clicked.
     #[prop_or_default]
     pub(crate) onplugins: Callback<()>,
@@ -145,6 +148,7 @@ impl Component for Slider {
             || ctx.props().analyze != old.analyze
             || ctx.props().chain_host != old.chain_host
             || ctx.props().plugins_open != old.plugins_open
+            || ctx.props().enabled_plugins != old.enabled_plugins
             || ctx.props().control_target != old.control_target
     }
 
@@ -265,9 +269,17 @@ impl Component for Slider {
                     "plugin-toggle",
                     ctx.props().plugins_open.then_some("active")
                 );
+                let count = ctx.props().enabled_plugins;
+                let title = format!(
+                    "Plugin chain — {count} enabled effect{}",
+                    if count == 1 { "" } else { "s" }
+                );
 
                 html! {
-                    <plugins class={classes} data-test="plugins" title="Plugin chain" onclick={onplugins}>{"FX"}</plugins>
+                    <plugins class={classes} data-test="plugins" {title} onclick={onplugins}>
+                        <span>{"FX"}</span>
+                        <span class="plugin-count">{count}</span>
+                    </plugins>
                 }
             }
             None => html! {

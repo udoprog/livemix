@@ -39,6 +39,8 @@ impl ClientNotify {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ClientEvent {
+    /// An application-level JSON configuration value changed.
+    ConfigChanged(String),
     /// A port has been added.
     PortUpdated(PortId),
     /// A port has been removed.
@@ -254,6 +256,10 @@ impl SharedClient {
         let shared = self.shared();
 
         let mut queue = self.inner.queue.lock();
+
+        for key in shared.config().lock().keys() {
+            queue.push_back(ClientEvent::ConfigChanged(key.clone()));
+        }
 
         for port in shared.ports().lock().values() {
             queue.push_back(ClientEvent::PortUpdated(port.id));

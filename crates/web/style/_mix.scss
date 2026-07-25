@@ -83,9 +83,8 @@ slider {
     }
 
     channel, config, analyze, plugins {
+        height: calc($slider-width / 2);
         border-radius: $border-radius;
-        padding-top: $border-radius;
-        padding-bottom: $border-radius;
         user-select: none;
     }
 
@@ -275,7 +274,20 @@ workspace {
 
     plugins {
         cursor: pointer;
+        gap: 0.5em;
         @include block-variant($button-color, slider-plugins, $hover: true);
+
+        .plugin-count {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+
+            height: 80%;
+            aspect-ratio: 1;
+            border-radius: $border-radius;
+
+            background: rgba(0, 0, 0, 0.35);
+        }
     }
 
     channel, mute, solo, analyze, config, plugins {

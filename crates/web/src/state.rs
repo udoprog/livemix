@@ -195,6 +195,15 @@ impl Plugins {
             .unwrap_or_default()
     }
 
+    /// Number of engaged effects on a host, across both insertion points.
+    #[inline]
+    pub(crate) fn enabled_count(&self, host: ChainHost) -> usize {
+        self.chain(host)
+            .iter()
+            .filter(|plugin| plugin.enabled)
+            .count()
+    }
+
     /// A host's chain at one insertion point.
     pub(crate) fn at(
         &self,
@@ -739,6 +748,7 @@ impl GlobalTimings {
 
 #[derive(Debug)]
 struct GlobalState {
+    configs: RefCell<BTreeMap<String, String>>,
     ports: RefCell<ById<PortId, Port>>,
     buses: RefCell<ById<BusId, Bus>>,
     timings: RefCell<GlobalTimings>,
@@ -753,6 +763,7 @@ impl GlobalState {
     #[inline]
     pub(crate) fn new() -> Self {
         Self {
+            configs: RefCell::new(BTreeMap::new()),
             ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
@@ -783,6 +794,11 @@ impl Global {
     #[inline]
     pub(crate) fn bump(&mut self) {
         self.version = self.version.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<String, String>> {
+        &self.state.configs
     }
 
     #[inline]

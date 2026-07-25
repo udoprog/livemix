@@ -3,21 +3,24 @@
 //!
 //! [`WindowManager`] hosts a set of panels that live *docked* in a top-right
 //! region and can be *popped out* into a floating, draggable window (and popped
-//! back in). Which panels exist is derived from application state — currently
-//! the single RTA (realtime analyzer) panel, shown whenever any channel has
-//! analysis enabled — while each panel's docked/floating placement is view state
-//! owned here.
+//! back in), or minimized into a title-only stack. Which panels exist is derived
+//! from application state — the RTA is shown whenever any channel has analysis
+//! enabled, and plugin windows are opened by their strip — while geometry,
+//! placement, minimize state, and stacking order are persisted as the mixer
+//! layout.
 //!
 //! Dragging reuses the full-viewport "catcher" idiom already used by the context
 //! and control-group menus: while a drag is in progress a transparent overlay
 //! captures `mousemove`/`mouseup`, so no manual event-listener lifecycle is
 //! needed.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::ChainHost;
 use musli_web::web03::prelude::*;
+use serde::{Deserialize, Serialize};
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
@@ -27,13 +30,16 @@ use crate::state::Global;
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum WindowId {
     /// The realtime analyzer.
     Rta,
     /// The plugin chains of one host.
     Plugins(ChainHost),
 }
+
+const LAYOUT_KEY: &str = "layout";
+const LAYOUT_VERSION: u32 = 1;
 
 /// Which plugin windows are open, and how to open one.
 ///
@@ -90,7 +96,7 @@ impl WindowId {
 }
 
 /// Per-window view state: where the window currently lives.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct WinUi {
     /// Whether the window is popped out into a floating box (vs docked).
     floating: bool,
@@ -102,6 +108,10 @@ struct WinUi {
     /// state, so moving or rerendering a window cannot reset them.
     width: f64,
     height: f64,
+    /// Whether only this window's title is shown in the right-hand stack.
+    minimized: bool,
+    /// Relative stacking order. Larger values are in front.
+    z: u32,
 }
 
 impl Default for WinUi {
@@ -112,7 +122,99 @@ impl Default for WinUi {
             y: 96.0,
             width: 672.0,
             height: 608.0,
+            minimized: false,
+            z: 0,
         }
+    }
+}
+
+/// JSON envelope stored under the database's `layout` config key.
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredLayout {
+    version: u32,
+    windows: Vec<StoredWindow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum StoredWindowKind {
+    Rta,
+    PortPlugins,
+    BusPlugins,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredWindow {
+    kind: StoredWindowKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    floating: bool,
+    minimized: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    z: u32,
+}
+
+impl StoredWindow {
+    fn from_ui(id: WindowId, ui: WinUi) -> Self {
+        let (kind, id) = match id {
+            WindowId::Rta => (StoredWindowKind::Rta, None),
+            WindowId::Plugins(ChainHost::Port { id }) => {
+                (StoredWindowKind::PortPlugins, Some(id.to_string()))
+            }
+            WindowId::Plugins(ChainHost::Bus { id }) => {
+                (StoredWindowKind::BusPlugins, Some(id.to_string()))
+            }
+        };
+
+        Self {
+            kind,
+            id,
+            floating: ui.floating,
+            minimized: ui.minimized,
+            x: ui.x,
+            y: ui.y,
+            width: ui.width,
+            height: ui.height,
+            z: ui.z,
+        }
+    }
+
+    fn into_ui(self) -> Option<(WindowId, WinUi)> {
+        let id = match self.kind {
+            StoredWindowKind::Rta => WindowId::Rta,
+            StoredWindowKind::PortPlugins => {
+                let id = self.id?.parse().ok()?;
+                WindowId::Plugins(ChainHost::Port { id })
+            }
+            StoredWindowKind::BusPlugins => {
+                let id = self.id?.parse().ok()?;
+                WindowId::Plugins(ChainHost::Bus { id })
+            }
+        };
+
+        let (viewport_width, viewport_height) = viewport_size();
+        let width = finite_or(self.width, WinUi::default().width)
+            .max(MIN_FLOATING_WIDTH)
+            .min(viewport_width.max(1.0));
+        let height = finite_or(self.height, WinUi::default().height)
+            .max(MIN_FLOATING_HEIGHT)
+            .min(viewport_height.max(1.0));
+
+        Some((
+            id,
+            WinUi {
+                floating: self.floating,
+                minimized: self.minimized,
+                x: finite_or(self.x, 0.0).clamp(0.0, (viewport_width - width).max(0.0)),
+                y: finite_or(self.y, 0.0).clamp(0.0, (viewport_height - height).max(0.0)),
+                width,
+                height,
+                z: self.z,
+            },
+        ))
     }
 }
 
@@ -124,6 +226,11 @@ struct Drag {
     /// window tracks the cursor without jumping.
     dx: f64,
     dy: f64,
+    /// Pointer-down position, used to distinguish a click from a drag.
+    start_x: f64,
+    start_y: f64,
+    /// A docked titlebar only pops out once the pointer actually moves.
+    undock: bool,
 }
 
 /// The edge or corner being used to resize a floating window.
@@ -169,7 +276,14 @@ struct Resize {
 
 const MIN_FLOATING_WIDTH: f64 = 352.0;
 const MIN_FLOATING_HEIGHT: f64 = 192.0;
+const DRAG_THRESHOLD: f64 = 3.0;
 
+#[inline]
+fn finite_or(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() { value } else { fallback }
+}
+
+#[cfg(target_arch = "wasm32")]
 fn viewport_size() -> (f64, f64) {
     let Some(window) = web_sys::window() else {
         return (1920.0, 1080.0);
@@ -186,6 +300,71 @@ fn viewport_size() -> (f64, f64) {
         .and_then(|v| v.as_f64())
         .unwrap_or(1080.0);
     (width, height)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn viewport_size() -> (f64, f64) {
+    (1920.0, 1080.0)
+}
+
+fn decode_layout(payload: &str) -> Option<HashMap<WindowId, WinUi>> {
+    let layout: StoredLayout = serde_json::from_str(payload).ok()?;
+
+    if layout.version != LAYOUT_VERSION {
+        return None;
+    }
+
+    Some(
+        layout
+            .windows
+            .into_iter()
+            .filter_map(StoredWindow::into_ui)
+            .collect(),
+    )
+}
+
+fn encode_layout(windows: &HashMap<WindowId, WinUi>) -> Result<String, serde_json::Error> {
+    let mut entries = windows
+        .iter()
+        .map(|(&id, &ui)| (id, ui))
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|(id, _)| *id);
+
+    serde_json::to_string(&StoredLayout {
+        version: LAYOUT_VERSION,
+        windows: entries
+            .into_iter()
+            .map(|(id, ui)| StoredWindow::from_ui(id, ui))
+            .collect(),
+    })
+}
+
+/// Put `id` after every known window and compact existing z values so repeated
+/// clicks cannot grow the CSS z-index without bound.
+fn bring_to_front(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> bool {
+    let before = windows.clone();
+    let selected = windows.remove(&id).unwrap_or_default();
+    let mut ordered = windows
+        .iter()
+        .map(|(&window_id, ui)| (window_id, ui.z))
+        .collect::<Vec<_>>();
+    ordered.sort_by_key(|(window_id, z)| (*z, *window_id));
+
+    for (z, (window_id, _)) in ordered.into_iter().enumerate() {
+        if let Some(ui) = windows.get_mut(&window_id) {
+            ui.z = z as u32;
+        }
+    }
+
+    windows.insert(
+        id,
+        WinUi {
+            z: windows.len() as u32,
+            ..selected
+        },
+    );
+
+    *windows != before
 }
 
 fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
@@ -219,7 +398,13 @@ pub(crate) enum Msg {
     SetPluginWindows(PluginWindows),
     /// Toggle a window between docked and floating.
     ToggleFloat(WindowId),
-    /// Begin dragging a floating window from its titlebar.
+    /// Put a window above the other floating windows.
+    Focus(WindowId),
+    /// Collapse a window into the right-hand title stack.
+    Minimize(WindowId),
+    /// Expand a window from the right-hand title stack.
+    Restore(WindowId),
+    /// Begin dragging a window from its titlebar. Docked windows pop out first.
     DragStart(WindowId, MouseEvent),
     /// Update the dragged window's position.
     DragMove(MouseEvent),
@@ -235,8 +420,10 @@ pub(crate) enum Msg {
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
     WebSocketError(ws::Error),
-    /// A reply to a request we sent.
-    OnResponse(Result<ws::RawPacket, ws::Error>),
+    /// Reply to an RTA close request.
+    CloseResponse(Result<ws::RawPacket, ws::Error>),
+    /// Reply to a persisted layout update.
+    LayoutResponse(Result<ws::RawPacket, ws::Error>),
 }
 
 impl From<ws::Error> for Msg {
@@ -263,16 +450,19 @@ pub(crate) struct WindowManager {
     _plugin_windows_handle: ContextHandle<PluginWindows>,
     /// Placement state per window, created lazily on first interaction.
     windows: HashMap<WindowId, WinUi>,
+    /// DOM roots used to seed a docked window's floating geometry.
+    window_refs: RefCell<HashMap<WindowId, NodeRef>>,
+    /// Last layout payload loaded or sent, to avoid replaying our own update.
+    layout_payload: Option<String>,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
     /// The current edge/corner resize, if any.
     resize: Option<Resize>,
-    /// The docked RTA element, measured to seed the floating position on
-    /// pop-out.
-    dock_ref: NodeRef,
     /// Retains the in-flight "disable analysis" requests issued on close so they
     /// are not cancelled before the server replies.
     close_reqs: Vec<ws::Request>,
+    /// Retains the latest in-flight layout request.
+    layout_req: ws::Request,
 }
 
 impl WindowManager {
@@ -289,11 +479,82 @@ impl WindowManager {
         self.windows.get(&id).copied().unwrap_or_default()
     }
 
+    fn window_ref(&self, id: WindowId) -> NodeRef {
+        self.window_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    /// Seed a docked window's floating top-left from its current DOM box.
+    fn undock_geometry(&self, id: WindowId, mut ui: WinUi, keep_size: bool) -> WinUi {
+        if let Some(el) = self.window_ref(id).cast::<HtmlElement>() {
+            let rect = el.get_bounding_client_rect();
+            ui.x = rect.left();
+            ui.y = rect.top();
+
+            if !keep_size {
+                ui.width = rect.width().max(MIN_FLOATING_WIDTH);
+                ui.height = rect.height().max(MIN_FLOATING_HEIGHT);
+            }
+        }
+
+        ui.floating = true;
+        ui
+    }
+
+    /// Give a previously untouched docked window real geometry before another
+    /// interaction (focus or minimize) makes it a persisted entry.
+    fn remember_docked_geometry(&mut self, id: WindowId) -> bool {
+        if self.windows.contains_key(&id) {
+            return false;
+        }
+
+        let mut ui = self.undock_geometry(id, WinUi::default(), false);
+        ui.floating = false;
+        self.windows.insert(id, ui);
+        true
+    }
+
+    fn load_layout(&mut self) {
+        let payload = self.global.configs().borrow().get(LAYOUT_KEY).cloned();
+
+        if payload == self.layout_payload {
+            return;
+        }
+
+        if let Some(windows) = payload.as_deref().and_then(decode_layout) {
+            self.windows = windows;
+        }
+
+        self.layout_payload = payload;
+    }
+
+    fn persist_layout(&mut self, ctx: &Context<Self>) {
+        let payload = match encode_layout(&self.windows) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.errors.emit(Error::new(Message::SavingLayout, error));
+                return;
+            }
+        };
+
+        self.layout_payload = Some(payload.clone());
+        self.layout_req = self
+            .ws
+            .request()
+            .body(api::SetConfigRequest {
+                key: LAYOUT_KEY.to_owned(),
+                payload,
+            })
+            .on_raw_packet(ctx.link().callback(Msg::LayoutResponse))
+            .send();
+    }
+
     /// Render one window (docked or floating) with its chrome and body.
     fn render_window(&self, ctx: &Context<Self>, id: WindowId, ui: WinUi) -> Html {
         let link = ctx.link();
 
         let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
+        let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
+        let on_minimize = link.callback(move |_| Msg::Minimize(id));
         let on_close = link.callback(move |_| Msg::Close(id));
         let on_drag_start = link.callback(move |e: MouseEvent| Msg::DragStart(id, e));
 
@@ -323,13 +584,17 @@ impl WindowManager {
             (
                 classes!("window", "window-floating"),
                 Some(format!(
-                    "left: {}px; top: {}px; width: {}px; height: {}px;",
-                    ui.x, ui.y, ui.width, ui.height
+                    "left: {}px; top: {}px; width: {}px; height: {}px; z-index: {};",
+                    ui.x,
+                    ui.y,
+                    ui.width,
+                    ui.height,
+                    600 + ui.z.min(399)
                 )),
-                NodeRef::default(),
+                self.window_ref(id),
             )
         } else {
-            (classes!("window"), None, self.dock_ref.clone())
+            (classes!("window"), None, self.window_ref(id))
         };
 
         let toggle_icon = if ui.floating {
@@ -340,7 +605,7 @@ impl WindowManager {
         let toggle_title = if ui.floating { "Dock" } else { "Pop out" };
 
         html! {
-            <div {class} style={style} ref={node_ref}>
+            <div {class} style={style} ref={node_ref} onmousedown={on_focus}>
                 <div class="window-title" onmousedown={on_drag_start}>
                     <span class="window-title-text">{id.title(&self.global)}</span>
                     <span
@@ -352,6 +617,9 @@ impl WindowManager {
                             title={toggle_title}
                             onclick={on_toggle_float}
                         ><span class={toggle_icon} /></span>
+                        <span class="window-btn" title="Minimize" onclick={on_minimize}>
+                            <span class="icon minus" />
+                        </span>
                         <span class="window-btn" title="Close" onclick={on_close}>
                             <span class="icon x-mark" />
                         </span>
@@ -359,6 +627,36 @@ impl WindowManager {
                 </div>
                 <div class="window-body">{body}</div>
                 {resize_handles}
+            </div>
+        }
+    }
+
+    /// Render a minimized window as one title in the fixed right-hand stack.
+    fn render_minimized(&self, ctx: &Context<Self>, id: WindowId, ui: WinUi) -> Html {
+        let on_restore = ctx.link().callback(move |_| Msg::Restore(id));
+        let on_close = ctx.link().callback(move |_| Msg::Close(id));
+
+        html! {
+            <div
+                class="window window-minimized"
+                style={format!("z-index: {};", 600 + ui.z.min(399))}
+            >
+                <div class="window-title" onclick={on_restore} title="Expand">
+                    <span class="window-title-text">{id.title(&self.global)}</span>
+                    <span
+                        class="window-actions"
+                        onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                    >
+                        <span class="window-btn" title="Expand" onclick={
+                            ctx.link().callback(move |_| Msg::Restore(id))
+                        }>
+                            <span class="icon plus" />
+                        </span>
+                        <span class="window-btn" title="Close" onclick={on_close}>
+                            <span class="icon x-mark" />
+                        </span>
+                    </span>
+                </div>
             </div>
         }
     }
@@ -387,7 +685,7 @@ impl WindowManager {
                     port_id,
                     analyze: false,
                 })
-                .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                .on_raw_packet(ctx.link().callback(Msg::CloseResponse))
                 .send();
             self.close_reqs.push(request);
         }
@@ -400,7 +698,7 @@ impl WindowManager {
                     bus_id,
                     analyze: false,
                 })
-                .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                .on_raw_packet(ctx.link().callback(Msg::CloseResponse))
                 .send();
             self.close_reqs.push(request);
         }
@@ -431,7 +729,7 @@ impl Component for WindowManager {
             .context::<PluginWindows>(ctx.link().callback(Msg::SetPluginWindows))
             .expect("missing plugin windows");
 
-        Self {
+        let mut manager = Self {
             ws,
             _ws_handle,
             global,
@@ -441,11 +739,15 @@ impl Component for WindowManager {
             plugin_windows,
             _plugin_windows_handle,
             windows: HashMap::new(),
+            window_refs: RefCell::new(HashMap::new()),
+            layout_payload: None,
             drag: None,
             resize: None,
-            dock_ref: NodeRef::default(),
             close_reqs: Vec::new(),
-        }
+            layout_req: ws::Request::default(),
+        };
+        manager.load_layout();
+        manager
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -456,6 +758,7 @@ impl Component for WindowManager {
             }
             Msg::SetGlobal(global) => {
                 self.global = global;
+                self.load_layout();
                 true
             }
             Msg::SetPluginWindows(plugin_windows) => {
@@ -467,43 +770,71 @@ impl Component for WindowManager {
                 let mut ui = self.ui(id);
 
                 if !ui.floating {
-                    // Popping out: seed the floating box at the docked rect so it
-                    // appears in place before the user drags it.
-                    if let Some(el) = self.dock_ref.cast::<HtmlElement>() {
-                        let rect = el.get_bounding_client_rect();
-                        ui.x = rect.left();
-                        ui.y = rect.top();
-
-                        // Seed a new floating window from what the user was
-                        // looking at while docked. Once resized, keep that size
-                        // across dragging and later dock/pop-out cycles.
-                        if !known {
-                            ui.width = rect.width().max(MIN_FLOATING_WIDTH);
-                            ui.height = rect.height().max(MIN_FLOATING_HEIGHT);
-                        }
-                    }
+                    // Popping out starts in the docked box's current position.
+                    // Once a window has its own size, later dock/pop-out cycles
+                    // retain it.
+                    ui = self.undock_geometry(id, ui, known);
+                } else {
+                    ui.floating = false;
                 }
 
-                ui.floating = !ui.floating;
                 self.windows.insert(id, ui);
+                bring_to_front(&mut self.windows, id);
+                self.persist_layout(ctx);
+                true
+            }
+            Msg::Focus(id) => {
+                let remembered = self.remember_docked_geometry(id);
+                let changed = bring_to_front(&mut self.windows, id) || remembered;
+                if changed {
+                    self.persist_layout(ctx);
+                }
+                changed
+            }
+            Msg::Minimize(id) => {
+                self.remember_docked_geometry(id);
+                let mut ui = self.ui(id);
+                ui.minimized = true;
+                self.windows.insert(id, ui);
+                bring_to_front(&mut self.windows, id);
+                self.persist_layout(ctx);
+                true
+            }
+            Msg::Restore(id) => {
+                let mut ui = self.ui(id);
+                ui.minimized = false;
+                self.windows.insert(id, ui);
+                bring_to_front(&mut self.windows, id);
+                self.persist_layout(ctx);
                 true
             }
             Msg::DragStart(id, e) => {
+                self.remember_docked_geometry(id);
                 let ui = self.ui(id);
-
-                // Only floating windows are draggable; a docked window has a
-                // fixed slot.
-                if !ui.floating {
-                    return false;
-                }
 
                 e.prevent_default();
                 self.resize = None;
+                bring_to_front(&mut self.windows, id);
+
+                let (origin_x, origin_y) = if ui.floating {
+                    (ui.x, ui.y)
+                } else {
+                    self.window_ref(id)
+                        .cast::<HtmlElement>()
+                        .map(|el| {
+                            let rect = el.get_bounding_client_rect();
+                            (rect.left(), rect.top())
+                        })
+                        .unwrap_or((ui.x, ui.y))
+                };
 
                 self.drag = Some(Drag {
                     id,
-                    dx: e.client_x() as f64 - ui.x,
-                    dy: e.client_y() as f64 - ui.y,
+                    dx: e.client_x() as f64 - origin_x,
+                    dy: e.client_y() as f64 - origin_y,
+                    start_x: e.client_x() as f64,
+                    start_y: e.client_y() as f64,
+                    undock: !ui.floating,
                 });
 
                 true
@@ -514,6 +845,18 @@ impl Component for WindowManager {
                 };
 
                 let mut ui = self.ui(drag.id);
+
+                if drag.undock && !ui.floating {
+                    let moved_x = (e.client_x() as f64 - drag.start_x).abs();
+                    let moved_y = (e.client_y() as f64 - drag.start_y).abs();
+
+                    if moved_x < DRAG_THRESHOLD && moved_y < DRAG_THRESHOLD {
+                        return false;
+                    }
+
+                    ui = self.undock_geometry(drag.id, ui, true);
+                }
+
                 let (viewport_width, viewport_height) = viewport_size();
                 ui.x = (e.client_x() as f64 - drag.dx)
                     .clamp(0.0, (viewport_width - ui.width).max(0.0));
@@ -524,6 +867,9 @@ impl Component for WindowManager {
             }
             Msg::DragEnd => {
                 let was = self.drag.take();
+                if was.is_some() {
+                    self.persist_layout(ctx);
+                }
                 was.is_some()
             }
             Msg::ResizeStart(id, edges, e) => {
@@ -536,6 +882,8 @@ impl Component for WindowManager {
                 e.prevent_default();
                 e.stop_propagation();
                 self.drag = None;
+                bring_to_front(&mut self.windows, id);
+                let ui = self.ui(id);
                 self.resize = Some(Resize {
                     id,
                     edges,
@@ -560,7 +908,13 @@ impl Component for WindowManager {
                 self.windows.insert(resize.id, ui);
                 true
             }
-            Msg::ResizeEnd => self.resize.take().is_some(),
+            Msg::ResizeEnd => {
+                let was = self.resize.take();
+                if was.is_some() {
+                    self.persist_layout(ctx);
+                }
+                was.is_some()
+            }
             Msg::Close(id) => {
                 match id {
                     // The analyzer is up because something is being analyzed, so
@@ -574,13 +928,24 @@ impl Component for WindowManager {
                 self.errors.emit(Error::from(error));
                 false
             }
-            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
-                Ok(()) => false,
-                Err(error) => {
-                    self.errors.emit(error);
-                    false
+            Msg::CloseResponse(response) => {
+                match self.decode_empty(response, Message::ClosingRta) {
+                    Ok(()) => false,
+                    Err(error) => {
+                        self.errors.emit(error);
+                        false
+                    }
                 }
-            },
+            }
+            Msg::LayoutResponse(response) => {
+                match self.decode_empty(response, Message::SavingLayout) {
+                    Ok(()) => false,
+                    Err(error) => {
+                        self.errors.emit(error);
+                        false
+                    }
+                }
+            }
         }
     }
 
@@ -588,6 +953,7 @@ impl Component for WindowManager {
         // Determine which windows are present, then split by placement.
         let mut docked = Vec::new();
         let mut floating = Vec::new();
+        let mut minimized = Vec::new();
 
         let present = self
             .rta_active()
@@ -595,7 +961,15 @@ impl Component for WindowManager {
             .into_iter()
             .chain(self.plugin_windows.iter().map(WindowId::Plugins));
 
-        for id in present {
+        let mut present = present.map(|id| (id, self.ui(id))).collect::<Vec<_>>();
+        present.sort_by_key(|(id, ui)| (ui.z, *id));
+
+        for (id, ui) in present {
+            if ui.minimized {
+                minimized.push((id, ui));
+                continue;
+            }
+
             let ui = self.ui(id);
             let node = self.render_window(ctx, id, ui);
 
@@ -643,10 +1017,22 @@ impl Component for WindowManager {
             }
         });
 
+        // Newest minimized window first, matching the window that was most
+        // recently clicked.
+        minimized.sort_by_key(|(id, ui)| (std::cmp::Reverse(ui.z), *id));
+        let minimized = (!minimized.is_empty()).then(|| {
+            html! {
+                <div class="window-minimized-stack">
+                    { for minimized.into_iter().map(|(id, ui)| self.render_minimized(ctx, id, ui)) }
+                </div>
+            }
+        });
+
         html! {
             <>
                 { dock }
                 { for floating }
+                { minimized }
                 { catcher }
             </>
         }
@@ -654,14 +1040,15 @@ impl Component for WindowManager {
 }
 
 impl WindowManager {
-    fn try_update(&self, msg: Msg) -> Result<(), Error> {
-        let Msg::OnResponse(response) = msg else {
-            unreachable!("only response messages are fallible")
-        };
-        let packet = response.map_err(|error| Error::new(Message::ClosingRta, error))?;
+    fn decode_empty(
+        &self,
+        response: Result<ws::RawPacket, ws::Error>,
+        message: Message,
+    ) -> Result<(), Error> {
+        let packet = response.map_err(|error| Error::new(message.clone(), error))?;
         let api::Empty = packet
             .decode()
-            .map_err(|error| Error::new(Message::ClosingRta, error))?;
+            .map_err(|error| Error::new(message, error))?;
         crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
         Ok(())
     }
@@ -669,7 +1056,13 @@ impl WindowManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{ResizeEdges, WinUi, resized};
+    use std::collections::HashMap;
+
+    use api::{ChainHost, PortId};
+
+    use super::{
+        ResizeEdges, WinUi, WindowId, bring_to_front, decode_layout, encode_layout, resized,
+    };
 
     fn window() -> WinUi {
         WinUi {
@@ -678,7 +1071,43 @@ mod tests {
             y: 80.0,
             width: 600.0,
             height: 400.0,
+            ..WinUi::default()
         }
+    }
+
+    #[test]
+    fn layout_roundtrips_geometry_placement_minimize_and_order() {
+        let plugin = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
+        let mut windows = HashMap::new();
+        windows.insert(WindowId::Rta, window());
+        windows.insert(
+            plugin,
+            WinUi {
+                floating: false,
+                minimized: true,
+                z: 8,
+                ..window()
+            },
+        );
+
+        let payload = encode_layout(&windows).unwrap();
+        let decoded = decode_layout(&payload).unwrap();
+
+        assert_eq!(decoded, windows);
+    }
+
+    #[test]
+    fn focusing_compacts_order_and_places_selected_window_last() {
+        let plugin = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
+        let mut windows = HashMap::from([
+            (WindowId::Rta, WinUi { z: 100, ..window() }),
+            (plugin, WinUi { z: 200, ..window() }),
+        ]);
+
+        bring_to_front(&mut windows, WindowId::Rta);
+
+        assert_eq!(windows[&plugin].z, 0);
+        assert_eq!(windows[&WindowId::Rta].z, 1);
     }
 
     #[test]

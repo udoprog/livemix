@@ -52,6 +52,8 @@ const TARGET_BUS: i64 = 2;
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
+    #[sql = "SELECT key, payload FROM config"]
+    select_config: TypedStatement<(), (String, String)>,
     #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, trim, balance, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
@@ -142,6 +144,10 @@ struct Read {
 /// can also read.
 #[derive(Statements)]
 struct Write {
+    #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
+    upsert_config: TypedStatement<(String, String), ()>,
+
     #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, trim, balance, mute, solo, analyze, meter)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
@@ -295,6 +301,10 @@ struct Write {
 /// A single persisted change, produced by draining client events and applied to
 /// the write connection in one batch.
 enum Op {
+    UpsertConfig {
+        key: String,
+        payload: String,
+    },
     UpsertPort {
         id: PortId,
         direction: String,
@@ -430,26 +440,31 @@ impl Db {
         Ok(config)
     }
 
-    /// Persist the buses of a freshly created default configuration.
+    /// Persist a freshly created default configuration.
     async fn persist_initial(&self, config: &Config) -> Result<()> {
-        let buses: Vec<Op> = config
-            .buses
-            .values()
-            .map(|b| Op::UpsertBus {
-                id: b.id,
-                name: b.name.clone(),
-                ord: b.order as i64,
-                kind: b.kind,
-                gain: b.gain as f64,
-                mute: b.mute,
-                solo: b.solo,
-                meter: b.meter,
-                analyze: b.analyze,
+        let mut ops: Vec<Op> = config
+            .config
+            .iter()
+            .map(|(key, payload)| Op::UpsertConfig {
+                key: key.clone(),
+                payload: payload.clone(),
             })
             .collect();
 
+        ops.extend(config.buses.values().map(|b| Op::UpsertBus {
+            id: b.id,
+            name: b.name.clone(),
+            ord: b.order as i64,
+            kind: b.kind,
+            gain: b.gain as f64,
+            mute: b.mute,
+            solo: b.solo,
+            meter: b.meter,
+            analyze: b.analyze,
+        }));
+
         let mut w = self.pool.clone().exclusive().await?;
-        spawn_blocking(move || apply_ops(&mut w, buses)).await??;
+        spawn_blocking(move || apply_ops(&mut w, ops)).await??;
         Ok(())
     }
 
@@ -560,6 +575,16 @@ impl Db {
                     }
                 }
                 ClientEvent::GraphLinkRemoved(id) => ops.push(Op::RemoveGraphLink(id)),
+                ClientEvent::ConfigChanged(key) => {
+                    let config = state.config().lock();
+
+                    if let Some(payload) = config.get(&key) {
+                        ops.push(Op::UpsertConfig {
+                            key,
+                            payload: payload.clone(),
+                        });
+                    }
+                }
                 ClientEvent::PluginsChanged(host) => {
                     // A structural change re-states the whole chain rather than
                     // a delta: a chain is a handful of rows, and re-stating it
@@ -767,6 +792,9 @@ fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
 fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     for op in ops {
         match op {
+            Op::UpsertConfig { key, payload } => {
+                w.upsert_config.execute((key, payload))?;
+            }
             Op::UpsertPort {
                 id,
                 direction,
@@ -1006,6 +1034,13 @@ fn delete_target_in_group(
 
 /// Load the full configuration from the read connection.
 fn load_all(r: &mut Read) -> Result<Config> {
+    let mut app_config = std::collections::BTreeMap::new();
+    let mut q = r.select_config.query()?;
+
+    while let Some((key, payload)) = q.next()? {
+        app_config.insert(key, payload);
+    }
+
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
@@ -1222,6 +1257,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     Ok(Config {
+        config: app_config,
         ports,
         buses,
         control_groups,
@@ -1273,6 +1309,34 @@ mod tests {
         let reloaded = db.load().await?;
         assert_eq!(reloaded.buses.len(), 1);
         assert_eq!(*reloaded.buses.keys().next().unwrap(), first_id);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn json_config_roundtrips_by_key() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+        db.load().await?;
+
+        let payload =
+            r#"{"version":1,"windows":[{"kind":"rta","floating":true,"minimized":false}]}"#;
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertConfig {
+                    key: "layout".to_owned(),
+                    payload: payload.to_owned(),
+                }],
+            )?;
+        }
+
+        let config = db.load().await?;
+        assert_eq!(
+            config.config.get("layout").map(String::as_str),
+            Some(payload)
+        );
         Ok(())
     }
 

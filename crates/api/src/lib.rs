@@ -218,6 +218,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetConfig;
+    impl Endpoint for SetConfig {
+        impl Request for SetConfigRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -2385,6 +2391,15 @@ pub struct RemoveAnalyzerViewRequest {
     pub view_id: u32,
 }
 
+/// Store one application-level JSON configuration value.
+#[derive(Debug, Encode, Decode)]
+pub struct SetConfigRequest {
+    /// Stable configuration name, such as `layout`.
+    pub key: String,
+    /// JSON payload interpreted by the component that owns this key.
+    pub payload: String,
+}
+
 /// A plugin has been added, moved, or otherwise changed structurally.
 ///
 /// Carries the whole instance rather than a delta: an instance is small, and a
@@ -2417,6 +2432,15 @@ pub struct PluginRemovedEvent {
     pub host: ChainHost,
     /// The plugin identifier.
     pub id: PluginId,
+}
+
+/// An application-level JSON configuration value was loaded or changed.
+#[derive(Debug, Encode, Decode)]
+pub struct ConfigUpdatedEvent {
+    /// Stable configuration name, such as `layout`.
+    pub key: String,
+    /// JSON payload interpreted by the component that owns this key.
+    pub payload: String,
 }
 
 /// What a dynamics plugin is doing to the signal right now, for the transfer
@@ -2633,6 +2657,8 @@ pub enum StateEvent {
     PluginUpdated(PluginUpdatedEvent),
     /// A plugin has been removed.
     PluginRemoved(PluginRemovedEvent),
+    /// An application-level configuration value was loaded or changed.
+    ConfigUpdated(ConfigUpdatedEvent),
 }
 
 impl StateEvent {
@@ -2658,6 +2684,7 @@ impl StateEvent {
             StateEvent::RuntimeLinksUpdated(_) => "runtime-links-updated",
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
+            StateEvent::ConfigUpdated(_) => "config-updated",
         }
     }
 }

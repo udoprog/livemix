@@ -138,6 +138,7 @@ impl Shared {
                     health: Health::default(),
                 }),
                 graph_rate: AtomicU32::new(0),
+                config: Mutex::new(config.config.clone()),
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
                 control_groups: RwLock::new(control_groups),
@@ -191,6 +192,12 @@ impl<'a> SharedState<'a> {
         Self { inner }
     }
 
+    /// Get application-level JSON configuration.
+    #[inline]
+    pub(crate) fn config(&self) -> &Mutex<BTreeMap<String, String>> {
+        &self.inner.config
+    }
+
     /// Get ports.
     #[inline]
     pub(crate) fn ports(&self) -> &Mutex<HashMap<PortId, Port>> {
@@ -240,6 +247,21 @@ impl<'a> SharedState<'a> {
         &self,
     ) -> &Mutex<HashMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>> {
         &self.inner.analyzer_views
+    }
+
+    /// Set one application-level JSON configuration value.
+    pub(crate) fn set_config(&self, key: String, payload: String) {
+        {
+            let mut config = self.inner.config.lock();
+
+            if config.get(&key) == Some(&payload) {
+                return;
+            }
+
+            config.insert(key.clone(), payload);
+        }
+
+        self.inner.notify(ClientEvent::ConfigChanged(key));
     }
 
     /// Replace the live link set, notifying observers if it changed.
@@ -1258,6 +1280,8 @@ pub(super) struct Inner {
     // each cycle. Zero until the graph has started. Read by the web layer so the
     // UI can label spectrum frequencies.
     graph_rate: AtomicU32,
+    // Application-level JSON configuration, persisted by key.
+    config: Mutex<BTreeMap<String, String>>,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
     // Control groups.

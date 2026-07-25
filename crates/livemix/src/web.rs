@@ -57,6 +57,18 @@ async fn handler(
 
         while let Some(ev) = client.next() {
             match ev {
+                ClientEvent::ConfigChanged(key) => {
+                    let config = shared.config().lock();
+
+                    if let Some(payload) = config.get(&key) {
+                        server.broadcast(api::StateEvent::ConfigUpdated(
+                            api::ConfigUpdatedEvent {
+                                key,
+                                payload: payload.clone(),
+                            },
+                        ))?;
+                    }
+                }
                 ClientEvent::PortUpdated(port_id) => {
                     let ports = shared.shared_ports();
 
@@ -878,6 +890,21 @@ impl ws::Handler for MyHandler {
                 self.client
                     .shared()
                     .remove_from_all_control_groups(request.target);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetConfig => {
+                let Some(request) = incoming.read::<api::SetConfigRequest>() else {
+                    return Ok(());
+                };
+
+                // Config rows promise JSON payloads. Invalid input is ignored
+                // here rather than being allowed to fail the persistence loop.
+                if serde_json::from_str::<serde_json::Value>(&request.payload).is_ok() {
+                    self.client
+                        .shared()
+                        .set_config(request.key, request.payload);
+                }
 
                 outgoing.write(api::Empty);
             }

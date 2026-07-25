@@ -107,6 +107,8 @@ pub(crate) enum Message {
     UpdatingControlGroups,
     #[display("Closing realtime analyzer")]
     ClosingRta,
+    #[display("Saving mixer layout")]
+    SavingLayout,
 }
 
 impl Message {
@@ -130,6 +132,7 @@ impl Message {
             Message::UpdatingGraphLinks => "err-updating-graph-links",
             Message::UpdatingControlGroups => "err-updating-control-groups",
             Message::ClosingRta => "err-closing-rta",
+            Message::SavingLayout => "err-saving-layout",
         }
     }
 }

@@ -198,6 +198,7 @@ impl Component for App {
 
                 match event {
                     api::StateEvent::Connected => {
+                        self.global.configs().borrow_mut().clear();
                         self.global.ports().borrow_mut().clear();
                         self.global.graph_links().borrow_mut().clear();
                         self.global.external_ports().borrow_mut().clear();
@@ -361,6 +362,9 @@ impl Component for App {
                     }
                     api::StateEvent::PluginRemoved(api::PluginRemovedEvent { host, id }) => {
                         self.global.plugins().borrow_mut().remove(host, id);
+                    }
+                    api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent { key, payload }) => {
+                        self.global.configs().borrow_mut().insert(key, payload);
                     }
                     api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
                         bus_id,
