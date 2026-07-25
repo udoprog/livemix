@@ -442,7 +442,10 @@ mod tests {
             ring.push_silence(RATE as usize, config);
         }
 
-        assert!(ring.is_silent(), "silence should decay every band to the floor");
+        assert!(
+            ring.is_silent(),
+            "silence should decay every band to the floor"
+        );
     }
 
     #[test]

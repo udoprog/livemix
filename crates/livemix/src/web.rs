@@ -744,9 +744,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .add_plugin(request.host, request.kind, request.insertion.to_chain());
+                self.client.shared().add_plugin(
+                    request.host,
+                    request.kind,
+                    request.insertion.to_chain(),
+                );
 
                 outgoing.write(api::Empty);
             }

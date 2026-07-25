@@ -71,6 +71,12 @@ struct Output<'a> {
 /// reacted to per change, so a fast gain-knob drag never contends on the shared
 /// `ports`/`buses` lock or wakes this backend: only the latest value is
 /// observed and the smoother ramps towards it, avoiding clicks.
+///
+/// Mute is not a separate switch over that gain but the gain's target while it
+/// is engaged, so muting and unmuting are ordinary fader moves and ramp like
+/// one. `mute` itself is kept only to tell a fader that is *at* zero from one
+/// that has been *muted* to zero, which is the difference between a level and a
+/// guarantee — see [`Dynamics::is_muted`].
 #[derive(Default, Clone)]
 struct Dynamics {
     gain: GainSmoother,
@@ -80,13 +86,26 @@ struct Dynamics {
 }
 
 impl Dynamics {
+    /// The gain this fader is heading for: its own, or silence while muted.
+    ///
+    /// Mute is the fader's *target* rather than a branch over its output. A
+    /// mute that stepped the gain to zero at a block boundary is the same
+    /// discontinuity as an unsmoothed fader move, and clicks for the same
+    /// reason — so it goes through the same smoother, and every consumer that
+    /// already interpolates the fader across the block fades through a mute
+    /// without knowing mute exists.
+    #[inline]
+    fn target(gain: f32, mute: bool) -> f32 {
+        if mute { 0.0 } else { gain }
+    }
+
     /// Pull the latest control state and advance the smoother by the wall-clock
     /// time of a single process cycle.
     #[inline]
     fn advance(&mut self, cycle_nanos: u64) {
         if let Some(control) = &self.control {
             let s = control.load();
-            self.gain.set_target(s.gain);
+            self.gain.set_target(Self::target(s.gain, s.mute));
             self.mute = s.mute;
             self.solo = s.solo;
         }
@@ -94,16 +113,28 @@ impl Dynamics {
         self.gain.advance(cycle_nanos);
     }
 
-    /// The gain at the start and at the end of the current block. A muted
-    /// target is silent at both ends, so mute needs no branch of its own in the
-    /// mix.
+    /// The gain at the start and at the end of the current block, mute
+    /// included.
     #[inline]
     fn ramp(&self) -> (f32, f32) {
-        if self.mute {
-            (0.0, 0.0)
-        } else {
-            (self.gain.previous(), self.gain.current())
-        }
+        (self.gain.previous(), self.gain.current())
+    }
+
+    /// Whether this target is muted *and* has finished fading down to it.
+    ///
+    /// This is the point at which the mute is complete rather than under way:
+    /// what the fader feeds can be skipped outright rather than multiplied by
+    /// zero, and what has already been produced from it can be replaced with
+    /// silence outright.
+    ///
+    /// A mute that is still fading deliberately does not qualify — dropping it
+    /// part-way through would reintroduce the very step the fade exists to
+    /// avoid — and neither does a fader merely resting at zero, which is a
+    /// level rather than a mute and leaves a pre-fader tap reading as it
+    /// should.
+    #[inline]
+    fn is_muted(&self) -> bool {
+        self.mute && self.gain.previous() == 0.0 && self.gain.current() == 0.0
     }
 
     /// Adopt the shared control handle and the state published alongside it. A
@@ -116,10 +147,15 @@ impl Dynamics {
         solo: bool,
         snap: bool,
     ) {
+        // A target seen for the first time is already muted or not; there is no
+        // previous signal for a fade to be continuous with, so it starts where
+        // it belongs.
+        let target = Self::target(gain, mute);
+
         if snap {
-            self.gain.reset(gain);
+            self.gain.reset(target);
         } else {
-            self.gain.set_target(gain);
+            self.gain.set_target(target);
         }
 
         self.control = Some(control.clone());
@@ -587,13 +623,17 @@ impl InputPort {
     /// materialized it, the fader is already in the block and there is nothing
     /// left to fold — but only for a tap that sits after that chain; one that
     /// sits between the fader and the chain still reads the unfaded block.
+    ///
+    /// The fader carries mute, so a post-fader route fades out with one and a
+    /// pre-fader route is untouched by it — which is what taking the signal
+    /// from ahead of the fader means.
     #[inline]
     fn source_ramp(&self, insertion: Insertion) -> (f32, f32) {
         if !insertion.is_post_fader() || (insertion.has_effects() && self.post_ready) {
             return (1.0, 1.0);
         }
 
-        (self.dynamics.gain.previous(), self.dynamics.gain.current())
+        self.dynamics.ramp()
     }
 
     /// The block a route reads for one source channel.
@@ -1291,7 +1331,7 @@ impl BusData {
         // destination takes part this cycle: the signal is real either way, and
         // a meter that went dark because a sink was busy would be lying.
         for (input_id, input) in inputs.iter().enumerate() {
-            if !input.active || input.dynamics.mute || !routes.test_bit(input_id, output_id) {
+            if !input.active || input.dynamics.is_muted() || !routes.test_bit(input_id, output_id) {
                 continue;
             }
 
@@ -1337,9 +1377,11 @@ impl BusData {
         scratch.begin(output_channels, duration);
 
         for (input_id, input) in inputs.iter().enumerate() {
-            // A silent or muted source contributes nothing anywhere, including
-            // through its pre-fader routes.
-            if !input.active || input.dynamics.mute || !routes.test_bit(input_id, output_id) {
+            // A muted source contributes nothing anywhere, including through
+            // its pre-fader routes. One that is still fading into a mute is not
+            // muted yet and keeps being mixed, so what its destinations hear is
+            // the fade rather than a cut.
+            if !input.active || input.dynamics.is_muted() || !routes.test_bit(input_id, output_id) {
                 continue;
             }
 
@@ -1466,6 +1508,17 @@ impl BusData {
         dest.inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
 
         tap(analysis, scratch, Insertion::PostFaderEffects);
+
+        // As on an output port, mute is exact once its fade has landed: the
+        // chain above was handed silence but is not obliged to hand silence
+        // back while its filters are still settling. The taps above have
+        // already read, so a pre-fader tap still shows a muted bus what it is
+        // being fed.
+        if dynamics.is_muted() {
+            for c in scratch.channels.iter_mut().take(scratch.len) {
+                c.fill(0.0);
+            }
+        }
 
         for d in 0..output_channels {
             let (Some(out), Some(block)) = (output.channels.get_mut(d), scratch.get(d)) else {
@@ -1902,8 +1955,8 @@ impl Processor {
         }
 
         // Every channel has its block by now, so the port can be metered as a
-        // whole. Its meter and analyzer see the input signal regardless of mute,
-        // at the fader or ahead of it depending on the insertion point.
+        // whole, at whichever of the four points around its chains and its fader
+        // the tap is set to.
         let ramp_len = duration.max(1) as f32;
 
         let ctx = Ctx {
@@ -1999,16 +2052,7 @@ impl Processor {
             if inserts.post.is_active() {
                 post.begin(count, duration);
 
-                // The fader alone, without mute folded in: a muted source is
-                // skipped outright by every route in the mix, so silencing it
-                // here would buy nothing and would cost the two things mute is
-                // not supposed to cost — a tap after this chain would read zero
-                // rather than showing what the channel is receiving, and a
-                // compressor sitting in the chain would release through the
-                // mute and pump on the way back. This matches how an output
-                // port applies mute last, after both chains.
-                let fader_start = dynamics.gain.previous();
-                let fader_end = dynamics.gain.current();
+                let (fader_start, fader_end) = dynamics.ramp();
                 let fader_step = (fader_end - fader_start) / ramp_len;
 
                 for (channel, c) in channels.iter().enumerate() {
@@ -2032,16 +2076,17 @@ impl Processor {
             // [`InputPort::source_block`] — with the one point that is never
             // written anywhere, between the fader and the post-fader chain,
             // reading the block and folding the fader in as the tap
-            // accumulates. Metering happens regardless of mute, so a muted
-            // channel still shows what it is receiving.
+            // accumulates. Mute rides in the fader, so a pre-fader tap keeps
+            // reading a muted channel and a post-fader one follows it down.
             let insertion = analysis.insertion;
+            let (_, fader) = dynamics.ramp();
 
             let (source, scale) = if insertion.taps_dry() && *dry_ready {
                 (Some(&*dry), 1.0)
             } else if insertion.has_effects() && insertion.is_post_fader() && *post_ready {
                 (Some(&*post), 1.0)
             } else {
-                (None, analysis.tap(dynamics.gain.current()))
+                (None, analysis.tap(fader))
             };
 
             for channel in 0..count {
@@ -2288,16 +2333,20 @@ impl Processor {
 
             tap(analysis, channels, Insertion::PreFaderEffects);
 
+            let (fader_start, fader_end) = dynamics.ramp();
+
             for (channel, c) in channels.iter_mut().enumerate() {
                 // Balance rides along with the fader: it is a per-channel trim
                 // of the same finished mix, so folding it in costs nothing over
                 // applying the fader alone, and a post-fader tap sees it for
                 // the same reason it sees the fader.
                 let (balance_start, balance_end) = balance.ramp(channel, count);
-                let gain_start = dynamics.gain.previous() * balance_start;
-                let gain_end = dynamics.gain.current() * balance_end;
+                let gain_start = fader_start * balance_start;
+                let gain_end = fader_end * balance_end;
 
-                // The output fader ramps across the finished mix.
+                // The output fader ramps across the finished mix — and carries
+                // mute with it, so muting fades out over the smoother's time
+                // constant instead of stepping to zero at this block's edge.
                 let gain_step = (gain_end - gain_start) / ramp_len;
                 let mut gain = gain_start;
 
@@ -2309,20 +2358,22 @@ impl Processor {
 
             tap(analysis, channels, Insertion::PostFader);
 
-            // The post-fader chain is the last thing to touch the signal before
-            // mute, so a limiter placed here governs what actually leaves.
+            // The post-fader chain is the last thing to touch the signal, so a
+            // limiter placed here governs what actually leaves.
             if inserts.post.is_active() {
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
                 inserts.post.process(&mut blocks, &aux, &ctx);
             }
 
-            // The last tap still sits ahead of mute, so a muted output shows
-            // what it would have delivered rather than going dark. Each channel
-            // is metered on its own; the fader, mute and analysis settings are
-            // shared by the whole port.
             tap(analysis, channels, Insertion::PostFaderEffects);
 
-            if dynamics.mute {
+            // Mute has to be exactly silent, and a chain that was handed silence
+            // is not obliged to hand silence back — an equalizer rings on past
+            // its input for as long as its filters take to settle. Once the fade
+            // has actually reached zero the block is replaced outright, which
+            // costs a memset on a port that is already delivering nothing and
+            // never truncates the fade itself.
+            if dynamics.is_muted() {
                 for c in channels.iter_mut() {
                     c.buffer.fill(0.0);
                 }

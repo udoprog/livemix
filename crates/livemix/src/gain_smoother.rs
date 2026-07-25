@@ -281,6 +281,22 @@ mod tests {
     }
 
     #[test]
+    fn retargeting_to_silence_lands_exactly_on_zero() {
+        // Muting is nothing but a retarget to silence, so it has to arrive at
+        // *exactly* zero rather than a residual the mix would keep multiplying
+        // through: that is what lets a settled mute be recognized and skipped.
+        let mut s = GainSmoother::new(1.0);
+        s.set_target(0.0);
+
+        for _ in 0..500 {
+            s.advance(1_000_000);
+        }
+
+        assert_eq!(s.current(), 0.0);
+        assert_eq!(s.previous(), 0.0);
+    }
+
+    #[test]
     fn can_retarget_downwards() {
         let mut s = GainSmoother::new(1.0);
         s.set_target(0.0);
