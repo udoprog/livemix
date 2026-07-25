@@ -11,7 +11,6 @@ use dsp::Coeffs;
 use dsp::descriptor::{compressor as comp, eq, expander as exp};
 use yew::prelude::*;
 
-use crate::GlobalSamples;
 use crate::state::Plugin;
 
 /// How finely the equalizer response is sampled. Smooth enough that the curve
@@ -363,29 +362,6 @@ fn fmt_db(db: f32) -> String {
     format!("{db:.1} dB")
 }
 
-/// Plot geometry for the equalizer's own panel.
-const EQ_W: f64 = 520.0;
-const EQ_H: f64 = 200.0;
-const EQ_RTA_BANDS: usize = 64;
-
-/// dB gridlines on the equalizer panel.
-const EQ_DB_LINES: [f64; 5] = [12.0, 0.0, -24.0, -48.0, -72.0];
-
-/// Frequency gridlines on the equalizer panel.
-const EQ_FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10_000.0, 20_000.0];
-
-/// The viewport the equalizer's own panel draws in.
-fn eq_viewport() -> Viewport {
-    Viewport {
-        width: EQ_W,
-        height: EQ_H,
-        f_min: 0.0,
-        f_max: 20_000.0,
-        floor_db: 72.0,
-        ceiling_db: 18.0,
-    }
-}
-
 #[derive(Properties, PartialEq)]
 pub(crate) struct EqPlotProps {
     pub(crate) plugin: Plugin,
@@ -399,93 +375,20 @@ pub(crate) struct EqPlotProps {
 /// can still be dialled in before the first analyzer frame arrives.
 #[function_component(EqPlot)]
 pub(crate) fn eq_plot(props: &EqPlotProps) -> Html {
-    let samples = use_context::<GlobalSamples>().expect("missing global samples");
-    let view = eq_viewport();
-
-    let db_grid = EQ_DB_LINES.iter().map(|&db| {
-        let y = view.y_of(db);
-
-        html! {
-            <>
-                <line class="plugin-grid" x1="0" y1={y.to_string()} x2={EQ_W.to_string()} y2={y.to_string()} />
-                <text class="plugin-grid-label" x="4" y={(y - 3.0).max(10.0).to_string()}>
-                    {format!("{db:+.0}")}
-                </text>
-            </>
-        }
-    });
-
-    let freq_grid = EQ_FREQ_LINES.iter().map(|&f| {
-        let x = view.x_of(f);
-
-        html! {
-            <>
-                <line class="plugin-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={EQ_H.to_string()} />
-                <text class="plugin-grid-label" x={(x + 3.0).to_string()} y={(EQ_H - 4.0).to_string()}>
-                    { if f >= 1000.0 { format!("{:.0}k", f / 1000.0) } else { format!("{f:.0}") } }
-                </text>
-            </>
-        }
-    });
-
     let class = if props.plugin.enabled {
         "plugin-eq"
     } else {
         "plugin-eq plugin-eq-bypassed"
     };
 
-    let spectra =
-        {
-            let samples = samples.samples().borrow();
-            let channels = samples.spectrum_channels(props.target);
-            let rate = samples.sample_rate().max(props.rate as u32) as f64;
-            let bar_slot = EQ_W / EQ_RTA_BANDS as f64;
-            let channel_slot = bar_slot / channels.max(1) as f64;
-            let bar_width = (channel_slot * 0.82).max(0.75);
-
-            (0..channels)
-                .flat_map(|channel| {
-                    let bins = samples.spectrum(props.target, channel)?;
-                    let bin_hz = rate / (2.0 * bins.len() as f64);
-                    Some((0..EQ_RTA_BANDS).map(move |band| {
-                    let f_lo = view.freq_at(band as f64 / EQ_RTA_BANDS as f64);
-                    let f_hi = view.freq_at((band + 1) as f64 / EQ_RTA_BANDS as f64);
-                    let lo = ((f_lo / bin_hz).floor() as usize).min(bins.len() - 1);
-                    let hi =
-                        ((f_hi / bin_hz).ceil() as usize).clamp(lo + 1, bins.len());
-                    let magnitude = bins[lo..hi].iter().copied().fold(0.0f32, f32::max);
-                    let db = 20.0 * f64::from(magnitude.max(1e-6)).log10();
-                    let x = band as f64 * bar_slot
-                        + channel as f64 * channel_slot
-                        + (channel_slot - bar_width) * 0.5;
-                    let y = view.y_of(db);
-
-                    html! {
-                        <rect
-                            class={classes!("plugin-rta-bar", format!("channel-{channel}"))}
-                            x={x.to_string()}
-                            y={y.to_string()}
-                            width={bar_width.to_string()}
-                            height={(EQ_H - y).max(0.0).to_string()}
-                        />
-                    }
-                })
-                .collect::<Html>())
-                })
-                .collect::<Html>()
-        };
-
     html! {
         <div {class}>
-            <svg class="plugin-eq-plot" viewBox={format!("0 0 {EQ_W} {EQ_H}")} preserveAspectRatio="none">
-                { for db_grid }
-                { for freq_grid }
-                { spectra }
-                <polyline
-                    class="plugin-curve plugin-curve-own"
-                    points={eq_response(&props.plugin, props.rate, &view)}
-                />
-            </svg>
+            <crate::components::rta::Rta
+                target={Some(props.target)}
+                equalizers={vec![props.plugin.clone()]}
+                sample_rate={props.rate}
+                ceiling_db={18.0}
+            />
         </div>
     }
 }

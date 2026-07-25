@@ -183,7 +183,6 @@
     text-align: center;
 }
 
-.plugin-eq-plot,
 .transfer-plot {
     display: block;
     width: 100%;
@@ -200,29 +199,9 @@
     vector-effect: non-scaling-stroke;
 }
 
-.plugin-rta-bar {
-    fill: #4fc3f7;
-    opacity: 0.78;
-
-    &.channel-1 {
-        fill: #ff8a65;
-    }
-}
-
 .plugin-eq-bypassed,
 .transfer-bypassed {
     opacity: 0.45;
-}
-
-.plugin-grid {
-    stroke: rgba(255, 255, 255, 0.12);
-    stroke-width: 1;
-    vector-effect: non-scaling-stroke;
-}
-
-.plugin-grid-label {
-    fill: rgba(255, 255, 255, 0.45);
-    font-size: 9px;
 }
 
 .transfer {
