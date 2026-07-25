@@ -3,11 +3,11 @@
 //!
 //! [`WindowManager`] hosts a set of panels that live *docked* in a top-right
 //! region and can be *popped out* into a floating, draggable window (and popped
-//! back in), or minimized into a title-only stack. Which panels exist is derived
-//! from application state — the RTA is shown whenever any channel has analysis
-//! enabled, and plugin windows are opened by their strip — while geometry,
-//! placement, minimize state, and stacking order are persisted as the mixer
-//! layout.
+//! back in), or minimized into a title-only stack in the dock. Which panels
+//! exist is derived from application state — the RTA is shown whenever any
+//! channel has analysis enabled, and plugin windows are opened by their strip —
+//! while geometry, placement, minimize state, and stacking order are persisted
+//! as the mixer layout.
 //!
 //! Dragging reuses the full-viewport "catcher" idiom already used by the context
 //! and control-group menus: while a drag is in progress a transparent overlay
@@ -51,12 +51,25 @@ const LAYOUT_VERSION: u32 = 1;
 #[derive(Clone, PartialEq)]
 pub(crate) struct PluginWindows {
     open: Rc<BTreeSet<ChainHost>>,
+    /// Changes only when an open/close action should be persisted.
+    revision: u64,
     toggle: Callback<ChainHost>,
+    set: Callback<Rc<BTreeSet<ChainHost>>>,
 }
 
 impl PluginWindows {
-    pub(crate) fn new(open: Rc<BTreeSet<ChainHost>>, toggle: Callback<ChainHost>) -> Self {
-        Self { open, toggle }
+    pub(crate) fn new(
+        open: Rc<BTreeSet<ChainHost>>,
+        revision: u64,
+        toggle: Callback<ChainHost>,
+        set: Callback<Rc<BTreeSet<ChainHost>>>,
+    ) -> Self {
+        Self {
+            open,
+            revision,
+            toggle,
+            set,
+        }
     }
 
     /// Open the window for a host, or close it if it is already open.
@@ -68,6 +81,23 @@ impl PluginWindows {
     #[inline]
     pub(crate) fn is_open(&self, host: ChainHost) -> bool {
         self.open.contains(&host)
+    }
+
+    /// Make the open windows match a saved layout exactly.
+    fn set_open(&self, open: BTreeSet<ChainHost>) {
+        if *self.open != open {
+            self.set.emit(Rc::new(open));
+        }
+    }
+
+    #[inline]
+    fn persistence_revision(&self) -> u64 {
+        self.revision
+    }
+
+    #[inline]
+    fn open_windows(&self) -> &BTreeSet<ChainHost> {
+        &self.open
     }
 
     #[inline]
@@ -108,7 +138,7 @@ struct WinUi {
     /// state, so moving or rerendering a window cannot reset them.
     width: f64,
     height: f64,
-    /// Whether only this window's title is shown in the right-hand stack.
+    /// Whether only this window's title is shown in the dock.
     minimized: bool,
     /// Relative stacking order. Larger values are in front.
     z: u32,
@@ -148,6 +178,10 @@ struct StoredWindow {
     kind: StoredWindowKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    /// Only plugin windows have explicit open state. The RTA's presence remains
+    /// derived from whether any mixer strip has analysis enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    open: bool,
     floating: bool,
     minimized: bool,
     x: f64,
@@ -158,7 +192,7 @@ struct StoredWindow {
 }
 
 impl StoredWindow {
-    fn from_ui(id: WindowId, ui: WinUi) -> Self {
+    fn from_ui(id: WindowId, ui: WinUi, open: bool) -> Self {
         let (kind, id) = match id {
             WindowId::Rta => (StoredWindowKind::Rta, None),
             WindowId::Plugins(ChainHost::Port { id }) => {
@@ -172,6 +206,7 @@ impl StoredWindow {
         Self {
             kind,
             id,
+            open,
             floating: ui.floating,
             minimized: ui.minimized,
             x: ui.x,
@@ -182,7 +217,8 @@ impl StoredWindow {
         }
     }
 
-    fn into_ui(self) -> Option<(WindowId, WinUi)> {
+    fn into_ui(self) -> Option<(WindowId, WinUi, bool)> {
+        let open = self.open;
         let id = match self.kind {
             StoredWindowKind::Rta => WindowId::Rta,
             StoredWindowKind::PortPlugins => {
@@ -214,8 +250,15 @@ impl StoredWindow {
                 height,
                 z: self.z,
             },
+            open,
         ))
     }
+}
+
+#[derive(Debug, PartialEq)]
+struct DecodedLayout {
+    windows: HashMap<WindowId, WinUi>,
+    open_plugins: BTreeSet<ChainHost>,
 }
 
 /// An in-progress titlebar drag.
@@ -307,34 +350,62 @@ fn viewport_size() -> (f64, f64) {
     (1920.0, 1080.0)
 }
 
-fn decode_layout(payload: &str) -> Option<HashMap<WindowId, WinUi>> {
+fn decode_layout(payload: &str) -> Option<DecodedLayout> {
     let layout: StoredLayout = serde_json::from_str(payload).ok()?;
 
     if layout.version != LAYOUT_VERSION {
         return None;
     }
 
-    Some(
-        layout
-            .windows
-            .into_iter()
-            .filter_map(StoredWindow::into_ui)
-            .collect(),
-    )
+    let mut windows = HashMap::new();
+    let mut open_plugins = BTreeSet::new();
+
+    for (id, ui, open) in layout.windows.into_iter().filter_map(StoredWindow::into_ui) {
+        if open && let WindowId::Plugins(host) = id {
+            open_plugins.insert(host);
+        }
+
+        windows.insert(id, ui);
+    }
+
+    Some(DecodedLayout {
+        windows,
+        open_plugins,
+    })
 }
 
-fn encode_layout(windows: &HashMap<WindowId, WinUi>) -> Result<String, serde_json::Error> {
+fn encode_layout(
+    windows: &HashMap<WindowId, WinUi>,
+    open_plugins: &BTreeSet<ChainHost>,
+) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
         .map(|(&id, &ui)| (id, ui))
         .collect::<Vec<_>>();
+
+    // A newly opened FX window may not have geometry yet. Include it with the
+    // default docked geometry so pressing FX alone is enough to save it.
+    entries.extend(
+        open_plugins
+            .iter()
+            .copied()
+            .map(WindowId::Plugins)
+            .filter(|id| !windows.contains_key(id))
+            .map(|id| (id, WinUi::default())),
+    );
     entries.sort_by_key(|(id, _)| *id);
 
     serde_json::to_string(&StoredLayout {
         version: LAYOUT_VERSION,
         windows: entries
             .into_iter()
-            .map(|(id, ui)| StoredWindow::from_ui(id, ui))
+            .map(|(id, ui)| {
+                let open = match id {
+                    WindowId::Rta => false,
+                    WindowId::Plugins(host) => open_plugins.contains(&host),
+                };
+                StoredWindow::from_ui(id, ui, open)
+            })
             .collect(),
     })
 }
@@ -400,9 +471,9 @@ pub(crate) enum Msg {
     ToggleFloat(WindowId),
     /// Put a window above the other floating windows.
     Focus(WindowId),
-    /// Collapse a window into the right-hand title stack.
+    /// Collapse a window into the dock's title stack.
     Minimize(WindowId),
-    /// Expand a window from the right-hand title stack.
+    /// Expand a window from the dock's title stack.
     Restore(WindowId),
     /// Begin dragging a window from its titlebar. Docked windows pop out first.
     DragStart(WindowId, MouseEvent),
@@ -520,15 +591,16 @@ impl WindowManager {
             return;
         }
 
-        if let Some(windows) = payload.as_deref().and_then(decode_layout) {
-            self.windows = windows;
+        if let Some(layout) = payload.as_deref().and_then(decode_layout) {
+            self.windows = layout.windows;
+            self.plugin_windows.set_open(layout.open_plugins);
         }
 
         self.layout_payload = payload;
     }
 
     fn persist_layout(&mut self, ctx: &Context<Self>) {
-        let payload = match encode_layout(&self.windows) {
+        let payload = match encode_layout(&self.windows, self.plugin_windows.open_windows()) {
             Ok(payload) => payload,
             Err(error) => {
                 self.errors.emit(Error::new(Message::SavingLayout, error));
@@ -631,16 +703,13 @@ impl WindowManager {
         }
     }
 
-    /// Render a minimized window as one title in the fixed right-hand stack.
-    fn render_minimized(&self, ctx: &Context<Self>, id: WindowId, ui: WinUi) -> Html {
+    /// Render a minimized window as one title in the dock.
+    fn render_minimized(&self, ctx: &Context<Self>, id: WindowId) -> Html {
         let on_restore = ctx.link().callback(move |_| Msg::Restore(id));
         let on_close = ctx.link().callback(move |_| Msg::Close(id));
 
         html! {
-            <div
-                class="window window-minimized"
-                style={format!("z-index: {};", 600 + ui.z.min(399))}
-            >
+            <div class="window window-minimized">
                 <div class="window-title" onclick={on_restore} title="Expand">
                     <span class="window-title-text">{id.title(&self.global)}</span>
                     <span
@@ -762,7 +831,14 @@ impl Component for WindowManager {
                 true
             }
             Msg::SetPluginWindows(plugin_windows) => {
+                let should_persist = self.plugin_windows.persistence_revision()
+                    != plugin_windows.persistence_revision();
                 self.plugin_windows = plugin_windows;
+
+                if should_persist {
+                    self.persist_layout(ctx);
+                }
+
                 true
             }
             Msg::ToggleFloat(id) => {
@@ -1007,23 +1083,25 @@ impl Component for WindowManager {
             })
         };
 
-        // Render the dock only when it holds something, so its grid column
-        // collapses and the mixer reclaims the width when no panel is docked.
-        let dock = (!docked.is_empty()).then(|| {
+        // Newest minimized window first, matching the window that was most
+        // recently clicked.
+        minimized.sort_by_key(|(id, ui)| (std::cmp::Reverse(ui.z), *id));
+        let minimized_stack = (!minimized.is_empty()).then(|| {
             html! {
-                <div class="window-dock">
-                    { for docked }
+                <div class="window-minimized-stack">
+                    { for minimized.into_iter().map(|(id, _)| self.render_minimized(ctx, id)) }
                 </div>
             }
         });
 
-        // Newest minimized window first, matching the window that was most
-        // recently clicked.
-        minimized.sort_by_key(|(id, ui)| (std::cmp::Reverse(ui.z), *id));
-        let minimized = (!minimized.is_empty()).then(|| {
+        // Minimized titles belong to the dock as well. Render the dock when it
+        // holds either expanded docked windows or minimized ones; otherwise its
+        // grid column collapses and the mixer reclaims the width.
+        let dock = (!docked.is_empty() || minimized_stack.is_some()).then(|| {
             html! {
-                <div class="window-minimized-stack">
-                    { for minimized.into_iter().map(|(id, ui)| self.render_minimized(ctx, id, ui)) }
+                <div class="window-dock">
+                    { minimized_stack }
+                    { for docked }
                 </div>
             }
         });
@@ -1032,7 +1110,6 @@ impl Component for WindowManager {
             <>
                 { dock }
                 { for floating }
-                { minimized }
                 { catcher }
             </>
         }
@@ -1056,7 +1133,7 @@ impl WindowManager {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
 
     use api::{ChainHost, PortId};
 
@@ -1077,7 +1154,8 @@ mod tests {
 
     #[test]
     fn layout_roundtrips_geometry_placement_minimize_and_order() {
-        let plugin = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
+        let host = ChainHost::Port { id: PortId::new(7) };
+        let plugin = WindowId::Plugins(host);
         let mut windows = HashMap::new();
         windows.insert(WindowId::Rta, window());
         windows.insert(
@@ -1089,11 +1167,25 @@ mod tests {
                 ..window()
             },
         );
+        let open_plugins = BTreeSet::from([host]);
 
-        let payload = encode_layout(&windows).unwrap();
+        let payload = encode_layout(&windows, &open_plugins).unwrap();
         let decoded = decode_layout(&payload).unwrap();
 
-        assert_eq!(decoded, windows);
+        assert_eq!(decoded.windows, windows);
+        assert_eq!(decoded.open_plugins, open_plugins);
+    }
+
+    #[test]
+    fn opening_fx_alone_adds_it_to_the_saved_layout() {
+        let host = ChainHost::Port { id: PortId::new(7) };
+        let open_plugins = BTreeSet::from([host]);
+
+        let payload = encode_layout(&HashMap::new(), &open_plugins).unwrap();
+        let decoded = decode_layout(&payload).unwrap();
+
+        assert_eq!(decoded.windows[&WindowId::Plugins(host)], WinUi::default());
+        assert_eq!(decoded.open_plugins, open_plugins);
     }
 
     #[test]

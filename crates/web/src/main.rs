@@ -65,6 +65,8 @@ enum Msg {
     SetLang(Locale),
     /// Open a host's plugin window, or close it if it is already open.
     TogglePluginWindow(api::ChainHost),
+    /// Replace the open plugin windows with the set restored from the layout.
+    SetPluginWindows(Rc<BTreeSet<api::ChainHost>>),
 }
 
 impl From<ws::Error> for Msg {
@@ -101,6 +103,10 @@ struct App {
     /// rather than in the shared model: the mixer opens one and the window
     /// manager renders it, and this is what both of them see.
     plugin_windows: Rc<BTreeSet<api::ChainHost>>,
+    /// Advances only for user-visible open/close actions. Layout restoration
+    /// and reconnect synchronization replace `plugin_windows` without advancing
+    /// it, so the window manager does not write transient state back.
+    plugin_windows_revision: u64,
 }
 
 impl App {
@@ -110,6 +116,7 @@ impl App {
 
         if open.remove(&host) {
             self.plugin_windows = Rc::new(open);
+            self.plugin_windows_revision = self.plugin_windows_revision.wrapping_add(1);
         }
     }
 }
@@ -161,6 +168,7 @@ impl Component for App {
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
             plugin_windows: Rc::new(BTreeSet::new()),
+            plugin_windows_revision: 0,
         }
     }
 
@@ -628,6 +636,15 @@ impl Component for App {
                 }
 
                 self.plugin_windows = Rc::new(open);
+                self.plugin_windows_revision = self.plugin_windows_revision.wrapping_add(1);
+                true
+            }
+            Msg::SetPluginWindows(open) => {
+                if self.plugin_windows == open {
+                    return false;
+                }
+
+                self.plugin_windows = open;
                 true
             }
         }
@@ -704,7 +721,9 @@ impl Component for App {
 
         let plugin_windows = PluginWindows::new(
             self.plugin_windows.clone(),
+            self.plugin_windows_revision,
             ctx.link().callback(Msg::TogglePluginWindow),
+            ctx.link().callback(Msg::SetPluginWindows),
         );
 
         html! {
