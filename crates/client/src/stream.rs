@@ -158,21 +158,25 @@ impl Stream {
     }
 
     /// Get a node.
+    #[inline]
     pub fn node(&self, node_id: ClientNodeId) -> Result<&ClientNode> {
         self.client_nodes.get(node_id)
     }
 
     /// Get a mutable node.
+    #[inline]
     pub fn node_mut(&mut self, node_id: ClientNodeId) -> Result<&mut ClientNode> {
         self.client_nodes.get_mut(node_id)
     }
 
     /// Iterate over nodes.
+    #[inline]
     pub fn nodes(&mut self) -> impl Iterator<Item = &ClientNode> {
         self.client_nodes.iter()
     }
 
     /// Iterate over nodes mutably.
+    #[inline]
     pub fn nodes_mut(&mut self) -> impl Iterator<Item = &mut ClientNode> {
         self.client_nodes.iter_mut()
     }

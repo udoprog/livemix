@@ -42,7 +42,7 @@ The resulting binary serves both the UI and `/ws` on the bind address (default
 Logging timings:
 
 ```
-cargo run --bin livemix --features log-timings --release
+cargo run --bin livemix --features timings --release
 ```
 
 Feature variants:

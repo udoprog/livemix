@@ -7,7 +7,7 @@ publish = false
 default = ["spawn-blocking"]
 test-pipewire-sys = []
 spawn-blocking = []
-log-timings = []
+timings = []
 bundle = ["dep:mime_guess"]
 
 [dependencies]

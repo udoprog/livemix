@@ -59,6 +59,32 @@ const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
 /// here; this comfortably covers hundreds of acquired output-buffer handles.
 const PROCESS_ARENA_BYTES: usize = 16 * 1024;
 
+cfg_select! {
+    feature = "timings" => {
+        macro_rules! time_it {
+            ($label:ident, $expr:expr) => {{
+                let start = ::std::time::Instant::now();
+                let result = $expr;
+
+                tracing::info! {
+                    target: "timings",
+                    elapsed = ?start.elapsed(),
+                    label = stringify!($label),
+                };
+
+                result
+            }};
+        }
+    }
+    _ => {
+        macro_rules! time_it {
+            ($_:ident, $expr:expr) => {{
+                $expr
+            }};
+        }
+    }
+}
+
 /// A PipeWire output buffer acquired for the current cycle, paired with the
 /// channel whose mix accumulator is written into it.
 struct Output<'a> {
@@ -964,6 +990,7 @@ where
                 StreamEvent::Process(node) => {
                     let node = self.stream.node(node)?;
                     alloc.reset();
+
                     self.inner.process(alloc, node).context("Processing node")?;
 
                     // Publish the negotiated sample rate so the web layer can
@@ -1118,7 +1145,7 @@ impl<'a> AudioBackend<'a, Poll> {
 
         loop {
             self.run_stream(&mut alloc)?;
-            self.n = self.poll.poll(&mut self.events)?;
+            self.n = self.poll.poll(&mut self.events, -1)?;
 
             if self.stream_drive()? {
                 return Ok(());
@@ -1151,7 +1178,7 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
             self.run_stream(&mut alloc)?;
 
             let mut guard = self.poll.readable().await?;
-            self.n = guard.get_ref().get_ref().poll(&mut self.events)?;
+            self.n = guard.get_ref().get_ref().poll(&mut self.events, 0)?;
 
             if self.n == 0 {
                 guard.clear_ready();
@@ -1304,6 +1331,9 @@ where
 struct BusDest {
     /// The chains around the bus master fader.
     inserts: Inserts,
+    /// Enabled input slots for each destination, rebuilt with `dests` so a
+    /// sparse destination does not scan every graph input in the callback.
+    sources: Vec<usize>,
 }
 
 struct BusData {
@@ -1317,9 +1347,6 @@ struct BusData {
     // `routes`, recomputed on the control plane so the mix can walk
     // destinations without scanning the whole matrix.
     dests: Vec<u64>,
-    // Enabled input slots for each destination, rebuilt with `dests` so a
-    // sparse destination does not scan every graph input in the callback.
-    sources_by_dest: Vec<Vec<usize>>,
     // Per-destination processing state, indexed by output slot.
     dest_state: Vec<BusDest>,
     // The bus's contribution to the destination currently being mixed. One
@@ -1349,15 +1376,14 @@ impl BusData {
         let BusData {
             routes,
             dests,
-            sources_by_dest,
             dest_state,
             ..
         } = self;
 
         dests.clear();
 
-        for sources in sources_by_dest.iter_mut() {
-            sources.clear();
+        for dest in dest_state.iter_mut() {
+            dest.sources.clear();
         }
 
         for (input_id, row) in routes.iter_rows().enumerate() {
@@ -1372,27 +1398,12 @@ impl BusData {
             for output_id in row.iter_ones() {
                 let output_id = output_id as usize;
 
-                if sources_by_dest.len() <= output_id {
-                    sources_by_dest.resize_with(output_id + 1, Vec::new);
+                if dest_state.len() <= output_id {
+                    dest_state.resize_with(output_id + 1, BusDest::default);
                 }
 
-                sources_by_dest[output_id].push(input_id);
+                dest_state[output_id].sources.push(input_id);
             }
-        }
-
-        // Every destination needs somewhere to keep its chains. Grown here, on
-        // the control plane, so the mix never allocates. Sized to the highest
-        // destination rather than to the bitset's word granularity: a chain is
-        // instantiated per destination, and rounding up to 64 of them would
-        // build dozens for slots that route nothing.
-        let needed = dests
-            .as_slice()
-            .iter_ones()
-            .max()
-            .map_or(0, |index| index as usize + 1);
-
-        if dest_state.len() < needed {
-            dest_state.resize_with(needed, BusDest::default);
         }
     }
 
@@ -1412,7 +1423,6 @@ impl BusData {
     ) -> bool {
         let BusData {
             links,
-            sources_by_dest,
             dest_state,
             scratch,
             dynamics,
@@ -1422,14 +1432,15 @@ impl BusData {
         } = self;
 
         let bus_channels = kind.channels();
-        let Some(source_ids) = sources_by_dest.get(output_id) else {
+
+        let Some(dest) = dest_state.get_mut(output_id) else {
             return false;
         };
 
         // Every route into this destination is metered first, whether or not the
         // destination takes part this cycle: the signal is real either way, and
         // a meter that went dark because a sink was busy would be lying.
-        for &input_id in source_ids {
+        for &input_id in &dest.sources {
             let Some(input) = inputs.get(input_id) else {
                 continue;
             };
@@ -1479,7 +1490,7 @@ impl BusData {
         // did.
         scratch.begin(output_channels, duration);
 
-        for &input_id in source_ids {
+        for &input_id in &dest.sources {
             let Some(input) = inputs.get(input_id) else {
                 continue;
             };
@@ -1545,10 +1556,6 @@ impl BusData {
         };
 
         let aux = Aux::default();
-
-        let Some(dest) = dest_state.get_mut(output_id) else {
-            return false;
-        };
 
         // The bus master's own meter and analyzer see the bus signal at the
         // point they are set to tap it. Like an output port, the bus builds its
@@ -1949,8 +1956,8 @@ impl Processor {
                 link.analysis.decay(meter_decay);
             }
 
-            for (output_id, sources) in bus.sources_by_dest.iter().enumerate() {
-                for &input_id in sources {
+            for (output_id, dest) in bus.dest_state.iter().enumerate() {
+                for &input_id in &dest.sources {
                     let Some(link) = bus.links.get_mut(input_id, output_id) else {
                         continue;
                     };
@@ -2649,7 +2656,7 @@ impl Processor {
     /// are ready, mix, then write. Every buffer involved is exactly
     /// `node.duration` samples long, so the phases can be reasoned about — and
     /// metered — independently of each other.
-    #[cfg_attr(feature = "log-timings", tracing::instrument(skip(self, alloc, node)))]
+    #[cfg_attr(feature = "timings", tracing::instrument(skip(self, alloc, node)))]
     fn process(&mut self, alloc: &bumpalo::Bump, node: &ClientNode) -> Result<()> {
         // A cycle we were not triggered for is not ours to run: the previous
         // cycle's output buffers have not been recycled, and `end_process` will
@@ -2662,12 +2669,12 @@ impl Processor {
 
         let _flush_denormals = FlushDenormals::new();
 
-        #[cfg(feature = "log-timings")]
+        #[cfg(feature = "timings")]
         if let Some(a) = &node.activation {
             if let Some(started) = node.processing_started().map(|t| t.get()) {
                 let signal_time = unsafe { client::ptr::volatile!(a, signal_time).read() };
                 let diff = started.wrapping_sub(signal_time);
-                tracing::warn!(?diff, ?signal_time, ?started);
+                tracing::info!(target: "timings", ?diff, ?signal_time, ?started);
             }
         }
 
@@ -2717,18 +2724,21 @@ impl Processor {
             alloc,
         );
 
-        self.read_inputs(node, &spectrum_config)?;
-        self.acquire_outputs(node, &mut acquired)?;
-        self.mix_buses(&spectrum_config);
-        self.write_outputs(&mut acquired, &spectrum_config)?;
+        time_it!(read_inputs, self.read_inputs(node, &spectrum_config))?;
+        time_it!(acquire_outputs, self.acquire_outputs(node, &mut acquired))?;
+        time_it!(mix_buses, self.mix_buses(&spectrum_config));
+        time_it!(
+            write_outputs,
+            self.write_outputs(&mut acquired, &spectrum_config)
+        )?;
 
         // Publish the meter envelopes (decayed this cycle, attacked during
         // processing) to their shared cells for the UI to read.
-        self.publish_meters();
+        time_it!(publish_meters, self.publish_meters());
 
         // Publish any due analyzer frames. Skipped entirely for targets without
         // analysis enabled.
-        self.compute_spectra(&spectrum_config);
+        time_it!(compute_spectra, self.compute_spectra(&spectrum_config));
 
         // Roughly once per second, fold the window's health into the monotonic
         // cumulative counters published to the web UI (via the timings channel)
@@ -3128,7 +3138,6 @@ impl Processor {
                                 routes: Matrix::new(),
                                 links: Matrix::new(),
                                 dests: Vec::new(),
-                                sources_by_dest: Vec::new(),
                                 dest_state: Vec::new(),
                                 scratch: Scratch::preallocated(),
                                 dynamics: Dynamics::default(),

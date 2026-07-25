@@ -5,6 +5,7 @@
 //! the shared client (see [`Db::apply`]) rather than rewriting the whole file,
 //! and read back once at startup (see [`Db::load`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -1034,7 +1035,7 @@ fn delete_target_in_group(
 
 /// Load the full configuration from the read connection.
 fn load_all(r: &mut Read) -> Result<Config> {
-    let mut app_config = std::collections::BTreeMap::new();
+    let mut app_config = BTreeMap::new();
     let mut q = r.select_config.query()?;
 
     while let Some((key, payload)) = q.next()? {
@@ -1079,7 +1080,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         });
     }
 
-    let mut buses = std::collections::BTreeMap::new();
+    let mut buses = BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
     while let Some((id, name, ord, kind, gain, mute, solo, meter, analyze)) = q.next()? {
@@ -1095,7 +1096,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 solo: solo != 0,
                 meter,
                 analyze: analyze != 0,
-                links: std::collections::BTreeMap::new(),
+                links: BTreeMap::new(),
             },
         );
     }
@@ -1133,7 +1134,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
     }
 
-    let mut groups = std::collections::BTreeMap::new();
+    let mut groups = BTreeMap::new();
     let mut q = r.select_groups.query()?;
 
     while let Some((id,)) = q.next()? {
@@ -1141,7 +1142,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             id,
             ControlGroup {
                 id,
-                targets: std::collections::BTreeSet::new(),
+                targets: BTreeSet::new(),
             },
         );
     }
@@ -1205,8 +1206,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // Settings are read in one pass per table and joined onto their plugins in
     // memory, rather than a query per plugin.
     let mut port_settings = load_settings(r.select_port_plugin_settings.query()?)?;
-    let mut plugins: std::collections::BTreeMap<ChainHost, Vec<Plugin>> =
-        std::collections::BTreeMap::new();
+    let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
 
     while let Some((id, port_id, kind, insertion, ord, enabled)) = q.next()? {
@@ -1269,12 +1269,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
 /// Collect a settings table into a map per plugin.
 fn load_settings(
     mut q: sqll::BoundStatement<'_, (), (PluginId, String, PluginValue)>,
-) -> Result<std::collections::BTreeMap<PluginId, std::collections::BTreeMap<ConfigKey, PluginValue>>>
-{
-    let mut settings: std::collections::BTreeMap<
-        PluginId,
-        std::collections::BTreeMap<ConfigKey, PluginValue>,
-    > = std::collections::BTreeMap::new();
+) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, PluginValue>>> {
+    let mut settings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
 
     while let Some((plugin_id, key, value)) = q.next()? {
         let Ok(key) = key.parse::<ConfigKey>() else {

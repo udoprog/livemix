@@ -106,12 +106,18 @@ impl Poll {
     }
 
     /// Poll for the next events.
-    pub fn poll(&self, out: &mut [PollEvent]) -> io::Result<usize> {
+    pub fn poll(&self, out: &mut [PollEvent], timeout: i32) -> io::Result<usize> {
         // SAFETY: We're ensuring safety through type invariants.
         unsafe {
             let mut events = [mem::zeroed(); 4];
             let len = events.len().min(out.len());
-            let ready = epoll_wait(self.fd.as_raw_fd(), events.as_mut_ptr(), len as i32, 0);
+
+            let ready = epoll_wait(
+                self.fd.as_raw_fd(),
+                events.as_mut_ptr(),
+                len as i32,
+                timeout,
+            );
 
             if ready == -1 {
                 return Err(io::Error::last_os_error());

@@ -3,7 +3,7 @@
 Purpose: Low-latency PipeWire-based live audio mixer with a Yew (WASM) web UI. Core crates form a layered architecture: real‑time audio engine (PipeWire protocol + mixing), shared state & persistence, websocket API, and SPA frontend.
 
 ## Architecture (Crates & Roles)
-- `crates/livemix`: Main server (binary) + audio backend + web serving. Features: `bundle` (embed built web UI via `rust-embed`), `spawn-blocking` (run audio backend in blocking thread), `log-timings` (trace DSP cycle timings).
+- `crates/livemix`: Main server (binary) + audio backend + web serving. Features: `bundle` (embed built web UI via `rust-embed`), `spawn-blocking` (run audio backend in blocking thread), `timings` (trace DSP cycle timings).
 - `crates/api`: Shared wire types + endpoints via `musli_web::api::define!`; dual Binary/Text encodings; UUID newtypes (`PortUuid`, `BusUuid`, etc). Update this when adding/removing websocket endpoints or broadcast events.
 - `crates/web`: Yew 0.21 CSR app. Connects over WS (`/ws`) using generated API kinds; renders mixer, routing matrix, timings, gain/mute/solo controls.
 - `crates/client`: PipeWire stream + node/port abstractions, stats, low-level event mapping.
@@ -44,7 +44,7 @@ Purpose: Low-latency PipeWire-based live audio mixer with a Yew (WASM) web UI. C
 
 ## Build / Run Workflows
 - **Development checks**: Always use `cargo check --all-features` or `cargo build --all-features` to ensure all optional features compile
-- **Server (with embedded UI)**: `cargo run -p livemix --features bundle` (add `--features log-timings` to trace DSP timings). Default bind: `localhost:8140` (override via `--bind host:port`).
+- **Server (with embedded UI)**: `cargo run -p livemix --features bundle` (add `--features timings` to trace DSP timings). Default bind: `localhost:8140` (override via `--bind host:port`).
 - **Dev UI (hot reload)**: `trunk serve --config Trunk.toml` THEN run server on the proxy target ports expected by `Trunk.toml` (currently proxies to 127.0.0.1:3000) so start server with `--bind 127.0.0.1:3000` OR adjust `Trunk.toml` to match 8140.
 - **Build UI for bundling**: Run `trunk build --config Trunk.toml` from workspace root (not from `crates/web/`) to produce `crates/web/dist/`; ensure `bundle` feature enabled so assets are embedded.
 - **Testing**: Use `cargo test --test e2e` for end-to-end tests; requires web assets to be built first.
