@@ -32,7 +32,7 @@ mod visuals;
 pub(crate) use self::visuals::{Levels, LineLevels, SampleSource};
 
 mod rta;
-pub(crate) use self::rta::Rta;
+pub(crate) use self::rta::{Attack, Release, Rta};
 
 mod plugin_curve;
 

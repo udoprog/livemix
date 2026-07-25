@@ -24,25 +24,32 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 0.5rem;
     flex: 0 0 auto;
     min-height: 2rem;
     padding: 0.25rem 0;
 }
 
-.rta-release-label {
+.rta-ballistics {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.rta-ballistics-label {
     color: color.scale($text-color, $lightness: -35%);
     font-size: 0.75rem;
 }
 
-.rta-release-options {
+.rta-ballistics-options {
     display: inline-flex;
     overflow: hidden;
     border: 1px solid $table-border;
     border-radius: $border-radius;
 }
 
-.rta-release-option {
+.rta-ballistics-option {
     padding: 0.2rem 0.45rem;
     border: 0;
     border-right: 1px solid $table-border;

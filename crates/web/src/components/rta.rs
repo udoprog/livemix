@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{ChainHost, PluginValue, SampleTarget};
 use musli_web::web03::prelude::*;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Element, MouseEvent, Performance, ResizeObserver};
@@ -54,9 +55,11 @@ const DB_LINES: &[f64] = &[0.0, -10.0, -20.0, -30.0, -40.0, -50.0, -60.0];
 const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
 
 /// How long a falling bar takes to traverse the analyzer's displayed range.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Release {
     Fast,
+    #[default]
     Medium,
     Slow,
 }
@@ -85,13 +88,46 @@ impl Release {
     }
 }
 
+/// How long a rising bar takes to traverse the analyzer's displayed range.
+/// Fast preserves the analyzer's original instantaneous attack.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Attack {
+    #[default]
+    Fast,
+    Medium,
+    Slow,
+}
+
+impl Attack {
+    const ALL: [Self; 3] = [Self::Fast, Self::Medium, Self::Slow];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "Fast",
+            Self::Medium => "Medium",
+            Self::Slow => "Slow",
+        }
+    }
+
+    fn rise_db_per_second(self) -> f32 {
+        match self {
+            // Handled as an exact jump in `apply`, avoiding infinity multiplied
+            // by a zero-length frame.
+            Self::Fast => 0.0,
+            Self::Medium => FLOOR_DB as f32 / 0.15,
+            Self::Slow => FLOOR_DB as f32 / 0.6,
+        }
+    }
+}
+
 #[derive(Default)]
-struct ReleaseDisplay {
+struct BallisticsDisplay {
     at_ms: Option<f64>,
     levels: BTreeMap<(SampleTarget, usize), Vec<f32>>,
 }
 
-impl ReleaseDisplay {
+impl BallisticsDisplay {
     /// Start one display frame and return its elapsed time. The timestamp is
     /// shared by every series so channels decay in lockstep.
     fn begin_frame(&mut self, now_ms: f64) -> f32 {
@@ -103,12 +139,13 @@ impl ReleaseDisplay {
         elapsed
     }
 
-    /// Rise immediately, but let a falling bar descend at the selected rate.
+    /// Move rising and falling bars at their independently selected rates.
     fn apply(
         &mut self,
         key: (SampleTarget, usize),
         incoming: Vec<f32>,
         elapsed: f32,
+        attack: Attack,
         release: Release,
     ) -> Vec<f32> {
         let held = self.levels.entry(key).or_insert_with(|| incoming.clone());
@@ -118,10 +155,19 @@ impl ReleaseDisplay {
             return held.clone();
         }
 
+        let rise = attack.rise_db_per_second() * elapsed;
         let fall = release.fall_db_per_second() * elapsed;
 
         for (displayed, next) in held.iter_mut().zip(incoming) {
-            *displayed = next.max(*displayed - fall);
+            *displayed = if next > *displayed {
+                if attack == Attack::Fast {
+                    next
+                } else {
+                    next.min(*displayed + rise)
+                }
+            } else {
+                next.max(*displayed - fall)
+            };
         }
 
         held.clone()
@@ -169,6 +215,7 @@ pub(crate) enum Msg {
     SetSamples(GlobalSamples),
     SetWs(ws::Handle),
     Hover(Option<f64>),
+    SetAttack(Attack),
     SetRelease(Release),
     Resize(f64),
     AnalyzerResponse(Result<ws::RawPacket, ws::Error>),
@@ -199,6 +246,20 @@ pub(crate) struct Props {
     /// its own idea of them.
     #[prop_or_default]
     pub(crate) overlay: Option<Callback<Viewport, Html>>,
+    /// Controlled attack setting for the main RTA. Embedded analyzers leave
+    /// this unset and retain their own local selection.
+    #[prop_or_default]
+    pub(crate) attack: Option<Attack>,
+    /// Reports an attack selection to the layout-owning window manager.
+    #[prop_or_default]
+    pub(crate) onattack: Callback<Attack>,
+    /// Controlled release setting for the main RTA. Embedded analyzers leave
+    /// this unset and retain their own local selection.
+    #[prop_or_default]
+    pub(crate) release: Option<Release>,
+    /// Reports a release selection to the layout-owning window manager.
+    #[prop_or_default]
+    pub(crate) onrelease: Callback<Release>,
 }
 
 pub(crate) struct Rta {
@@ -212,8 +273,9 @@ pub(crate) struct Rta {
     _errors_handle: ContextHandle<ErrorSink>,
     hover: Option<f64>,
     svg_ref: NodeRef,
+    attack: Attack,
     release: Release,
-    released: RefCell<ReleaseDisplay>,
+    displayed: RefCell<BallisticsDisplay>,
     /// Browser monotonic clock, acquired once rather than looked up for every
     /// spectrum frame.
     performance: Option<Performance>,
@@ -258,8 +320,9 @@ impl Component for Rta {
             _errors_handle,
             hover: None,
             svg_ref: NodeRef::default(),
-            release: Release::Medium,
-            released: RefCell::new(ReleaseDisplay::default()),
+            attack: ctx.props().attack.unwrap_or_default(),
+            release: ctx.props().release.unwrap_or_default(),
+            displayed: RefCell::new(BallisticsDisplay::default()),
             performance: web_sys::window().and_then(|window| window.performance()),
             view_id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
@@ -284,7 +347,22 @@ impl Component for Rta {
                 }
             }
             Msg::Hover(hover) => self.hover = hover,
-            Msg::SetRelease(release) => self.release = release,
+            Msg::SetAttack(attack) => {
+                if self.attack == attack {
+                    return false;
+                }
+
+                self.attack = attack;
+                ctx.props().onattack.emit(attack);
+            }
+            Msg::SetRelease(release) => {
+                if self.release == release {
+                    return false;
+                }
+
+                self.release = release;
+                ctx.props().onrelease.emit(release);
+            }
             Msg::Resize(width) => {
                 let bands = bands_for_width(width);
 
@@ -322,6 +400,18 @@ impl Component for Rta {
 
                 return false;
             }
+        }
+
+        true
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
+        if let Some(attack) = ctx.props().attack {
+            self.attack = attack;
+        }
+
+        if let Some(release) = ctx.props().release {
+            self.release = release;
         }
 
         true
@@ -526,8 +616,8 @@ impl Component for Rta {
             .as_ref()
             .map(Performance::now)
             .unwrap_or_default();
-        let mut released = self.released.borrow_mut();
-        let elapsed = released.begin_frame(now_ms);
+        let mut displayed = self.displayed.borrow_mut();
+        let elapsed = displayed.begin_frame(now_ms);
 
         let series: Vec<Series> = traces
             .iter()
@@ -547,7 +637,13 @@ impl Component for Rta {
                     .take(bands.len())
                     .map(|&mag| dsp::to_db(mag))
                     .collect();
-                let db = released.apply((*target, *channel), incoming, elapsed, self.release);
+                let db = displayed.apply(
+                    (*target, *channel),
+                    incoming,
+                    elapsed,
+                    self.attack,
+                    self.release,
+                );
 
                 // The equalizers shaping this trace, so their response can be drawn
                 // over the spectrum they produced it from.
@@ -751,6 +847,24 @@ impl Component for Rta {
 
         let onmouseleave = ctx.link().callback(|_: MouseEvent| Msg::Hover(None));
 
+        let attack_controls = Attack::ALL.into_iter().map(|next| {
+            let selected = self.attack == next;
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetAttack(next));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("rta-ballistics-option", selected.then_some("selected"))}
+                    aria-pressed={selected.to_string()}
+                    {onclick}
+                >
+                    {next.label()}
+                </button>
+            }
+        });
+
         let release_controls = Release::ALL.into_iter().map(|next| {
             let selected = self.release == next;
             let onclick = ctx
@@ -760,7 +874,7 @@ impl Component for Rta {
             html! {
                 <button
                     type="button"
-                    class={classes!("rta-release-option", selected.then_some("selected"))}
+                    class={classes!("rta-ballistics-option", selected.then_some("selected"))}
                     aria-pressed={selected.to_string()}
                     {onclick}
                 >
@@ -772,9 +886,17 @@ impl Component for Rta {
         html! {
             <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
                 <div class="rta-toolbar">
-                    <span class="rta-release-label">{"Release"}</span>
-                    <div class="rta-release-options" role="group" aria-label="RTA bar release time">
-                        { for release_controls }
+                    <div class="rta-ballistics">
+                        <span class="rta-ballistics-label">{"Attack"}</span>
+                        <div class="rta-ballistics-options" role="group" aria-label="RTA bar attack time">
+                            { for attack_controls }
+                        </div>
+                    </div>
+                    <div class="rta-ballistics">
+                        <span class="rta-ballistics-label">{"Release"}</span>
+                        <div class="rta-ballistics-options" role="group" aria-label="RTA bar release time">
+                            { for release_controls }
+                        </div>
                     </div>
                 </div>
                 <div class="rta-plot-wrap">
@@ -885,27 +1007,42 @@ fn magnitude_color(db: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        BAND1, BAND2, FLOOR_DB, Release, ReleaseDisplay, Viewport, analyzer_bands, bands_for_width,
-        magnitude_color,
+        Attack, BAND1, BAND2, BallisticsDisplay, FLOOR_DB, Release, Viewport, analyzer_bands,
+        bands_for_width, magnitude_color,
     };
     use api::{PortId, SampleTarget};
 
     #[test]
-    fn release_rises_immediately_and_falls_at_the_selected_rate() {
+    fn release_falls_at_the_selected_rate() {
         let target = SampleTarget::Port { id: PortId::new(1) };
-        let mut display = ReleaseDisplay::default();
+        let mut display = BallisticsDisplay::default();
 
         assert_eq!(
-            display.apply((target, 0), vec![-30.0], 0.0, Release::Medium),
+            display.apply((target, 0), vec![-30.0], 0.0, Attack::Fast, Release::Medium),
             vec![-30.0]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-10.0], 0.1, Release::Medium),
+            display.apply((target, 0), vec![-10.0], 0.1, Attack::Fast, Release::Medium),
             vec![BAND2]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-50.0], 0.1, Release::Medium),
+            display.apply((target, 0), vec![-50.0], 0.1, Attack::Fast, Release::Medium),
             vec![BAND1]
+        );
+    }
+
+    #[test]
+    fn attack_rises_at_the_selected_rate() {
+        let target = SampleTarget::Port { id: PortId::new(1) };
+        let mut display = BallisticsDisplay::default();
+
+        assert_eq!(
+            display.apply((target, 0), vec![-50.0], 0.0, Attack::Slow, Release::Medium),
+            vec![-50.0]
+        );
+        assert_eq!(
+            display.apply((target, 0), vec![-10.0], 0.1, Attack::Slow, Release::Medium),
+            vec![-40.0]
         );
     }
 
