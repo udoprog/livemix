@@ -69,7 +69,10 @@ where
 
     pub async fn run(self) -> Result<()> {
         let db = match &self.config_path {
-            Some(path) => Some(Db::open(path).context("opening configuration database")?),
+            Some(path) => {
+                tracing::info!("Using configuration database at {}", path.display());
+                Some(Db::open(path).context("opening configuration database")?)
+            }
             None => None,
         };
 

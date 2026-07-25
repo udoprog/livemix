@@ -192,7 +192,7 @@ impl Inner {
 impl Drop for Inner {
     #[inline]
     fn drop(&mut self) {
-        tracing::info!(client.index = self.index, "Removing client");
+        tracing::trace!(client.index = self.index, "Removing client");
         self.shared.remove_client(self.index);
     }
 }

@@ -345,7 +345,7 @@ impl Stream {
                     if was_inactive {
                         let server_version = unsafe { volatile!(a, server_version).read() };
                         let client_version = unsafe { volatile!(a, client_version).read() };
-                        tracing::info!(server_version, client_version, "Starting node");
+                        tracing::trace!(server_version, client_version, "Starting node");
                     }
                 }
                 Op::NodePause { node_id } => {

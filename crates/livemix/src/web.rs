@@ -478,7 +478,7 @@ async fn handler(
         let span = tracing::info_span!("websocket", ?addr, client.index = client.index());
 
         let future = async move {
-            tracing::info!("Connection open");
+            tracing::trace!("Connection open");
 
             if let Err(error) = run(socket, client).await {
                 tracing::error!("Failed to broadcast volume update: {error}");
@@ -491,7 +491,7 @@ async fn handler(
                 }
             };
 
-            tracing::info!("Connection closed");
+            tracing::trace!("Connection closed");
         };
 
         future.instrument(span)

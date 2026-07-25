@@ -504,7 +504,7 @@ impl Component for Slider {
 
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
-                <knob>
+                <controls>
                     <Level sample_source={ctx.props().sample_source} channel={0} />
 
                     <input
@@ -524,7 +524,7 @@ impl Component for Slider {
                     } else {
                         <level />
                     }
-                </knob>
+                </controls>
             </slider>
         }
     }

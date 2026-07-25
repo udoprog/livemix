@@ -22,6 +22,78 @@ slider {
         cursor: default;
     }
 
+    >controls {
+        display: flex;
+        flex-direction: row;
+        background-color: $input-background;
+        gap: 0.125em;
+
+        $height: round(calc(($knob-width * $slider-base-height) / $slider-base-width));
+        $thumb-height: round(calc($height * $thumb-factor));
+        $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
+
+        height: $height;
+
+        >level {
+            top: 6%;
+            height: 88%;
+        }
+
+        .thumb {
+            flex: 1;
+            margin: 0;
+            padding: 0;
+
+            -webkit-appearance: none;
+            appearance: none;
+            writing-mode: vertical-lr;
+            direction: rtl;
+
+            vertical-align: bottom;
+
+            background-color: $input-background;
+            background-image: url('/assets/notches.svg');
+            background-repeat: no-repeat;
+            background-position-x: center;
+            background-position-y: center;
+            background-size: auto 100%;
+
+            &::-webkit-slider-thumb {
+                height: $thumb-height;
+                width: $thumb-width;
+            }
+
+            &::-moz-range-thumb {
+                height: $thumb-height;
+                width: $thumb-width;
+            }
+
+            &::-webkit-slider-runnable-track {
+                -webkit-appearance: none;
+                appearance: none;
+            }
+
+            &::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                appearance: none;
+                background: url('/assets/thumb.svg') no-repeat center center;
+                background-size: auto 100%;
+                border: 0;
+                border-radius: $border-radius;
+                cursor: pointer;
+            }
+
+            &::-moz-range-thumb {
+                appearance: none;
+                background: url('/assets/thumb.svg') no-repeat center center;
+                background-size: auto 100%;
+                border: 0;
+                border-radius: $border-radius;
+                cursor: pointer;
+            }
+        }
+    }
+
     ports {
         display: flex;
         flex-direction: column;
@@ -256,73 +328,6 @@ workspace {
         align-items: center;
         justify-content: center;
         font-weight: bold;
-    }
-
-    knob {
-        display: flex;
-        flex-direction: row;
-        background-color: $input-background;
-        gap: 0.125em;
-
-        $height: round(calc(($knob-width * $slider-base-height) / $slider-base-width));
-        $thumb-height: round(calc($height * $thumb-factor));
-        $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
-
-        height: $height;
-
-        .thumb {
-            flex: 1;
-            margin: 0;
-            padding: 0;
-
-            -webkit-appearance: none;
-            appearance: none;
-            writing-mode: vertical-lr;
-            direction: rtl;
-
-            vertical-align: bottom;
-
-            background-color: $input-background;
-            background-image: url('/assets/notches.svg');
-            background-repeat: no-repeat;
-            background-position-x: center;
-            background-position-y: center;
-            background-size: auto 100%;
-
-            &::-webkit-slider-thumb {
-                height: $thumb-height;
-                width: $thumb-width;
-            }
-
-            &::-moz-range-thumb {
-                height: $thumb-height;
-                width: $thumb-width;
-            }
-
-            &::-webkit-slider-runnable-track {
-                -webkit-appearance: none;
-                appearance: none;
-            }
-
-            &::-webkit-slider-thumb {
-                -webkit-appearance: none;
-                appearance: none;
-                background: url('/assets/thumb.svg') no-repeat center center;
-                background-size: auto 100%;
-                border: 0;
-                border-radius: $border-radius;
-                cursor: pointer;
-            }
-
-            &::-moz-range-thumb {
-                appearance: none;
-                background: url('/assets/thumb.svg') no-repeat center center;
-                background-size: auto 100%;
-                border: 0;
-                border-radius: $border-radius;
-                cursor: pointer;
-            }
-        }
     }
 
     .gain-value {
