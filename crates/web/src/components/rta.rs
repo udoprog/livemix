@@ -1,7 +1,7 @@
 //! The realtime analyzer (RTA) panel.
 //!
-//! Overlays every channel that has analysis enabled as its own line trace on a
-//! shared log-frequency axis, in the style of an X32's on-screen RTA. Hovering a
+//! Overlays every channel that has analysis enabled as its own coloured bars on
+//! a shared perceptual-frequency axis, in the style of an X32's on-screen RTA. Hovering a
 //! frequency band reveals that band's frequency range and the level, in dB, of
 //! every enabled analyzer in a readout pinned to the bottom-right.
 //!
@@ -11,6 +11,8 @@
 //! the mixer labels them. Bin magnitudes and the graph sample rate arrive over
 //! the same channel as the meters; the sample rate is what lets each bin be
 //! labelled with a real frequency.
+
+use std::collections::BTreeMap;
 
 use api::{ChainHost, SampleTarget};
 use web_sys::{Element, MouseEvent};
@@ -28,8 +30,7 @@ const VB_H: f64 = 300.0;
 /// of the plot, `-FLOOR_DB` at the bottom.
 const FLOOR_DB: f64 = 72.0;
 
-/// Number of log-frequency bands the traces are drawn at. Higher than the old
-/// inline bar display for a smoother line.
+/// Number of perceptual-frequency bars across the display.
 const RTA_BANDS: usize = 60;
 
 /// Distinct trace colours, cycled by series index. A dedicated palette keeps
@@ -44,6 +45,84 @@ const DB_LINES: [f64; 4] = [0.0, -24.0, -48.0, -72.0];
 
 /// Frequency gridlines/labels (Hz), drawn only where they fall within range.
 const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
+
+/// How long a falling bar takes to traverse the analyzer's displayed range.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Release {
+    Fast,
+    Medium,
+    Slow,
+}
+
+impl Release {
+    const ALL: [Self; 3] = [Self::Fast, Self::Medium, Self::Slow];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "Fast",
+            Self::Medium => "Medium",
+            Self::Slow => "Slow",
+        }
+    }
+
+    fn duration_seconds(self) -> f32 {
+        match self {
+            Self::Fast => 0.15,
+            Self::Medium => 0.6,
+            Self::Slow => 2.0,
+        }
+    }
+
+    fn fall_db_per_second(self) -> f32 {
+        FLOOR_DB as f32 / self.duration_seconds()
+    }
+}
+
+#[derive(Default)]
+struct ReleaseDisplay {
+    at_ms: Option<f64>,
+    levels: BTreeMap<(SampleTarget, usize), Vec<f32>>,
+}
+
+impl ReleaseDisplay {
+    /// Start one display frame and return its elapsed time. The timestamp is
+    /// shared by every series so channels decay in lockstep.
+    fn begin_frame(&mut self, now_ms: f64) -> f32 {
+        let elapsed = self
+            .at_ms
+            .map(|previous| ((now_ms - previous).max(0.0) / 1000.0) as f32)
+            .unwrap_or(0.0);
+        self.at_ms = Some(now_ms);
+        elapsed
+    }
+
+    /// Rise immediately, but let a falling bar descend at the selected rate.
+    fn apply(
+        &mut self,
+        key: (SampleTarget, usize),
+        incoming: Vec<f32>,
+        elapsed: f32,
+        release: Release,
+    ) -> Vec<f32> {
+        let held = self
+            .levels
+            .entry(key)
+            .or_insert_with(|| incoming.clone());
+
+        if held.len() != incoming.len() {
+            *held = incoming;
+            return held.clone();
+        }
+
+        let fall = release.fall_db_per_second() * elapsed;
+
+        for (displayed, next) in held.iter_mut().zip(incoming) {
+            *displayed = next.max(*displayed - fall);
+        }
+
+        held.clone()
+    }
+}
 
 /// One analyzer trace: a name, colour, and its per-band levels in dB.
 struct Series {
@@ -67,6 +146,8 @@ struct Band {
 pub(crate) fn rta() -> Html {
     let global = use_context::<Global>().expect("missing global");
     let samples = use_context::<GlobalSamples>().expect("missing global samples");
+    let release = use_state_eq(|| Release::Medium);
+    let released = use_mut_ref(ReleaseDisplay::default);
 
     // Hover position as a fraction across the plot width (0..1), or None.
     let hover = use_state(|| None::<f64>);
@@ -184,27 +265,11 @@ pub(crate) fn rta() -> Html {
     // Frequency of bin `k` is `k * sample_rate / FFT_SIZE`.
     let bin_hz = sample_rate / (2.0 * n as f64);
 
-    // Log-spread the non-DC bins across the bands (perceptual frequency).
-    let log_max = ((n - 1) as f64).ln();
-    let bands: Vec<Band> = (0..RTA_BANDS)
-        .map(|i| {
-            let lo_t = i as f64 / RTA_BANDS as f64;
-            let hi_t = (i + 1) as f64 / RTA_BANDS as f64;
-            let lo = ((log_max * lo_t).exp().floor() as usize).max(1);
-            let hi = ((log_max * hi_t).exp().ceil() as usize).clamp(lo + 1, n);
-            Band {
-                lo,
-                hi,
-                f_lo: if i == 0 { 0.0 } else { lo as f64 * bin_hz },
-                f_hi: hi as f64 * bin_hz,
-            }
-        })
-        .collect();
+    let f_max = sample_rate / 2.0;
 
-    let f_max = bands.last().map(|b| b.f_hi).unwrap_or(sample_rate / 2.0);
-
-    // The same mapping an overlaid equalizer response is drawn with, so a curve
-    // lands exactly on the spectrum it is describing.
+    // Define the display before making its bands. This is important at the low
+    // edge: deriving bands from FFT-bin logarithms and then drawing them on a
+    // zero-origin axis leaves a large empty interval after DC.
     let view = Viewport {
         width: VB_W,
         height: VB_H,
@@ -214,10 +279,32 @@ pub(crate) fn rta() -> Html {
         ceiling_db: 0.0,
     };
 
+    // Each band occupies exactly one bar-width in display space. Translate its
+    // frequency edges back into FFT-bin ranges for aggregation.
+    let bands: Vec<Band> = (0..RTA_BANDS)
+        .map(|i| {
+            let lo_t = i as f64 / RTA_BANDS as f64;
+            let hi_t = (i + 1) as f64 / RTA_BANDS as f64;
+            let f_lo = view.freq_at(lo_t);
+            let f_hi = view.freq_at(hi_t);
+            let lo = ((f_lo / bin_hz).floor() as usize).min(n - 1);
+            let hi = ((f_hi / bin_hz).ceil() as usize).clamp(lo + 1, n);
+
+            Band { lo, hi, f_lo, f_hi }
+        })
+        .collect();
+
     let x_of = |f: f64| view.x_of(f);
     let y_of = |db: f64| view.y_of(db);
 
     // Build a trace (per-band dB) for each analyzed channel that has data.
+    let now_ms = web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now())
+        .unwrap_or_default();
+    let mut released = released.borrow_mut();
+    let elapsed = released.begin_frame(now_ms);
+
     let series: Vec<Series> = traces
         .iter()
         .enumerate()
@@ -228,7 +315,7 @@ pub(crate) fn rta() -> Html {
                 return None;
             }
 
-            let db = bands
+            let incoming = bands
                 .iter()
                 .map(|b| {
                     let hi = b.hi.min(bins.len());
@@ -237,6 +324,7 @@ pub(crate) fn rta() -> Html {
                     20.0 * mag.max(1e-6).log10()
                 })
                 .collect();
+            let db = released.apply((*target, *channel), incoming, elapsed, *release);
 
             // The equalizers shaping this trace, so their response can be drawn
             // over the spectrum they produced it from.
@@ -260,54 +348,81 @@ pub(crate) fn rta() -> Html {
         })
         .collect();
 
-    // dB gridlines + labels.
+    // The SVG contains only geometry. Labels are HTML overlays so their text
+    // remains the same physical size when a floating window is resized.
     let db_grid = DB_LINES.iter().map(|&db| {
         let y = y_of(db);
+        html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W.to_string()} y2={y.to_string()} /> }
+    });
+
+    let db_labels = DB_LINES.iter().map(|&db| {
+        let y = y_of(db);
+        let edge = if db == 0.0 {
+            "rta-axis-label-top"
+        } else if db == -FLOOR_DB {
+            "rta-axis-label-bottom"
+        } else {
+            "rta-axis-label-middle"
+        };
+
         html! {
-            <>
-                <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W.to_string()} y2={y.to_string()} />
-                <text class="rta-grid-label" x="4" y={(y + 12.0).min(VB_H - 2.0).to_string()}>
-                    {format!("{db:.0} dB")}
-                </text>
-            </>
+            <span
+                class={classes!("rta-axis-label", "rta-db-label", edge)}
+                style={format!("top: {}%", y / VB_H * 100.0)}
+            >
+                {format!("{db:.0} dB")}
+            </span>
         }
     });
 
-    // Frequency gridlines + labels, only for marks within range.
+    // Frequency gridlines, only for marks within range.
     let freq_grid = FREQ_LINES
         .iter()
         .filter(|&&f| f < f_max)
         .map(|&f| {
             let x = x_of(f);
-            html! {
-                <>
-                    <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} />
-                    <text class="rta-grid-label" x={(x + 3.0).to_string()} y={(VB_H - 4.0).to_string()}>
-                        {fmt_freq(f)}
-                    </text>
-                </>
-            }
+            html! { <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
         })
         .collect::<Html>();
 
-    // Trace polylines.
-    let traces = series.iter().map(|s| {
-        let mut points = String::with_capacity(RTA_BANDS * 12);
+    let freq_labels = FREQ_LINES
+        .iter()
+        .filter(|&&f| f < f_max)
+        .map(|&f| {
+            let x = x_of(f);
+            html! {
+                <span
+                    class="rta-axis-label rta-frequency-label"
+                    style={format!("left: {}%", x / VB_W * 100.0)}
+                >
+                    {fmt_freq(f)}
+                </span>
+            }
+        });
 
-        for (band, &db) in bands.iter().zip(s.db.iter()) {
-            let center = if band.f_lo == 0.0 {
-                0.0
-            } else {
-                (band.f_lo * band.f_hi).sqrt()
-            };
-            let x = x_of(center);
+    // Group each series inside a band. Bars remain individually coloured while
+    // sharing the same frequency bins, rather than hiding one another.
+    let bar_slot = VB_W / RTA_BANDS as f64;
+    let series_slot = bar_slot / series.len().max(1) as f64;
+    let bar_width = (series_slot * 0.82).max(1.0);
+    let bars = series.iter().enumerate().flat_map(|(series_index, s)| {
+        s.db.iter().enumerate().map(move |(band_index, &db)| {
+            let x = band_index as f64 * bar_slot
+                + series_index as f64 * series_slot
+                + (series_slot - bar_width) * 0.5;
             let y = y_of(db as f64);
-            points.push_str(&format!("{x:.1},{y:.1} "));
-        }
 
-        html! {
-            <polyline class="rta-trace" points={points} style={format!("stroke: {}", s.color)} />
-        }
+            html! {
+                <rect
+                    class="rta-bar"
+                    x={x.to_string()}
+                    y={y.to_string()}
+                    width={bar_width.to_string()}
+                    height={(VB_H - y).max(0.0).to_string()}
+                    style={format!("fill: {}", s.color)}
+                />
+            }
+        })
     });
 
     // The equalizer curves of every analyzed channel, laid over the spectra they
@@ -392,23 +507,49 @@ pub(crate) fn rta() -> Html {
         Callback::from(move |_: MouseEvent| hover.set(None))
     };
 
+    let release_controls = Release::ALL.into_iter().map(|next| {
+        let release = release.clone();
+        let onclick = Callback::from(move |_: MouseEvent| release.set(next));
+
+        html! {
+            <button
+                type="button"
+                class={classes!("rta-release-option", (*release == next).then_some("selected"))}
+                aria-pressed={(*release == next).to_string()}
+                {onclick}
+            >
+                {next.label()}
+            </button>
+        }
+    });
+
     html! {
         <div class="rta">
-            <svg
-                ref={svg_ref}
-                class="rta-plot"
-                viewBox={format!("0 0 {VB_W} {VB_H}")}
-                preserveAspectRatio="none"
-                {onmousemove}
-                {onmouseleave}
-            >
-                { for db_grid }
-                { freq_grid }
-                { for traces }
-                { overlays }
-                { cursor }
-            </svg>
-            { readout }
+            <div class="rta-toolbar">
+                <span class="rta-release-label">{"Release"}</span>
+                <div class="rta-release-options" role="group" aria-label="RTA bar release time">
+                    { for release_controls }
+                </div>
+            </div>
+            <div class="rta-plot-wrap">
+                <svg
+                    ref={svg_ref}
+                    class="rta-plot"
+                    viewBox={format!("0 0 {VB_W} {VB_H}")}
+                    preserveAspectRatio="none"
+                    {onmousemove}
+                    {onmouseleave}
+                >
+                    { for db_grid }
+                    { freq_grid }
+                    { for bars }
+                    { overlays }
+                    { cursor }
+                </svg>
+                { for db_labels }
+                { for freq_labels }
+                { readout }
+            </div>
         </div>
     }
 }
@@ -419,5 +560,30 @@ fn fmt_freq(f: f64) -> String {
         format!("{:.1} kHz", f / 1000.0)
     } else {
         format!("{f:.0} Hz")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Release, ReleaseDisplay};
+    use api::{PortId, SampleTarget};
+
+    #[test]
+    fn release_rises_immediately_and_falls_at_the_selected_rate() {
+        let target = SampleTarget::Port { id: PortId::new(1) };
+        let mut display = ReleaseDisplay::default();
+
+        assert_eq!(
+            display.apply((target, 0), vec![-30.0], 0.0, Release::Medium),
+            vec![-30.0]
+        );
+        assert_eq!(
+            display.apply((target, 0), vec![-10.0], 0.1, Release::Medium),
+            vec![-10.0]
+        );
+        assert_eq!(
+            display.apply((target, 0), vec![-50.0], 0.1, Release::Medium),
+            vec![-22.0]
+        );
     }
 }

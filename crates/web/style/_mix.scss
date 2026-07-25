@@ -11,6 +11,15 @@ slider {
     $slider-knob-width: $slider-width * 0.9;
     $slider-levels-width: $slider-width - $slider-knob-width;
 
+    // Optional strip controls keep their slot so every fader has identical
+    // vertical geometry. Unavailable controls remain recognizable but cannot
+    // be mistaken for active ones.
+    .unavailable {
+        opacity: 0.5;
+        pointer-events: none;
+        cursor: default;
+    }
+
     input[type=range].gain {
         $height: round(calc(($slider-width * $slider-base-height) / $slider-base-width));
         $thumb-height: round(calc($height * $thumb-factor));

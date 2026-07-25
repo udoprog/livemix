@@ -200,17 +200,12 @@
     vector-effect: non-scaling-stroke;
 }
 
-.plugin-rta-trace {
-    fill: none;
-    stroke: #4fc3f7;
-    stroke-width: 1.25;
-    stroke-linejoin: round;
-    stroke-linecap: round;
+.plugin-rta-bar {
+    fill: #4fc3f7;
     opacity: 0.78;
-    vector-effect: non-scaling-stroke;
 
     &.channel-1 {
-        stroke: #ff8a65;
+        fill: #ff8a65;
     }
 }
 

@@ -32,13 +32,10 @@
         // drags. Sits above the dock and page content.
         position: fixed;
         z-index: 950;
-        width: min(42rem, calc(100vw - 2rem));
-        height: min(38rem, calc(100vh - 2rem));
         min-width: min(22rem, calc(100vw - 2rem));
         min-height: 12rem;
-        max-width: calc(100vw - 2rem);
-        max-height: calc(100vh - 2rem);
-        resize: both;
+        max-width: 100vw;
+        max-height: 100vh;
     }
 }
 
@@ -78,9 +75,85 @@
     cursor: pointer;
     opacity: 0.7;
 
+    .icon {
+        width: 1em;
+        height: 1em;
+    }
+
     &:hover {
         opacity: 1;
         background: rgba(255, 255, 255, 0.1);
+    }
+}
+
+.window-resize-handle {
+    position: absolute;
+    z-index: 2;
+
+    &.window-resize-north,
+    &.window-resize-south {
+        left: 0.45rem;
+        right: 0.45rem;
+        height: 0.55rem;
+    }
+
+    &.window-resize-west,
+    &.window-resize-east {
+        top: 0.45rem;
+        bottom: 0.45rem;
+        width: 0.55rem;
+    }
+
+    &.window-resize-north {
+        top: 0;
+        cursor: ns-resize;
+    }
+
+    &.window-resize-south {
+        bottom: 0;
+        cursor: ns-resize;
+    }
+
+    &.window-resize-west {
+        left: 0;
+        cursor: ew-resize;
+    }
+
+    &.window-resize-east {
+        right: 0;
+        cursor: ew-resize;
+    }
+
+    &.window-resize-north-west,
+    &.window-resize-north-east,
+    &.window-resize-south-west,
+    &.window-resize-south-east {
+        width: 0.8rem;
+        height: 0.8rem;
+    }
+
+    &.window-resize-north-west {
+        top: 0;
+        left: 0;
+        cursor: nwse-resize;
+    }
+
+    &.window-resize-north-east {
+        top: 0;
+        right: 0;
+        cursor: nesw-resize;
+    }
+
+    &.window-resize-south-west {
+        bottom: 0;
+        left: 0;
+        cursor: nesw-resize;
+    }
+
+    &.window-resize-south-east {
+        right: 0;
+        bottom: 0;
+        cursor: nwse-resize;
     }
 }
 
@@ -99,6 +172,26 @@
     z-index: 1000;
     cursor: grabbing;
     background: transparent;
+
+    &.window-resizing-north,
+    &.window-resizing-south {
+        cursor: ns-resize;
+    }
+
+    &.window-resizing-west,
+    &.window-resizing-east {
+        cursor: ew-resize;
+    }
+
+    &.window-resizing-north-west,
+    &.window-resizing-south-east {
+        cursor: nwse-resize;
+    }
+
+    &.window-resizing-north-east,
+    &.window-resizing-south-west {
+        cursor: nesw-resize;
+    }
 }
 
 // --- RTA panel -------------------------------------------------------------
@@ -109,12 +202,22 @@
     max-width: 80vw;
 }
 
+.window-floating .rta {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+}
+
 .rta-plot {
     display: block;
     width: 100%;
     height: 220px;
     background: color.scale($input-background, $lightness: -40%);
     border-radius: $border-radius;
+}
+
+.window-floating .rta-plot {
+    height: 100%;
 }
 
 .rta-grid {
@@ -127,12 +230,8 @@
     fill: rgba(255, 255, 255, 0.45);
 }
 
-.rta-trace {
-    fill: none;
-    stroke-width: 1.5;
-    vector-effect: non-scaling-stroke;
-    stroke-linejoin: round;
-    stroke-linecap: round;
+.rta-bar {
+    opacity: 0.82;
 }
 
 .rta-cursor {

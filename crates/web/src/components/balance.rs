@@ -13,6 +13,8 @@ pub(crate) struct Props {
     /// Fired when the knob moves, with the desired balance.
     #[prop_or_default]
     pub(crate) onbalance: Callback<f32>,
+    #[prop_or_default]
+    pub(crate) class: Classes,
 }
 
 /// A balance knob: a two-sided slider detented at the centre, with a readout
@@ -52,7 +54,9 @@ impl Component for BalanceKnob {
             self.sync(ctx);
         }
 
-        ctx.props().balance != old.balance || ctx.props().disabled != old.disabled
+        ctx.props().balance != old.balance
+            || ctx.props().disabled != old.disabled
+            || ctx.props().class != old.class
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
@@ -99,7 +103,7 @@ impl Component for BalanceKnob {
         let label = gain::to_balance_label(ctx.props().balance).to_string();
 
         html! {
-            <balance data-test="balance" title="Balance between the left and right channels">
+            <balance class={&ctx.props().class} data-test="balance" title="Balance between the left and right channels">
                 <span class="balance-label">{"BAL"}</span>
                 <span class="balance-value clickable" title="Click to centre" onclick={oncentre}>
                     {label}

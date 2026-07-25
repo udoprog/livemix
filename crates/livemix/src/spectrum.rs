@@ -21,17 +21,19 @@ use rustfft::{Fft, FftPlanner};
 
 /// The number of time-domain samples per analysis window.
 ///
-/// At a 48 kHz graph rate this is a frequency resolution of ~47 Hz per bin,
-/// which is a typical trade-off for a mixer spectrum display.
-pub(crate) const FFT_SIZE: usize = 1024;
+/// At a 48 kHz graph rate this is a frequency resolution of ~11.7 Hz per bin,
+/// which gives the low end enough detail for the analyzer to be useful while
+/// configuring equalizers.
+pub(crate) const FFT_SIZE: usize = 4096;
 
 /// The number of magnitude bins published per frame: DC up to (but excluding)
 /// the Nyquist frequency.
 pub(crate) const BINS: usize = FFT_SIZE / 2;
 
-/// How many new samples must arrive before a fresh window is analyzed. A 50%
-/// overlap keeps the display smooth without transforming every cycle.
-const HOP: usize = FFT_SIZE / 2;
+/// How many new samples must arrive before a fresh window is analyzed. At
+/// 48 kHz this is about 21 ms, fast enough to keep the 30 fps display supplied
+/// with fresh data without transforming every process cycle.
+const HOP: usize = 1024;
 
 /// Shared FFT machinery, reused across every analyzed target on the audio
 /// thread. Holds the plan, the analysis window and all scratch buffers so that
@@ -207,7 +209,7 @@ impl SpectrumRing {
 
 #[cfg(test)]
 mod tests {
-    use super::{BINS, FFT_SIZE, SpectrumEngine, SpectrumRing};
+    use super::{BINS, FFT_SIZE, HOP, SpectrumEngine, SpectrumRing};
 
     #[test]
     fn ring_not_ready_until_full() {
@@ -223,8 +225,8 @@ mod tests {
         let mut ring = SpectrumRing::default();
         ring.push(&vec![0.0; FFT_SIZE]);
         assert!(ring.take_ready());
-        // Not ready again until another half-window has been pushed.
-        ring.push(&vec![0.0; FFT_SIZE / 2 - 1]);
+        // Not ready again until another hop has been pushed.
+        ring.push(&vec![0.0; HOP - 1]);
         assert!(!ring.take_ready());
         ring.push(&[0.0]);
         assert!(ring.take_ready());

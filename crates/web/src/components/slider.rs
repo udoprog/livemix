@@ -143,6 +143,9 @@ impl Component for Slider {
             || ctx.props().mute != old.mute
             || ctx.props().solo != old.solo
             || ctx.props().analyze != old.analyze
+            || ctx.props().chain_host != old.chain_host
+            || ctx.props().plugins_open != old.plugins_open
+            || ctx.props().control_target != old.control_target
     }
 
     #[inline]
@@ -251,18 +254,28 @@ impl Component for Slider {
 
         // A fader with no chain host has no inserts to open: a bus route is a
         // signal passing through, not somewhere processing can sit.
-        let plugins = ctx.props().chain_host.map(|_| {
-            let onplugins = {
-                let onplugins = ctx.props().onplugins.clone();
-                Callback::from(move |_: MouseEvent| onplugins.emit(()))
-            };
+        let plugins = match ctx.props().chain_host {
+            Some(_) => {
+                let onplugins = {
+                    let onplugins = ctx.props().onplugins.clone();
+                    Callback::from(move |_: MouseEvent| onplugins.emit(()))
+                };
 
-            let classes = classes!("plugin-toggle", ctx.props().plugins_open.then_some("active"));
+                let classes = classes!(
+                    "plugin-toggle",
+                    ctx.props().plugins_open.then_some("active")
+                );
 
-            html! {
-                <plugins class={classes} data-test="plugins" title="Plugin chain" onclick={onplugins}>{"FX"}</plugins>
+                html! {
+                    <plugins class={classes} data-test="plugins" title="Plugin chain" onclick={onplugins}>{"FX"}</plugins>
+                }
             }
-        });
+            None => html! {
+                <plugins class="plugin-toggle unavailable" aria-disabled="true" title="Plugins are not available on this route">
+                    {"FX"}
+                </plugins>
+            },
+        };
 
         // Generate data-test attributes for slider root based on control target
         let data_target_type = match ctx.props().control_target {
@@ -415,18 +428,45 @@ impl Component for Slider {
                         {oninput} />
                 </trim>
             }
+        }).unwrap_or_else(|| html! {
+            <trim class="unavailable" aria-disabled="true" title="Input trim is not available here">
+                <span class="trim-label">{"TRIM"}</span>
+                <span class="trim-value">{"—"}</span>
+                <input class="trim" type="range" min="0" max="1" disabled=true />
+            </trim>
         });
 
         // A balance knob only appears on a stereo target, which is the only kind
         // with two sides to sit between.
-        let balance = ctx.props().balance.map(|balance| {
-            html! {
-                <BalanceKnob
-                    {balance}
-                    disabled={ctx.props().disabled}
-                    onbalance={ctx.props().onbalance.clone()} />
-            }
-        });
+        let balance = ctx
+            .props()
+            .balance
+            .map(|balance| {
+                html! {
+                    <BalanceKnob
+                        {balance}
+                        disabled={ctx.props().disabled}
+                        onbalance={ctx.props().onbalance.clone()} />
+                }
+            })
+            .unwrap_or_else(|| {
+                html! {
+                    <BalanceKnob balance={0.0} disabled=true class="unavailable" />
+                }
+            });
+
+        let control_groups = match ctx.props().control_target {
+            Some(target) => html! { <ControlGroups {target} /> },
+            None => html! {
+                <control-group class="unavailable" aria-disabled="true">
+                    <div class="btn-group">
+                        <div class="btn">
+                            <span class="icon link" />
+                        </div>
+                    </div>
+                </control-group>
+            },
+        };
 
         html! {
             <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
@@ -448,11 +488,7 @@ impl Component for Slider {
                 <solo class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</solo>
                 <analyze class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>{"RTA"}</analyze>
 
-                {for ctx.props().control_target.map(|target| {
-                    html! {
-                        <ControlGroups {target} />
-                    }
-                })}
+                {control_groups}
 
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 

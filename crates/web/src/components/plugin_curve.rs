@@ -366,6 +366,7 @@ fn fmt_db(db: f32) -> String {
 /// Plot geometry for the equalizer's own panel.
 const EQ_W: f64 = 520.0;
 const EQ_H: f64 = 200.0;
+const EQ_RTA_BANDS: usize = 64;
 
 /// dB gridlines on the equalizer panel.
 const EQ_DB_LINES: [f64; 5] = [12.0, 0.0, -24.0, -48.0, -72.0];
@@ -433,41 +434,46 @@ pub(crate) fn eq_plot(props: &EqPlotProps) -> Html {
         "plugin-eq plugin-eq-bypassed"
     };
 
-    let spectra = {
-        let samples = samples.samples().borrow();
-        let channels = samples.spectrum_channels(props.target);
-        let rate = samples.sample_rate().max(props.rate as u32) as f64;
+    let spectra =
+        {
+            let samples = samples.samples().borrow();
+            let channels = samples.spectrum_channels(props.target);
+            let rate = samples.sample_rate().max(props.rate as u32) as f64;
+            let bar_slot = EQ_W / EQ_RTA_BANDS as f64;
+            let channel_slot = bar_slot / channels.max(1) as f64;
+            let bar_width = (channel_slot * 0.82).max(0.75);
 
-        (0..channels)
-            .filter_map(|channel| {
-                let bins = samples.spectrum(props.target, channel)?;
-                let bin_hz = rate / (2.0 * bins.len() as f64);
-                let mut points = String::with_capacity(bins.len() * 14);
-
-                for (index, &magnitude) in bins.iter().enumerate() {
-                    let frequency = index as f64 * bin_hz;
-
-                    if frequency > view.f_max {
-                        break;
-                    }
-
+            (0..channels)
+                .flat_map(|channel| {
+                    let bins = samples.spectrum(props.target, channel)?;
+                    let bin_hz = rate / (2.0 * bins.len() as f64);
+                    Some((0..EQ_RTA_BANDS).map(move |band| {
+                    let f_lo = view.freq_at(band as f64 / EQ_RTA_BANDS as f64);
+                    let f_hi = view.freq_at((band + 1) as f64 / EQ_RTA_BANDS as f64);
+                    let lo = ((f_lo / bin_hz).floor() as usize).min(bins.len() - 1);
+                    let hi =
+                        ((f_hi / bin_hz).ceil() as usize).clamp(lo + 1, bins.len());
+                    let magnitude = bins[lo..hi].iter().copied().fold(0.0f32, f32::max);
                     let db = 20.0 * f64::from(magnitude.max(1e-6)).log10();
-                    points.push_str(&format!(
-                        "{:.1},{:.1} ",
-                        view.x_of(frequency),
-                        view.y_of(db)
-                    ));
-                }
+                    let x = band as f64 * bar_slot
+                        + channel as f64 * channel_slot
+                        + (channel_slot - bar_width) * 0.5;
+                    let y = view.y_of(db);
 
-                Some(html! {
-                    <polyline
-                        class={classes!("plugin-rta-trace", format!("channel-{channel}"))}
-                        {points}
-                    />
+                    html! {
+                        <rect
+                            class={classes!("plugin-rta-bar", format!("channel-{channel}"))}
+                            x={x.to_string()}
+                            y={y.to_string()}
+                            width={bar_width.to_string()}
+                            height={(EQ_H - y).max(0.0).to_string()}
+                        />
+                    }
                 })
-            })
-            .collect::<Html>()
-    };
+                .collect::<Html>())
+                })
+                .collect::<Html>()
+        };
 
     html! {
         <div {class}>

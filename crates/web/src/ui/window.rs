@@ -98,6 +98,10 @@ struct WinUi {
     /// `floating`; seeded from the docked rect on pop-out.
     x: f64,
     y: f64,
+    /// Floating dimensions are application state rather than native CSS resize
+    /// state, so moving or rerendering a window cannot reset them.
+    width: f64,
+    height: f64,
 }
 
 impl Default for WinUi {
@@ -106,6 +110,8 @@ impl Default for WinUi {
             floating: false,
             x: 96.0,
             y: 96.0,
+            width: 672.0,
+            height: 608.0,
         }
     }
 }
@@ -120,6 +126,93 @@ struct Drag {
     dy: f64,
 }
 
+/// The edge or corner being used to resize a floating window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ResizeEdges {
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+}
+
+impl ResizeEdges {
+    const ALL: [(&'static str, Self); 8] = [
+        ("north", Self::new(false, false, true, false)),
+        ("south", Self::new(false, false, false, true)),
+        ("west", Self::new(true, false, false, false)),
+        ("east", Self::new(false, true, false, false)),
+        ("north-west", Self::new(true, false, true, false)),
+        ("north-east", Self::new(false, true, true, false)),
+        ("south-west", Self::new(true, false, false, true)),
+        ("south-east", Self::new(false, true, false, true)),
+    ];
+
+    const fn new(left: bool, right: bool, top: bool, bottom: bool) -> Self {
+        Self {
+            left,
+            right,
+            top,
+            bottom,
+        }
+    }
+}
+
+/// An in-progress resize, measured from the geometry at pointer-down.
+#[derive(Debug, Clone, Copy)]
+struct Resize {
+    id: WindowId,
+    edges: ResizeEdges,
+    start_x: f64,
+    start_y: f64,
+    start_ui: WinUi,
+}
+
+const MIN_FLOATING_WIDTH: f64 = 352.0;
+const MIN_FLOATING_HEIGHT: f64 = 192.0;
+
+fn viewport_size() -> (f64, f64) {
+    let Some(window) = web_sys::window() else {
+        return (1920.0, 1080.0);
+    };
+
+    let width = window
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(1920.0);
+    let height = window
+        .inner_height()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(1080.0);
+    (width, height)
+}
+
+fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
+    let mut ui = start;
+    let (viewport_width, viewport_height) = viewport;
+
+    if edges.left {
+        let right = start.x + start.width;
+        ui.x = (start.x + dx).clamp(0.0, (right - MIN_FLOATING_WIDTH).max(0.0));
+        ui.width = right - ui.x;
+    } else if edges.right {
+        let available = (viewport_width - start.x).max(1.0);
+        ui.width = (start.width + dx).clamp(MIN_FLOATING_WIDTH.min(available), available);
+    }
+
+    if edges.top {
+        let bottom = start.y + start.height;
+        ui.y = (start.y + dy).clamp(0.0, (bottom - MIN_FLOATING_HEIGHT).max(0.0));
+        ui.height = bottom - ui.y;
+    } else if edges.bottom {
+        let available = (viewport_height - start.y).max(1.0);
+        ui.height = (start.height + dy).clamp(MIN_FLOATING_HEIGHT.min(available), available);
+    }
+
+    ui
+}
+
 pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
@@ -132,6 +225,12 @@ pub(crate) enum Msg {
     DragMove(MouseEvent),
     /// Finish the current drag.
     DragEnd,
+    /// Begin resizing a floating window from an edge or corner.
+    ResizeStart(WindowId, ResizeEdges, MouseEvent),
+    /// Update the active resize.
+    ResizeMove(MouseEvent),
+    /// Finish the active resize.
+    ResizeEnd,
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
@@ -166,6 +265,8 @@ pub(crate) struct WindowManager {
     windows: HashMap<WindowId, WinUi>,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
+    /// The current edge/corner resize, if any.
+    resize: Option<Resize>,
     /// The docked RTA element, measured to seed the floating position on
     /// pop-out.
     dock_ref: NodeRef,
@@ -201,17 +302,41 @@ impl WindowManager {
             WindowId::Plugins(host) => html! { <Plugins {host} /> },
         };
 
+        let resize_handles = ui.floating.then(|| {
+            ResizeEdges::ALL
+                .into_iter()
+                .map(|(edge, edges)| {
+                    let onmousedown =
+                        link.callback(move |e: MouseEvent| Msg::ResizeStart(id, edges, e));
+
+                    html! {
+                        <div
+                            class={classes!("window-resize-handle", format!("window-resize-{edge}"))}
+                            {onmousedown}
+                        />
+                    }
+                })
+                .collect::<Html>()
+        });
+
         let (class, style, node_ref) = if ui.floating {
             (
                 classes!("window", "window-floating"),
-                Some(format!("left: {}px; top: {}px;", ui.x, ui.y)),
+                Some(format!(
+                    "left: {}px; top: {}px; width: {}px; height: {}px;",
+                    ui.x, ui.y, ui.width, ui.height
+                )),
                 NodeRef::default(),
             )
         } else {
             (classes!("window"), None, self.dock_ref.clone())
         };
 
-        let toggle_glyph = if ui.floating { "\u{21f2}" } else { "\u{21f1}" };
+        let toggle_icon = if ui.floating {
+            "icon arrow-down-left"
+        } else {
+            "icon arrow-up-right"
+        };
         let toggle_title = if ui.floating { "Dock" } else { "Pop out" };
 
         html! {
@@ -226,11 +351,14 @@ impl WindowManager {
                             class="window-btn"
                             title={toggle_title}
                             onclick={on_toggle_float}
-                        >{toggle_glyph}</span>
-                        <span class="window-btn" title="Close" onclick={on_close}>{"\u{2715}"}</span>
+                        ><span class={toggle_icon} /></span>
+                        <span class="window-btn" title="Close" onclick={on_close}>
+                            <span class="icon x-mark" />
+                        </span>
                     </span>
                 </div>
                 <div class="window-body">{body}</div>
+                {resize_handles}
             </div>
         }
     }
@@ -314,6 +442,7 @@ impl Component for WindowManager {
             _plugin_windows_handle,
             windows: HashMap::new(),
             drag: None,
+            resize: None,
             dock_ref: NodeRef::default(),
             close_reqs: Vec::new(),
         }
@@ -334,6 +463,7 @@ impl Component for WindowManager {
                 true
             }
             Msg::ToggleFloat(id) => {
+                let known = self.windows.contains_key(&id);
                 let mut ui = self.ui(id);
 
                 if !ui.floating {
@@ -343,6 +473,14 @@ impl Component for WindowManager {
                         let rect = el.get_bounding_client_rect();
                         ui.x = rect.left();
                         ui.y = rect.top();
+
+                        // Seed a new floating window from what the user was
+                        // looking at while docked. Once resized, keep that size
+                        // across dragging and later dock/pop-out cycles.
+                        if !known {
+                            ui.width = rect.width().max(MIN_FLOATING_WIDTH);
+                            ui.height = rect.height().max(MIN_FLOATING_HEIGHT);
+                        }
                     }
                 }
 
@@ -360,6 +498,7 @@ impl Component for WindowManager {
                 }
 
                 e.prevent_default();
+                self.resize = None;
 
                 self.drag = Some(Drag {
                     id,
@@ -375,8 +514,11 @@ impl Component for WindowManager {
                 };
 
                 let mut ui = self.ui(drag.id);
-                ui.x = (e.client_x() as f64 - drag.dx).max(0.0);
-                ui.y = (e.client_y() as f64 - drag.dy).max(0.0);
+                let (viewport_width, viewport_height) = viewport_size();
+                ui.x = (e.client_x() as f64 - drag.dx)
+                    .clamp(0.0, (viewport_width - ui.width).max(0.0));
+                ui.y = (e.client_y() as f64 - drag.dy)
+                    .clamp(0.0, (viewport_height - ui.height).max(0.0));
                 self.windows.insert(drag.id, ui);
                 true
             }
@@ -384,6 +526,41 @@ impl Component for WindowManager {
                 let was = self.drag.take();
                 was.is_some()
             }
+            Msg::ResizeStart(id, edges, e) => {
+                let ui = self.ui(id);
+
+                if !ui.floating {
+                    return false;
+                }
+
+                e.prevent_default();
+                e.stop_propagation();
+                self.drag = None;
+                self.resize = Some(Resize {
+                    id,
+                    edges,
+                    start_x: e.client_x() as f64,
+                    start_y: e.client_y() as f64,
+                    start_ui: ui,
+                });
+                true
+            }
+            Msg::ResizeMove(e) => {
+                let Some(resize) = self.resize else {
+                    return false;
+                };
+
+                let ui = resized(
+                    resize.start_ui,
+                    resize.edges,
+                    e.client_x() as f64 - resize.start_x,
+                    e.client_y() as f64 - resize.start_y,
+                    viewport_size(),
+                );
+                self.windows.insert(resize.id, ui);
+                true
+            }
+            Msg::ResizeEnd => self.resize.take().is_some(),
             Msg::Close(id) => {
                 match id {
                     // The analyzer is up because something is being analyzed, so
@@ -429,18 +606,32 @@ impl Component for WindowManager {
             }
         }
 
-        let dragging = self.drag.is_some();
-
-        let catcher = dragging.then(|| {
-            html! {
+        let catcher = if self.drag.is_some() {
+            Some(html! {
                 <div
                     class="window-drag-catcher"
                     onmousemove={ctx.link().callback(Msg::DragMove)}
                     onmouseup={ctx.link().callback(|_| Msg::DragEnd)}
                     onmouseleave={ctx.link().callback(|_| Msg::DragEnd)}
                 />
-            }
-        });
+            })
+        } else {
+            self.resize.map(|resize| {
+                let edge = ResizeEdges::ALL
+                    .iter()
+                    .find_map(|(name, edges)| (*edges == resize.edges).then_some(*name))
+                    .unwrap_or("south-east");
+
+                html! {
+                    <div
+                        class={classes!("window-drag-catcher", format!("window-resizing-{edge}"))}
+                        onmousemove={ctx.link().callback(Msg::ResizeMove)}
+                        onmouseup={ctx.link().callback(|_| Msg::ResizeEnd)}
+                        onmouseleave={ctx.link().callback(|_| Msg::ResizeEnd)}
+                    />
+                }
+            })
+        };
 
         // Render the dock only when it holds something, so its grid column
         // collapses and the mixer reclaims the width when no panel is docked.
@@ -473,5 +664,65 @@ impl WindowManager {
             .map_err(|error| Error::new(Message::ClosingRta, error))?;
         crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ResizeEdges, WinUi, resized};
+
+    fn window() -> WinUi {
+        WinUi {
+            floating: true,
+            x: 100.0,
+            y: 80.0,
+            width: 600.0,
+            height: 400.0,
+        }
+    }
+
+    #[test]
+    fn resizing_from_left_moves_the_edge_and_keeps_the_right_fixed() {
+        let resized = resized(
+            window(),
+            ResizeEdges::new(true, false, false, false),
+            120.0,
+            0.0,
+            (1920.0, 1080.0),
+        );
+
+        assert_eq!(resized.x, 220.0);
+        assert_eq!(resized.width, 480.0);
+        assert_eq!(resized.x + resized.width, 700.0);
+    }
+
+    #[test]
+    fn resizing_from_top_left_respects_minimum_size() {
+        let resized = resized(
+            window(),
+            ResizeEdges::new(true, false, true, false),
+            1000.0,
+            1000.0,
+            (1920.0, 1080.0),
+        );
+
+        assert_eq!(resized.width, super::MIN_FLOATING_WIDTH);
+        assert_eq!(resized.height, super::MIN_FLOATING_HEIGHT);
+        assert_eq!(resized.x + resized.width, 700.0);
+        assert_eq!(resized.y + resized.height, 480.0);
+    }
+
+    #[test]
+    fn resizing_right_and_bottom_stays_inside_the_viewport() {
+        let resized = resized(
+            window(),
+            ResizeEdges::new(false, true, false, true),
+            5000.0,
+            5000.0,
+            (1280.0, 720.0),
+        );
+
+        assert_eq!(resized.width, 1180.0);
+        assert_eq!(resized.height, 640.0);
     }
 }
