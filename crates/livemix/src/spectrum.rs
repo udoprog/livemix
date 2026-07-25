@@ -25,6 +25,10 @@ pub(crate) const BINS: usize = api::MAX_SPECTRUM_BANDS;
 /// At 48 kHz this is about 21 ms, comfortably faster than the 30 fps UI stream.
 const HOP: usize = 1024;
 
+/// The magnitude at or below which a band is indistinguishable from silence.
+/// Matches the floor the UI clamps at before converting to dB (-120 dB).
+const SILENCE: f32 = 1e-6;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpectrumConfig {
     pub(crate) rate: u32,
@@ -193,6 +197,35 @@ impl SpectrumRing {
         }
 
         self.since_hop = self.since_hop.saturating_add(samples.len());
+    }
+
+    /// Advance the filter bank over `len` samples of silence.
+    ///
+    /// Zero input still rings the filters, so this is the natural continuation
+    /// of a signal that stopped rather than a reset: every band falls to the
+    /// floor over the same time constant it always decays with, instead of
+    /// cutting to nothing in one frame.
+    #[inline]
+    pub(crate) fn push_silence(&mut self, len: usize, config: SpectrumConfig) {
+        self.configure(config);
+
+        for _ in 0..len {
+            for filter in self.filters.iter_mut().take(self.bands) {
+                filter.process(0.0);
+            }
+        }
+
+        self.since_hop = self.since_hop.saturating_add(len);
+    }
+
+    /// Whether every band has fallen to the floor the UI clamps at, so
+    /// advancing this ring further cannot change what it publishes.
+    #[inline]
+    pub(crate) fn is_silent(&self) -> bool {
+        self.filters
+            .iter()
+            .take(self.bands)
+            .all(|f| f.magnitude() < SILENCE)
     }
 
     #[inline]
@@ -391,6 +424,37 @@ mod tests {
             plain[band] * 0.25,
             scaled[band]
         );
+    }
+
+    #[test]
+    fn silence_decays_a_ring_that_stops_being_fed() {
+        let engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
+        let mut ring = SpectrumRing::default();
+
+        ring.push(&tone(1_000.0, RATE as usize), config);
+        assert!(!ring.is_silent(), "a tone is not silent");
+
+        // Comfortably longer than the slowest envelope holding any of the
+        // tone's energy takes to run out, which is what a target that goes
+        // quiet is left doing.
+        for _ in 0..4 {
+            ring.push_silence(RATE as usize, config);
+        }
+
+        assert!(ring.is_silent(), "silence should decay every band to the floor");
+    }
+
+    #[test]
+    fn silence_advances_the_hop_like_audio_does() {
+        let engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
+        let mut ring = SpectrumRing::default();
+
+        ring.push_silence(HOP - 1, config);
+        assert!(!ring.take_ready());
+        ring.push_silence(1, config);
+        assert!(ring.take_ready());
     }
 
     #[test]

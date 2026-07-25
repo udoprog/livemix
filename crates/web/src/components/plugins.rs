@@ -245,7 +245,7 @@ impl Component for Plugins {
             html! {
                 <section class="plugin-section">
                     <h5 class="plugin-section-title">
-                        {plugin_curve::insertion_label(insertion)}{"-fader"}
+                        {insertion.to_chain().label()}
                     </h5>
                     <ol class="plugin-slots">{ for slots }</ol>
                     <div class="plugin-adds">
@@ -379,7 +379,7 @@ impl Plugins {
                 <header class="plugin-editor-head">
                     <h5>{plugin.kind.label()}</h5>
                     <button class="btn" onclick={onmove} title="Move to the other side of the fader">
-                        {plugin_curve::insertion_label(insertion)}{"-fader"}
+                        {insertion.to_chain().label()}
                     </button>
                 </header>
                 { plugin_curve::visual(plugin, levels, rate, ctx.props().host) }

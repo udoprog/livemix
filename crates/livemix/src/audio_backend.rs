@@ -253,6 +253,13 @@ struct Analysis {
     /// layout — or stops being processed at all — publishes exactly the channels
     /// it actually produced, with no separate plumbing to keep in step.
     channels: usize,
+    /// How many channels the analyzer last saw audio on, which is how many it
+    /// runs down to silence when the signal stops. Zero once it has finished
+    /// doing so, which is what makes an idle target cost nothing.
+    idle_channels: usize,
+    /// Whether this cycle's samples were the silence injected by
+    /// [`Analysis::idle`] rather than real audio.
+    idling: bool,
     /// Lock-free cell the spectrum magnitudes are published to for the UI.
     cell: Option<Arc<AtomicSpectrum>>,
 }
@@ -267,10 +274,28 @@ impl Analysis {
         }
 
         self.channels = 0;
+        self.idling = false;
+    }
+
+    /// Whether this tap sits at the point `at` in the signal flow.
+    ///
+    /// A host offers each of its four points in turn and feeds the one that
+    /// answers here, so a stage the tap is not at costs a comparison. Two points
+    /// that a host cannot tell apart — either side of a chain that is empty —
+    /// are the same block, so a tap at either reads the same signal without
+    /// needing a fallback.
+    #[inline]
+    fn taps(&self, at: Insertion) -> bool {
+        self.insertion.is_post_fader() == at.is_post_fader()
+            && self.insertion.has_effects() == at.has_effects()
     }
 
     /// The scale this tap applies, given the fader `gain` of the signal being
     /// tapped: a post-fader tap includes the fader, a pre-fader tap does not.
+    ///
+    /// Used where the faded signal is never written anywhere and the tap has to
+    /// account for the fader itself — a peak and a filter bank are both linear
+    /// in the signal, so scaling as they accumulate is exact.
     #[inline]
     fn tap(&self, gain: f32) -> f32 {
         if self.insertion.is_post_fader() {
@@ -298,7 +323,36 @@ impl Analysis {
             } else {
                 ring.push_scaled(block, scale, config);
             }
+
+            self.idle_channels = self.idle_channels.max(channel + 1);
         }
+    }
+
+    /// Advance the analyzer over a cycle that fed it nothing.
+    ///
+    /// A target stops being fed for all sorts of ordinary reasons — an input
+    /// that lost its format, a route whose source went muted, a bus whose only
+    /// destination was busy — and its filter bank would then hold whatever was
+    /// playing at the time indefinitely, so the UI would show a spectrum frozen
+    /// on a signal that stopped. Running the same number of samples of silence
+    /// through it instead lets it fall to the floor exactly as it would have if
+    /// the signal had simply gone quiet, and once it is there [`Analysis::compute`]
+    /// stops it, so an idle target settles back to costing nothing.
+    fn idle(&mut self, duration: usize, config: SpectrumConfig) {
+        if !self.analyze || self.channels != 0 || self.idle_channels == 0 {
+            return;
+        }
+
+        for channel in 0..self.idle_channels.min(MAX_CHANNELS) {
+            let Some(ring) = self.rings.get_mut(channel) else {
+                break;
+            };
+
+            ring.push_silence(duration, config);
+        }
+
+        self.channels = self.idle_channels;
+        self.idling = true;
     }
 
     /// Fold `block` into the channel's meter only, leaving the analysis window
@@ -365,6 +419,13 @@ impl Analysis {
         if let Some(cell) = &self.cell {
             cell.store(engine.mags(ready), ready, engine.bands());
         }
+
+        // A target that has been running down to silence has now published a
+        // frame at the floor. There is nothing below it to decay to, so it stops
+        // being advanced until real audio reaches it again.
+        if self.idling && self.rings.iter().take(ready).all(SpectrumRing::is_silent) {
+            self.idle_channels = 0;
+        }
     }
 
     /// Adopt the shared cells and settings published for this target.
@@ -392,6 +453,8 @@ impl Analysis {
         }
 
         self.channels = 0;
+        self.idle_channels = 0;
+        self.idling = false;
         self.cell = None;
     }
 }
@@ -494,6 +557,16 @@ struct InputPort {
     analysis: Analysis,
     /// This port's plugin chains, around its fader.
     inserts: Inserts,
+    /// The signal as it arrived, before the pre-fader chain shaped it,
+    /// materialized only when there is a pre-fader chain at all.
+    ///
+    /// A chain processes the block in place, so this is the only point in the
+    /// strip that would otherwise be lost. Both this port's own tap and every
+    /// route that injects ahead of its inserts read it, and a copy is a rounding
+    /// error beside the chain that is about to run over the same samples.
+    dry: Scratch,
+    /// Whether `dry` holds this cycle's signal from ahead of the pre-fader chain.
+    dry_ready: bool,
     /// The post-fader signal, materialized only when there is a post-fader chain
     /// to run over it.
     ///
@@ -512,10 +585,11 @@ impl InputPort {
     /// A post-fader route normally folds the fader into its own gain, because
     /// the faded signal is never written anywhere. When a post-fader chain has
     /// materialized it, the fader is already in the block and there is nothing
-    /// left to fold.
+    /// left to fold — but only for a tap that sits after that chain; one that
+    /// sits between the fader and the chain still reads the unfaded block.
     #[inline]
     fn source_ramp(&self, insertion: Insertion) -> (f32, f32) {
-        if !insertion.is_post_fader() || self.post_ready {
+        if !insertion.is_post_fader() || (insertion.has_effects() && self.post_ready) {
             return (1.0, 1.0);
         }
 
@@ -523,9 +597,19 @@ impl InputPort {
     }
 
     /// The block a route reads for one source channel.
+    ///
+    /// Three of the four points are already materialized: `dry` ahead of the
+    /// pre-fader chain, the port's own block between the chains, and `post`
+    /// after the post-fader chain. The fourth — after the fader but ahead of the
+    /// post-fader chain — is the port's block with the fader still to be folded
+    /// in, which [`InputPort::source_ramp`] hands back for the caller to ramp.
     #[inline]
     fn source_block(&self, insertion: Insertion, channel: usize) -> Option<&[f32]> {
-        if insertion.is_post_fader() && self.post_ready {
+        if insertion.taps_dry() && self.dry_ready {
+            return self.dry.get(channel);
+        }
+
+        if insertion.is_post_fader() && insertion.has_effects() && self.post_ready {
             return self.post.get(channel);
         }
 
@@ -541,6 +625,7 @@ impl InputPort {
         self.balance = Balance::default();
         self.analysis.clear();
         self.inserts.clear();
+        self.dry_ready = false;
         self.post_ready = false;
     }
 }
@@ -1322,11 +1407,44 @@ impl BusData {
             return false;
         };
 
+        // The bus master's own meter and analyzer see the bus signal at the
+        // point they are set to tap it. Like an output port, the bus builds its
+        // signal in one place, so the tap is offered each of the four points as
+        // the master strip is walked and reads the one it sits at in place — no
+        // copy of any stage is needed. A stereo bus is metered a channel at a
+        // time, like every other target.
+        //
+        // Only the leading destination feeds the analyzer: a bus is one target
+        // with as many signals as it has destinations, and a filter bank fed
+        // from several at once would be a spectrum of none of them. The peak
+        // meter takes all of them, so it reads the loudest.
+        let tap = |analysis: &mut Analysis, scratch: &Scratch, at| {
+            if !analysis.taps(at) {
+                return;
+            }
+
+            for channel in 0..scratch.len {
+                let Some(block) = scratch.get(channel) else {
+                    continue;
+                };
+
+                if leading {
+                    analysis.feed(channel, block, 1.0, spectrum);
+                } else {
+                    analysis.feed_meter(channel, block, 1.0);
+                }
+            }
+        };
+
+        tap(analysis, scratch, Insertion::PreFader);
+
         // Only the leading destination publishes what its plugins are doing:
         // every destination runs its own copy of the chain, and a transfer
         // curve flickering between two of them would show neither.
         dest.inserts.set_publish(leading);
         dest.inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
+
+        tap(analysis, scratch, Insertion::PreFaderEffects);
 
         // The bus master sits between the two chains, ramped over the summed
         // signal rather than premultiplied into each route — which is what makes
@@ -1343,21 +1461,11 @@ impl BusData {
             }
         }
 
+        tap(analysis, scratch, Insertion::PostFader);
+
         dest.inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
 
-        // The bus master's own meter and analyzer see the finished bus signal.
-        // A stereo bus is metered a channel at a time, like every other target.
-        for channel in 0..scratch.len {
-            let Some(block) = scratch.get(channel) else {
-                continue;
-            };
-
-            if leading {
-                analysis.feed(channel, block, 1.0, spectrum);
-            } else {
-                analysis.feed_meter(channel, block, 1.0);
-            }
-        }
+        tap(analysis, scratch, Insertion::PostFaderEffects);
 
         for d in 0..output_channels {
             let (Some(out), Some(block)) = (output.channels.get_mut(d), scratch.get(d)) else {
@@ -1814,11 +1922,14 @@ impl Processor {
                 balance,
                 analysis,
                 inserts,
+                dry,
+                dry_ready,
                 post,
                 post_ready,
                 ..
             } = d;
 
+            *dry_ready = false;
             *post_ready = false;
             *active = channels.iter().any(|c| c.active);
 
@@ -1854,18 +1965,29 @@ impl Processor {
                 }
             }
 
-            // The pre-fader chain sits where trim and balance leave off, so the
-            // port's meter, its analyzer and every route it feeds all see what
-            // it does. That is what "pre-fader insert" means.
+            // The pre-fader chain sits where trim and balance leave off, so a
+            // tap that sits after it — and every route that injects after it —
+            // sees what it does. That is what "pre-fader insert" means. It
+            // processes in place, so the signal ahead of it is kept: it is the
+            // only point in the strip that would otherwise be lost, and the copy
+            // is negligible beside the chain about to run over the same samples.
             if inserts.pre.is_active() {
+                dry.begin(count, duration);
+
+                for (channel, c) in channels.iter().enumerate() {
+                    let Some(out) = dry.channels.get_mut(channel) else {
+                        continue;
+                    };
+
+                    for (o, i) in out.iter_mut().zip(&c.buffer) {
+                        *o = *i;
+                    }
+                }
+
+                *dry_ready = true;
+
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
                 inserts.pre.process(&mut blocks, &aux, &ctx);
-            }
-
-            let scale = analysis.tap(dynamics.gain.current());
-
-            for (channel, c) in channels.iter().enumerate() {
-                analysis.feed(channel, &c.buffer, scale, spectrum);
             }
 
             // The input fader is otherwise never written into a block — it is
@@ -1874,31 +1996,66 @@ impl Processor {
             // materialized. That only happens when there is a chain to run over
             // it; without one, nothing here costs anything and every route reads
             // the block exactly as it always did.
-            if !inserts.post.is_active() {
-                continue;
+            if inserts.post.is_active() {
+                post.begin(count, duration);
+
+                // The fader alone, without mute folded in: a muted source is
+                // skipped outright by every route in the mix, so silencing it
+                // here would buy nothing and would cost the two things mute is
+                // not supposed to cost — a tap after this chain would read zero
+                // rather than showing what the channel is receiving, and a
+                // compressor sitting in the chain would release through the
+                // mute and pump on the way back. This matches how an output
+                // port applies mute last, after both chains.
+                let fader_start = dynamics.gain.previous();
+                let fader_end = dynamics.gain.current();
+                let fader_step = (fader_end - fader_start) / ramp_len;
+
+                for (channel, c) in channels.iter().enumerate() {
+                    let Some(out) = post.channels.get_mut(channel) else {
+                        continue;
+                    };
+
+                    let mut gain = fader_start;
+
+                    for (o, i) in out.iter_mut().zip(&c.buffer) {
+                        *o = *i * gain;
+                        gain += fader_step;
+                    }
+                }
+
+                inserts.post.process(&mut post.blocks(), &aux, &ctx);
+                *post_ready = true;
             }
 
-            let count = channels.len();
-            post.begin(count, duration);
+            // The port's own tap resolves exactly as a route's does — see
+            // [`InputPort::source_block`] — with the one point that is never
+            // written anywhere, between the fader and the post-fader chain,
+            // reading the block and folding the fader in as the tap
+            // accumulates. Metering happens regardless of mute, so a muted
+            // channel still shows what it is receiving.
+            let insertion = analysis.insertion;
 
-            let (fader_start, fader_end) = dynamics.ramp();
-            let fader_step = (fader_end - fader_start) / ramp_len;
+            let (source, scale) = if insertion.taps_dry() && *dry_ready {
+                (Some(&*dry), 1.0)
+            } else if insertion.has_effects() && insertion.is_post_fader() && *post_ready {
+                (Some(&*post), 1.0)
+            } else {
+                (None, analysis.tap(dynamics.gain.current()))
+            };
 
-            for (channel, c) in channels.iter().enumerate() {
-                let Some(out) = post.channels.get_mut(channel) else {
+            for channel in 0..count {
+                let block = match source {
+                    Some(scratch) => scratch.get(channel),
+                    None => channels.get(channel).map(|c| c.buffer.as_slice()),
+                };
+
+                let Some(block) = block else {
                     continue;
                 };
 
-                let mut gain = fader_start;
-
-                for (o, i) in out.iter_mut().zip(&c.buffer) {
-                    *o = *i * gain;
-                    gain += fader_step;
-                }
+                analysis.feed(channel, block, scale, spectrum);
             }
-
-            inserts.post.process(&mut post.blocks(), &aux, &ctx);
-            *post_ready = true;
         }
 
         Ok(())
@@ -2101,31 +2258,44 @@ impl Processor {
                 continue;
             }
 
-            // The pre-fader chain runs over the finished mix, before the meter
-            // taps it, so a pre-fader meter shows what the chain did.
+            let count = channels.len();
+
+            // An output port's only consumer of the signal ahead of its
+            // pre-fader chain is its own tap, so unlike an input port it never
+            // has to keep a copy: the tap is offered each point in turn as the
+            // strip is walked, and reads the one it sits at in place.
+            //
+            // Two points either side of a chain that is empty are the same
+            // block, so a tap at either sees the same signal — an output with no
+            // plugins behaves exactly as it did before there were any.
+            let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
+                if !analysis.taps(at) {
+                    return;
+                }
+
+                for (channel, c) in channels.iter().enumerate() {
+                    analysis.feed(channel, &c.buffer, 1.0, spectrum);
+                }
+            };
+
+            tap(analysis, channels, Insertion::PreFader);
+
+            // The pre-fader chain runs over the finished mix.
             if inserts.pre.is_active() {
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
                 inserts.pre.process(&mut blocks, &aux, &ctx);
             }
 
-            let count = channels.len();
+            tap(analysis, channels, Insertion::PreFaderEffects);
 
             for (channel, c) in channels.iter_mut().enumerate() {
                 // Balance rides along with the fader: it is a per-channel trim
                 // of the same finished mix, so folding it in costs nothing over
-                // applying the fader alone, and a post-fader meter sees it for
+                // applying the fader alone, and a post-fader tap sees it for
                 // the same reason it sees the fader.
                 let (balance_start, balance_end) = balance.ramp(channel, count);
                 let gain_start = dynamics.gain.previous() * balance_start;
                 let gain_end = dynamics.gain.current() * balance_end;
-
-                // Meter and analyze the finished mix before mute is applied, so
-                // a muted output still shows its level, scaling by the fader
-                // when the meter taps after it. Each channel is metered on its
-                // own; the fader, mute and analysis settings are shared by the
-                // whole port.
-                let scale = analysis.tap(gain_end);
-                analysis.feed(channel, &c.buffer, scale, spectrum);
 
                 // The output fader ramps across the finished mix.
                 let gain_step = (gain_end - gain_start) / ramp_len;
@@ -2137,12 +2307,20 @@ impl Processor {
                 }
             }
 
+            tap(analysis, channels, Insertion::PostFader);
+
             // The post-fader chain is the last thing to touch the signal before
             // mute, so a limiter placed here governs what actually leaves.
             if inserts.post.is_active() {
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
                 inserts.post.process(&mut blocks, &aux, &ctx);
             }
+
+            // The last tap still sits ahead of mute, so a muted output shows
+            // what it would have delivered rather than going dark. Each channel
+            // is metered on its own; the fader, mute and analysis settings are
+            // shared by the whole port.
+            tap(analysis, channels, Insertion::PostFaderEffects);
 
             if dynamics.mute {
                 for c in channels.iter_mut() {
@@ -2217,7 +2395,15 @@ impl Processor {
     /// targets that opted in, so a mix with no analyzers enabled pays nothing
     /// beyond the branch. The engine's scratch buffers are reused across every
     /// target, so no allocation happens here.
+    ///
+    /// A target that was fed nothing this cycle is advanced over the same length
+    /// of silence first, so a signal that stops decays away instead of leaving
+    /// its last frame in the shared cell for the UI to keep drawing. See
+    /// [`Analysis::idle`].
     fn compute_spectra(&mut self) {
+        let duration = self.duration;
+        let config = self.spectrum.config(self.graph_rate);
+
         // Destructure so the engine and the per-target data can be borrowed
         // disjointly and mutably at the same time.
         let Processor {
@@ -2229,17 +2415,21 @@ impl Processor {
         } = self;
 
         for d in inputs.iter_mut() {
+            d.analysis.idle(duration, config);
             d.analysis.compute(spectrum);
         }
 
         for d in outputs.iter_mut() {
+            d.analysis.idle(duration, config);
             d.analysis.compute(spectrum);
         }
 
         for bus in buses.iter_mut() {
+            bus.analysis.idle(duration, config);
             bus.analysis.compute(spectrum);
 
             for link in bus.links.iter_mut() {
+                link.analysis.idle(duration, config);
                 link.analysis.compute(spectrum);
             }
         }

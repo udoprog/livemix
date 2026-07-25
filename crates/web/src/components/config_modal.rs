@@ -158,6 +158,7 @@ impl Component for ConfigModal {
         let Current {
             title,
             meter,
+            meter_effects,
             insertion,
             trim,
         } = self.current(ctx);
@@ -186,21 +187,35 @@ impl Component for ConfigModal {
                     <label class="config-label">{"Routing insertion"}</label>
                     {insertion_toggle(insertion, on_insertion)}
                     <span class="config-hint">
-                        {"Pre-fader taps the source ahead of its fader; post-fader includes it."}
+                        {"Where this route reads the source: ahead of its fader or after it, and \
+                          ahead of that side's effects or after them."}
                     </span>
                 </div>
             }
         });
+
+        // A route has no chain of its own for a tap to sit after, so its meter
+        // only offers the two fader-relative points.
+        let (meter_toggle, meter_hint) = if meter_effects {
+            (
+                insertion_toggle(meter, on_meter),
+                "Where the meter and spectrum tap the signal: relative to the fader, and to the \
+                 effects on that side of it.",
+            )
+        } else {
+            (
+                fader_toggle(meter, on_meter),
+                "Where the meter and spectrum tap the route, relative to its fader.",
+            )
+        };
 
         html! {
             <Modal title={title} on_close={ctx.props().on_close.clone()}>
                 <div class="config-form">
                     <div class="config-field">
                         <label class="config-label">{"Meter & analyzer"}</label>
-                        {insertion_toggle(meter, on_meter)}
-                        <span class="config-hint">
-                            {"Where the meter and spectrum tap the signal, relative to the fader."}
-                        </span>
+                        {meter_toggle}
+                        <span class="config-hint">{meter_hint}</span>
                     </div>
 
                     {trim_field}
@@ -229,6 +244,10 @@ impl ConfigModal {
 struct Current {
     title: AttrValue,
     meter: Insertion,
+    /// Whether the meter tap can sit either side of a plugin chain, which it can
+    /// only do on a target that has chains — a port or a bus master, not a
+    /// single route through one.
+    meter_effects: bool,
     /// `None` for a port: routing insertion is a bus-link setting.
     insertion: Option<Insertion>,
     /// `None` unless the target is an input port, the only thing with a trim.
@@ -246,6 +265,7 @@ impl ConfigModal {
                     return Current {
                         title: AttrValue::from("Port"),
                         meter: Insertion::default(),
+                        meter_effects: true,
                         insertion: None,
                         trim: None,
                     };
@@ -254,6 +274,7 @@ impl ConfigModal {
                 Current {
                     title: AttrValue::from(p.name.clone()),
                     meter: p.meter,
+                    meter_effects: true,
                     insertion: None,
                     trim: matches!(p.direction, Direction::Input).then_some(p.trim),
                 }
@@ -273,6 +294,7 @@ impl ConfigModal {
                 Current {
                     title,
                     meter: bl.map(|l| l.meter).unwrap_or_default(),
+                    meter_effects: false,
                     insertion: Some(bl.map(|l| l.insertion).unwrap_or_default()),
                     trim: None,
                 }
@@ -286,6 +308,7 @@ impl ConfigModal {
                         .map(|b| AttrValue::from(b.name.clone()))
                         .unwrap_or_else(|| AttrValue::from("Bus")),
                     meter: b.map(|b| b.meter).unwrap_or_default(),
+                    meter_effects: true,
                     insertion: None,
                     trim: None,
                 }
@@ -321,21 +344,52 @@ fn trim_control(trim: f32, on_change: Callback<i32>) -> Html {
     }
 }
 
-/// A pre/post-fader two-button toggle. `Unknown` renders as post-fader, matching
-/// its runtime behavior.
+/// A button per insertion point, laid out as a grid: pre-fader on the top row,
+/// post-fader on the bottom, plain on the left and after that side's effects on
+/// the right.
+///
+/// `Unknown` renders as post-fader, matching its runtime behavior.
 fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
-    let is_post = current.is_post_fader();
+    let button = |insertion: Insertion| {
+        // Both halves have to agree for a point to be the one selected, and
+        // `Unknown` answers the same as `PostFader` does to both.
+        let active = current.is_post_fader() == insertion.is_post_fader()
+            && current.has_effects() == insertion.has_effects();
 
-    let pre_classes = classes!("config-toggle", (!is_post).then_some("active"));
-    let post_classes = classes!("config-toggle", is_post.then_some("active"));
+        let onclick = on_change.reform(move |_: MouseEvent| insertion);
 
-    let on_pre = on_change.reform(|_: MouseEvent| Insertion::PreFader);
-    let on_post = on_change.reform(|_: MouseEvent| Insertion::PostFader);
+        html! {
+            <button class={classes!("config-toggle", active.then_some("active"))} {onclick}>
+                {insertion.label()}
+            </button>
+        }
+    };
+
+    html! {
+        <div class="config-toggle-group config-toggle-grid">
+            { for Insertion::ALL.iter().copied().map(button) }
+        </div>
+    }
+}
+
+/// A pre/post-fader two-button toggle, for a target with no chains for a tap to
+/// sit either side of. `Unknown` renders as post-fader, matching its runtime
+/// behavior.
+fn fader_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
+    let button = |insertion: Insertion| {
+        let active = current.is_post_fader() == insertion.is_post_fader();
+        let onclick = on_change.reform(move |_: MouseEvent| insertion);
+
+        html! {
+            <button class={classes!("config-toggle", active.then_some("active"))} {onclick}>
+                {insertion.label()}
+            </button>
+        }
+    };
 
     html! {
         <div class="config-toggle-group">
-            <button class={pre_classes} onclick={on_pre}>{"Pre-fader"}</button>
-            <button class={post_classes} onclick={on_post}>{"Post-fader"}</button>
+            { for Insertion::CHAINS.iter().copied().map(button) }
         </div>
     }
 }

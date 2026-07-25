@@ -6,7 +6,7 @@
 //! its samples go through. Neither restates the DSP, so neither can drift from
 //! it.
 
-use api::{ChainHost, Insertion, PluginKind, SampleTarget};
+use api::{ChainHost, PluginKind, SampleTarget};
 use dsp::Coeffs;
 use dsp::descriptor::{compressor as comp, eq, expander as exp};
 use yew::prelude::*;
@@ -430,15 +430,6 @@ pub(crate) fn visual(
                 reduction_db={levels.reduction}
             />
         },
-    }
-}
-
-/// A short label for where a plugin sits relative to the fader.
-pub(crate) fn insertion_label(insertion: Insertion) -> &'static str {
-    if insertion.is_post_fader() {
-        "Post"
-    } else {
-        "Pre"
     }
 }
 

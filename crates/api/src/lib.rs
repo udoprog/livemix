@@ -690,36 +690,106 @@ impl FromStr for Direction {
     }
 }
 
-/// Where a meter taps its signal, or where a bus route injects, relative to the
-/// fader.
+/// Where a signal is tapped — by a meter and analyzer, or by a bus route
+/// reading its source — relative to the fader and the plugin chains around it.
+///
+/// A channel strip runs `pre-fader chain → fader → post-fader chain`, which
+/// gives four distinct points a tap can sit at. The two `…Effects` variants sit
+/// after the chain on their side of the fader; the two plain ones sit ahead of
+/// it. A host with no plugins in a chain makes the two variants on that side
+/// identical, which is why the plain ones remain the defaults.
+///
+/// The same type also records which of a host's two chains a *plugin* sits in.
+/// A plugin is only ever stored as `PreFader` or `PostFader` — there is no chain
+/// for it to sit after other than the one it is in — and everything that places
+/// plugins splits on [`Insertion::is_post_fader`] alone.
 ///
 /// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
-/// `Unknown` sentinel is encoded as `0`, `PreFader` as `1` and `PostFader` as
-/// `2`. Both `Unknown` and `PostFader` behave as post-fader at runtime (see
-/// [`Insertion::is_post_fader`]), so a defaulted or unrecognized value falls
+/// `Unknown` sentinel is encoded as `0`, `PreFader` as `1`, `PostFader` as `2`,
+/// `PreFaderEffects` as `3` and `PostFaderEffects` as `4`. `Unknown` behaves
+/// exactly as `PostFader` at runtime, so a defaulted or unrecognized value falls
 /// back to the safe post-fader default.
+///
+/// The variants are declared in signal order, so the derived ordering runs from
+/// the head of the strip to its tail.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Insertion {
-    /// Unknown/unspecified; encoded as `0` and treated as post-fader.
+    /// Unknown/unspecified; encoded as `0` and treated as [`Insertion::PostFader`].
     #[musli(Text, name = "unknown")]
     Unknown,
-    /// Tap or inject the signal before the fader.
+    /// Ahead of the fader and ahead of the pre-fader chain: the raw signal as
+    /// the strip received it.
     #[musli(Text, name = "pre")]
     PreFader,
-    /// Tap or inject the signal after the fader.
+    /// Ahead of the fader but after the pre-fader chain, so the chain's work is
+    /// included and the fader's is not.
+    #[musli(Text, name = "pre-fx")]
+    PreFaderEffects,
+    /// After the fader but ahead of the post-fader chain.
     #[default]
     #[musli(Text, name = "post")]
     PostFader,
+    /// After the fader and after the post-fader chain: the finished signal, as
+    /// it leaves the strip.
+    #[musli(Text, name = "post-fx")]
+    PostFaderEffects,
 }
 
 impl Insertion {
-    /// Whether this insertion point is post-fader.
+    /// Every insertion point, in signal order. `Unknown` is a decoding sentinel
+    /// rather than a choice, so it is not offered.
+    pub const ALL: [Insertion; 4] = [
+        Insertion::PreFader,
+        Insertion::PreFaderEffects,
+        Insertion::PostFader,
+        Insertion::PostFaderEffects,
+    ];
+
+    /// The two fader-relative insertion points, which is all a plugin can be
+    /// placed at.
+    pub const CHAINS: [Insertion; 2] = [Insertion::PreFader, Insertion::PostFader];
+
+    /// Whether this insertion point sits after the fader.
     ///
-    /// Both `PostFader` and the `Unknown` sentinel count as post-fader, matching
-    /// the default behavior applied to existing rows.
+    /// `PostFader`, `PostFaderEffects` and the `Unknown` sentinel all count as
+    /// post-fader, matching the default behavior applied to existing rows.
     #[inline]
     pub fn is_post_fader(self) -> bool {
-        !matches!(self, Insertion::PreFader)
+        !matches!(self, Insertion::PreFader | Insertion::PreFaderEffects)
+    }
+
+    /// Whether this insertion point sits after the plugin chain on its own side
+    /// of the fader.
+    ///
+    /// A tap that does not is unaffected by anything in that chain, which is
+    /// what lets an analyzer show a signal as it was before an equalizer shaped
+    /// it.
+    #[inline]
+    pub fn has_effects(self) -> bool {
+        matches!(
+            self,
+            Insertion::PreFaderEffects | Insertion::PostFaderEffects
+        )
+    }
+
+    /// Whether this insertion point taps the signal ahead of the pre-fader
+    /// chain, which is the only point that has to be kept a copy of: the chain
+    /// processes in place and everything else is downstream of it.
+    #[inline]
+    pub fn taps_dry(self) -> bool {
+        matches!(self, Insertion::PreFader)
+    }
+
+    /// The equivalent insertion point restricted to the two fader-relative
+    /// ones, for a target with no chains to sit around — a bus route's own
+    /// meter, or a plugin's placement.
+    #[inline]
+    pub fn to_chain(self) -> Insertion {
+        if self.is_post_fader() {
+            Insertion::PostFader
+        } else {
+            Insertion::PreFader
+        }
     }
 
     /// A short, stable string for the insertion point.
@@ -728,7 +798,20 @@ impl Insertion {
         match self {
             Insertion::Unknown => "unknown",
             Insertion::PreFader => "pre",
+            Insertion::PreFaderEffects => "pre-fx",
             Insertion::PostFader => "post",
+            Insertion::PostFaderEffects => "post-fx",
+        }
+    }
+
+    /// A human-readable label for the insertion point.
+    #[inline]
+    pub fn label(self) -> &'static str {
+        match self {
+            Insertion::Unknown | Insertion::PostFader => "Post-fader",
+            Insertion::PreFader => "Pre-fader",
+            Insertion::PreFaderEffects => "Pre-fader + FX",
+            Insertion::PostFaderEffects => "Post-fader + FX",
         }
     }
 }
@@ -740,7 +823,9 @@ impl FromStr for Insertion {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "pre" => Ok(Insertion::PreFader),
+            "pre-fx" => Ok(Insertion::PreFaderEffects),
             "post" => Ok(Insertion::PostFader),
+            "post-fx" => Ok(Insertion::PostFaderEffects),
             "unknown" => Ok(Insertion::Unknown),
             _ => Err(()),
         }
@@ -758,6 +843,8 @@ impl ::sqll::FromColumn<'_> for Insertion {
         Ok(match value {
             1 => Insertion::PreFader,
             2 => Insertion::PostFader,
+            3 => Insertion::PreFaderEffects,
+            4 => Insertion::PostFaderEffects,
             // Unknown, and any future/corrupt discriminant, decodes to the
             // post-fader-behaving sentinel rather than failing the load.
             _ => Insertion::Unknown,
@@ -773,6 +860,8 @@ impl ::sqll::BindValue for Insertion {
             Insertion::Unknown => 0,
             Insertion::PreFader => 1,
             Insertion::PostFader => 2,
+            Insertion::PreFaderEffects => 3,
+            Insertion::PostFaderEffects => 4,
         };
 
         value.bind_value(stmt, index)
@@ -2665,7 +2754,70 @@ pub struct Spectrum {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelMap, DEFAULT_SPECTRUM_BANDS, MAX_CHANNELS, spectrum_band};
+    use core::str::FromStr;
+
+    use super::{ChannelMap, DEFAULT_SPECTRUM_BANDS, Insertion, MAX_CHANNELS, spectrum_band};
+
+    #[test]
+    fn insertion_points_round_trip_through_their_short_form() {
+        for insertion in Insertion::ALL {
+            assert_eq!(Insertion::from_str(insertion.short()), Ok(insertion));
+        }
+
+        assert_eq!(
+            Insertion::from_str(Insertion::Unknown.short()),
+            Ok(Insertion::Unknown)
+        );
+        assert_eq!(Insertion::from_str("elsewhere"), Err(()));
+    }
+
+    #[test]
+    fn insertion_points_are_told_apart_by_their_two_halves() {
+        // Every offered point is a distinct combination, which is what lets a
+        // host offer them one at a time and have exactly one answer.
+        let halves = Insertion::ALL.map(|i| (i.is_post_fader(), i.has_effects()));
+
+        for (index, half) in halves.iter().enumerate() {
+            assert!(
+                !halves[..index].contains(half),
+                "{:?} is not distinguishable from an earlier point",
+                Insertion::ALL[index]
+            );
+        }
+    }
+
+    #[test]
+    fn the_unknown_sentinel_behaves_as_the_plain_post_fader_point() {
+        assert_eq!(
+            Insertion::Unknown.is_post_fader(),
+            Insertion::PostFader.is_post_fader()
+        );
+        assert_eq!(
+            Insertion::Unknown.has_effects(),
+            Insertion::PostFader.has_effects()
+        );
+        assert_eq!(Insertion::default(), Insertion::PostFader);
+    }
+
+    #[test]
+    fn narrowing_to_a_chain_keeps_the_side_of_the_fader() {
+        for insertion in Insertion::ALL {
+            let chain = insertion.to_chain();
+            assert_eq!(chain.is_post_fader(), insertion.is_post_fader());
+            assert!(Insertion::CHAINS.contains(&chain));
+        }
+
+        assert_eq!(Insertion::Unknown.to_chain(), Insertion::PostFader);
+    }
+
+    #[test]
+    fn only_the_head_of_the_strip_has_to_be_kept_a_copy_of() {
+        assert!(Insertion::PreFader.taps_dry());
+
+        for insertion in Insertion::ALL.iter().skip(1) {
+            assert!(!insertion.taps_dry(), "{insertion:?} reads a later point");
+        }
+    }
 
     /// The source channels the map lands on each destination channel, so a map
     /// can be checked as the routing it describes.

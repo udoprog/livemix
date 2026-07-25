@@ -691,10 +691,13 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
+                // A route has no chain of its own for a tap to sit after, so its
+                // meter only has the two fader-relative points; anything else is
+                // narrowed to the side of the fader it named.
                 self.client.shared().set_link_meter_insertion(
                     request.bus_id,
                     request.link,
-                    request.meter,
+                    request.meter.to_chain(),
                 );
 
                 outgoing.write(api::Empty);
@@ -743,7 +746,7 @@ impl ws::Handler for MyHandler {
 
                 self.client
                     .shared()
-                    .add_plugin(request.host, request.kind, request.insertion);
+                    .add_plugin(request.host, request.kind, request.insertion.to_chain());
 
                 outgoing.write(api::Empty);
             }
@@ -787,10 +790,13 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
+                // A plugin is in one of the host's two chains; the points that
+                // describe a tap relative to a chain do not name a chain to be
+                // in, so they are narrowed to the side of the fader they sit on.
                 self.client.shared().set_plugin_insertion(
                     request.host,
                     request.plugin_id,
-                    request.insertion,
+                    request.insertion.to_chain(),
                 );
 
                 outgoing.write(api::Empty);

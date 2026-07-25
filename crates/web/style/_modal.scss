@@ -126,6 +126,53 @@
     }
 }
 
+// Four insertion points laid out two by two: pre-fader on the top row and
+// post-fader on the bottom, plain on the left and after that side's effects on
+// the right. A single row of four would not fit the dialog's minimum width
+// without truncating the labels.
+.config-toggle-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+
+    // Every selector below names `.config-toggle` so it outranks the
+    // single-row rules on the button itself, which assume a horizontal strip
+    // and would otherwise strip the wrong borders and round the wrong corners.
+    & > .config-toggle {
+        border-radius: 0;
+
+        // Only the seam between the two columns and the one between the two
+        // rows are collapsed; the outer edge keeps its border all the way
+        // round.
+        &:nth-child(odd) {
+            border-right-width: 0;
+        }
+
+        &:nth-child(even) {
+            border-right-width: 1px;
+        }
+
+        &:nth-child(-n + 2) {
+            border-bottom-width: 0;
+        }
+
+        &:nth-child(1) {
+            border-top-left-radius: $border-radius;
+        }
+
+        &:nth-child(2) {
+            border-top-right-radius: $border-radius;
+        }
+
+        &:nth-child(3) {
+            border-bottom-left-radius: $border-radius;
+        }
+
+        &:nth-child(4) {
+            border-bottom-right-radius: $border-radius;
+        }
+    }
+}
+
 .config-toggle {
     flex: 1;
     min-height: $input-height;
