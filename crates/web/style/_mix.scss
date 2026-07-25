@@ -139,12 +139,6 @@ balance {
     }
 }
 
-.mix {
-    &-title {
-        border-bottom: 1px solid $table-border;
-    }
-}
-
 .map-arrow {
     margin-top: $gap;
     margin-bottom: $gap;
@@ -153,7 +147,7 @@ balance {
 groups {
     display: flex;
     flex-direction: row;
-    gap: $gap;
+    gap: $gap * 2;
     align-items: end;
 }
 
@@ -161,6 +155,19 @@ group {
     display: flex;
     flex-direction: column;
     gap: $gap;
+
+    background-color: $group-background;
+
+    .group-title {
+        font-family: $monospace-font;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: center;
+        border-radius: $border-radius;
+        padding: $padding;
+        background-color: $input-background;
+    }
 }
 
 sliders {

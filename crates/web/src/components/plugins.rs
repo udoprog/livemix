@@ -464,15 +464,43 @@ impl Plugins {
     }
 }
 
+/// The share of a deep gain slider's travel spent below [`dsp::DEEP_CUT_DB`].
+///
+/// Everything under that line is one gesture — taking the band, the output or
+/// the makeup out of circuit entirely — so it needs enough travel to be
+/// reachable and no more. The rest of the slider keeps the resolution it had
+/// when the range stopped at -24 dB.
+const DEEP_SHARE: f64 = 0.25;
+
+/// Whether this parameter reaches so far below zero that a slider linear in
+/// decibels would spend most of its travel on cuts nobody dials in by ear.
+///
+/// Only a *bipolar* gain qualifies. A threshold runs from silence up to zero and
+/// is used across its whole span, so it stays linear — which is also how every
+/// other compressor's threshold behaves.
+fn is_deep_db(param: &ParamDesc) -> bool {
+    matches!(param.unit, Unit::Db) && param.max > 0.0 && param.min < dsp::DEEP_CUT_DB
+}
+
 /// A parameter's value as a slider position.
 ///
 /// Frequencies move logarithmically, because that is how they are heard and how
-/// the analyzer they are drawn over lays them out; everything else is linear.
+/// the analyzer they are drawn over lays them out. A gain that reaches down to
+/// silence is split in two, so its deep tail cannot crowd out the region the
+/// control is actually used in. Everything else is linear.
 fn to_slider(param: &ParamDesc, value: f32) -> f64 {
     let (min, max, value) = (param.min as f64, param.max as f64, value as f64);
 
     let fraction = if matches!(param.unit, Unit::Hz) && min > 0.0 && max > min {
         (value.max(min) / min).ln() / (max / min).ln()
+    } else if is_deep_db(param) {
+        let deep = dsp::DEEP_CUT_DB as f64;
+
+        if value <= deep {
+            DEEP_SHARE * (value - min) / (deep - min)
+        } else {
+            DEEP_SHARE + (1.0 - DEEP_SHARE) * (value - deep) / (max - deep)
+        }
     } else if max > min {
         (value - min) / (max - min)
     } else {
@@ -482,13 +510,22 @@ fn to_slider(param: &ParamDesc, value: f32) -> f64 {
     (fraction.clamp(0.0, 1.0) * STEPS).round()
 }
 
-/// A slider position back to a parameter's value.
+/// A slider position back to a parameter's value. The inverse of
+/// [`to_slider`].
 fn from_slider(param: &ParamDesc, position: f64) -> f32 {
     let (min, max) = (param.min as f64, param.max as f64);
     let fraction = (position / STEPS).clamp(0.0, 1.0);
 
     let value = if matches!(param.unit, Unit::Hz) && min > 0.0 && max > min {
         min * (max / min).powf(fraction)
+    } else if is_deep_db(param) {
+        let deep = dsp::DEEP_CUT_DB as f64;
+
+        if fraction <= DEEP_SHARE {
+            min + (deep - min) * fraction / DEEP_SHARE
+        } else {
+            deep + (max - deep) * (fraction - DEEP_SHARE) / (1.0 - DEEP_SHARE)
+        }
     } else {
         min + (max - min) * fraction
     };
@@ -511,6 +548,10 @@ fn format_value(param: &ParamDesc, value: f32) -> String {
         Unit::Ms if value < 10.0 => format!("{value:.1} ms"),
         Unit::Ms => format!("{value:.0} ms"),
         Unit::Q => format!("Q {value:.2}"),
+        // At the bottom of a gain's travel the signal is gone rather than very
+        // quiet, and reading it as a number invites the question of whether a
+        // little more would remove it.
+        Unit::Db if value <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
     }
 }
@@ -544,5 +585,82 @@ fn label_of(key: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::PluginKind;
+    use dsp::{ParamDesc, compressor, descriptor, eq};
+
+    use super::{DEEP_SHARE, STEPS, format_value, from_slider, is_deep_db, to_slider};
+
+    fn param(kind: PluginKind, index: usize) -> &'static ParamDesc {
+        &descriptor(kind).params[index]
+    }
+
+    #[test]
+    fn a_slider_position_survives_the_round_trip() {
+        for &kind in PluginKind::ALL {
+            for p in descriptor(kind).params {
+                if p.unit.is_discrete() {
+                    continue;
+                }
+
+                for step in 0..=STEPS as u32 {
+                    let position = f64::from(step);
+                    let value = from_slider(p, position);
+                    assert_eq!(
+                        to_slider(p, value),
+                        position,
+                        "{} at {position} became {value}",
+                        p.key
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_bipolar_gain_that_reaches_silence_is_tapered() {
+        // A threshold runs from silence up to zero and is dialled across its
+        // whole span, so it stays linear like every other console's.
+        assert!(is_deep_db(param(PluginKind::Eq, eq::OUTPUT_GAIN)));
+        assert!(is_deep_db(param(
+            PluginKind::Eq,
+            eq::band(0, eq::BAND_GAIN)
+        )));
+        assert!(!is_deep_db(param(
+            PluginKind::Compressor,
+            compressor::THRESHOLD
+        )));
+        assert!(!is_deep_db(param(PluginKind::Compressor, compressor::KNEE)));
+        assert!(!is_deep_db(param(
+            PluginKind::Compressor,
+            compressor::RATIO
+        )));
+    }
+
+    #[test]
+    fn a_tapered_gain_keeps_its_useful_region_at_full_resolution() {
+        let p = param(PluginKind::Eq, eq::band(0, eq::BAND_GAIN));
+
+        // Unity sits where the deep tail leaves off plus its share of what
+        // remains, not at 120/144 of the travel.
+        assert_eq!(to_slider(p, dsp::DEEP_CUT_DB), DEEP_SHARE * STEPS);
+        assert_eq!(from_slider(p, 0.0), p.min);
+        assert_eq!(from_slider(p, STEPS), p.max);
+
+        // A decibel either side of unity is still a distinct position, which is
+        // the whole point of not spending the slider on the tail.
+        assert_ne!(to_slider(p, 0.0), to_slider(p, 1.0));
+        assert_ne!(to_slider(p, 0.0), to_slider(p, -1.0));
+    }
+
+    #[test]
+    fn the_bottom_of_a_gain_reads_as_silence() {
+        let p = param(PluginKind::Eq, eq::OUTPUT_GAIN);
+        assert_eq!(format_value(p, p.min), "-∞ dB");
+        assert_eq!(format_value(p, 0.0), "0.0 dB");
     }
 }

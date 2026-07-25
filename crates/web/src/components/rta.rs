@@ -523,10 +523,13 @@ impl Component for Rta {
                     return None;
                 }
 
+                // Floored at the level this project treats as silence, so a
+                // band that has decayed away reads as gone rather than as an
+                // arbitrarily small number.
                 let incoming = magnitudes
                     .iter()
                     .take(bands.len())
-                    .map(|&mag| 20.0 * mag.max(1e-6).log10())
+                    .map(|&mag| dsp::to_db(mag))
                     .collect();
                 let db = released.apply((*target, *channel), incoming, elapsed, self.release);
 
@@ -685,12 +688,12 @@ impl Component for Rta {
                 let band = &bands[bi];
 
                 let rows = series.iter().map(|s| {
-                    let db = s.db.get(bi).copied().unwrap_or(f32::NEG_INFINITY) as f64;
+                    let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
                         <div class="rta-readout-row">
                             <span class="rta-swatch" style={format!("background: {}", s.color)} />
                             <span class="rta-readout-name">{s.name.clone()}</span>
-                            <span class="rta-readout-db">{format!("{:.1} dB", db.max(-99.0))}</span>
+                            <span class="rta-readout-db">{fmt_level(db)}</span>
                         </div>
                     }
                 });
@@ -810,6 +813,19 @@ fn target_name(global: &Global, target: SampleTarget) -> String {
 
             port.map(|port| format!("{bus} · {port}")).unwrap_or(bus)
         }
+    }
+}
+
+/// Format a band level for the readout.
+///
+/// A band that has decayed to the analyzer's floor is not at some very small
+/// level, it is silent, and saying so is both shorter and truer than the number
+/// the floor happens to be.
+fn fmt_level(db: f32) -> String {
+    if db <= dsp::SILENCE_DB {
+        "-∞ dB".to_owned()
+    } else {
+        format!("{db:.1} dB")
     }
 }
 

@@ -40,6 +40,14 @@ pub const MAX_INPUTS: usize = 2;
 /// keeps a curve drawable at its left edge.
 pub const SILENCE_DB: f32 = -120.0;
 
+/// The level below which a gain is no longer being adjusted but switched off.
+///
+/// A gain parameter that reaches all the way down to [`SILENCE_DB`] spends most
+/// of its range on cuts nobody dials in by ear. The browser gives everything
+/// below this line a small, fixed share of a slider's travel, so deepening a
+/// range costs the useful region none of the resolution it had.
+pub const DEEP_CUT_DB: f32 = -30.0;
+
 /// A linear amplitude as decibels, floored at [`SILENCE_DB`].
 #[inline]
 pub fn to_db(amplitude: f32) -> f32 {

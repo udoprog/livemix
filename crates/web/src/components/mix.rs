@@ -269,7 +269,7 @@ impl Component for Mix {
 
             Some(html! {
                 <group>
-                    <h4 class="mix-title">{direction.long()}</h4>
+                    <h4 class="group-title">{direction.long()}</h4>
 
                     <sliders>
                         {for ports.values().flat_map(|p| {
@@ -451,7 +451,7 @@ impl Component for Mix {
 
             inner.push(html! {
                 <group>
-                    <h4 class="mix-title">{bus.name.clone()}</h4>
+                    <h4 class="group-title">{bus.name.clone()}</h4>
 
                     <sliders>
                         {master}

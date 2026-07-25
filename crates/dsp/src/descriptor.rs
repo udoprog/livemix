@@ -8,6 +8,19 @@
 
 use api::{PluginKind, PluginValue};
 
+use crate::SILENCE_DB;
+
+/// The deepest cut a gain parameter offers, and the point at which it stops
+/// being a level and becomes silence: [`crate::from_db`] returns exactly zero
+/// there, so a band, an output or a makeup gain set to it removes the signal
+/// outright rather than leaving something quiet but audible behind.
+const MIN_DB: f32 = SILENCE_DB;
+
+/// The deepest attenuation an expander offers. It has to reach silence for the
+/// same reason, but is expressed as a depth below the threshold rather than as a
+/// level, so it is the mirror of [`MIN_DB`].
+const MAX_DEPTH_DB: f32 = -SILENCE_DB;
+
 /// What a plugin input carries.
 ///
 /// The distinction is the reason plugin inputs are a list at all: a detector
@@ -308,7 +321,7 @@ macro_rules! eq_params {
                 ParamDesc::toggle(concat!("band[", $index, "].enabled"), false),
                 ParamDesc::choice(concat!("band[", $index, "].type"), eq::TYPES, 0),
                 ParamDesc::hz(concat!("band[", $index, "].freq"), $freq),
-                ParamDesc::db(concat!("band[", $index, "].gain"), -24.0, 24.0, 0.0),
+                ParamDesc::db(concat!("band[", $index, "].gain"), MIN_DB, 24.0, 0.0),
                 ParamDesc::q(concat!("band[", $index, "].q"), 1.0),
             )*
         ]
@@ -322,7 +335,7 @@ static EQ_PARAMS: &[ParamDesc] = eq_params![
     ParamDesc::toggle("lowpass.enabled", false),
     ParamDesc::hz("lowpass.freq", 12_000.0),
     ParamDesc::q("lowpass.q", core::f32::consts::FRAC_1_SQRT_2),
-    ParamDesc::db("output.gain", -24.0, 24.0, 0.0),
+    ParamDesc::db("output.gain", MIN_DB, 24.0, 0.0),
     ;
     // Spread across the spectrum so a fresh equalizer has a band roughly where
     // you would reach for one.
@@ -354,13 +367,16 @@ pub mod compressor {
     pub const PARAMS: usize = 8;
 }
 
+// `knee` is a width rather than a level — how many decibels the transition
+// spans, not how far down it reaches — so it keeps its own range while every
+// gain here goes to silence.
 static COMPRESSOR_PARAMS: &[ParamDesc] = &[
-    ParamDesc::db("threshold", -60.0, 0.0, -18.0),
+    ParamDesc::db("threshold", MIN_DB, 0.0, -18.0),
     ParamDesc::ratio("ratio", 1.0, 20.0, 3.0),
     ParamDesc::db("knee", 0.0, 24.0, 6.0),
     ParamDesc::ms("attack", 0.1, 200.0, 10.0),
     ParamDesc::ms("release", 5.0, 2000.0, 120.0),
-    ParamDesc::db("makeup", -12.0, 24.0, 0.0),
+    ParamDesc::db("makeup", MIN_DB, 24.0, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
 ];
@@ -388,14 +404,16 @@ pub mod expander {
 }
 
 static EXPANDER_PARAMS: &[ParamDesc] = &[
-    ParamDesc::db("threshold", -80.0, 0.0, -40.0),
+    ParamDesc::db("threshold", MIN_DB, 0.0, -40.0),
     ParamDesc::ratio("ratio", 1.0, 20.0, 2.0),
     ParamDesc::db("knee", 0.0, 24.0, 6.0),
     ParamDesc::ms("attack", 0.1, 100.0, 2.0),
     ParamDesc::ms("release", 5.0, 2000.0, 150.0),
     ParamDesc::ms("hold", 0.0, 1000.0, 20.0),
-    ParamDesc::db("range", 0.0, 80.0, 40.0),
-    ParamDesc::db("makeup", -12.0, 24.0, 0.0),
+    // A gate that cannot close all the way is not a gate, so the range reaches
+    // as far down as a level can go.
+    ParamDesc::db("range", 0.0, MAX_DEPTH_DB, 40.0),
+    ParamDesc::db("makeup", MIN_DB, 24.0, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
 ];
@@ -505,6 +523,53 @@ mod tests {
         // Out of range is clamped rather than defaulted: the intent is legible.
         assert_eq!(param.decode(&PluginValue::Float(-500.0)), param.min);
         assert_eq!(param.decode(&PluginValue::Float(500.0)), param.max);
+    }
+
+    #[test]
+    fn every_gain_can_reach_silence() {
+        // A gain control that bottoms out above silence cannot remove what it
+        // governs, only make it quiet. `from_db` returns exactly zero at the
+        // floor, so reaching it is the difference between off and nearly off.
+        let reaches_silence = |kind, index| {
+            let param = &descriptor(kind).params[index];
+            assert_eq!(param.unit, Unit::Db, "{} is not a gain", param.key);
+            assert_eq!(
+                crate::from_db(param.min),
+                0.0,
+                "{} bottoms out at {} dB, which is audible",
+                param.key,
+                param.min
+            );
+        };
+
+        reaches_silence(PluginKind::Eq, eq::OUTPUT_GAIN);
+        reaches_silence(PluginKind::Compressor, compressor::THRESHOLD);
+        reaches_silence(PluginKind::Compressor, compressor::MAKEUP);
+        reaches_silence(PluginKind::Expander, expander::THRESHOLD);
+        reaches_silence(PluginKind::Expander, expander::MAKEUP);
+
+        for band in 0..eq::BANDS {
+            reaches_silence(PluginKind::Eq, eq::band(band, eq::BAND_GAIN));
+        }
+
+        // The expander's range is a depth rather than a level, so it reaches
+        // silence by being deep enough to cover the whole of it.
+        let range = &descriptor(PluginKind::Expander).params[expander::RANGE];
+        assert_eq!(crate::from_db(-range.max), 0.0);
+    }
+
+    #[test]
+    fn a_knee_is_a_width_and_keeps_its_own_range() {
+        // Deepening every gain must not have swept up the two parameters that
+        // are measured in decibels without being levels.
+        for (kind, index) in [
+            (PluginKind::Compressor, compressor::KNEE),
+            (PluginKind::Expander, expander::KNEE),
+        ] {
+            let param = &descriptor(kind).params[index];
+            assert_eq!(param.min, 0.0, "{kind} knee starts below zero width");
+            assert!(param.max <= 24.0, "{kind} knee spans {} dB", param.max);
+        }
     }
 
     #[test]

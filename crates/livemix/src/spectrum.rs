@@ -4,8 +4,20 @@
 //! low bins when a logarithmic display asks for more resolution than it
 //! contains. This analyzer instead runs a configurable fractional-octave
 //! filter bank. Every published value is measured by its own band-pass filter
-//! (with a DC-to-20 Hz low-pass for the first band), so adjacent logarithmic
-//! bars never alias the same linear bin.
+//! (with a DC-blocked 20 Hz low-pass for the first band), so adjacent
+//! logarithmic bars never alias the same linear bin.
+//!
+//! The first band is the odd one out and is worth knowing about when reading
+//! it. It is a low-pass rather than a band-pass, because a 0-20 Hz range has no
+//! centre frequency to build one around, and that has two consequences. It
+//! needs its own DC blocker, since a low-pass passes a constant offset where a
+//! band-pass has an exact zero at DC. And its skirt falls at 12 dB/octave,
+//! where a narrow band-pass's is effectively far steeper, so it reports some of
+//! the bass above it — 80 Hz is only 24 dB down. It is also about 20 Hz wide
+//! where the band above it is under 2 Hz wide, so on any broadband signal it
+//! collects roughly ten times the energy of its neighbour. That last part is
+//! inherent to bucketing everything below hearing together, not a defect: it
+//! reads high because it is wide.
 //!
 //! Filter state lives with each analyzed signal and is advanced only while that
 //! target has analysis enabled. Coefficients and state use fixed-capacity
@@ -28,6 +40,52 @@ const HOP: usize = 1024;
 /// The magnitude at or below which a band is indistinguishable from silence.
 /// Matches the floor the UI clamps at before converting to dB (-120 dB).
 const SILENCE: f32 = 1e-6;
+
+/// Corner frequency of the DC blocker ahead of the first band, in hertz.
+///
+/// Well below the 20 Hz the band covers, so genuine content in it passes
+/// essentially untouched (about -0.2 dB at 10 Hz), while a constant offset — not
+/// audio at any level — is removed outright.
+const DC_CORNER_HZ: f32 = 2.0;
+
+/// A one-pole DC blocker: a zero at DC and a pole just inside it.
+///
+/// Only the first band needs one, and it needs it badly. Every other band is a
+/// band-pass with an exact transmission zero at DC; the first is a low-pass, so
+/// it passes a constant offset at full amplitude. A capture device with even a
+/// small offset would light the 0-20 Hz bucket permanently — and it would never
+/// decay, because a constant never does. It would also read about 3 dB high on
+/// top of that, since [`BandFilter::magnitude`] converts mean-square to peak
+/// assuming a sinusoid, which a DC component is not.
+#[derive(Clone, Copy, Default)]
+struct DcBlocker {
+    /// Pole radius, `exp(-2*pi*corner/rate)`. Zero until configured, which
+    /// makes the blocker a plain differencer rather than anything unstable.
+    r: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl DcBlocker {
+    #[inline]
+    fn new(rate: u32) -> Self {
+        let rate = rate.max(1) as f32;
+
+        Self {
+            r: (-std::f32::consts::TAU * DC_CORNER_HZ / rate).exp(),
+            x1: 0.0,
+            y1: 0.0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32) -> f32 {
+        let y = x - self.x1 + self.r * self.y1;
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpectrumConfig {
@@ -137,6 +195,9 @@ impl BandFilter {
 #[derive(Clone)]
 pub(crate) struct SpectrumRing {
     filters: Box<[BandFilter; BINS]>,
+    /// Removes any constant offset ahead of the first band, which is the only
+    /// one that would otherwise pass it. See [`DcBlocker`].
+    dc: DcBlocker,
     rate: u32,
     bands: usize,
     since_hop: usize,
@@ -146,6 +207,7 @@ impl Default for SpectrumRing {
     fn default() -> Self {
         Self {
             filters: Box::new([BandFilter::default(); BINS]),
+            dc: DcBlocker::default(),
             rate: 0,
             bands: 0,
             since_hop: 0,
@@ -166,6 +228,7 @@ impl SpectrumRing {
         self.rate = config.rate;
         self.bands = bands;
         self.since_hop = 0;
+        self.dc = DcBlocker::new(config.rate);
 
         for (index, filter) in self.filters.iter_mut().enumerate() {
             *filter = if index < bands {
@@ -189,14 +252,34 @@ impl SpectrumRing {
         self.configure(config);
 
         for &sample in samples {
-            let sample = sample * gain;
-
-            for filter in self.filters.iter_mut().take(self.bands) {
-                filter.process(sample);
-            }
+            self.advance(sample * gain);
         }
 
         self.since_hop = self.since_hop.saturating_add(samples.len());
+    }
+
+    /// Run one sample through every active band.
+    ///
+    /// The first band is fed the DC-blocked signal and the rest the signal
+    /// itself: only the first would pass a constant offset, and taking it out
+    /// for the others would cost them a filter they do not need. Splitting the
+    /// loop here rather than testing the index inside it keeps the per-band
+    /// inner loop branchless.
+    #[inline]
+    fn advance(&mut self, sample: f32) {
+        let Self {
+            filters, dc, bands, ..
+        } = self;
+
+        let Some((first, rest)) = filters.get_mut(..*bands).and_then(<[_]>::split_first_mut) else {
+            return;
+        };
+
+        first.process(dc.process(sample));
+
+        for filter in rest {
+            filter.process(sample);
+        }
     }
 
     /// Advance the filter bank over `len` samples of silence.
@@ -210,9 +293,7 @@ impl SpectrumRing {
         self.configure(config);
 
         for _ in 0..len {
-            for filter in self.filters.iter_mut().take(self.bands) {
-                filter.process(0.0);
-            }
+            self.advance(0.0);
         }
 
         self.since_hop = self.since_hop.saturating_add(len);
@@ -249,6 +330,7 @@ impl SpectrumRing {
     #[inline]
     pub(crate) fn reset(&mut self) {
         self.filters.fill(BandFilter::default());
+        self.dc = DcBlocker::default();
         self.rate = 0;
         self.bands = 0;
         self.since_hop = 0;
@@ -423,6 +505,57 @@ mod tests {
             "{} scaled should be {}",
             plain[band] * 0.25,
             scaled[band]
+        );
+    }
+
+    #[test]
+    fn a_constant_offset_does_not_reach_the_first_band() {
+        let mut engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
+        let mut ring = SpectrumRing::default();
+
+        // A steady offset is not audio at any level, and the first band is the
+        // only one whose filter would otherwise pass it.
+        ring.push(&vec![0.25; RATE as usize], config);
+        assert!(ring.take_ready());
+        engine.analyze(&ring, 0);
+
+        let mags = engine.mags(1);
+
+        assert!(
+            mags[0] < 0.01,
+            "a 0.25 DC offset left {} in the first band",
+            mags[0]
+        );
+    }
+
+    #[test]
+    fn the_first_band_still_hears_what_belongs_to_it() {
+        // The DC blocker sits far enough below the band that content inside it
+        // is essentially untouched.
+        let mut engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
+        let mut ring = SpectrumRing::default();
+        let samples = tone(10.0, RATE as usize);
+
+        // A band this low ripples within each cycle, because its envelope is far
+        // shorter than a 10 Hz period. What a single frame reads therefore
+        // depends on where in the cycle it lands; the peak across the run is
+        // what says whether the tone reached the band at all.
+        let mut best = 0.0f32;
+
+        for chunk in samples.chunks(HOP) {
+            ring.push(chunk, config);
+
+            if ring.take_ready() {
+                engine.analyze(&ring, 0);
+                best = best.max(engine.mags(1)[0]);
+            }
+        }
+
+        assert!(
+            best > 0.8,
+            "10 Hz should reach the first band close to unity, got {best}"
         );
     }
 

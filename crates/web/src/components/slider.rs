@@ -470,11 +470,6 @@ impl Component for Slider {
 
         html! {
             <slider class="rows center" data-test="slider" data-target-type={data_target_type}>
-                {config}
-                {plugins}
-                {trim}
-                {balance}
-
                 <ports>
                     {from}
                     <span class="connect">
@@ -482,6 +477,11 @@ impl Component for Slider {
                     </span>
                     {to}
                 </ports>
+
+                {config}
+                {plugins}
+                {trim}
+                {balance}
 
                 <channel>{channel}</channel>
                 <mute class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</mute>

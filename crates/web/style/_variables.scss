@@ -30,7 +30,8 @@ $ports-color: #666666;
 $alternate-color: #2b2b2b;
 
 $table-border: #3a3a3a;
-$input-background: #1d1b1b;
+$input-background: #222;
+$group-background: transparent;
 $input-padding: 0.5em;
 $size-default: inherit;
 $padding: 16px;
@@ -47,3 +48,5 @@ $slider-width: 64px;
 $mobile: 768px;
 $desktop: 1024px;
 $desktop-wide: 1440px;
+
+$monospace-font: "Fira Code", "Fira Mono", monospace;
