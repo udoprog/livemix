@@ -141,12 +141,21 @@ pub(crate) struct Move {
     pub(crate) gain: Option<f32>,
 }
 
+/// Where a new bell band should be created.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NewBand {
+    pub(crate) freq: f32,
+    pub(crate) gain: f32,
+}
+
 pub(crate) enum Msg {
     /// A handle was pressed, either beginning a drag or completing a
     /// component-recognized double-click.
     Press(Section, f64, i32, i32),
     /// The pointer moved while a handle was held, onto a frequency and a level.
     Drag(f64, f64),
+    /// The plot backdrop was double-clicked at a frequency and level.
+    Add(f64, f64),
     /// The handle was let go, or the pointer left the plot with it.
     Drop,
 }
@@ -196,6 +205,7 @@ pub(crate) struct Props {
     pub(crate) onselect: Callback<Section>,
     pub(crate) onmove: Callback<Move>,
     pub(crate) ontoggle: Callback<Section>,
+    pub(crate) onadd: Callback<NewBand>,
 }
 
 /// An equalizer's response over the analyzer of whatever it is inserted on, with
@@ -279,6 +289,16 @@ impl Component for EqPlot {
 
                 true
             }
+            Msg::Add(freq, gain) => {
+                let Some(band) = new_band_at(&ctx.props().plugin, freq, gain) else {
+                    return false;
+                };
+
+                self.drag = None;
+                self.last_press = None;
+                ctx.props().onadd.emit(band);
+                true
+            }
             Msg::Drop => self.drag.take().is_some(),
         }
     }
@@ -312,6 +332,9 @@ impl Component for EqPlot {
                     // somewhere on it.
                     ceiling_db={f64::from(eq::MAX_GAIN_DB)}
                     overlay={Some(overlay)}
+                    onplotdoubleclick={ctx.link().callback(
+                        |point: crate::components::rta::PlotPoint| Msg::Add(point.freq, point.db)
+                    )}
                 />
             </div>
         }
@@ -321,6 +344,15 @@ impl Component for EqPlot {
 /// A value as the parameter it belongs to will store it.
 fn clamp(param: &ParamDesc, value: f32) -> f32 {
     value.clamp(param.min, param.max)
+}
+
+/// Clamp a backdrop point to the next band's actual parameter ranges.
+fn new_band_at(plugin: &Plugin, freq: f64, gain: f64) -> Option<NewBand> {
+    let index = bands(plugin);
+    (index < eq::MAX_BANDS).then(|| NewBand {
+        freq: clamp(param(eq::band(index, eq::BAND_FREQ)), freq as f32),
+        gain: clamp(param(eq::band(index, eq::BAND_GAIN)), gain as f32),
+    })
 }
 
 /// Every section of an equalizer as a handle over the plot.
@@ -364,6 +396,7 @@ fn handles(
 
                 Msg::Press(section, e.time_stamp(), e.client_x(), e.client_y())
             });
+            let ondblclick = Callback::from(|event: MouseEvent| event.stop_propagation());
 
             html! {
                 <div
@@ -379,6 +412,7 @@ fn handles(
                         if enabled { "bypass" } else { "engage" },
                     )}
                     {onpointerdown}
+                    {ondblclick}
                 >
                     {section.tag()}
                 </div>
@@ -431,7 +465,7 @@ mod tests {
 
     use crate::state::Plugin;
 
-    use super::{Press, Section, bands, is_double_click, param};
+    use super::{Press, Section, bands, is_double_click, new_band_at, param};
 
     fn plugin() -> Plugin {
         Plugin {
@@ -542,5 +576,29 @@ mod tests {
                 ..first
             }
         ));
+    }
+
+    #[test]
+    fn a_backdrop_point_becomes_the_next_bell_band_position() {
+        let mut plugin = plugin();
+
+        let band = new_band_at(&plugin, 1500.0, 8.5).unwrap();
+        assert_eq!(band.freq, 1500.0);
+        assert_eq!(band.gain, 8.5);
+
+        let clamped = new_band_at(&plugin, f64::MAX, f64::MAX).unwrap();
+        assert_eq!(
+            clamped.freq,
+            param(eq::band(eq::DEFAULT_BANDS, eq::BAND_FREQ)).max
+        );
+        assert_eq!(
+            clamped.gain,
+            param(eq::band(eq::DEFAULT_BANDS, eq::BAND_GAIN)).max
+        );
+
+        plugin
+            .settings
+            .insert("bands".to_owned(), PluginValue::Int(eq::MAX_BANDS as i64));
+        assert_eq!(new_band_at(&plugin, 1500.0, 8.5), None);
     }
 }

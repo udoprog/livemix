@@ -13,7 +13,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::eq::{self as eq_ui, EqPlot, Move, Section};
+use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Section};
 use crate::components::plugin_curve;
 use crate::error::{Error, ErrorSink, Message};
 use crate::state::Plugin;
@@ -60,8 +60,9 @@ pub(crate) enum Msg {
     ToggleSection(PluginId, Section),
     /// Put one of its sections where its handle has been dragged.
     MoveSection(PluginId, Move),
-    /// Give it another band, and work on that.
-    AddBand(PluginId),
+    /// Give it another band, optionally at a backdrop double-click, and work on
+    /// that.
+    AddBand(PluginId, Option<NewBand>),
     /// Take one of its bands away.
     RemoveBand(PluginId, usize),
 }
@@ -298,7 +299,7 @@ impl Component for Plugins {
 
                 true
             }
-            Msg::AddBand(plugin_id) => {
+            Msg::AddBand(plugin_id, position) => {
                 let Some(plugin) = self.plugin(host, plugin_id) else {
                     return false;
                 };
@@ -309,12 +310,17 @@ impl Component for Plugins {
                     return false;
                 }
 
-                // The new band is written out at its slot's defaults rather than
-                // left as whatever that slot last held, so adding one is the
-                // same gesture every time: a flat bell in a gap in the spectrum.
+                // A button-added band uses its slot's default gap in the
+                // spectrum. A backdrop-added one replaces only frequency and
+                // gain, retaining the same bell shape and default Q.
                 for field in [eq::BAND_TYPE, eq::BAND_FREQ, eq::BAND_GAIN, eq::BAND_Q] {
                     let param = eq_ui::param(eq::band(count, field));
-                    self.set_param(ctx, plugin_id, param, param.default);
+                    let value = match (field, position) {
+                        (eq::BAND_FREQ, Some(position)) => position.freq,
+                        (eq::BAND_GAIN, Some(position)) => position.gain,
+                        _ => param.default,
+                    };
+                    self.set_param(ctx, plugin_id, param, value);
                 }
 
                 // Engaged, because a flat bell does nothing to the signal until
@@ -695,7 +701,7 @@ impl Plugins {
         });
 
         let add = (bands < eq::MAX_BANDS).then(|| {
-            let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id));
+            let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id, None));
 
             html! {
                 <button type="button" class="eq-section eq-add" {onclick} title="Add a band">
@@ -741,6 +747,7 @@ impl Plugins {
                     onselect={link.callback(Msg::SelectSection)}
                     onmove={link.callback(move |moved: Move| Msg::MoveSection(id, moved))}
                     ontoggle={link.callback(move |section: Section| Msg::ToggleSection(id, section))}
+                    onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
                 />
                 <div class="eq-sections">
                     { for sections }

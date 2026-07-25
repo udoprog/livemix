@@ -41,6 +41,13 @@ const FLOOR_DB: f64 = 60.0;
 
 static NEXT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
 
+/// One pointer location translated onto the plot's live axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlotPoint {
+    pub(crate) freq: f64,
+    pub(crate) db: f64,
+}
+
 /// Distinct trace colours, cycled by series index. A dedicated palette keeps
 /// overlaid traces legible regardless of the channels' own (often similar)
 /// colours.
@@ -246,6 +253,9 @@ pub(crate) struct Props {
     /// its own idea of them.
     #[prop_or_default]
     pub(crate) overlay: Option<Callback<Viewport, Html>>,
+    /// Reports a double-click on the plot backdrop in axis coordinates.
+    #[prop_or_default]
+    pub(crate) onplotdoubleclick: Callback<PlotPoint>,
     /// Controlled attack setting for the main RTA. Embedded analyzers leave
     /// this unset and retain their own local selection.
     #[prop_or_default]
@@ -857,6 +867,31 @@ impl Component for Rta {
         };
 
         let onmouseleave = ctx.link().callback(|_: MouseEvent| Msg::Hover(None));
+        let onplotdoubleclick = {
+            let svg_ref = self.svg_ref.clone();
+            let callback = ctx.props().onplotdoubleclick.clone();
+
+            Callback::from(move |event: MouseEvent| {
+                let Some(svg) = svg_ref.cast::<Element>() else {
+                    return;
+                };
+
+                let rect = svg.get_bounding_client_rect();
+                if rect.width() <= 0.0 || rect.height() <= 0.0 {
+                    return;
+                }
+
+                let across =
+                    ((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                let down =
+                    ((f64::from(event.client_y()) - rect.top()) / rect.height()).clamp(0.0, 1.0);
+
+                callback.emit(PlotPoint {
+                    freq: view.freq_at(across),
+                    db: view.db_at(down),
+                });
+            })
+        };
 
         let attack_controls = Attack::ALL.into_iter().map(|next| {
             let selected = self.attack == next;
@@ -910,7 +945,7 @@ impl Component for Rta {
                         </div>
                     </div>
                 </div>
-                <div class="rta-plot-wrap">
+                <div class="rta-plot-wrap" ondblclick={onplotdoubleclick}>
                     <svg
                         ref={self.svg_ref.clone()}
                         class="rta-plot"
