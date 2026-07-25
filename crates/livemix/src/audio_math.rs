@@ -104,7 +104,7 @@ impl FlushDenormals {
 
 /// Add `input` to `output`.
 #[inline(always)]
-pub(crate) fn add(output: &mut [f32], input: &[f32]) {
+pub(crate) fn add(output: &mut [f32], input: &[f32]) -> usize {
     let len = output.len().min(input.len());
     let processed = add_simd(&mut output[..len], &input[..len]);
 
@@ -114,6 +114,8 @@ pub(crate) fn add(output: &mut [f32], input: &[f32]) {
     {
         *output += *input;
     }
+
+    len
 }
 
 /// Multiply a block by a constant gain.

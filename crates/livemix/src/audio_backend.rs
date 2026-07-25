@@ -30,7 +30,7 @@ use system::{EventFd, Interest, Poll, PollEvent, RecvBuf, Token};
 use tokio::io::unix::AsyncFd;
 
 use crate::SharedClient;
-use crate::audio_math::{FlushDenormals, add, add_ramp, copy_ramp, scale_ramp};
+use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
 use crate::plugins::{Aux, Blocks, ConfigKey, Ctx, Inserts};
@@ -1545,7 +1545,7 @@ impl BusData {
                         continue;
                     };
 
-                    add_ramp(out, block, start, end);
+                    math::add_ramp(out, block, start, end);
                 }
             }
         }
@@ -1602,7 +1602,7 @@ impl BusData {
         let (bus_start, bus_end) = dynamics.ramp();
 
         for c in scratch.channels.iter_mut().take(scratch.len) {
-            scale_ramp(c, bus_start, bus_end);
+            math::scale_ramp(c, bus_start, bus_end);
         }
 
         tap(analysis, scratch, Insertion::PostFader);
@@ -1635,7 +1635,7 @@ impl BusData {
                 continue;
             }
 
-            add(&mut out.buffer, block);
+            math::add(&mut out.buffer, block);
         }
 
         true
@@ -2051,9 +2051,15 @@ impl Processor {
 
                 // PipeWire hands each connected source exactly one cycle per
                 // tick, so anything else means livemix and the source disagree
-                // about the block size: the surplus is dropped and any shortfall
-                // stays silent, either of which is audible.
-                if input.len() != duration {
+                // about the block size: the surplus is dropped and any
+                // shortfall stays silent, either of which is audible.
+                //
+                // TODO: If input length is longer than duration, we have a
+                // surplus that can be buffered and used in the next cycle. We
+                // don't have to mark the buffer as `need_data()` in which case
+                // the producer should not feel compelled to produce more data.
+                // We just need to keep track of where our read cursor is.
+                if input.len() < duration {
                     window.input_size_mismatch += 1;
                 }
 
@@ -2063,7 +2069,7 @@ impl Processor {
                     let len = d.buffer.len().min(input.len());
                     d.buffer[..len].copy_from_slice(&input[..len]);
                 } else {
-                    add(&mut d.buffer, input);
+                    math::add(&mut d.buffer, input);
                 }
 
                 unsafe {
@@ -2148,7 +2154,7 @@ impl Processor {
                     continue;
                 }
 
-                scale_ramp(&mut c.buffer, start, end);
+                math::scale_ramp(&mut c.buffer, start, end);
             }
 
             // The pre-fader chain sits where trim and balance leave off, so a
@@ -2190,7 +2196,7 @@ impl Processor {
                         continue;
                     };
 
-                    copy_ramp(out, &c.buffer, fader_start, fader_end);
+                    math::copy_ramp(out, &c.buffer, fader_start, fader_end);
                 }
 
                 inserts.post.process(&mut post.blocks(), &aux, &ctx);
@@ -2483,7 +2489,7 @@ impl Processor {
                 // The output fader ramps across the finished mix — and carries
                 // mute with it, so muting fades out over the smoother's time
                 // constant instead of stepping to zero at this block's edge.
-                scale_ramp(&mut c.buffer, gain_start, gain_end);
+                math::scale_ramp(&mut c.buffer, gain_start, gain_end);
             }
 
             tap(analysis, channels, Insertion::PostFader);
