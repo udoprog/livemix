@@ -521,8 +521,6 @@ impl Component for Slider {
 
                     if ctx.props().channels > 1 {
                         <Level sample_source={ctx.props().sample_source} channel={1} />
-                    } else {
-                        <level />
                     }
                 </controls>
             </slider>

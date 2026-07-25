@@ -348,7 +348,7 @@ impl Stream {
                         tracing::trace!(server_version, client_version, "Starting node");
                     }
                 }
-                Op::NodePause { node_id } => {
+                Op::NodeSuspend { node_id } | Op::NodePause { node_id } => {
                     let node = self.client_nodes.get_mut(node_id)?;
 
                     if let Some(a) = &mut node.activation {
@@ -1458,6 +1458,9 @@ impl Stream {
             id::NodeCommand::PAUSE => {
                 self.ops.push_back(Op::NodePause { node_id });
             }
+            id::NodeCommand::SUSPEND => {
+                self.ops.push_back(Op::NodeSuspend { node_id });
+            }
             _ => {
                 tracing::warn!(?object_id, "Unsupported command");
             }
@@ -1905,6 +1908,9 @@ enum Op {
         node_id: ClientNodeId,
     },
     NodePause {
+        node_id: ClientNodeId,
+    },
+    NodeSuspend {
         node_id: ClientNodeId,
     },
     NodeReadInterest {
