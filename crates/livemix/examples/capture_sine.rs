@@ -341,7 +341,7 @@ fn main() -> Result<()> {
             }
         }
 
-        let n = poll.poll(&mut events)?;
+        let n = poll.poll(&mut events, -1)?;
 
         for &e in &events[..n] {
             if e.interest.is_error() || e.interest.is_hup() {

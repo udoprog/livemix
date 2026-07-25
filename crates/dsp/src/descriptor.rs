@@ -295,7 +295,7 @@ pub mod eq {
     pub const MAX_BANDS: usize = 16;
 
     /// How many bands a new equalizer starts with.
-    pub const DEFAULT_BANDS: usize = 6;
+    pub const DEFAULT_BANDS: usize = 4;
 
     /// The largest boost a band or the output offers. Cuts carry on past it,
     /// down to silence, so a band can be taken out of the signal with its gain
@@ -389,22 +389,22 @@ static EQ_PARAMS: &[ParamDesc] = eq_params![
     // equalizer has a band roughly where you would reach for one. Each of the
     // rest sits in the widest gap the ones before it leave, so a band added
     // later lands somewhere there was not one already.
-    0 => 80.0,
-    1 => 240.0,
-    2 => 800.0,
-    3 => 2500.0,
-    4 => 6000.0,
-    5 => 12000.0,
-    6 => 40.0,
-    7 => 450.0,
-    8 => 1400.0,
-    9 => 140.0,
-    10 => 3800.0,
-    11 => 8500.0,
-    12 => 30.0,
-    13 => 60.0,
-    14 => 330.0,
-    15 => 600.0,
+    0 => 240.0,
+    1 => 800.0,
+    2 => 2500.0,
+    3 => 6000.0,
+    4 => 240.0,
+    5 => 800.0,
+    6 => 2500.0,
+    7 => 6000.0,
+    8 => 240.0,
+    9 => 800.0,
+    10 => 2500.0,
+    11 => 6000.0,
+    12 => 240.0,
+    13 => 800.0,
+    14 => 2500.0,
+    15 => 6000.0,
 ];
 
 static EQ: PluginDescriptor = PluginDescriptor {

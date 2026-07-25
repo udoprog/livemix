@@ -544,7 +544,7 @@ mod tests {
 
         assert_eq!(
             Section::Band(2).title(&plugin),
-            "Bell at 800 Hz",
+            "Bell at 2.50 kHz",
             "a band names the shape it is set to"
         );
         assert_eq!(Section::LowPass.title(&plugin), "Low pass at 12.00 kHz");

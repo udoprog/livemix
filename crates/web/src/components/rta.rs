@@ -1054,8 +1054,8 @@ fn magnitude_color(db: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attack, BAND1, BAND2, BallisticsDisplay, FLOOR_DB, Release, Viewport, analyzer_bands,
-        bands_for_width, magnitude_color,
+        Attack, BallisticsDisplay, FLOOR_DB, Release, Viewport, analyzer_bands, bands_for_width,
+        magnitude_color,
     };
     use api::{PortId, SampleTarget};
 
@@ -1069,12 +1069,12 @@ mod tests {
             vec![-30.0]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-10.0], 0.1, Attack::Fast, Release::Medium),
-            vec![BAND2]
+            display.apply((target, 0), vec![-20.0], 0.1, Attack::Fast, Release::Medium),
+            vec![-20.0]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-50.0], 0.1, Attack::Fast, Release::Medium),
-            vec![BAND1]
+            display.apply((target, 0), vec![-40.0], 0.1, Attack::Fast, Release::Medium),
+            vec![-30.0]
         );
     }
 
@@ -1095,10 +1095,10 @@ mod tests {
 
     #[test]
     fn magnitude_colour_uses_thresholds_and_smooth_transitions() {
-        assert_eq!(magnitude_color(-30.0), "rgb(45, 137, 255)");
-        assert_eq!(magnitude_color(-20.0), "rgb(45, 137, 255)");
-        assert_eq!(magnitude_color(-15.0), "rgb(150, 145, 128)");
-        assert_eq!(magnitude_color(-10.0), "rgb(255, 152, 0)");
+        assert_eq!(magnitude_color(-30.0), "rgb(150, 145, 128)");
+        assert_eq!(magnitude_color(-20.0), "rgb(255, 152, 0)");
+        assert_eq!(magnitude_color(-15.0), "rgb(252, 127, 13)");
+        assert_eq!(magnitude_color(-10.0), "rgb(250, 102, 26)");
         assert_eq!(magnitude_color(0.0), "rgb(244, 52, 52)");
     }
 
