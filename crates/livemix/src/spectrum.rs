@@ -20,13 +20,14 @@
 //! reads high because it is wide.
 //!
 //! Filter state lives with each analyzed signal and is advanced only while that
-//! target has analysis enabled. Coefficients and state use fixed-capacity
-//! arrays, so changing the active band count or processing audio never allocates
-//! on the realtime thread.
+//! target's persistent analyzer is enabled or a rendered view temporarily
+//! requests it. Coefficients and state use fixed-capacity arrays, so changing
+//! the active band count or processing audio never allocates on the realtime
+//! thread.
 
 use std::collections::BTreeMap;
 
-use api::{MAX_CHANNELS, PluginValue};
+use api::{MAX_CHANNELS, PluginValue, SampleTarget};
 
 use crate::plugins::ConfigKey;
 
@@ -338,9 +339,15 @@ impl SpectrumRing {
 }
 
 /// Shared output staging and aggregate configuration for every analyzer view.
+#[derive(Default)]
+struct SpectrumView {
+    target: Option<SampleTarget>,
+    settings: BTreeMap<ConfigKey, PluginValue>,
+}
+
 pub(crate) struct SpectrumEngine {
     mags: Box<[f32; MAX_CHANNELS * BINS]>,
-    views: BTreeMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>,
+    views: BTreeMap<(usize, u32), SpectrumView>,
     bands: usize,
 }
 
@@ -370,16 +377,18 @@ impl SpectrumEngine {
         &mut self,
         client_id: usize,
         view_id: u32,
+        target: Option<SampleTarget>,
         key: ConfigKey,
         value: PluginValue,
     ) {
-        let settings = self.views.entry((client_id, view_id)).or_default();
+        let view = self.views.entry((client_id, view_id)).or_default();
 
-        if settings.get(&key) == Some(&value) {
+        if view.target == target && view.settings.get(&key) == Some(&value) {
             return;
         }
 
-        settings.insert(key, value);
+        view.target = target;
+        view.settings.insert(key, value);
         self.reconfigure();
     }
 
@@ -393,13 +402,20 @@ impl SpectrumEngine {
         self.bands = self
             .views
             .values()
-            .flat_map(BTreeMap::iter)
+            .flat_map(|view| view.settings.iter())
             .filter(|(key, _)| key.matches("bands"))
             .filter_map(|(_, value)| value.as_i64())
             .filter_map(|bands| usize::try_from(bands).ok())
             .max()
             .unwrap_or(api::DEFAULT_SPECTRUM_BANDS)
             .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
+    }
+
+    /// Whether any rendered single-target analyzer currently needs this signal,
+    /// independently of its persistent RTA toggle.
+    #[inline]
+    pub(crate) fn requests(&self, target: SampleTarget) -> bool {
+        self.views.values().any(|view| view.target == Some(target))
     }
 
     pub(crate) fn analyze(&mut self, ring: &SpectrumRing, channel: usize) {
@@ -614,13 +630,18 @@ mod tests {
     fn active_views_select_the_highest_requested_resolution() {
         let key = "bands".parse::<ConfigKey>().unwrap();
         let mut engine = SpectrumEngine::new();
+        let target = api::SampleTarget::Port {
+            id: api::PortId::new(7),
+        };
 
-        engine.set_setting(1, 1, key.clone(), PluginValue::Int(96));
-        engine.set_setting(1, 2, key.clone(), PluginValue::Int(48));
+        engine.set_setting(1, 1, Some(target), key.clone(), PluginValue::Int(96));
+        engine.set_setting(1, 2, None, key.clone(), PluginValue::Int(48));
         assert_eq!(engine.bands(), 96);
+        assert!(engine.requests(target));
 
         engine.remove_view(1, 1);
         assert_eq!(engine.bands(), 48);
+        assert!(!engine.requests(target));
         engine.remove_view(1, 2);
         assert_eq!(engine.bands(), api::DEFAULT_SPECTRUM_BANDS);
     }

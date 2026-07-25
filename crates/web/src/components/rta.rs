@@ -377,6 +377,7 @@ impl Component for Rta {
                     .request()
                     .body(api::SetAnalyzerSettingRequest {
                         view_id: self.view_id,
+                        target: ctx.props().target,
                         key: "bands",
                         value: PluginValue::Int(bands as i64),
                     })
@@ -405,13 +406,23 @@ impl Component for Rta {
         true
     }
 
-    fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         if let Some(attack) = ctx.props().attack {
             self.attack = attack;
         }
 
         if let Some(release) = ctx.props().release {
             self.release = release;
+        }
+
+        if ctx.props().target != old.target {
+            self.registered = false;
+            let width = self
+                .svg_ref
+                .cast::<Element>()
+                .map(|element| element.get_bounding_client_rect().width())
+                .unwrap_or(380.0);
+            ctx.link().send_message(Msg::Resize(width));
         }
 
         true

@@ -9,8 +9,8 @@ use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS,
-    MeterLevels, PluginId, PluginValue, PortId as ApiPortId,
+    BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, Link as ApiLink,
+    MAX_CHANNELS, MeterLevels, PluginId, PluginValue, PortId as ApiPortId, SampleTarget,
 };
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
@@ -278,8 +278,10 @@ struct Analysis {
     meter_cell: Option<Arc<AtomicMeter>>,
     /// Where the meter and the analyzer tap their signal.
     insertion: Insertion,
-    /// Whether frequency-domain analysis is enabled.
-    analyze: bool,
+    /// Whether the target's persistent RTA toggle is enabled.
+    configured: bool,
+    /// Whether at least one transient analyzer view currently needs this target.
+    requested: bool,
     /// Fractional-octave filter bank per channel, advanced when analysis is
     /// enabled.
     rings: [SpectrumRing; MAX_CHANNELS],
@@ -301,6 +303,11 @@ struct Analysis {
 }
 
 impl Analysis {
+    #[inline]
+    fn enabled(&self) -> bool {
+        self.configured || self.requested
+    }
+
     /// Release every channel's meter over the elapsed cycle, before this cycle's
     /// peak is folded in during processing.
     #[inline]
@@ -351,7 +358,7 @@ impl Analysis {
     fn feed(&mut self, channel: usize, block: &[f32], scale: f32, config: SpectrumConfig) {
         self.feed_meter(channel, block, scale);
 
-        if self.analyze
+        if self.enabled()
             && let Some(ring) = self.rings.get_mut(channel)
         {
             if scale == 1.0 {
@@ -375,7 +382,7 @@ impl Analysis {
     /// the signal had simply gone quiet, and once it is there [`Analysis::compute`]
     /// stops it, so an idle target settles back to costing nothing.
     fn idle(&mut self, duration: usize, config: SpectrumConfig) {
-        if !self.analyze || self.channels != 0 || self.idle_channels == 0 {
+        if !self.enabled() || self.channels != 0 || self.idle_channels == 0 {
             return;
         }
 
@@ -429,7 +436,7 @@ impl Analysis {
     /// ready together; a channel that is not is simply left out of the count
     /// rather than publishing a window that is not full yet.
     fn compute(&mut self, engine: &mut SpectrumEngine) {
-        if !self.analyze {
+        if !self.enabled() {
             return;
         }
 
@@ -475,14 +482,15 @@ impl Analysis {
         self.meter_cell = Some(meter.clone());
         self.cell = Some(spectrum.clone());
         self.insertion = insertion;
-        self.analyze = analyze;
+        self.configured = analyze;
     }
 
     fn clear(&mut self) {
         self.meters = [PeakMeter::default(); MAX_CHANNELS];
         self.meter_cell = None;
         self.insertion = Insertion::default();
-        self.analyze = false;
+        self.configured = false;
+        self.requested = false;
 
         for ring in &mut self.rings {
             ring.reset();
@@ -2486,6 +2494,37 @@ impl Processor {
         }
     }
 
+    /// Apply transient single-view analyzer requirements without changing the
+    /// persistent RTA toggles carried by ports and buses.
+    fn sync_analyzer_requests(&mut self) {
+        let Processor {
+            spectrum,
+            inputs,
+            outputs,
+            buses,
+            ..
+        } = self;
+
+        for port in inputs {
+            port.analysis.requested = spectrum.requests(SampleTarget::Port { id: port.id });
+        }
+
+        for port in outputs {
+            port.analysis.requested = spectrum.requests(SampleTarget::Port { id: port.id });
+        }
+
+        for bus in buses {
+            bus.analysis.requested = spectrum.requests(SampleTarget::Bus { id: bus.id });
+
+            for link in bus.links.iter_mut() {
+                link.analysis.requested = spectrum.requests(SampleTarget::BusLink {
+                    id: bus.id,
+                    link: ApiLink::new(link.from, link.to),
+                });
+            }
+        }
+    }
+
     /// Process one graph cycle.
     ///
     /// The cycle is strictly linear: read every input, acquire the outputs that
@@ -2988,7 +3027,7 @@ impl Processor {
                     d.kind = bus.kind;
 
                     for link in d.links.iter_mut() {
-                        link.analysis.analyze = analyze;
+                        link.analysis.configured = analyze;
                     }
 
                     attach.push(ChainHost::Bus { id: bus_id });
@@ -3109,9 +3148,12 @@ impl Processor {
                 ClientEvent::AnalyzerSettingChanged {
                     client_id,
                     view_id,
+                    target,
                     key,
                     value,
-                } => self.spectrum.set_setting(client_id, view_id, key, value),
+                } => self
+                    .spectrum
+                    .set_setting(client_id, view_id, target, key, value),
                 ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
                     self.spectrum.remove_view(client_id, view_id);
                 }
@@ -3178,6 +3220,10 @@ impl Processor {
                 self.attach_plugins(host, chain);
             }
         }
+
+        // This also covers ports, buses, or links attached after the analyzer
+        // view that requested them.
+        self.sync_analyzer_requests();
 
         if node_changed {
             stream.node_updated(node_id);

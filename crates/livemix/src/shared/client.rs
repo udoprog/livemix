@@ -87,6 +87,7 @@ pub enum ClientEvent {
     AnalyzerSettingChanged {
         client_id: usize,
         view_id: u32,
+        target: Option<SampleTarget>,
         key: crate::plugins::ConfigKey,
         value: api::PluginValue,
     },
@@ -301,11 +302,12 @@ impl SharedClient {
         // Analyzer requirements are live rather than persisted, but a newly
         // attached audio backend still needs the complete current set before
         // it can apply later deltas correctly.
-        for (&(client_id, view_id), settings) in shared.analyzer_views().lock().iter() {
-            for (key, value) in settings {
+        for (&(client_id, view_id), view) in shared.analyzer_views().lock().iter() {
+            for (key, value) in &view.settings {
                 queue.push_back(ClientEvent::AnalyzerSettingChanged {
                     client_id,
                     view_id,
+                    target: view.target,
                     key: key.clone(),
                     value: value.clone(),
                 });
@@ -353,7 +355,7 @@ impl SharedClient {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ChainHost, Insertion, PluginId, PluginKind, PluginValue};
+    use api::{ChainHost, Insertion, PluginId, PluginKind, PluginValue, PortId, SampleTarget};
 
     use super::ClientEvent;
     use crate::config::{Config, Plugin};
@@ -398,9 +400,14 @@ mod tests {
     fn initialize_replays_existing_analyzer_requirements() {
         let shared = Shared::from_config(&Config::new()).unwrap();
         let owner = shared.notify_client();
-        owner
-            .shared()
-            .set_analyzer_setting(owner.index(), 7, "bands", &PluginValue::Int(96));
+        let target = SampleTarget::Port { id: PortId::new(9) };
+        owner.shared().set_analyzer_setting(
+            owner.index(),
+            7,
+            Some(target),
+            "bands",
+            &PluginValue::Int(96),
+        );
 
         let observer = shared.notify_client();
         observer.initialize();
@@ -411,9 +418,12 @@ mod tests {
                 ClientEvent::AnalyzerSettingChanged {
                     client_id,
                     view_id: 7,
+                    target: Some(event_target),
                     ref key,
                     value: PluginValue::Int(96),
-                } if client_id == owner.index() && key.matches("bands")
+                } if client_id == owner.index()
+                    && event_target == target
+                    && key.matches("bands")
             )
         }));
     }

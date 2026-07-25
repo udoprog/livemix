@@ -2378,6 +2378,9 @@ pub struct SetPluginSettingRequest<'de> {
 pub struct SetAnalyzerSettingRequest<'de> {
     /// Browser-local identifier for the component publishing this requirement.
     pub view_id: u32,
+    /// A single-target analyzer, such as the plot inside an equalizer, requests
+    /// live spectrum data without changing that target's persistent RTA toggle.
+    pub target: Option<SampleTarget>,
     /// Normalized by the backend using the same structural key parser as plugin
     /// settings.
     pub key: &'de str,

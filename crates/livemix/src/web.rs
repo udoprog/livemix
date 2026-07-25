@@ -837,6 +837,7 @@ impl ws::Handler for MyHandler {
                 self.client.shared().set_analyzer_setting(
                     self.client.index(),
                     request.view_id,
+                    request.target,
                     request.key,
                     &request.value,
                 );

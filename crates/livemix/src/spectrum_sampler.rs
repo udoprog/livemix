@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -16,10 +17,11 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Reads the audio backend's per-target spectrum cells at UI frame rate and fans
 /// them out to all clients.
 ///
-/// Only targets with analysis enabled are read, so when nothing is being
-/// analyzed this does no work beyond the timer tick. The logarithmic filter
-/// bank is advanced inline in the audio backend and published to shared cells;
-/// this component only snapshots those cells, mirroring [`GainSampler`].
+/// Only targets with analysis enabled or temporarily requested by a rendered
+/// view are read, so when nothing needs analysis this does no work beyond the
+/// timer tick. The logarithmic filter bank is advanced inline in the audio
+/// backend and published to shared cells; this component only snapshots those
+/// cells, mirroring [`GainSampler`].
 ///
 /// The per-frame snapshot is built into a reused [`SpectraFrame`] and handed to
 /// each client's double-buffered exchange, so a steady stream of frames never
@@ -53,17 +55,24 @@ impl SpectrumSampler {
         self.frame.clear();
 
         let state = self.shared.shared();
+        let requested = state
+            .analyzer_views()
+            .lock()
+            .values()
+            .filter_map(|view| view.target)
+            .collect::<BTreeSet<_>>();
 
         {
             let ports = state.ports().lock();
 
             for p in ports.values() {
-                if !p.analyze {
+                let target = SampleTarget::Port { id: p.id };
+
+                if !p.analyze && !requested.contains(&target) {
                     continue;
                 }
 
-                self.frame
-                    .push_cell(SampleTarget::Port { id: p.id }, &p.spectrum);
+                self.frame.push_cell(target, &p.spectrum);
             }
         }
 
@@ -71,20 +80,20 @@ impl SpectrumSampler {
             let buses = state.buses().lock();
 
             for b in buses.values() {
-                if !b.analyze {
-                    continue;
+                let target = SampleTarget::Bus { id: b.id };
+
+                if b.analyze || requested.contains(&target) {
+                    self.frame.push_cell(target, &b.spectrum);
                 }
 
-                self.frame
-                    .push_cell(SampleTarget::Bus { id: b.id }, &b.spectrum);
-
                 for (&link, bl) in b.links.iter() {
-                    if !bl.enabled {
+                    let target = SampleTarget::BusLink { id: b.id, link };
+
+                    if !bl.enabled || (!b.analyze && !requested.contains(&target)) {
                         continue;
                     }
 
-                    self.frame
-                        .push_cell(SampleTarget::BusLink { id: b.id, link }, &bl.spectrum);
+                    self.frame.push_cell(target, &bl.spectrum);
                 }
             }
         }

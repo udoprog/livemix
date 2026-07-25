@@ -37,6 +37,13 @@ pub(crate) struct ControlGroup {
     pub(crate) targets: BTreeSet<ControlTarget>,
 }
 
+/// Non-persistent requirements owned by one rendered analyzer component.
+#[derive(Default)]
+pub(crate) struct AnalyzerView {
+    pub(crate) target: Option<SampleTarget>,
+    pub(crate) settings: BTreeMap<ConfigKey, PluginValue>,
+}
+
 #[derive(Default)]
 pub(crate) struct ControlGroups {
     pub(crate) groups: BTreeMap<ControlGroupId, ControlGroup>,
@@ -243,9 +250,7 @@ impl<'a> SharedState<'a> {
     /// Live analyzer requirements, keyed by the browser client and rendered
     /// view that owns them.
     #[inline]
-    pub(crate) fn analyzer_views(
-        &self,
-    ) -> &Mutex<HashMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>> {
+    pub(crate) fn analyzer_views(&self) -> &Mutex<HashMap<(usize, u32), AnalyzerView>> {
         &self.inner.analyzer_views
     }
 
@@ -1069,6 +1074,7 @@ impl<'a> SharedState<'a> {
         &self,
         client_id: usize,
         view_id: u32,
+        target: Option<SampleTarget>,
         key: &str,
         value: &PluginValue,
     ) {
@@ -1081,18 +1087,20 @@ impl<'a> SharedState<'a> {
 
         {
             let mut views = self.inner.analyzer_views.lock();
-            let settings = views.entry((client_id, view_id)).or_default();
+            let view = views.entry((client_id, view_id)).or_default();
 
-            if settings.get(&key) == Some(&value) {
+            if view.target == target && view.settings.get(&key) == Some(&value) {
                 return;
             }
 
-            settings.insert(key.clone(), value.clone());
+            view.target = target;
+            view.settings.insert(key.clone(), value.clone());
         }
 
         self.inner.notify(ClientEvent::AnalyzerSettingChanged {
             client_id,
             view_id,
+            target,
             key,
             value,
         });
@@ -1297,7 +1305,7 @@ pub(super) struct Inner {
     // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     // Non-persistent analyzer requirements, one settings map per rendered view.
-    analyzer_views: Mutex<HashMap<(usize, u32), BTreeMap<ConfigKey, PluginValue>>>,
+    analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
     // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
