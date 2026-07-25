@@ -4,7 +4,13 @@ mod bundle;
 mod audio_backend;
 pub(crate) use audio_backend::AudioBackend;
 
+mod audio_math;
+
 mod plugins;
+
+/// Largest graph quantum for which realtime buffers are provisioned ahead of
+/// processing. This matches PipeWire's default `clock.quantum-limit`.
+pub(crate) const MAX_BLOCK_FRAMES: usize = 8192;
 
 pub(crate) mod web;
 

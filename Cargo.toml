@@ -5,3 +5,10 @@ default-members = ["crates/livemix"]
 members = [
     "crates/*"
 ]
+
+[profile.release]
+# The realtime path crosses the livemix/dsp/api crate boundaries. Thin LTO and
+# a single codegen unit let LLVM inline and vectorize those kernels together
+# without tying the binary to the CPU that happened to build it.
+lto = "thin"
+codegen-units = 1

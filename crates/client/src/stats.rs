@@ -19,6 +19,19 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// Construct statistics storage with room for the expected peer set.
+    ///
+    /// Realtime clients use this before activation so observing a peer for the
+    /// first time does not allocate from inside `end_process`.
+    pub fn with_capacity(peers: usize) -> Self {
+        Self {
+            non_ready_set: HashSet::with_capacity(peers),
+            signal_error_set: HashSet::with_capacity(peers),
+            signal_ok_set: HashSet::with_capacity(peers),
+            ..Self::default()
+        }
+    }
+
     /// Merge this statistics with another.
     pub fn merge(&mut self, other: &mut Self) {
         self.non_ready += mem::take(&mut other.non_ready);

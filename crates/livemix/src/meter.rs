@@ -21,6 +21,8 @@
 /// The meter falls by `1 - 1/e` (~63%) of its level over this span, giving a
 /// snappy-but-readable decay similar to a digital peak meter.
 pub(crate) const RELEASE_NANOS: u64 = 300_000_000;
+/// The UI and DSP level conversions clamp at -120 dBFS.
+const SILENCE: f32 = 1.0e-6;
 
 /// A peak level with fast-attack / slow-release ballistics.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -29,18 +31,37 @@ pub(crate) struct PeakMeter {
 }
 
 impl PeakMeter {
+    /// Release multiplier shared by every meter advanced over the same cycle.
+    #[inline]
+    pub(crate) fn decay_multiplier(nanos: u64) -> f32 {
+        (-(nanos as f32) / RELEASE_NANOS as f32).exp()
+    }
+
+    /// Apply a multiplier already computed for this process cycle.
+    #[inline]
+    pub(crate) fn decay_by(&mut self, multiplier: f32) {
+        if self.level == 0.0 {
+            return;
+        }
+
+        self.level *= multiplier;
+
+        // Nothing below the application's floor can be observed. Exact zero
+        // also keeps long silent tails out of the subnormal range.
+        if self.level < SILENCE {
+            self.level = 0.0;
+        }
+    }
+
     /// Release the meter over `nanos` nanoseconds of elapsed time.
     ///
     /// This is the exponential fall-back applied once per process cycle before
     /// the cycle's peak is folded in. It is frame-rate independent: decaying
     /// once by `2 * dt` matches decaying twice by `dt`.
     #[inline]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn decay(&mut self, nanos: u64) {
-        if self.level == 0.0 {
-            return;
-        }
-
-        self.level *= (-(nanos as f32) / RELEASE_NANOS as f32).exp();
+        self.decay_by(Self::decay_multiplier(nanos));
     }
 
     /// Attack the meter with a `peak` (an absolute sample magnitude).

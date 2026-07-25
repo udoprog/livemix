@@ -1,12 +1,10 @@
 //! A parametric equalizer: a high-pass, a low-pass, and as many bells or
 //! shelves as have been asked for.
 //!
-//! Every section exists all the time and is simply set to a bypass response when
-//! it is switched off, so the inner loop has no branch per band and engaging a
-//! band cannot introduce a discontinuity from a section that was not running.
-//! That is also what makes the band count and the slopes free to move: adding a
-//! band or steepening a filter only changes what a section already running is
-//! set to.
+//! Every section's coefficients and state exist all the time, but the process
+//! loop visits only sections whose coefficients are not the bypass response.
+//! The active indices are rebuilt when parameters move, so a disabled section
+//! costs nothing per sample and the inner loop needs no branch per band.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +32,10 @@ pub(super) struct Eq {
     filters: [[Biquad; MAX_CHANNELS]; SECTIONS],
     /// Coefficients, recomputed only when a parameter moves.
     coeffs: [Coeffs; SECTIONS],
+    /// Indices of the sections whose coefficients are not bypassed.
+    active_sections: [usize; SECTIONS],
+    /// How many leading entries of [`Self::active_sections`] are live.
+    active_len: usize,
     /// The gain applied after the sections, as a linear amplitude.
     output_gain: f32,
 }
@@ -43,6 +45,8 @@ impl Default for Eq {
         Self {
             filters: [[Biquad::default(); MAX_CHANNELS]; SECTIONS],
             coeffs: [Coeffs::BYPASS; SECTIONS],
+            active_sections: [0; SECTIONS],
+            active_len: 0,
             output_gain: 1.0,
         }
     }
@@ -50,6 +54,7 @@ impl Default for Eq {
 
 impl Plugin for Eq {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx) {
+        let previously_active = self.coeffs.map(|coeffs| coeffs != Coeffs::BYPASS);
         let get = |index| setting(PluginKind::Eq, settings, index);
         let rate = ctx.rate.max(1.0);
 
@@ -103,6 +108,21 @@ impl Plugin for Eq {
             };
         }
 
+        self.active_len = 0;
+
+        for (section, &was_active) in previously_active.iter().enumerate() {
+            if self.coeffs[section] != Coeffs::BYPASS {
+                self.active_sections[self.active_len] = section;
+                self.active_len += 1;
+            } else if was_active {
+                // A section that leaves the signal path must not retain a tail
+                // that reappears if it is enabled again later.
+                for filter in &mut self.filters[section] {
+                    filter.reset();
+                }
+            }
+        }
+
         self.output_gain = dsp::from_db(get(eq::OUTPUT_GAIN));
     }
 
@@ -115,12 +135,8 @@ impl Plugin for Eq {
                 continue;
             };
 
-            for (section, coeffs) in self.coeffs.iter().enumerate() {
-                // A bypassed section still runs, so its memory stays in step
-                // with the signal and switching it in is silent. It is five
-                // multiplies that cancel, which is cheaper than the alternative
-                // of resetting a filter mid-signal.
-                self.filters[section][channel].process_block(coeffs, block);
+            for &section in &self.active_sections[..self.active_len] {
+                self.filters[section][channel].process_block(&self.coeffs[section], block);
             }
 
             if output_gain != 1.0 {
@@ -137,5 +153,160 @@ impl Plugin for Eq {
                 filter.reset();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use api::{PluginKind, PluginValue};
+    use dsp::descriptor::eq as param;
+    use dsp::{Coeffs, descriptor};
+
+    use super::{Aux, BANDS, Blocks, ConfigKey, Ctx, Eq, Levels, Plugin, SECTIONS};
+
+    const RATE: f32 = 48_000.0;
+
+    fn set(settings: &mut BTreeMap<ConfigKey, PluginValue>, index: usize, value: f32) {
+        let descriptor = descriptor(PluginKind::Eq)
+            .param(index)
+            .expect("valid EQ parameter index");
+        settings.insert(
+            descriptor.key.parse().expect("canonical descriptor key"),
+            descriptor.encode(value),
+        );
+    }
+
+    fn enabled_band() -> BTreeMap<ConfigKey, PluginValue> {
+        let mut settings = BTreeMap::new();
+        set(&mut settings, param::band(0, param::BAND_ENABLED), 1.0);
+        set(&mut settings, param::band(0, param::BAND_GAIN), 12.0);
+        settings
+    }
+
+    fn configure(eq: &mut Eq, settings: &BTreeMap<ConfigKey, PluginValue>, frames: usize) {
+        eq.reconfigure(settings, &Ctx { rate: RATE, frames });
+    }
+
+    fn process(eq: &mut Eq, left: &mut [f32], right: &mut [f32]) {
+        assert_eq!(left.len(), right.len());
+
+        let ctx = Ctx {
+            rate: RATE,
+            frames: left.len(),
+        };
+        let mut blocks = Blocks::new([left, right].into_iter());
+        eq.process(&mut blocks, &Aux::default(), &ctx, &mut Levels::default());
+    }
+
+    #[test]
+    fn all_bypassed_sections_are_exact_identity() {
+        let mut eq = Eq::default();
+        let mut left = vec![-1.0, -0.25, 0.0, 0.5, 1.0];
+        let mut right = vec![0.75, -0.5, 0.25, 0.0, -1.0];
+        let expected_left = left.clone();
+        let expected_right = right.clone();
+
+        configure(&mut eq, &BTreeMap::new(), left.len());
+        assert_eq!(eq.active_len, 0);
+
+        process(&mut eq, &mut left, &mut right);
+
+        assert_eq!(left, expected_left);
+        assert_eq!(right, expected_right);
+    }
+
+    #[test]
+    fn inactive_sections_are_not_evaluated() {
+        let mut eq = Eq::default();
+        configure(&mut eq, &BTreeMap::new(), 4);
+        assert_eq!(eq.active_len, 0);
+
+        // Seed delay memory in an otherwise inactive section. If process were
+        // to run its bypass coefficients, that memory would leak into the
+        // first samples even though the section is not in the signal path.
+        let inactive = SECTIONS - 1;
+        let poison = Coeffs::low_pass(RATE, 1_000.0, 1.0);
+        eq.filters[inactive][0].process(&poison, 1.0);
+
+        let mut probe = eq.filters[inactive][0];
+        assert_ne!(probe.process(&Coeffs::BYPASS, 0.0), 0.0);
+
+        let mut left = vec![0.0; 4];
+        let mut right = vec![0.0; 4];
+        process(&mut eq, &mut left, &mut right);
+
+        assert_eq!(left, vec![0.0; 4]);
+        assert_eq!(right, vec![0.0; 4]);
+    }
+
+    #[test]
+    fn output_gain_scales_every_channel_without_active_sections() {
+        let mut settings = BTreeMap::new();
+        set(&mut settings, param::OUTPUT_GAIN, 6.0);
+
+        let mut eq = Eq::default();
+        let mut left = vec![-0.5, 0.25, 1.0];
+        let mut right = vec![0.125, -0.75, 0.5];
+        let gain = dsp::from_db(6.0);
+        let expected_left: Vec<_> = left.iter().map(|sample| sample * gain).collect();
+        let expected_right: Vec<_> = right.iter().map(|sample| sample * gain).collect();
+
+        configure(&mut eq, &settings, left.len());
+        assert_eq!(eq.active_len, 0);
+
+        process(&mut eq, &mut left, &mut right);
+
+        assert_eq!(left, expected_left);
+        assert_eq!(right, expected_right);
+    }
+
+    #[test]
+    fn filter_state_is_isolated_per_channel() {
+        let settings = enabled_band();
+        let mut eq = Eq::default();
+        let mut left = vec![0.0; 64];
+        let mut right = vec![0.0; 64];
+        left[0] = 1.0;
+
+        configure(&mut eq, &settings, left.len());
+        assert_eq!(eq.active_sections[..eq.active_len], [BANDS]);
+
+        process(&mut eq, &mut left, &mut right);
+        assert!(left.iter().any(|&sample| sample != 0.0));
+        assert!(right.iter().all(|&sample| sample == 0.0));
+
+        left.fill(0.0);
+        process(&mut eq, &mut left, &mut right);
+        assert!(left.iter().any(|&sample| sample != 0.0));
+        assert!(right.iter().all(|&sample| sample == 0.0));
+    }
+
+    #[test]
+    fn disabling_a_section_resets_it_before_reenable() {
+        let mut settings = enabled_band();
+        let mut eq = Eq::default();
+        let mut left = vec![0.0; 64];
+        let mut right = vec![0.0; 64];
+        left[0] = 1.0;
+        right[0] = -0.5;
+
+        configure(&mut eq, &settings, left.len());
+        process(&mut eq, &mut left, &mut right);
+
+        set(&mut settings, param::band(0, param::BAND_ENABLED), 0.0);
+        configure(&mut eq, &settings, left.len());
+        assert_eq!(eq.active_len, 0);
+
+        set(&mut settings, param::band(0, param::BAND_ENABLED), 1.0);
+        configure(&mut eq, &settings, left.len());
+
+        left.fill(0.0);
+        right.fill(0.0);
+        process(&mut eq, &mut left, &mut right);
+
+        assert!(left.iter().all(|&sample| sample == 0.0));
+        assert!(right.iter().all(|&sample| sample == 0.0));
     }
 }

@@ -105,6 +105,13 @@ impl GainSmoother {
         (self.target - self.current).abs() <= EPSILON
     }
 
+    /// Smoothing fraction shared by every default-configured smoother advanced
+    /// over the same process cycle.
+    #[inline]
+    pub(crate) fn default_alpha(nanos: u64) -> f32 {
+        1.0 - (-(nanos as f32) / DEFAULT_SMOOTHING_NANOS as f32).exp()
+    }
+
     /// Advance the smoother by `nanos` nanoseconds, moving the current gain
     /// towards the target, and return the resulting current gain.
     ///
@@ -112,7 +119,19 @@ impl GainSmoother {
     /// closes `1 - 1/e` of the remaining distance. This is frame-rate
     /// independent — advancing once by `2 * dt` yields the same result as
     /// advancing twice by `dt`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn advance(&mut self, nanos: u64) -> f32 {
+        self.advance_inner(nanos, None)
+    }
+
+    /// Advance using the already-computed coefficient for the default time
+    /// constant. A custom smoother still derives its own coefficient.
+    #[inline]
+    pub(crate) fn advance_with_default_alpha(&mut self, nanos: u64, default_alpha: f32) -> f32 {
+        self.advance_inner(nanos, Some(default_alpha))
+    }
+
+    fn advance_inner(&mut self, nanos: u64, default_alpha: Option<f32>) -> f32 {
         // Remember where this block starts so the caller can ramp from `prev`
         // to `current` across the block's samples.
         self.prev = self.current;
@@ -133,7 +152,11 @@ impl GainSmoother {
 
         // Fraction of the remaining distance to close over this step: alpha = 1
         //   - exp(-dt / tau)
-        let alpha = 1.0 - (-(nanos as f32) / self.tau_nanos).exp();
+        let alpha = if self.tau_nanos == DEFAULT_SMOOTHING_NANOS as f32 {
+            default_alpha.unwrap_or_else(|| Self::default_alpha(nanos))
+        } else {
+            1.0 - (-(nanos as f32) / self.tau_nanos).exp()
+        };
         self.current += (self.target - self.current) * alpha;
 
         if (self.target - self.current).abs() <= EPSILON {

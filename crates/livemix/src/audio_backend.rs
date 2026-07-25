@@ -30,6 +30,7 @@ use system::{EventFd, Interest, Poll, PollEvent, RecvBuf, Token};
 use tokio::io::unix::AsyncFd;
 
 use crate::SharedClient;
+use crate::audio_math::{FlushDenormals, add, add_ramp, copy_ramp, scale_ramp};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
 use crate::plugins::{Aux, Blocks, ConfigKey, Ctx, Inserts};
@@ -45,7 +46,7 @@ const WANTED_DEFAULT_RATE: u32 = 48000;
 /// The largest quantum livemix is prepared to run, matching PipeWire's default
 /// `clock.quantum-limit`. Buffer sizes are advertised against this so a
 /// negotiated buffer always holds a whole cycle.
-const QUANTUM_LIMIT: u32 = 8192;
+const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
 /// The processing latency livemix adds, in quanta.
 ///
 /// The node is async, so a block read in one cycle is handed to consumers in the
@@ -54,6 +55,9 @@ const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 // Fallback wall-clock time of a process cycle, used when the driver clock rate
 // is not yet available so gains still converge instead of stalling.
 const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
+/// Initial backing storage for cycle-local metadata. Audio samples never live
+/// here; this comfortably covers hundreds of acquired output-buffer handles.
+const PROCESS_ARENA_BYTES: usize = 16 * 1024;
 
 /// A PipeWire output buffer acquired for the current cycle, paired with the
 /// channel whose mix accumulator is written into it.
@@ -102,7 +106,7 @@ impl Dynamics {
     /// Pull the latest control state and advance the smoother by the wall-clock
     /// time of a single process cycle.
     #[inline]
-    fn advance(&mut self, cycle_nanos: u64) {
+    fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if let Some(control) = &self.control {
             let s = control.load();
             self.gain.set_target(Self::target(s.gain, s.mute));
@@ -110,7 +114,8 @@ impl Dynamics {
             self.solo = s.solo;
         }
 
-        self.gain.advance(cycle_nanos);
+        self.gain
+            .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
     }
 
     /// The gain at the start and at the end of the current block, mute
@@ -177,12 +182,13 @@ struct Trim {
 impl Trim {
     /// Pull the latest trim and advance the smoother by one process cycle.
     #[inline]
-    fn advance(&mut self, cycle_nanos: u64) {
+    fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if let Some(control) = &self.control {
             self.gain.set_target(control.load());
         }
 
-        self.gain.advance(cycle_nanos);
+        self.gain
+            .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
     }
 
     /// The trim at the start and at the end of the current block.
@@ -228,12 +234,13 @@ impl Default for Balance {
 impl Balance {
     /// Pull the latest balance and advance the smoother by one process cycle.
     #[inline]
-    fn advance(&mut self, cycle_nanos: u64) {
+    fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if let Some(control) = &self.control {
             self.value.set_target(control.load());
         }
 
-        self.value.advance(cycle_nanos);
+        self.value
+            .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
     }
 
     /// The gain this balance applies to `channel` at the start and at the end of
@@ -308,12 +315,33 @@ impl Analysis {
         self.configured || self.requested
     }
 
+    /// Provision analyzer state on the control plane before it can be fed.
+    fn reserve_spectrum(&mut self) {
+        for ring in &mut self.rings {
+            ring.reserve();
+        }
+    }
+
+    fn set_requested(&mut self, requested: bool) {
+        if requested {
+            self.reserve_spectrum();
+        }
+
+        self.requested = requested;
+    }
+
     /// Release every channel's meter over the elapsed cycle, before this cycle's
     /// peak is folded in during processing.
     #[inline]
-    fn decay(&mut self, cycle_nanos: u64) {
+    fn decay(&mut self, multiplier: f32) {
+        if self.meter_cell.is_none() && self.idle_channels == 0 {
+            self.channels = 0;
+            self.idling = false;
+            return;
+        }
+
         for meter in &mut self.meters {
-            meter.decay(cycle_nanos);
+            meter.decay_by(multiplier);
         }
 
         self.channels = 0;
@@ -355,7 +383,7 @@ impl Analysis {
     /// A peak scales linearly (`peak(x * g) == peak(x) * |g|`) and the ring
     /// applies the scale as it accumulates, so a scaled copy of the block is
     /// never materialized.
-    fn feed(&mut self, channel: usize, block: &[f32], scale: f32, config: SpectrumConfig) {
+    fn feed(&mut self, channel: usize, block: &[f32], scale: f32, config: &SpectrumConfig) {
         self.feed_meter(channel, block, scale);
 
         if self.enabled()
@@ -381,7 +409,7 @@ impl Analysis {
     /// through it instead lets it fall to the floor exactly as it would have if
     /// the signal had simply gone quiet, and once it is there [`Analysis::compute`]
     /// stops it, so an idle target settles back to costing nothing.
-    fn idle(&mut self, duration: usize, config: SpectrumConfig) {
+    fn idle(&mut self, duration: usize, config: &SpectrumConfig) {
         if !self.enabled() || self.channels != 0 || self.idle_channels == 0 {
             return;
         }
@@ -483,6 +511,10 @@ impl Analysis {
         self.cell = Some(spectrum.clone());
         self.insertion = insertion;
         self.configured = analyze;
+
+        if analyze {
+            self.reserve_spectrum();
+        }
     }
 
     fn clear(&mut self) {
@@ -507,7 +539,6 @@ impl Analysis {
 ///
 /// A mono port has one of these; a stereo port has two, sharing the fader,
 /// mute/solo and analysis of the port they belong to.
-#[derive(Default)]
 struct PortChannel {
     /// The audio format negotiated on the PipeWire port backing this channel.
     format: Option<object::AudioFormat>,
@@ -520,13 +551,26 @@ struct PortChannel {
     active: bool,
 }
 
+impl Default for PortChannel {
+    fn default() -> Self {
+        Self {
+            format: None,
+            // Port layout changes happen on the control plane, so provisioning
+            // the advertised maximum here keeps first use and quantum growth
+            // out of the realtime allocator.
+            buffer: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
+            active: false,
+        }
+    }
+}
+
 impl PortChannel {
     /// Start a fresh cycle: an inactive channel contributes silence rather than
     /// stale audio.
     #[inline]
     fn begin(&mut self, duration: usize) {
-        self.buffer.clear();
         self.buffer.resize(duration, 0.0);
+        self.buffer.fill(0.0);
         self.active = false;
     }
 }
@@ -535,25 +579,67 @@ impl PortChannel {
 ///
 /// Used where a signal has to be materialized to be processed: the post-fader
 /// tap of an input port, and a bus's contribution to one destination.
-#[derive(Default)]
 struct Scratch {
     channels: [Vec<f32>; MAX_CHANNELS],
     /// How many leading channels are live this cycle.
     len: usize,
 }
 
+impl Default for Scratch {
+    fn default() -> Self {
+        Self {
+            channels: std::array::from_fn(|_| Vec::new()),
+            len: 0,
+        }
+    }
+}
+
 impl Scratch {
+    /// Provision every channel on the control plane before this scratch can be
+    /// reached by the process callback.
+    fn reserve_limit(&mut self) {
+        for channel in &mut self.channels {
+            if channel.capacity() < crate::MAX_BLOCK_FRAMES {
+                channel.reserve_exact(crate::MAX_BLOCK_FRAMES.saturating_sub(channel.len()));
+            }
+        }
+    }
+
+    fn preallocated() -> Self {
+        let mut scratch = Self::default();
+        scratch.reserve_limit();
+        scratch
+    }
+
     /// Size the scratch for `channels` channels of `duration` samples, zeroed.
     ///
-    /// Resizing allocates the first time and whenever the quantum grows, exactly
-    /// as [`PortChannel::begin`] does; in steady state it is a memset.
+    /// Storage is provisioned to the advertised quantum limit when the scratch
+    /// is created on the control plane, so normal resizing cannot allocate.
     #[inline]
     fn begin(&mut self, channels: usize, duration: usize) {
+        self.prepare(channels, duration, true);
+    }
+
+    /// Size scratch that is about to be completely overwritten.
+    ///
+    /// Growing still initializes new `Vec` elements as Rust requires, but the
+    /// common steady-state path avoids clearing a block only to copy over every
+    /// sample immediately afterwards.
+    #[inline]
+    fn begin_overwrite(&mut self, channels: usize, duration: usize) {
+        self.prepare(channels, duration, false);
+    }
+
+    #[inline]
+    fn prepare(&mut self, channels: usize, duration: usize, zero: bool) {
         self.len = channels.min(MAX_CHANNELS);
 
         for c in self.channels.iter_mut().take(self.len) {
-            c.clear();
             c.resize(duration, 0.0);
+
+            if zero {
+                c.fill(0.0);
+            }
         }
     }
 
@@ -796,10 +882,12 @@ where
 
         Ok(AudioBackend {
             inner: Processor {
-                tick: 0,
                 duration: 0,
                 cycle: 0,
-                stats: Stats::default(),
+                // A PipeWire buffer tracks at most 128 distinct mixes. Reserve
+                // the same order of peer ids before processing begins so the
+                // first successful handover cannot allocate in the callback.
+                stats: Stats::with_capacity(128),
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 buses: Vec::new(),
@@ -807,12 +895,16 @@ where
                 input_channels: ChannelIndex::default(),
                 output_channels: ChannelIndex::default(),
                 to_bus: HashMap::new(),
-                timings: VecDeque::new(),
+                timings: VecDeque::with_capacity(TIMING_SAMPLES),
                 graph: GraphLinkReconciler::default(),
                 spectrum: SpectrumEngine::new(),
                 graph_rate: 0,
+                coefficient_nanos: u64::MAX,
+                meter_decay: 1.0,
+                smoothing_alpha: 0.0,
                 report_accum_nanos: 0,
                 report_diag: false,
+                publish_timings: false,
                 window: Health::default(),
                 health: Health::default(),
             },
@@ -878,9 +970,9 @@ where
                     // label spectrum frequencies. Cheap relaxed store per cycle.
                     self.client.shared().set_graph_rate(self.inner.graph_rate);
 
-                    let timings = &self.inner.timings;
-
-                    if !timings.is_empty() {
+                    if self.inner.publish_timings && !self.inner.timings.is_empty() {
+                        self.inner.publish_timings = false;
+                        let timings = &self.inner.timings;
                         let mut update = Timings {
                             sum: 0,
                             count: timings.len() as u64,
@@ -1020,7 +1112,9 @@ impl<'a> AudioBackend<'a, Poll> {
     /// Run the audio backend synchronously.
     #[allow(unused)]
     pub(crate) fn run(&mut self) -> Result<()> {
-        let mut alloc = bumpalo::Bump::new();
+        // Provision the arena before PipeWire can invoke the process callback,
+        // so its normal cycle-local handle list never grows the system heap.
+        let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
         loop {
             self.run_stream(&mut alloc)?;
@@ -1051,7 +1145,7 @@ impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
     /// Run the audio backend asynchronously.
     #[allow(unused)]
     pub(crate) async fn run_async(&mut self) -> Result<()> {
-        let mut alloc = bumpalo::Bump::new();
+        let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
         loop {
             self.run_stream(&mut alloc)?;
@@ -1143,25 +1237,6 @@ impl<T> Matrix<T> {
 
 impl<T> Matrix<T>
 where
-    [T]: Bits,
-{
-    /// Whether one crosspoint is set.
-    #[inline]
-    fn test_bit(&self, x: usize, y: usize) -> bool {
-        let Ok(y) = u32::try_from(y) else {
-            return false;
-        };
-
-        self.data
-            .get(x)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .test_bit(y)
-    }
-}
-
-impl<T> Matrix<T>
-where
     [T]: BitsMut,
 {
     #[inline]
@@ -1242,6 +1317,9 @@ struct BusData {
     // `routes`, recomputed on the control plane so the mix can walk
     // destinations without scanning the whole matrix.
     dests: Vec<u64>,
+    // Enabled input slots for each destination, rebuilt with `dests` so a
+    // sparse destination does not scan every graph input in the callback.
+    sources_by_dest: Vec<Vec<usize>>,
     // Per-destination processing state, indexed by output slot.
     dest_state: Vec<BusDest>,
     // The bus's contribution to the destination currently being mixed. One
@@ -1271,19 +1349,34 @@ impl BusData {
         let BusData {
             routes,
             dests,
+            sources_by_dest,
             dest_state,
             ..
         } = self;
 
         dests.clear();
 
-        for row in routes.iter_rows() {
+        for sources in sources_by_dest.iter_mut() {
+            sources.clear();
+        }
+
+        for (input_id, row) in routes.iter_rows().enumerate() {
             if dests.len() < row.len() {
                 dests.resize(row.len(), 0);
             }
 
             for (acc, word) in dests.iter_mut().zip(row) {
                 *acc |= *word;
+            }
+
+            for output_id in row.iter_ones() {
+                let output_id = output_id as usize;
+
+                if sources_by_dest.len() <= output_id {
+                    sources_by_dest.resize_with(output_id + 1, Vec::new);
+                }
+
+                sources_by_dest[output_id].push(input_id);
             }
         }
 
@@ -1314,17 +1407,12 @@ impl BusData {
         inputs: &[InputPort],
         outputs: &mut [OutputPort],
         duration: usize,
-        spectrum: SpectrumConfig,
+        spectrum: &SpectrumConfig,
         leading: bool,
     ) -> bool {
-        // The gain ramps linearly across the block's `duration` samples, so a
-        // gain change is spread over every sample instead of stepping at the
-        // block boundary (which is what causes zipper-noise crackle).
-        let ramp_len = duration.max(1) as f32;
-
         let BusData {
-            routes,
             links,
+            sources_by_dest,
             dest_state,
             scratch,
             dynamics,
@@ -1334,12 +1422,19 @@ impl BusData {
         } = self;
 
         let bus_channels = kind.channels();
+        let Some(source_ids) = sources_by_dest.get(output_id) else {
+            return false;
+        };
 
         // Every route into this destination is metered first, whether or not the
         // destination takes part this cycle: the signal is real either way, and
         // a meter that went dark because a sink was busy would be lying.
-        for (input_id, input) in inputs.iter().enumerate() {
-            if !input.active || input.dynamics.is_muted() || !routes.test_bit(input_id, output_id) {
+        for &input_id in source_ids {
+            let Some(input) = inputs.get(input_id) else {
+                continue;
+            };
+
+            if !input.active || input.dynamics.is_muted() {
                 continue;
             }
 
@@ -1384,12 +1479,16 @@ impl BusData {
         // did.
         scratch.begin(output_channels, duration);
 
-        for (input_id, input) in inputs.iter().enumerate() {
+        for &input_id in source_ids {
+            let Some(input) = inputs.get(input_id) else {
+                continue;
+            };
+
             // A muted source contributes nothing anywhere, including through
             // its pre-fader routes. One that is still fading into a mute is not
             // muted yet and keeps being mixed, so what its destinations hear is
             // the fade rather than a cut.
-            if !input.active || input.dynamics.is_muted() || !routes.test_bit(input_id, output_id) {
+            if !input.active || input.dynamics.is_muted() {
                 continue;
             }
 
@@ -1427,7 +1526,6 @@ impl BusData {
 
                 let start = gain_start * balance_start;
                 let end = gain_end * balance_end;
-                let step = (end - start) / ramp_len;
 
                 // Every source channel mapped onto this destination channel is
                 // accumulated in turn, each carrying the same ramp.
@@ -1436,12 +1534,7 @@ impl BusData {
                         continue;
                     };
 
-                    let mut gain = start;
-
-                    for (o, i) in out.iter_mut().zip(block) {
-                        *o += *i * gain;
-                        gain += step;
-                    }
+                    add_ramp(out, block, start, end);
                 }
             }
         }
@@ -1500,15 +1593,9 @@ impl BusData {
         // signal rather than premultiplied into each route — which is what makes
         // it an insertion point at all.
         let (bus_start, bus_end) = dynamics.ramp();
-        let bus_step = (bus_end - bus_start) / ramp_len;
 
         for c in scratch.channels.iter_mut().take(scratch.len) {
-            let mut gain = bus_start;
-
-            for s in c.iter_mut() {
-                *s *= gain;
-                gain += bus_step;
-            }
+            scale_ramp(c, bus_start, bus_end);
         }
 
         tap(analysis, scratch, Insertion::PostFader);
@@ -1526,6 +1613,10 @@ impl BusData {
             for c in scratch.channels.iter_mut().take(scratch.len) {
                 c.fill(0.0);
             }
+
+            // The taps above have already seen their selected stage. Silence
+            // has no contribution to accumulate into the destination.
+            return true;
         }
 
         for d in 0..output_channels {
@@ -1537,9 +1628,7 @@ impl BusData {
                 continue;
             }
 
-            for (o, i) in out.buffer.iter_mut().zip(block) {
-                *o += *i;
-            }
+            add(&mut out.buffer, block);
         }
 
         true
@@ -1601,7 +1690,6 @@ impl ChannelIndex {
 }
 
 struct Processor {
-    tick: usize,
     /// The number of samples in the current process cycle, taken from the
     /// driver clock. Every buffer in the cycle is exactly this long.
     duration: usize,
@@ -1627,6 +1715,12 @@ struct Processor {
     // The graph's negotiated sample rate (Hz) as of the last processed cycle,
     // published to shared state so the UI can label spectrum frequencies.
     graph_rate: u32,
+    // Derived coefficients shared by every target in a process cycle. Graph
+    // quantum/rate is normally stable, so keying these by elapsed block time
+    // removes even the once-per-cycle exponential calculations.
+    coefficient_nanos: u64,
+    meter_decay: f32,
+    smoothing_alpha: f32,
     // Wall-clock nanoseconds accumulated since the last diagnostics emission.
     // Rolls over roughly every second to pace the once-per-second logging below
     // independently of the clock rate/quantum.
@@ -1635,6 +1729,9 @@ struct Processor {
     // pass can emit a per-port line on the same cycle. Only ever acted on when
     // the `livemix::audio_backend` debug level is enabled.
     report_diag: bool,
+    // Set when the roughly one-second diagnostics window closes. Timing
+    // aggregation and its shared-state write happen only then, not per block.
+    publish_timings: bool,
     // Health counters for the ~1s window in progress. Accumulated across every
     // cycle of the window (rather than sampled on the report cycle) so
     // intermittent glitches are not missed.
@@ -1812,25 +1909,33 @@ impl Processor {
             rate: self.graph_rate as f32,
             frames: self.duration,
         };
+        if self.coefficient_nanos != cycle_nanos {
+            self.coefficient_nanos = cycle_nanos;
+            self.meter_decay = PeakMeter::decay_multiplier(cycle_nanos);
+            self.smoothing_alpha = GainSmoother::default_alpha(cycle_nanos);
+        }
+
+        let meter_decay = self.meter_decay;
+        let smoothing_alpha = self.smoothing_alpha;
 
         for d in self.inputs.iter_mut() {
-            d.dynamics.advance(cycle_nanos);
-            d.trim.advance(cycle_nanos);
-            d.balance.advance(cycle_nanos);
-            d.analysis.decay(cycle_nanos);
+            d.dynamics.advance(cycle_nanos, smoothing_alpha);
+            d.trim.advance(cycle_nanos, smoothing_alpha);
+            d.balance.advance(cycle_nanos, smoothing_alpha);
+            d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx);
         }
 
         for d in self.outputs.iter_mut() {
-            d.dynamics.advance(cycle_nanos);
-            d.balance.advance(cycle_nanos);
-            d.analysis.decay(cycle_nanos);
+            d.dynamics.advance(cycle_nanos, smoothing_alpha);
+            d.balance.advance(cycle_nanos, smoothing_alpha);
+            d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx);
         }
 
         for bus in self.buses.iter_mut() {
-            bus.dynamics.advance(cycle_nanos);
-            bus.analysis.decay(cycle_nanos);
+            bus.dynamics.advance(cycle_nanos, smoothing_alpha);
+            bus.analysis.decay(meter_decay);
 
             // Every destination runs its own copy of the bus's chain, so every
             // copy has to be brought up to date.
@@ -1838,10 +1943,21 @@ impl Processor {
                 dest.inserts.advance(&ctx);
             }
 
+            // Padding and disabled route cells need only let any visible meter
+            // settle. Poll controls exclusively for the sparse active routes.
             for link in bus.links.iter_mut() {
-                link.dynamics.advance(cycle_nanos);
-                link.balance.advance(cycle_nanos);
-                link.analysis.decay(cycle_nanos);
+                link.analysis.decay(meter_decay);
+            }
+
+            for (output_id, sources) in bus.sources_by_dest.iter().enumerate() {
+                for &input_id in sources {
+                    let Some(link) = bus.links.get_mut(input_id, output_id) else {
+                        continue;
+                    };
+
+                    link.dynamics.advance(cycle_nanos, smoothing_alpha);
+                    link.balance.advance(cycle_nanos, smoothing_alpha);
+                }
             }
         }
     }
@@ -1853,11 +1969,10 @@ impl Processor {
     /// contributes silence rather than stale audio, and every consumer
     /// downstream sees the same fixed-length block regardless of what the
     /// sources did.
-    fn read_inputs(&mut self, node: &ClientNode) -> Result<()> {
+    fn read_inputs(&mut self, node: &ClientNode, spectrum: &SpectrumConfig) -> Result<()> {
         let cycle = self.cycle;
         let duration = self.duration;
         let graph_rate = self.graph_rate;
-        let spectrum = self.spectrum.config(graph_rate);
         let report_diag = self.report_diag;
 
         let Processor {
@@ -1873,7 +1988,7 @@ impl Processor {
             d.active = false;
 
             for c in d.channels.iter_mut() {
-                c.begin(duration);
+                c.active = false;
             }
         }
 
@@ -1889,12 +2004,13 @@ impl Processor {
                 continue;
             };
 
-            d.active = format_matches(d.format.as_ref(), port.id, graph_rate);
-
-            if !d.active {
+            if !format_matches(d.format.as_ref(), port.id, graph_rate) {
                 // Not processed this cycle; the port's meter simply releases.
                 continue;
             }
+
+            d.begin(duration);
+            d.active = true;
 
             // Per-port diagnostics for the ~1s line below.
             let mut mixes = 0usize;
@@ -1936,8 +2052,11 @@ impl Processor {
 
                 delivered = delivered.max(input.len());
 
-                for (o, s) in d.buffer.iter_mut().zip(input) {
-                    *o += *s;
+                if mixes == 1 {
+                    let len = d.buffer.len().min(input.len());
+                    d.buffer[..len].copy_from_slice(&input[..len]);
+                } else {
+                    add(&mut d.buffer, input);
                 }
 
                 unsafe {
@@ -1965,8 +2084,6 @@ impl Processor {
         // Every channel has its block by now, so the port can be metered as a
         // whole, at whichever of the four points around its chains and its fader
         // the tap is set to.
-        let ramp_len = duration.max(1) as f32;
-
         let ctx = Ctx {
             rate: graph_rate as f32,
             frames: duration,
@@ -1998,6 +2115,13 @@ impl Processor {
                 continue;
             }
 
+            // A partially active stereo port still presents both channels to
+            // plugins and routing. Clear only its missing side; ports with no
+            // active channel were skipped without touching their buffers.
+            for c in channels.iter_mut().filter(|c| !c.active) {
+                c.begin(duration);
+            }
+
             // Trim and balance both sit at the head of the channel strip, so
             // they are applied to the block itself: this port's meter and
             // analyzer, its fader, and every route it feeds all see the
@@ -2017,13 +2141,7 @@ impl Processor {
                     continue;
                 }
 
-                let step = (end - start) / ramp_len;
-                let mut gain = start;
-
-                for s in c.buffer.iter_mut() {
-                    *s *= gain;
-                    gain += step;
-                }
+                scale_ramp(&mut c.buffer, start, end);
             }
 
             // The pre-fader chain sits where trim and balance leave off, so a
@@ -2033,16 +2151,14 @@ impl Processor {
             // only point in the strip that would otherwise be lost, and the copy
             // is negligible beside the chain about to run over the same samples.
             if inserts.pre.is_active() {
-                dry.begin(count, duration);
+                dry.begin_overwrite(count, duration);
 
                 for (channel, c) in channels.iter().enumerate() {
                     let Some(out) = dry.channels.get_mut(channel) else {
                         continue;
                     };
 
-                    for (o, i) in out.iter_mut().zip(&c.buffer) {
-                        *o = *i;
-                    }
+                    out.copy_from_slice(&c.buffer);
                 }
 
                 *dry_ready = true;
@@ -2058,22 +2174,16 @@ impl Processor {
             // it; without one, nothing here costs anything and every route reads
             // the block exactly as it always did.
             if inserts.post.is_active() {
-                post.begin(count, duration);
+                post.begin_overwrite(count, duration);
 
                 let (fader_start, fader_end) = dynamics.ramp();
-                let fader_step = (fader_end - fader_start) / ramp_len;
 
                 for (channel, c) in channels.iter().enumerate() {
                     let Some(out) = post.channels.get_mut(channel) else {
                         continue;
                     };
 
-                    let mut gain = fader_start;
-
-                    for (o, i) in out.iter_mut().zip(&c.buffer) {
-                        *o = *i * gain;
-                        gain += fader_step;
-                    }
+                    copy_ramp(out, &c.buffer, fader_start, fader_end);
                 }
 
                 inserts.post.process(&mut post.blocks(), &aux, &ctx);
@@ -2142,7 +2252,7 @@ impl Processor {
             d.ready = false;
 
             for c in d.channels.iter_mut() {
-                c.begin(duration);
+                c.active = false;
             }
         }
 
@@ -2209,6 +2319,7 @@ impl Processor {
                 window.output_size_mismatch += 1;
             }
 
+            d.begin(duration);
             d.active = true;
 
             acquired.push(Output { slot, channel, ob });
@@ -2218,6 +2329,15 @@ impl Processor {
         // acquired a buffer; routing then skips the channels that did not.
         for d in outputs.iter_mut() {
             d.ready = d.channels.iter().any(|c| c.active);
+
+            if d.ready {
+                // Plugins process the port as a whole, so a missing side of a
+                // partially ready stereo output must still be presented as
+                // silence. Fully inactive ports avoid the clear altogether.
+                for c in d.channels.iter_mut().filter(|c| !c.active) {
+                    c.begin(duration);
+                }
+            }
         }
 
         Ok(())
@@ -2233,10 +2353,8 @@ impl Processor {
     /// Walks destinations rather than sources, because a bus's master fader,
     /// its chains and its meter all act on what the bus delivers to one
     /// destination — the only signal a bus of crosspoints actually has.
-    fn mix_buses(&mut self) {
+    fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
         let duration = self.duration;
-        let rate = self.graph_rate;
-        let spectrum = self.spectrum.config(rate);
 
         let Processor {
             inputs,
@@ -2254,17 +2372,21 @@ impl Processor {
             // once would not be a spectrum of anything.
             let mut leading = true;
 
-            for output_id in 0..outputs.len() {
-                let Ok(bit) = u32::try_from(output_id) else {
-                    break;
-                };
+            // `dests` is already the sparse union of this bus's enabled route
+            // columns. Walk its set bits directly instead of testing every
+            // output slot in the graph.
+            for word_index in 0..bus.dests.len() {
+                let mut destinations = bus.dests[word_index];
 
-                if !bus.dests.test_bit(bit) {
-                    continue;
-                }
+                while destinations != 0 {
+                    let bit = destinations.trailing_zeros() as usize;
+                    let output_id = word_index * u64::BITS as usize + bit;
+                    destinations &= destinations - 1;
 
-                if bus.mix_destination(output_id, inputs, outputs, duration, spectrum, leading) {
-                    leading = false;
+                    if bus.mix_destination(output_id, inputs, outputs, duration, spectrum, leading)
+                    {
+                        leading = false;
+                    }
                 }
             }
         }
@@ -2279,11 +2401,10 @@ impl Processor {
     fn write_outputs(
         &mut self,
         acquired: &mut bumpalo::collections::Vec<'_, Output<'_>>,
+        spectrum: &SpectrumConfig,
     ) -> Result<()> {
-        let ramp_len = self.duration.max(1) as f32;
         let duration = self.duration;
         let graph_rate = self.graph_rate;
-        let spectrum = self.spectrum.config(graph_rate);
 
         let Processor {
             outputs, window, ..
@@ -2355,13 +2476,7 @@ impl Processor {
                 // The output fader ramps across the finished mix — and carries
                 // mute with it, so muting fades out over the smoother's time
                 // constant instead of stepping to zero at this block's edge.
-                let gain_step = (gain_end - gain_start) / ramp_len;
-                let mut gain = gain_start;
-
-                for s in c.buffer.iter_mut() {
-                    *s *= gain;
-                    gain += gain_step;
-                }
+                scale_ramp(&mut c.buffer, gain_start, gain_end);
             }
 
             tap(analysis, channels, Insertion::PostFader);
@@ -2459,9 +2574,8 @@ impl Processor {
     /// of silence first, so a signal that stops decays away instead of leaving
     /// its last frame in the shared cell for the UI to keep drawing. See
     /// [`Analysis::idle`].
-    fn compute_spectra(&mut self) {
+    fn compute_spectra(&mut self, config: &SpectrumConfig) {
         let duration = self.duration;
-        let config = self.spectrum.config(self.graph_rate);
 
         // Destructure so the engine and the per-target data can be borrowed
         // disjointly and mutably at the same time.
@@ -2506,21 +2620,25 @@ impl Processor {
         } = self;
 
         for port in inputs {
-            port.analysis.requested = spectrum.requests(SampleTarget::Port { id: port.id });
+            port.analysis
+                .set_requested(spectrum.requests(SampleTarget::Port { id: port.id }));
         }
 
         for port in outputs {
-            port.analysis.requested = spectrum.requests(SampleTarget::Port { id: port.id });
+            port.analysis
+                .set_requested(spectrum.requests(SampleTarget::Port { id: port.id }));
         }
 
         for bus in buses {
-            bus.analysis.requested = spectrum.requests(SampleTarget::Bus { id: bus.id });
+            bus.analysis
+                .set_requested(spectrum.requests(SampleTarget::Bus { id: bus.id }));
 
             for link in bus.links.iter_mut() {
-                link.analysis.requested = spectrum.requests(SampleTarget::BusLink {
-                    id: bus.id,
-                    link: ApiLink::new(link.from, link.to),
-                });
+                link.analysis
+                    .set_requested(spectrum.requests(SampleTarget::BusLink {
+                        id: bus.id,
+                        link: ApiLink::new(link.from, link.to),
+                    }));
             }
         }
     }
@@ -2531,10 +2649,8 @@ impl Processor {
     /// are ready, mix, then write. Every buffer involved is exactly
     /// `node.duration` samples long, so the phases can be reasoned about — and
     /// metered — independently of each other.
-    #[tracing::instrument(skip(self, alloc, node))]
+    #[cfg_attr(feature = "log-timings", tracing::instrument(skip(self, alloc, node)))]
     fn process(&mut self, alloc: &bumpalo::Bump, node: &ClientNode) -> Result<()> {
-        self.tick = self.tick.wrapping_add(1);
-
         // A cycle we were not triggered for is not ours to run: the previous
         // cycle's output buffers have not been recycled, and `end_process` will
         // decline to signal any peer, so anything acquired here would be
@@ -2543,6 +2659,8 @@ impl Processor {
             node.end_process(&mut self.stats)?;
             return Ok(());
         }
+
+        let _flush_denormals = FlushDenormals::new();
 
         #[cfg(feature = "log-timings")]
         if let Some(a) = &node.activation {
@@ -2557,7 +2675,20 @@ impl Processor {
             bail!("Clock is not configured on node")
         };
 
-        self.duration = clock.duration as usize;
+        let duration = clock.duration as usize;
+
+        if duration > crate::MAX_BLOCK_FRAMES {
+            // The node advertises buffers against this same limit. Refuse a
+            // broken negotiation instead of growing every accumulator from the
+            // realtime callback.
+            node.end_process(&mut self.stats)?;
+            bail!(
+                "Graph quantum {duration} exceeds livemix limit {}",
+                crate::MAX_BLOCK_FRAMES
+            );
+        }
+
+        self.duration = duration;
         // The graph cycle counter, whose low bit selects the reader slot of an
         // async input IO area.
         self.cycle = clock.cycle;
@@ -2571,6 +2702,7 @@ impl Processor {
         // Advances the gain smoothers and releases the meters by exactly one
         // cycle.
         let cycle_nanos = clock.nanos().unwrap_or(FALLBACK_CYCLE_NANOS);
+        let spectrum_config = self.spectrum.config(self.graph_rate);
 
         self.advance_dynamics(cycle_nanos);
 
@@ -2585,10 +2717,10 @@ impl Processor {
             alloc,
         );
 
-        self.read_inputs(node)?;
+        self.read_inputs(node, &spectrum_config)?;
         self.acquire_outputs(node, &mut acquired)?;
-        self.mix_buses();
-        self.write_outputs(&mut acquired)?;
+        self.mix_buses(&spectrum_config);
+        self.write_outputs(&mut acquired, &spectrum_config)?;
 
         // Publish the meter envelopes (decayed this cycle, attacked during
         // processing) to their shared cells for the UI to read.
@@ -2596,7 +2728,7 @@ impl Processor {
 
         // Publish any due analyzer frames. Skipped entirely for targets without
         // analysis enabled.
-        self.compute_spectra();
+        self.compute_spectra(&spectrum_config);
 
         // Roughly once per second, fold the window's health into the monotonic
         // cumulative counters published to the web UI (via the timings channel)
@@ -2606,6 +2738,7 @@ impl Processor {
         if self.report_diag {
             self.report_accum_nanos = 0;
             self.report_diag = false;
+            self.publish_timings = true;
 
             self.health.accumulate(&self.window);
 
@@ -2627,11 +2760,13 @@ impl Processor {
         }
 
         if let Some(timing) = node.end_process(&mut self.stats)? {
-            self.timings.push_back(timing);
-
-            if self.timings.len() > TIMING_SAMPLES {
+            // Pop before pushing so a full VecDeque never transiently grows to
+            // 129 elements and reallocates inside the callback.
+            if self.timings.len() == TIMING_SAMPLES {
                 self.timings.pop_front();
             }
+
+            self.timings.push_back(timing);
         }
 
         Ok(())
@@ -2873,6 +3008,8 @@ impl Processor {
                         api::Direction::Input => {
                             let data = entry(&mut self.inputs, slot);
                             data.id = p.id;
+                            data.dry.reserve_limit();
+                            data.post.reserve_limit();
                             (
                                 &mut data.channels,
                                 &mut data.dynamics,
@@ -2967,6 +3104,8 @@ impl Processor {
                                 bus.routes.clear_column_bit(slot as u32);
                             }
                         }
+
+                        bus.rebuild_dests();
                     }
                 }
                 ClientEvent::BusUpdated(bus_id) => {
@@ -2989,8 +3128,9 @@ impl Processor {
                                 routes: Matrix::new(),
                                 links: Matrix::new(),
                                 dests: Vec::new(),
+                                sources_by_dest: Vec::new(),
                                 dest_state: Vec::new(),
-                                scratch: Scratch::default(),
+                                scratch: Scratch::preallocated(),
                                 dynamics: Dynamics::default(),
                                 analysis: Analysis::default(),
                                 kind: bus.kind,
@@ -3028,6 +3168,10 @@ impl Processor {
 
                     for link in d.links.iter_mut() {
                         link.analysis.configured = analyze;
+
+                        if analyze && link.analysis.meter_cell.is_some() {
+                            link.analysis.reserve_spectrum();
+                        }
                     }
 
                     attach.push(ChainHost::Bus { id: bus_id });
@@ -3224,6 +3368,14 @@ impl Processor {
         // This also covers ports, buses, or links attached after the analyzer
         // view that requested them.
         self.sync_analyzer_requests();
+
+        // Analyzer settings arrive on this control-plane pass. Rebuild their
+        // shared coefficient bank here whenever the graph rate is already
+        // known, leaving only an actual graph-rate transition to be handled by
+        // the process callback.
+        if self.graph_rate != 0 {
+            drop(self.spectrum.config(self.graph_rate));
+        }
 
         if node_changed {
             stream.node_updated(node_id);

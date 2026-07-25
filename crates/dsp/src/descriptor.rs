@@ -590,7 +590,7 @@ mod tests {
         // A gain control that bottoms out above silence cannot remove what it
         // governs, only make it quiet. `from_db` returns exactly zero at the
         // floor, so reaching it is the difference between off and nearly off.
-        let reaches_silence = |kind, index| {
+        let reaches_silence = |kind: PluginKind, index: usize| {
             let param = &descriptor(kind).params[index];
             assert_eq!(param.unit, Unit::Db, "{} is not a gain", param.key);
             assert_eq!(
