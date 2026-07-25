@@ -765,10 +765,12 @@ impl Plugins {
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
                     ondelete={link.callback(move |index: usize| Msg::RemoveBand(id, index))}
                 />
+
                 <div class="eq-sections">
                     { for sections }
                     {add}
                 </div>
+
                 <header class="eq-section-head">
                     <button
                         class="plugin-power"
