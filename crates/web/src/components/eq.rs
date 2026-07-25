@@ -142,8 +142,9 @@ pub(crate) struct Move {
 }
 
 pub(crate) enum Msg {
-    /// A handle was taken hold of, which is also how its section is selected.
-    Grab(Section),
+    /// A handle was pressed, either beginning a drag or completing a
+    /// component-recognized double-click.
+    Press(Section, f64, i32, i32),
     /// The pointer moved while a handle was held, onto a frequency and a level.
     Drag(f64, f64),
     /// The handle was let go, or the pointer left the plot with it.
@@ -160,6 +161,27 @@ struct Drag {
     section: Section,
     freq: f32,
     gain: Option<f32>,
+}
+
+/// The previous handle press, retained across the temporary drag shield so a
+/// second press can still be recognized as a double-click.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    section: Section,
+    at: f64,
+    x: i32,
+    y: i32,
+}
+
+const DOUBLE_CLICK_MS: f64 = 500.0;
+const DOUBLE_CLICK_DISTANCE: i32 = 5;
+
+fn is_double_click(previous: Press, current: Press) -> bool {
+    let elapsed = current.at - previous.at;
+    previous.section == current.section
+        && (0.0..=DOUBLE_CLICK_MS).contains(&elapsed)
+        && current.x.abs_diff(previous.x) <= DOUBLE_CLICK_DISTANCE as u32
+        && current.y.abs_diff(previous.y) <= DOUBLE_CLICK_DISTANCE as u32
 }
 
 #[derive(Properties, PartialEq)]
@@ -183,6 +205,7 @@ pub(crate) struct Props {
 /// can still be dialled in before the first analyzer frame arrives.
 pub(crate) struct EqPlot {
     drag: Option<Drag>,
+    last_press: Option<Press>,
 }
 
 impl Component for EqPlot {
@@ -190,14 +213,30 @@ impl Component for EqPlot {
     type Properties = Props;
 
     fn create(_: &Context<Self>) -> Self {
-        Self { drag: None }
+        Self {
+            drag: None,
+            last_press: None,
+        }
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::Grab(section) => {
+            Msg::Press(section, at, x, y) => {
+                let press = Press { section, at, x, y };
+
+                if self
+                    .last_press
+                    .is_some_and(|previous| is_double_click(previous, press))
+                {
+                    self.last_press = None;
+                    self.drag = None;
+                    ctx.props().ontoggle.emit(section);
+                    return true;
+                }
+
                 let plugin = &ctx.props().plugin;
 
+                self.last_press = Some(press);
                 self.drag = Some(Drag {
                     section,
                     freq: plugin.at(section.freq()),
@@ -227,6 +266,9 @@ impl Component for EqPlot {
                     return false;
                 }
 
+                // A press which became a drag must not combine with the next
+                // click into an accidental toggle.
+                self.last_press = None;
                 self.drag = Some(Drag { freq, gain, ..drag });
 
                 ctx.props().onmove.emit(Move {
@@ -247,13 +289,10 @@ impl Component for EqPlot {
         let overlay = {
             let plugin = props.plugin.clone();
             let selected = props.selected;
-            let ontoggle = props.ontoggle.clone();
             let drag = self.drag;
             let link = ctx.link().clone();
 
-            Callback::from(move |view: Viewport| {
-                handles(&plugin, &view, selected, drag, &link, &ontoggle)
-            })
+            Callback::from(move |view: Viewport| handles(&plugin, &view, selected, drag, &link))
         };
 
         let class = if props.plugin.enabled {
@@ -296,7 +335,6 @@ fn handles(
     selected: Section,
     drag: Option<Drag>,
     link: &yew::html::Scope<EqPlot>,
-    ontoggle: &Callback<Section>,
 ) -> Html {
     let dots = Section::all(plugin)
         .map(|section| {
@@ -323,13 +361,9 @@ fn handles(
                 // Otherwise the browser starts a selection or a native drag out
                 // of the gesture.
                 e.prevent_default();
-                Msg::Grab(section)
-            });
 
-            let ondblclick = {
-                let ontoggle = ontoggle.clone();
-                Callback::from(move |_: MouseEvent| ontoggle.emit(section))
-            };
+                Msg::Press(section, e.time_stamp(), e.client_x(), e.client_y())
+            });
 
             html! {
                 <div
@@ -345,7 +379,6 @@ fn handles(
                         if enabled { "bypass" } else { "engage" },
                     )}
                     {onpointerdown}
-                    {ondblclick}
                 >
                     {section.tag()}
                 </div>
@@ -398,7 +431,7 @@ mod tests {
 
     use crate::state::Plugin;
 
-    use super::{Section, bands, param};
+    use super::{Press, Section, bands, is_double_click, param};
 
     fn plugin() -> Plugin {
         Plugin {
@@ -474,5 +507,40 @@ mod tests {
         for section in [Section::HighPass, Section::LowPass, Section::Band(0)] {
             assert!(!section.params().contains(&section.enabled()));
         }
+    }
+
+    #[test]
+    fn a_double_click_survives_the_drag_shield_between_presses() {
+        let first = Press {
+            section: Section::Band(2),
+            at: 1000.0,
+            x: 400,
+            y: 250,
+        };
+
+        assert!(is_double_click(
+            first,
+            Press {
+                at: 1300.0,
+                x: 403,
+                y: 248,
+                ..first
+            }
+        ));
+        assert!(!is_double_click(
+            first,
+            Press {
+                section: Section::Band(1),
+                at: 1300.0,
+                ..first
+            }
+        ));
+        assert!(!is_double_click(
+            first,
+            Press {
+                at: 1600.0,
+                ..first
+            }
+        ));
     }
 }
