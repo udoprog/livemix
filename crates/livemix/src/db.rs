@@ -6,6 +6,7 @@
 //! and read back once at startup (see [`Db::load`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -396,6 +397,11 @@ impl Db {
     /// Open (creating if necessary) the configuration database at `path`.
     pub(crate) fn open(path: impl AsRef<Path>) -> Result<Db> {
         let path = path.as_ref();
+
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)
+                .with_context(|| format!("Creating configuration directory {}", dir.display()))?;
+        }
 
         // Bring the schema up to date before the pool prepares its statements
         // against it.
