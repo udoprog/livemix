@@ -1,33 +1,33 @@
-//! A parametric equalizer: a high-pass, a low-pass, and six bells or shelves.
+//! A parametric equalizer: a high-pass, a low-pass, and as many bells or
+//! shelves as have been asked for.
 //!
 //! Every section exists all the time and is simply set to a bypass response when
 //! it is switched off, so the inner loop has no branch per band and engaging a
 //! band cannot introduce a discontinuity from a section that was not running.
+//! That is also what makes the band count and the slopes free to move: adding a
+//! band or steepening a filter only changes what a section already running is
+//! set to.
 
 use std::collections::BTreeMap;
 
 use api::{MAX_CHANNELS, PluginKind, PluginValue};
 use dsp::descriptor::eq;
-use dsp::{Biquad, Coeffs};
+use dsp::{BandShape, Biquad, Coeffs, Pass};
 
 use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin, setting};
 
-/// The high-pass, the low-pass, and one section per band.
-const SECTIONS: usize = eq::BANDS + 2;
-
-/// Where the high-pass sits among the sections.
+/// Where the high-pass's sections sit.
 const HIGHPASS: usize = 0;
 
-/// Where the low-pass sits.
-const LOWPASS: usize = 1;
+/// Where the low-pass's sit.
+const LOWPASS: usize = HIGHPASS + eq::MAX_STAGES;
 
-/// Where the bells begin.
-const BANDS: usize = 2;
+/// Where the bands begin.
+const BANDS: usize = LOWPASS + eq::MAX_STAGES;
 
-/// The filter shape a band's `type` parameter selects, matching the order of
-/// [`dsp::descriptor::eq::TYPES`].
-const BAND_BELL: i32 = 0;
-const BAND_LOW_SHELF: i32 = 1;
+/// Both pass filters at their steepest, and one section per band the equalizer
+/// could be given.
+const SECTIONS: usize = BANDS + eq::MAX_BANDS;
 
 pub(super) struct Eq {
     /// Delay memory, one section per channel.
@@ -53,33 +53,51 @@ impl Plugin for Eq {
         let get = |index| setting(PluginKind::Eq, settings, index);
         let rate = ctx.rate.max(1.0);
 
-        self.coeffs[HIGHPASS] = if get(eq::HIGHPASS_ENABLED) >= 0.5 {
-            Coeffs::high_pass(rate, get(eq::HIGHPASS_FREQ), get(eq::HIGHPASS_Q))
-        } else {
-            Coeffs::BYPASS
+        // A pass filter is designed across its whole window, so the sections a
+        // shallower slope leaves over are neutralized in the same pass. A
+        // filter that is switched off asks for no sections at all.
+        let stages = |enabled, slope| {
+            if get(enabled) >= 0.5 {
+                eq::stages(get(slope))
+            } else {
+                0
+            }
         };
 
-        self.coeffs[LOWPASS] = if get(eq::LOWPASS_ENABLED) >= 0.5 {
-            Coeffs::low_pass(rate, get(eq::LOWPASS_FREQ), get(eq::LOWPASS_Q))
-        } else {
-            Coeffs::BYPASS
-        };
+        dsp::cascade(
+            Pass::High,
+            rate,
+            get(eq::HIGHPASS_FREQ),
+            get(eq::HIGHPASS_Q),
+            stages(eq::HIGHPASS_ENABLED, eq::HIGHPASS_SLOPE),
+            &mut self.coeffs[HIGHPASS..HIGHPASS + eq::MAX_STAGES],
+        );
 
-        for band in 0..eq::BANDS {
+        dsp::cascade(
+            Pass::Low,
+            rate,
+            get(eq::LOWPASS_FREQ),
+            get(eq::LOWPASS_Q),
+            stages(eq::LOWPASS_ENABLED, eq::LOWPASS_SLOPE),
+            &mut self.coeffs[LOWPASS..LOWPASS + eq::MAX_STAGES],
+        );
+
+        let bands = eq::bands(get(eq::BAND_COUNT));
+
+        for band in 0..eq::MAX_BANDS {
             let field = |field: usize| get(eq::band(band, field));
 
-            self.coeffs[BANDS + band] = if field(eq::BAND_ENABLED) >= 0.5 {
-                let (freq, gain, q) = (
+            // A band beyond the count does not exist yet. Its settings are kept
+            // rather than cleared, so a band that is removed and added again
+            // comes back as it was, but nothing it says reaches the signal.
+            self.coeffs[BANDS + band] = if band < bands && field(eq::BAND_ENABLED) >= 0.5 {
+                Coeffs::band(
+                    BandShape::from_index(field(eq::BAND_TYPE)),
+                    rate,
                     field(eq::BAND_FREQ),
-                    field(eq::BAND_GAIN),
                     field(eq::BAND_Q),
-                );
-
-                match field(eq::BAND_TYPE).round() as i32 {
-                    BAND_BELL => Coeffs::peaking(rate, freq, q, gain),
-                    BAND_LOW_SHELF => Coeffs::low_shelf(rate, freq, q, gain),
-                    _ => Coeffs::high_shelf(rate, freq, q, gain),
-                }
+                    field(eq::BAND_GAIN),
+                )
             } else {
                 Coeffs::BYPASS
             };

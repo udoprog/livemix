@@ -189,6 +189,16 @@ pub(crate) struct Props {
     /// Extra headroom for response curves that boost above unity.
     #[prop_or_default]
     pub(crate) ceiling_db: f64,
+    /// Anything the owner wants laid over the plot, given the viewport the plot
+    /// was drawn in.
+    ///
+    /// A render callback rather than plain children: where a frequency and a
+    /// level land depends on the live sample rate and the band resolution the
+    /// plot settled on, both of which are decided here. Handing the viewport out
+    /// is what keeps an overlay on the same axes as the spectrum instead of on
+    /// its own idea of them.
+    #[prop_or_default]
+    pub(crate) overlay: Option<Callback<Viewport, Html>>,
 }
 
 pub(crate) struct Rta {
@@ -481,8 +491,14 @@ impl Component for Rta {
         }
 
         let f_max = sample_rate / 2.0;
-        let ranges = if borrow.spectrum_bands().len() == published_count.unwrap_or_default() {
-            borrow.spectrum_bands().to_vec()
+        let published = borrow.spectrum_bands();
+
+        // A frame's own ranges are only usable when they describe the magnitudes
+        // that arrived with it. An embedded equalizer draws before its first
+        // frame, when there are neither, and falls back to the resolution it
+        // asked for — otherwise it would have no axis to place anything on.
+        let ranges = if !published.is_empty() && published.len() == published_count.unwrap_or(0) {
+            published.to_vec()
         } else {
             (0..self.requested_bands)
                 .map(|index| api::spectrum_band(index, self.requested_bands, sample_rate as u32))
@@ -678,15 +694,17 @@ impl Component for Rta {
         html! { <line class="rta-cursor" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
     });
 
-        let readout = match hover {
-            Some(t) => {
-                // Map the hover fraction to the variable-width band occupying it.
-                let bi = bands
-                    .iter()
-                    .position(|b| t < b.t_hi)
-                    .unwrap_or(bands.len() - 1);
-                let band = &bands[bi];
+        // The band the hover falls in: the one whose extent covers it, or the
+        // last, since nothing lies beyond the right edge. A plot that has not
+        // settled on a resolution yet has no bands to report at all.
+        let hovered = hover.and_then(|t| {
+            let last = bands.len().checked_sub(1)?;
+            let index = bands.iter().position(|b| t < b.t_hi).unwrap_or(last);
+            Some((index, bands.get(index)?))
+        });
 
+        let readout = match hovered {
+            Some((bi, band)) => {
                 let rows = series.iter().map(|s| {
                     let db = s.db.get(bi).copied().unwrap_or(dsp::SILENCE_DB);
                     html! {
@@ -778,6 +796,9 @@ impl Component for Rta {
                     { for db_labels }
                     { for freq_labels }
                     { readout }
+                    // Last, so anything interactive an owner lays over the plot
+                    // is on top of the readout rather than under it.
+                    { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
                 </div>
             </div>
         }

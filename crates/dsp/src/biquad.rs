@@ -165,6 +165,26 @@ impl Coeffs {
         )
     }
 
+    /// One parametric band, whatever shape it has been set to.
+    ///
+    /// Here rather than at either call site so the curve the browser draws and
+    /// the filter the audio thread runs cannot disagree about what a shape is.
+    pub fn band(shape: BandShape, rate: f32, freq: f32, q: f32, gain_db: f32) -> Self {
+        match shape {
+            BandShape::Bell => Self::peaking(rate, freq, q, gain_db),
+            BandShape::LowShelf => Self::low_shelf(rate, freq, q, gain_db),
+            BandShape::HighShelf => Self::high_shelf(rate, freq, q, gain_db),
+        }
+    }
+
+    /// One 12 dB/octave section of a pass filter, either way round.
+    pub fn pass(pass: Pass, rate: f32, freq: f32, q: f32) -> Self {
+        match pass {
+            Pass::Low => Self::low_pass(rate, freq, q),
+            Pass::High => Self::high_pass(rate, freq, q),
+        }
+    }
+
     /// What this section does to a sine at `freq`, in decibels.
     ///
     /// Evaluates the transfer function on the unit circle. This is what draws
@@ -193,6 +213,87 @@ impl Coeffs {
         // 10*log10 of a squared magnitude is 20*log10 of the magnitude.
         (10.0 * (num / den).log10()).max(crate::SILENCE_DB)
     }
+}
+
+/// Which side of its corner a pass filter keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+    /// Keep what is below the corner.
+    Low,
+    /// Keep what is above it.
+    High,
+}
+
+/// The shape a parametric band takes, in the order
+/// [`crate::descriptor::eq::TYPES`] names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandShape {
+    Bell,
+    LowShelf,
+    HighShelf,
+}
+
+impl BandShape {
+    /// The shape a stored `type` parameter selects.
+    ///
+    /// Anything the table does not name is a bell: it is what a band is created
+    /// as, and the shape that does the least to a signal it was not aimed at.
+    #[inline]
+    pub fn from_index(index: f32) -> Self {
+        match index.round() as i32 {
+            1 => Self::LowShelf,
+            2 => Self::HighShelf,
+            _ => Self::Bell,
+        }
+    }
+}
+
+/// The Q of one section of a cascade that together forms a Butterworth response
+/// of order `2 * stages`.
+///
+/// The poles of a Butterworth are evenly spaced around a semicircle, and each
+/// second-order section carries one conjugate pair; this is that pair's angle
+/// expressed as a Q. A single section comes out at `1/sqrt(2)`, which is the
+/// textbook value and the one a 12 dB/octave filter has always been designed at.
+fn cascade_q(stage: usize, stages: usize) -> f32 {
+    let order = 2 * stages;
+    let theta = PI * (2 * stage + 1) as f32 / (2 * order) as f32;
+    0.5 / theta.cos()
+}
+
+/// Design a pass filter of `stages` second-order sections — that is, of order
+/// `2 * stages`, or `12 * stages` dB per octave — into `out`.
+///
+/// Cascading identical sections would not give a steeper version of the same
+/// filter: their corners would compound and the response would sag well before
+/// it. Each section therefore takes its own Butterworth Q, and `q` scales all of
+/// them together, which is what keeps it a resonance control that the chosen
+/// slope does not overrule. At the default `1/sqrt(2)` the cascade is exactly
+/// Butterworth, whatever its order.
+///
+/// Sections beyond `stages` — and all of them, when `stages` is zero — are left
+/// passing their input through, so a caller may hand over a filter's whole fixed
+/// window and have the unused part of it neutralized.
+pub fn cascade(
+    pass: Pass,
+    rate: f32,
+    freq: f32,
+    q: f32,
+    stages: usize,
+    out: &mut [Coeffs],
+) -> &[Coeffs] {
+    let stages = stages.min(out.len());
+    let resonance = q / core::f32::consts::FRAC_1_SQRT_2;
+
+    for (stage, section) in out.iter_mut().enumerate() {
+        *section = if stage < stages {
+            Coeffs::pass(pass, rate, freq, cascade_q(stage, stages) * resonance)
+        } else {
+            Coeffs::BYPASS
+        };
+    }
+
+    &out[..stages]
 }
 
 /// One section's delay memory.
@@ -237,9 +338,17 @@ impl Biquad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Biquad, Coeffs};
+    use core::f32::consts::FRAC_1_SQRT_2;
+
+    use super::{Biquad, Coeffs, Pass, cascade};
 
     const RATE: f32 = 48_000.0;
+
+    /// What a whole cascade does at a frequency: its sections multiply, so their
+    /// decibels add. This is the same sum the browser draws the curve from.
+    fn cascade_db(sections: &[Coeffs], freq: f32) -> f32 {
+        sections.iter().map(|c| c.magnitude_db(freq, RATE)).sum()
+    }
 
     /// The gain this section applies to a steady sine at `freq`, measured by
     /// running one through it — the response as heard, not as calculated.
@@ -325,6 +434,95 @@ mod tests {
         for freq in [20.0, 1000.0, 20000.0] {
             assert!(Coeffs::BYPASS.magnitude_db(freq, RATE).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn a_cascade_is_butterworth_at_every_order() {
+        // Whatever its order, a Butterworth is flat in its passband and exactly
+        // 3 dB down at its corner. That is the property cascading identical
+        // sections would destroy, and the reason each section has its own Q.
+        for stages in 1..=4 {
+            let mut window = [Coeffs::BYPASS; 4];
+
+            for pass in [Pass::Low, Pass::High] {
+                let sections = cascade(pass, RATE, 1000.0, FRAC_1_SQRT_2, stages, &mut window);
+                assert_eq!(sections.len(), stages);
+
+                let corner = cascade_db(sections, 1000.0);
+                assert!(
+                    (corner + 3.0).abs() < 0.2,
+                    "{pass:?} of {stages} sections is {corner} dB at its corner"
+                );
+
+                let passband = match pass {
+                    Pass::Low => cascade_db(sections, 125.0),
+                    Pass::High => cascade_db(sections, 8000.0),
+                };
+                assert!(
+                    passband.abs() < 0.2,
+                    "{pass:?} of {stages} sections is {passband} dB in its passband"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cascade_falls_at_twelve_db_per_octave_per_section() {
+        // Which is what the slope parameter promises, and the only reason to
+        // spend sections on a filter that already had a corner.
+        for stages in 1..=4 {
+            let mut window = [Coeffs::BYPASS; 4];
+            let sections = cascade(Pass::Low, RATE, 200.0, FRAC_1_SQRT_2, stages, &mut window);
+            // Measured well inside the stopband but far from Nyquist, where the
+            // bilinear transform's warping would flatter the slope.
+            let octave = cascade_db(sections, 800.0) - cascade_db(sections, 1600.0);
+
+            assert!(
+                (octave - 12.0 * stages as f32).abs() < 0.5,
+                "{stages} sections fall {octave} dB across an octave"
+            );
+        }
+    }
+
+    #[test]
+    fn q_stays_a_resonance_control_at_every_slope() {
+        // A raised Q lifts the corner rather than being overruled by the order,
+        // so the control means the same thing wherever the slope is set.
+        for stages in 1..=4 {
+            let mut flat = [Coeffs::BYPASS; 4];
+            let mut peaked = [Coeffs::BYPASS; 4];
+
+            let neutral = cascade_db(
+                cascade(Pass::Low, RATE, 1000.0, FRAC_1_SQRT_2, stages, &mut flat),
+                1000.0,
+            );
+            let resonant = cascade_db(
+                cascade(Pass::Low, RATE, 1000.0, 2.0, stages, &mut peaked),
+                1000.0,
+            );
+
+            assert!(
+                resonant > neutral + 1.0,
+                "{stages} sections at Q 2 peak {resonant} dB against {neutral} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unused_section_of_a_window_passes_its_input_through() {
+        let mut window = [Coeffs::peaking(RATE, 1000.0, 1.0, 12.0); 4];
+        let sections = cascade(Pass::High, RATE, 100.0, FRAC_1_SQRT_2, 2, &mut window);
+
+        assert_eq!(sections.len(), 2);
+        assert_eq!(window[2], Coeffs::BYPASS);
+        assert_eq!(window[3], Coeffs::BYPASS);
+
+        // A filter that has been switched off leaves nothing of itself behind.
+        assert_eq!(
+            cascade(Pass::High, RATE, 100.0, FRAC_1_SQRT_2, 0, &mut window),
+            &[]
+        );
+        assert!(window.iter().all(|c| *c == Coeffs::BYPASS));
     }
 
     #[test]

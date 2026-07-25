@@ -6,16 +6,26 @@
 //! its samples go through. Neither restates the DSP, so neither can drift from
 //! it.
 
-use api::{ChainHost, PluginKind, SampleTarget};
-use dsp::Coeffs;
+use std::fmt::Write;
+
+use api::PluginKind;
 use dsp::descriptor::{compressor as comp, eq, expander as exp};
+use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
 use crate::state::Plugin;
 
-/// How finely the equalizer response is sampled. Smooth enough that the curve
-/// reads as continuous at any width the panel is given.
-const CURVE_POINTS: usize = 160;
+/// How finely the equalizer response is sampled across the plot.
+///
+/// The plot is [`Viewport::width`] units wide and stretched to whatever width its
+/// panel has, so this is a little finer than a point per two units: a segment
+/// stays under a couple of pixels at any size, and a bell reads as a curve
+/// rather than as the corners of one.
+const EQ_CURVE_POINTS: usize = 640;
+
+/// How finely a dynamics transfer curve is sampled. Its plot is a small square
+/// and its curve is nearly straight, so it needs far fewer points.
+const TRANSFER_POINTS: usize = 160;
 
 /// How a curve maps frequency and level onto a plot.
 ///
@@ -93,6 +103,12 @@ impl Viewport {
 
         (((self.ceiling_db - db) / span).clamp(0.0, 1.0)) * self.height
     }
+
+    /// The level at a fraction down the plot. The inverse of [`Self::y_of`],
+    /// and what turns a dragged handle back into a gain.
+    pub(crate) fn db_at(&self, fraction: f64) -> f64 {
+        self.ceiling_db - fraction.clamp(0.0, 1.0) * (self.ceiling_db + self.floor_db)
+    }
 }
 
 /// The frequency response of one equalizer, as an SVG path.
@@ -103,47 +119,86 @@ pub(crate) fn eq_response(plugin: &Plugin, rate: f32, view: &Viewport) -> String
     let mut sections: Vec<Coeffs> = Vec::new();
     let rate = rate.max(1.0);
 
+    // The frequencies the response is evaluated at whatever the uniform grid
+    // does. A narrow bell's peak is a single point on the curve, and a grid that
+    // steps over it draws a band shorter than the one being heard — so every
+    // section is sampled at its own frequency as well.
+    let mut corners: Vec<f64> = Vec::new();
+
+    // Wide enough for the steepest slope either pass filter can be set to; only
+    // the sections a slope actually asks for come back to be summed.
+    let mut window = [Coeffs::BYPASS; eq::MAX_STAGES];
+
     if plugin.flag(eq::HIGHPASS_ENABLED) {
-        sections.push(Coeffs::high_pass(
+        let freq = plugin.at(eq::HIGHPASS_FREQ);
+        corners.push(f64::from(freq));
+
+        sections.extend_from_slice(dsp::cascade(
+            Pass::High,
             rate,
-            plugin.at(eq::HIGHPASS_FREQ),
+            freq,
             plugin.at(eq::HIGHPASS_Q),
+            eq::stages(plugin.at(eq::HIGHPASS_SLOPE)),
+            &mut window,
         ));
     }
 
     if plugin.flag(eq::LOWPASS_ENABLED) {
-        sections.push(Coeffs::low_pass(
+        let freq = plugin.at(eq::LOWPASS_FREQ);
+        corners.push(f64::from(freq));
+
+        sections.extend_from_slice(dsp::cascade(
+            Pass::Low,
             rate,
-            plugin.at(eq::LOWPASS_FREQ),
+            freq,
             plugin.at(eq::LOWPASS_Q),
+            eq::stages(plugin.at(eq::LOWPASS_SLOPE)),
+            &mut window,
         ));
     }
 
-    for band in 0..eq::BANDS {
+    for band in 0..eq::bands(plugin.at(eq::BAND_COUNT)) {
         if !plugin.flag(eq::band(band, eq::BAND_ENABLED)) {
             continue;
         }
 
         let freq = plugin.at(eq::band(band, eq::BAND_FREQ));
-        let gain = plugin.at(eq::band(band, eq::BAND_GAIN));
         let q = plugin.at(eq::band(band, eq::BAND_Q));
 
-        sections.push(
-            match plugin.at(eq::band(band, eq::BAND_TYPE)).round() as i32 {
-                0 => Coeffs::peaking(rate, freq, q, gain),
-                1 => Coeffs::low_shelf(rate, freq, q, gain),
-                _ => Coeffs::high_shelf(rate, freq, q, gain),
-            },
-        );
+        // Its centre, and where it is half as wide either side of it: three
+        // points is what makes a narrow band read as round rather than as a
+        // spike, however finely the rest of the plot is sampled.
+        let half_width = 2f64.powf(0.5 / f64::from(q).max(0.1));
+        corners.push(f64::from(freq) / half_width);
+        corners.push(f64::from(freq));
+        corners.push(f64::from(freq) * half_width);
+
+        sections.push(Coeffs::band(
+            BandShape::from_index(plugin.at(eq::band(band, eq::BAND_TYPE))),
+            rate,
+            freq,
+            q,
+            plugin.at(eq::band(band, eq::BAND_GAIN)),
+        ));
     }
 
     let output_gain = plugin.at(eq::OUTPUT_GAIN) as f64;
-    let mut points = String::with_capacity(CURVE_POINTS * 14);
 
-    for i in 0..CURVE_POINTS {
-        let fraction = i as f64 / (CURVE_POINTS - 1) as f64;
-        let freq = view.freq_at(fraction);
+    // The uniform grid and the frequencies that had to be in it, in order: a
+    // polyline is only a curve if its points run across the plot.
+    let mut freqs = Vec::with_capacity(EQ_CURVE_POINTS + corners.len());
 
+    freqs.extend((0..EQ_CURVE_POINTS).map(|i| {
+        let fraction = i as f64 / (EQ_CURVE_POINTS - 1) as f64;
+        view.freq_at(fraction)
+    }));
+
+    freqs.append(&mut corners);
+    freqs.sort_by(f64::total_cmp);
+
+    let mut points = String::with_capacity(freqs.len() * 14);
+
+    for freq in freqs {
         // Cascaded sections multiply, so their decibels add.
         let db = sections
             .iter()
@@ -153,7 +208,10 @@ pub(crate) fn eq_response(plugin: &Plugin, rate: f32, view: &Viewport) -> String
 
         let x = view.x_of(freq);
         let y = view.y_of(db);
-        points.push_str(&format!("{x:.1},{y:.1} "));
+        // Written straight into the string: this runs a few hundred times per
+        // curve per frame, and formatting into a temporary first would allocate
+        // every one of them.
+        _ = write!(points, "{x:.1},{y:.1} ");
     }
 
     points
@@ -250,10 +308,10 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
         }
     };
 
-    let mut points = String::with_capacity(CURVE_POINTS * 14);
+    let mut points = String::with_capacity(TRANSFER_POINTS * 14);
 
-    for i in 0..CURVE_POINTS {
-        let db = SQ_MIN_DB + (SQ_MAX_DB - SQ_MIN_DB) * i as f64 / (CURVE_POINTS - 1) as f64;
+    for i in 0..TRANSFER_POINTS {
+        let db = SQ_MIN_DB + (SQ_MAX_DB - SQ_MIN_DB) * i as f64 / (TRANSFER_POINTS - 1) as f64;
         let x = x_of(db);
         let y = y_of(apply_makeup(out_db(db as f32), makeup) as f64);
         points.push_str(&format!("{x:.1},{y:.1} "));
@@ -370,66 +428,20 @@ fn fmt_db(db: f32) -> String {
     format!("{db:.1} dB")
 }
 
-#[derive(Properties, PartialEq)]
-pub(crate) struct EqPlotProps {
-    pub(crate) plugin: Plugin,
-    pub(crate) rate: f32,
-    pub(crate) target: SampleTarget,
-}
-
-/// An equalizer's response over the RTA of the channel it belongs to.
+/// The visualization a dynamics plugin has, beyond its own controls: a level
+/// against a level, which nothing else on screen does.
 ///
-/// The response remains visible while spectrum data is unavailable, so a band
-/// can still be dialled in before the first analyzer frame arrives.
-#[function_component(EqPlot)]
-pub(crate) fn eq_plot(props: &EqPlotProps) -> Html {
-    let class = if props.plugin.enabled {
-        "plugin-eq"
-    } else {
-        "plugin-eq plugin-eq-bypassed"
-    };
-
+/// An equalizer's own visualization is its editor — see
+/// [`crate::components::eq`] — because its curve is a thing to be dragged rather
+/// than only read.
+pub(crate) fn transfer(plugin: &Plugin, levels: api::PluginLevels) -> Html {
     html! {
-        <div {class}>
-            <crate::components::rta::Rta
-                target={Some(props.target)}
-                equalizers={vec![props.plugin.clone()]}
-                sample_rate={props.rate}
-                ceiling_db={18.0}
-            />
-        </div>
-    }
-}
-
-/// The visualization a plugin has, beyond its own controls.
-///
-/// An equalizer shows its response; a dynamics plugin shows a level against a
-/// level, which nothing else on screen does.
-pub(crate) fn visual(
-    plugin: &Plugin,
-    levels: api::PluginLevels,
-    rate: f32,
-    host: ChainHost,
-) -> Html {
-    match plugin.kind {
-        PluginKind::Eq => html! {
-            <EqPlot
-                plugin={plugin.clone()}
-                {rate}
-                target={match host {
-                    ChainHost::Port { id } => SampleTarget::Port { id },
-                    ChainHost::Bus { id } => SampleTarget::Bus { id },
-                }}
-            />
-        },
-        PluginKind::Compressor | PluginKind::Expander => html! {
-            <TransferCurve
-                plugin={plugin.clone()}
-                input_db={levels.input}
-                output_db={levels.output}
-                reduction_db={levels.reduction}
-            />
-        },
+        <TransferCurve
+            plugin={plugin.clone()}
+            input_db={levels.input}
+            output_db={levels.output}
+            reduction_db={levels.reduction}
+        />
     }
 }
 

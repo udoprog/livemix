@@ -16,7 +16,7 @@ pub mod biquad;
 pub mod descriptor;
 pub mod dynamics;
 
-pub use self::biquad::{Biquad, Coeffs};
+pub use self::biquad::{BandShape, Biquad, Coeffs, Pass, cascade};
 pub use self::descriptor::{
     INPUT_AUDIO, INPUT_SIDECHAIN, InputDesc, ParamDesc, PluginDescriptor, SignalRole, Unit,
     compressor, descriptor, eq, expander,

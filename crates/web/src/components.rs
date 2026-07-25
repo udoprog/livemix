@@ -36,6 +36,8 @@ pub(crate) use self::rta::Rta;
 
 mod plugin_curve;
 
+mod eq;
+
 mod plugins;
 pub(crate) use self::plugins::Plugins;
 

@@ -4,13 +4,16 @@
 //! rather than written out per plugin, so a parameter cannot exist in the audio
 //! engine without appearing here, or appear here without existing there.
 
-use api::{ChainHost, Insertion, PluginId, PluginKind};
-use dsp::{ParamDesc, Unit};
+use std::collections::VecDeque;
+
+use api::{ChainHost, Insertion, PluginId, PluginKind, SampleTarget};
+use dsp::{ParamDesc, Unit, eq};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::components::eq::{self as eq_ui, EqPlot, Move, Section};
 use crate::components::plugin_curve;
 use crate::error::{Error, ErrorSink, Message};
 use crate::state::Plugin;
@@ -19,6 +22,13 @@ use crate::{Global, GlobalSamples};
 /// How many steps a continuous parameter's slider has. Fine enough that a drag
 /// feels smooth on a frequency control spanning three decades.
 const STEPS: f64 = 1000.0;
+
+/// How many parameter edits may be in flight before the oldest is forgotten.
+///
+/// One gesture can be several edits — a dragged band moves in frequency and gain
+/// at once, and creating one writes a whole band's worth — and a forgotten handle
+/// takes with it the error its response might have carried.
+const PENDING_SETTINGS: usize = 8;
 
 pub(crate) enum Msg {
     SetGlobal(Global),
@@ -32,6 +42,16 @@ pub(crate) enum Msg {
     SetEnabled(PluginId, bool),
     SetInsertion(PluginId, Insertion),
     SetParam(PluginId, &'static ParamDesc, f32),
+    /// Work on one section of the equalizer being edited.
+    SelectSection(Section),
+    /// Engage or bypass one of its sections.
+    ToggleSection(PluginId, Section),
+    /// Put one of its sections where its handle has been dragged.
+    MoveSection(PluginId, Move),
+    /// Give it another band, and work on that.
+    AddBand(PluginId),
+    /// Take one of its bands away.
+    RemoveBand(PluginId, usize),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -53,9 +73,11 @@ pub(crate) struct Plugins {
     request: ws::Request,
     /// Parameter edits, kept apart so a knob drag never cancels a pending
     /// structural change (dropping a request cancels it).
-    setting: ws::Request,
+    settings: VecDeque<ws::Request>,
     /// Which slot's controls are on screen.
     selected: Option<PluginId>,
+    /// Which section of an equalizer they are the controls of.
+    section: Section,
 }
 
 impl Component for Plugins {
@@ -93,8 +115,9 @@ impl Component for Plugins {
             errors,
             _errors_handle,
             request: ws::Request::default(),
-            setting: ws::Request::default(),
+            settings: VecDeque::new(),
             selected: None,
+            section: Section::HighPass,
         }
     }
 
@@ -122,6 +145,12 @@ impl Component for Plugins {
                 }
             },
             Msg::Select(plugin_id) => {
+                // A section is a position inside one plugin; carrying it over to
+                // another would start its panel on a band it may not have.
+                if self.selected != Some(plugin_id) {
+                    self.section = Section::HighPass;
+                }
+
                 self.selected = Some(plugin_id);
                 true
             }
@@ -196,18 +225,97 @@ impl Component for Plugins {
                 true
             }
             Msg::SetParam(plugin_id, param, value) => {
-                self.setting = self
-                    .ws
-                    .request()
-                    .body(api::SetPluginSettingRequest {
-                        host,
-                        plugin_id,
-                        key: param.key,
-                        value: param.encode(value),
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
+                self.set_param(ctx, plugin_id, param, value);
+                true
+            }
+            Msg::SelectSection(section) => {
+                self.section = section;
+                true
+            }
+            Msg::ToggleSection(plugin_id, section) => {
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
 
+                let param = eq_ui::param(section.enabled());
+                let engaged = if plugin.flag(section.enabled()) {
+                    0.0
+                } else {
+                    1.0
+                };
+                self.set_param(ctx, plugin_id, param, engaged);
+                true
+            }
+            Msg::MoveSection(plugin_id, moved) => {
+                let freq = eq_ui::param(moved.section.freq());
+                self.set_param(ctx, plugin_id, freq, moved.freq);
+
+                if let (Some(index), Some(gain)) = (moved.section.gain(), moved.gain) {
+                    let param = eq_ui::param(index);
+                    self.set_param(ctx, plugin_id, param, gain);
+                }
+
+                true
+            }
+            Msg::AddBand(plugin_id) => {
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
+
+                let count = eq_ui::bands(&plugin);
+
+                if count >= eq::MAX_BANDS {
+                    return false;
+                }
+
+                // The new band is written out at its slot's defaults rather than
+                // left as whatever that slot last held, so adding one is the
+                // same gesture every time: a flat bell in a gap in the spectrum.
+                for field in [eq::BAND_TYPE, eq::BAND_FREQ, eq::BAND_GAIN, eq::BAND_Q] {
+                    let param = eq_ui::param(eq::band(count, field));
+                    self.set_param(ctx, plugin_id, param, param.default);
+                }
+
+                // Engaged, because a flat bell does nothing to the signal until
+                // it is dragged, and a handle that has to be switched on before
+                // it responds looks like one that is broken.
+                let enabled = eq_ui::param(eq::band(count, eq::BAND_ENABLED));
+                self.set_param(ctx, plugin_id, enabled, 1.0);
+
+                let bands = eq_ui::param(eq::BAND_COUNT);
+                self.set_param(ctx, plugin_id, bands, (count + 1) as f32);
+
+                self.section = Section::Band(count);
+                true
+            }
+            Msg::RemoveBand(plugin_id, index) => {
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
+
+                let count = eq_ui::bands(&plugin);
+
+                if index >= count {
+                    return false;
+                }
+
+                // The bands are summed rather than run in order, so which slot
+                // holds which band means nothing to the sound. The last one
+                // therefore moves into the gap, instead of every band after this
+                // one shifting down — which would be a write per parameter of
+                // each of them for a result that sounds the same.
+                let last = count - 1;
+
+                if index != last {
+                    for field in 0..eq::BAND_STRIDE {
+                        let from = eq_ui::param(eq::band(last, field));
+                        let into = eq_ui::param(eq::band(index, field));
+                        self.set_param(ctx, plugin_id, into, plugin.value(from));
+                    }
+                }
+
+                let bands = eq_ui::param(eq::BAND_COUNT);
+                self.set_param(ctx, plugin_id, bands, last as f32);
                 true
             }
         }
@@ -284,6 +392,50 @@ impl Plugins {
         crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
         Ok(())
     }
+
+    /// One plugin of a host's chain, as the server last described it.
+    ///
+    /// Copied out rather than borrowed: what it is read for is deciding what to
+    /// send, and the state it lives in must not be borrowed while that happens.
+    fn plugin(&self, host: ChainHost, plugin_id: PluginId) -> Option<Plugin> {
+        self.global
+            .plugins()
+            .borrow()
+            .chain(host)
+            .iter()
+            .find(|p| p.id == plugin_id)
+            .cloned()
+    }
+
+    /// Send one parameter edit.
+    ///
+    /// The handle joins a short queue rather than replacing the last one, so a
+    /// gesture that moves two parameters at once has both of them answered for.
+    fn set_param(
+        &mut self,
+        ctx: &Context<Self>,
+        plugin_id: PluginId,
+        param: &'static ParamDesc,
+        value: f32,
+    ) {
+        let request = self
+            .ws
+            .request()
+            .body(api::SetPluginSettingRequest {
+                host: ctx.props().host,
+                plugin_id,
+                key: param.key,
+                value: param.encode(value),
+            })
+            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+            .send();
+
+        self.settings.push_back(request);
+
+        while self.settings.len() > PENDING_SETTINGS {
+            self.settings.pop_front();
+        }
+    }
 }
 
 impl Plugins {
@@ -358,11 +510,6 @@ impl Plugins {
         // within the small shift a different rate would cause.
         let rate = if rate > 0 { rate as f32 } else { 48_000.0 };
 
-        let controls = plugin
-            .params()
-            .iter()
-            .map(|param| self.control(ctx, plugin, param));
-
         let insertion = plugin.insertion;
         let onmove = link.callback(move |_: MouseEvent| {
             let flipped = if insertion.is_post_fader() {
@@ -374,6 +521,26 @@ impl Plugins {
             Msg::SetInsertion(id, flipped)
         });
 
+        // An equalizer has more parameters than a panel holds, nearly all of them
+        // belonging to one band or another, so it edits a section at a time.
+        // Everything else is small enough to put every control on screen at once.
+        let body = match plugin.kind {
+            PluginKind::Eq => self.equalizer(ctx, plugin, rate),
+            PluginKind::Compressor | PluginKind::Expander => {
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <>
+                        { plugin_curve::transfer(plugin, levels) }
+                        <div class="plugin-params">{ for controls }</div>
+                    </>
+                }
+            }
+        };
+
         html! {
             <div class="plugin-editor" data-test="plugin-editor">
                 <header class="plugin-editor-head">
@@ -382,14 +549,135 @@ impl Plugins {
                         {insertion.to_chain().label()}
                     </button>
                 </header>
-                { plugin_curve::visual(plugin, levels, rate, ctx.props().host) }
-                <div class="plugin-params">{ for controls }</div>
+                {body}
             </div>
         }
     }
 
+    /// Which section of an equalizer is being worked on.
+    ///
+    /// A band that has since been taken away falls back to the high-pass, so the
+    /// panel is never showing the controls of something that is no longer there.
+    fn section_of(&self, plugin: &Plugin) -> Section {
+        match self.section {
+            Section::Band(index) if index >= eq_ui::bands(plugin) => Section::HighPass,
+            section => section,
+        }
+    }
+
+    /// The equalizer's editor: its response with a handle per section, the
+    /// sections themselves, and the controls of whichever one is selected.
+    fn equalizer(&self, ctx: &Context<Self>, plugin: &Plugin, rate: f32) -> Html {
+        let target = match ctx.props().host {
+            ChainHost::Port { id } => SampleTarget::Port { id },
+            ChainHost::Bus { id } => SampleTarget::Bus { id },
+        };
+
+        let id = plugin.id;
+        let link = ctx.link();
+        let selected = self.section_of(plugin);
+        let bands = eq_ui::bands(plugin);
+        let enabled = plugin.flag(selected.enabled());
+
+        // Every section says what it is and where it sits, so choosing one to
+        // work on does not mean remembering which band was which.
+        let sections = Section::all(plugin).map(|section| {
+            let onclick = link.callback(move |_: MouseEvent| Msg::SelectSection(section));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!(
+                        "eq-section",
+                        (section == selected).then_some("selected"),
+                        (!plugin.flag(section.enabled())).then_some("bypassed"),
+                    )}
+                    {onclick}
+                >
+                    {section.title(plugin)}
+                </button>
+            }
+        });
+
+        let add = (bands < eq::MAX_BANDS).then(|| {
+            let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id));
+
+            html! {
+                <button type="button" class="eq-section eq-add" {onclick} title="Add a band">
+                    {"+ Band"}
+                </button>
+            }
+        });
+
+        let remove = match selected {
+            Section::Band(index) => {
+                let onclick = link.callback(move |_: MouseEvent| Msg::RemoveBand(id, index));
+
+                Some(html! {
+                    <button class="plugin-remove" {onclick} title="Remove this band">
+                        <span class="icon trash" />
+                    </button>
+                })
+            }
+            // A pass filter is part of what an equalizer is rather than something
+            // it was given, so it is bypassed rather than removed.
+            Section::HighPass | Section::LowPass => None,
+        };
+
+        let ontoggle = link.callback(move |_: MouseEvent| Msg::ToggleSection(id, selected));
+
+        // Inside a section's own panel the leading part of a key only repeats
+        // what the panel is titled, so `band[2].freq` reads as `Freq`.
+        let controls = selected.params().into_iter().map(|index| {
+            let param = eq_ui::param(index);
+            let name = param.key.rsplit('.').next().unwrap_or(param.key);
+            self.control(ctx, plugin, param, label_of(name))
+        });
+
+        let output = eq_ui::param(eq::OUTPUT_GAIN);
+
+        html! {
+            <>
+                <EqPlot
+                    plugin={plugin.clone()}
+                    {rate}
+                    {target}
+                    {selected}
+                    onselect={link.callback(Msg::SelectSection)}
+                    onmove={link.callback(move |moved: Move| Msg::MoveSection(id, moved))}
+                    ontoggle={link.callback(move |section: Section| Msg::ToggleSection(id, section))}
+                />
+                <div class="eq-sections">
+                    { for sections }
+                    {add}
+                </div>
+                <header class="eq-section-head">
+                    <button
+                        class="plugin-power"
+                        onclick={ontoggle}
+                        title={if enabled { "Bypass" } else { "Engage" }}
+                    >
+                        <span class="icon power" />
+                    </button>
+                    <h6 class="eq-section-title">{selected.title(plugin)}</h6>
+                    {remove}
+                </header>
+                <div class="plugin-params">
+                    { for controls }
+                    { self.control(ctx, plugin, output, label_of(output.key)) }
+                </div>
+            </>
+        }
+    }
+
     /// One parameter's control, chosen by what the parameter means.
-    fn control(&self, ctx: &Context<Self>, plugin: &Plugin, param: &'static ParamDesc) -> Html {
+    fn control(
+        &self,
+        ctx: &Context<Self>,
+        plugin: &Plugin,
+        param: &'static ParamDesc,
+        name: String,
+    ) -> Html {
         let id = plugin.id;
         let link = ctx.link();
         let value = plugin.value(param);
@@ -409,24 +697,47 @@ impl Plugins {
                     <input type="checkbox" {checked} {onchange} />
                 }
             }
+            // A choice cycles on click rather than opening a menu. With a
+            // handful of options a menu is more work than the change it makes,
+            // and either way the control is already showing which one is
+            // current, so it says what it is without being opened.
             Unit::Choice(names) => {
-                let onchange = link.callback(move |e: Event| {
-                    let index = e
-                        .target_dyn_into::<HtmlSelectElement>()
-                        .map(|el| el.selected_index())
-                        .unwrap_or(0)
-                        .max(0) as f32;
+                let selected = value.round().max(0.0) as usize;
+                let next = match names.len() {
+                    0 => 0.0,
+                    len => ((selected + 1) % len) as f32,
+                };
 
-                    Msg::SetParam(id, param, index)
+                let onclick = link.callback(move |_: MouseEvent| Msg::SetParam(id, param, next));
+
+                html! {
+                    <button type="button" class="plugin-cycle" {onclick}>
+                        {names.get(selected).copied().unwrap_or("—")}
+                    </button>
+                }
+            }
+            // A count is small and whole, so its control counts rather than
+            // sweeps: every position on it is a number of things.
+            Unit::Count => {
+                let oninput = link.callback(move |e: InputEvent| {
+                    let count = e
+                        .target_dyn_into::<HtmlInputElement>()
+                        .map(|el| el.value_as_number())
+                        .unwrap_or(f64::from(param.default));
+
+                    Msg::SetParam(id, param, count as f32)
                 });
 
-                let selected = value.round() as usize;
-
-                let options = names.iter().enumerate().map(|(index, name)| {
-                    html! { <option selected={index == selected}>{*name}</option> }
-                });
-
-                html! { <select {onchange}>{ for options }</select> }
+                html! {
+                    <input
+                        type="range"
+                        min={param.min.to_string()}
+                        max={param.max.to_string()}
+                        step="1"
+                        value={value.round().to_string()}
+                        {oninput}
+                    />
+                }
             }
             _ => {
                 let oninput = link.callback(move |e: InputEvent| {
@@ -450,15 +761,40 @@ impl Plugins {
             }
         };
 
+        // A cycle button already reads as its own value, so the reading beside it
+        // would only say the same thing twice. The cell stays, empty, to keep
+        // every row's control the same width as the rows around it.
+        let cycling = matches!(param.unit, Unit::Choice(..));
+
+        let reading = html! {
+            <>
+                <span class="plugin-param-name">{name}</span>
+                {body}
+                <span class="plugin-param-value">
+                    { if cycling { String::new() } else { format_value(param, value) } }
+                </span>
+            </>
+        };
+
+        // A `<label>` forwards a click anywhere on it to its control, which for a
+        // button means that reading the row's name would change its value. A row
+        // that cycles is therefore a plain row, and resets from its own control
+        // rather than from a double-click that would cycle it twice on the way.
+        if cycling {
+            return html! {
+                <div class="plugin-param" title={format!("{} — click to cycle", param.key)}>
+                    {reading}
+                </div>
+            };
+        }
+
         html! {
             <label
                 class="plugin-param"
                 title={format!("{} — Double-click to reset", param.key)}
                 ondblclick={onreset}
             >
-                <span class="plugin-param-name">{label_of(param.key)}</span>
-                {body}
-                <span class="plugin-param-value">{format_value(param, value)}</span>
+                {reading}
             </label>
         }
     }
@@ -534,9 +870,10 @@ fn from_slider(param: &ParamDesc, position: f64) -> f32 {
 }
 
 /// A parameter's value, as it should read on screen.
-fn format_value(param: &ParamDesc, value: f32) -> String {
+pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
     match param.unit {
         Unit::Bool => if value >= 0.5 { "on" } else { "off" }.to_owned(),
+        Unit::Count => format!("{value:.0}"),
         Unit::Choice(names) => names
             .get(value.round().max(0.0) as usize)
             .copied()

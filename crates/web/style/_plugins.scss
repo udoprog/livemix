@@ -174,6 +174,139 @@
     width: 100%;
 }
 
+// A choice's control, which is the choice: it names the current option and
+// moves to the next one when clicked, so nothing has to be opened to see or to
+// change what it is set to.
+.plugin-cycle {
+    min-width: 0;
+    width: 100%;
+    padding: 0.15rem 0.4rem;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    background: color.scale($input-background, $lightness: 8%);
+    color: $text-color;
+    font: inherit;
+    font-size: 0.95em;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+        border-color: $link-color;
+        background: color.scale($input-background, $lightness: 20%);
+    }
+}
+
+// One button per section of an equalizer, each saying what it is and where it
+// sits, so the panel below only has to hold one section's controls.
+.eq-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.eq-section {
+    padding: 0.2rem 0.45rem;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    background: color.scale($input-background, $lightness: -15%);
+    color: $text-color;
+    font: inherit;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+        background: color.scale($input-background, $lightness: 6%);
+    }
+
+    &.selected {
+        border-color: $link-color;
+        background: color.scale($link-color, $lightness: -30%);
+        color: white;
+    }
+
+    // A bypassed section keeps its place and its name: what it would do stays
+    // legible while it is out of circuit.
+    &.bypassed {
+        opacity: 0.5;
+    }
+}
+
+.eq-add {
+    border-style: dashed;
+}
+
+.eq-section-head {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.eq-section-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.85em;
+    color: $heading-color;
+}
+
+// A section's handle, sitting on the plot at the frequency and gain it is set
+// to. HTML rather than SVG because the plot is stretched to its panel, which
+// would squash a circle drawn inside it into an ellipse.
+.eq-handle {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 1.45rem;
+    height: 1.45rem;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    // Sized and weighted to be read against a moving spectrum rather than a
+    // blank background, which is the only place these are ever seen.
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+
+    // Dark on light and light on dark: the plot's own colours sit between the
+    // two, so a handle is legible whatever it happens to be sitting over.
+    &.on {
+        border: 2px solid rgba(0, 0, 0, 0.55);
+        background: $link-color;
+        color: $dark-text-color;
+    }
+
+    // Engaged or not, a handle stays where it is and stays draggable. Filled
+    // dark is how it says it is not doing anything to the signal yet.
+    &.off {
+        border: 2px dashed rgba(255, 255, 255, 0.8);
+        background: rgba(0, 0, 0, 0.8);
+        color: $light-text-color;
+    }
+
+    &.selected {
+        box-shadow:
+            0 0 0 2px rgba(255, 255, 255, 0.9),
+            0 1px 4px rgba(0, 0, 0, 0.8);
+    }
+}
+
+// Takes the pointer for the whole of a drag, so the gesture is not interrupted
+// by whatever the pointer passes over on the way.
+.eq-handle-shield {
+    position: absolute;
+    inset: 0;
+    cursor: grabbing;
+    touch-action: none;
+}
+
 .plugin-empty {
     display: grid;
     place-items: center;

@@ -1,0 +1,478 @@
+//! The equalizer's editor: what it is made of, and the handles that put every
+//! part of it on the analyzer where it can be dragged.
+//!
+//! An equalizer has more parameters than fit on a panel at once, and all but a
+//! handful of them belong to one band or another. The editor therefore works on
+//! one section at a time — a pass filter or a band — and the plot is how a
+//! section is chosen: every one of them is a handle sitting at the frequency and
+//! gain it is set to, so what there is to edit and where it is doing something
+//! are the same picture.
+
+use api::{PluginKind, SampleTarget};
+use dsp::{ParamDesc, descriptor, eq};
+use web_sys::Element;
+use yew::prelude::*;
+
+use crate::components::plugin_curve::Viewport;
+use crate::components::plugins;
+use crate::state::Plugin;
+
+/// One thing an equalizer's editor works on at a time.
+///
+/// The two pass filters are sections like any band: they have a corner
+/// frequency, they are engaged and bypassed, and they sit somewhere on the
+/// spectrum — which is why the editor does not hold them apart from the bands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Section {
+    HighPass,
+    LowPass,
+    Band(usize),
+}
+
+impl Section {
+    /// The sections an equalizer has right now: its two pass filters, then one
+    /// per band it has been given.
+    pub(crate) fn all(plugin: &Plugin) -> impl Iterator<Item = Section> {
+        [Section::HighPass, Section::LowPass]
+            .into_iter()
+            .chain((0..bands(plugin)).map(Section::Band))
+    }
+
+    /// The toggle that engages this section.
+    pub(crate) fn enabled(self) -> usize {
+        match self {
+            Section::HighPass => eq::HIGHPASS_ENABLED,
+            Section::LowPass => eq::LOWPASS_ENABLED,
+            Section::Band(index) => eq::band(index, eq::BAND_ENABLED),
+        }
+    }
+
+    /// Its corner or centre frequency, which is where it sits across the plot.
+    pub(crate) fn freq(self) -> usize {
+        match self {
+            Section::HighPass => eq::HIGHPASS_FREQ,
+            Section::LowPass => eq::LOWPASS_FREQ,
+            Section::Band(index) => eq::band(index, eq::BAND_FREQ),
+        }
+    }
+
+    /// Its gain, for a section that has one.
+    ///
+    /// A pass filter has none: it removes what is past its corner rather than
+    /// turning it up or down, so its handle rides the unity line.
+    pub(crate) fn gain(self) -> Option<usize> {
+        match self {
+            Section::HighPass | Section::LowPass => None,
+            Section::Band(index) => Some(eq::band(index, eq::BAND_GAIN)),
+        }
+    }
+
+    /// The controls this section puts on screen, in the order they read in.
+    ///
+    /// Its enable toggle is not among them: whether a section is in circuit is a
+    /// property of the section rather than a value of it, and it belongs beside
+    /// the section's name.
+    pub(crate) fn params(self) -> Vec<usize> {
+        match self {
+            Section::HighPass => vec![eq::HIGHPASS_FREQ, eq::HIGHPASS_SLOPE, eq::HIGHPASS_Q],
+            Section::LowPass => vec![eq::LOWPASS_FREQ, eq::LOWPASS_SLOPE, eq::LOWPASS_Q],
+            Section::Band(index) => vec![
+                eq::band(index, eq::BAND_TYPE),
+                eq::band(index, eq::BAND_FREQ),
+                eq::band(index, eq::BAND_GAIN),
+                eq::band(index, eq::BAND_Q),
+            ],
+        }
+    }
+
+    /// What this section is, and where: `Bell at 800 Hz`.
+    ///
+    /// A band names the shape it is set to rather than the slot it occupies.
+    /// Which slot holds which band is how they are stored; what it is doing to
+    /// the sound is what is being edited.
+    pub(crate) fn title(self, plugin: &Plugin) -> String {
+        let kind = match self {
+            Section::HighPass => "High pass",
+            Section::LowPass => "Low pass",
+            Section::Band(index) => eq::TYPES
+                .get(plugin.at(eq::band(index, eq::BAND_TYPE)).round().max(0.0) as usize)
+                .copied()
+                .unwrap_or("Band"),
+        };
+
+        let freq = self.freq();
+        format!(
+            "{kind} at {}",
+            plugins::format_value(param(freq), plugin.at(freq))
+        )
+    }
+
+    /// The couple of characters that fit inside a handle.
+    fn tag(self) -> String {
+        match self {
+            Section::HighPass => "HP".to_owned(),
+            Section::LowPass => "LP".to_owned(),
+            Section::Band(index) => (index + 1).to_string(),
+        }
+    }
+}
+
+/// How many bands an equalizer currently has.
+pub(crate) fn bands(plugin: &Plugin) -> usize {
+    eq::bands(plugin.at(eq::BAND_COUNT))
+}
+
+/// One of the equalizer's parameters, by descriptor index.
+///
+/// Every index passed here comes from the descriptor's own constants, so a
+/// missing one would mean the table and the constants naming it had come apart.
+pub(crate) fn param(index: usize) -> &'static ParamDesc {
+    descriptor(PluginKind::Eq)
+        .param(index)
+        .expect("equalizer parameter index must name a parameter")
+}
+
+/// Where a dragged handle has been put.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Move {
+    pub(crate) section: Section,
+    pub(crate) freq: f32,
+    /// The gain it was dragged to, for a section that has one.
+    pub(crate) gain: Option<f32>,
+}
+
+pub(crate) enum Msg {
+    /// A handle was taken hold of, which is also how its section is selected.
+    Grab(Section),
+    /// The pointer moved while a handle was held, onto a frequency and a level.
+    Drag(f64, f64),
+    /// The handle was let go, or the pointer left the plot with it.
+    Drop,
+}
+
+/// A handle being dragged, and where it has got to.
+///
+/// Kept here as well as sent to the server so a dragged handle follows the
+/// pointer without waiting to be told where it is; the values are clamped the
+/// same way the server clamps them, so the two never disagree about the result.
+#[derive(Clone, Copy)]
+struct Drag {
+    section: Section,
+    freq: f32,
+    gain: Option<f32>,
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    pub(crate) plugin: Plugin,
+    /// The graph's sample rate, which the response is designed for.
+    pub(crate) rate: f32,
+    /// Whose spectrum the response is laid over.
+    pub(crate) target: SampleTarget,
+    /// The section whose controls the editor is showing.
+    pub(crate) selected: Section,
+    pub(crate) onselect: Callback<Section>,
+    pub(crate) onmove: Callback<Move>,
+    pub(crate) ontoggle: Callback<Section>,
+}
+
+/// An equalizer's response over the analyzer of whatever it is inserted on, with
+/// a handle for every section.
+///
+/// The response remains visible while spectrum data is unavailable, so a band
+/// can still be dialled in before the first analyzer frame arrives.
+pub(crate) struct EqPlot {
+    drag: Option<Drag>,
+}
+
+impl Component for EqPlot {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(_: &Context<Self>) -> Self {
+        Self { drag: None }
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            Msg::Grab(section) => {
+                let plugin = &ctx.props().plugin;
+
+                self.drag = Some(Drag {
+                    section,
+                    freq: plugin.at(section.freq()),
+                    gain: section.gain().map(|index| plugin.at(index)),
+                });
+
+                ctx.props().onselect.emit(section);
+                true
+            }
+            Msg::Drag(freq, db) => {
+                let Some(drag) = self.drag else {
+                    return false;
+                };
+
+                let freq = clamp(param(drag.section.freq()), freq as f32);
+
+                // Whatever the plot shows can be dragged to: the level under the
+                // pointer is the level the band is set to, right down to the
+                // bottom of the axis. Only what the parameter itself cannot hold
+                // is taken off.
+                let gain = drag
+                    .section
+                    .gain()
+                    .map(|index| clamp(param(index), db as f32));
+
+                if drag.freq == freq && drag.gain == gain {
+                    return false;
+                }
+
+                self.drag = Some(Drag { freq, gain, ..drag });
+
+                ctx.props().onmove.emit(Move {
+                    section: drag.section,
+                    freq,
+                    gain,
+                });
+
+                true
+            }
+            Msg::Drop => self.drag.take().is_some(),
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let props = ctx.props();
+
+        let overlay = {
+            let plugin = props.plugin.clone();
+            let selected = props.selected;
+            let ontoggle = props.ontoggle.clone();
+            let drag = self.drag;
+            let link = ctx.link().clone();
+
+            Callback::from(move |view: Viewport| {
+                handles(&plugin, &view, selected, drag, &link, &ontoggle)
+            })
+        };
+
+        let class = if props.plugin.enabled {
+            "plugin-eq"
+        } else {
+            "plugin-eq plugin-eq-bypassed"
+        };
+
+        html! {
+            <div {class}>
+                <crate::components::rta::Rta
+                    target={Some(props.target)}
+                    equalizers={vec![props.plugin.clone()]}
+                    sample_rate={props.rate}
+                    // The plot covers the whole of the gain a band can be
+                    // dialled to, so every value a handle can be dragged to is
+                    // somewhere on it.
+                    ceiling_db={f64::from(eq::MAX_GAIN_DB)}
+                    overlay={Some(overlay)}
+                />
+            </div>
+        }
+    }
+}
+
+/// A value as the parameter it belongs to will store it.
+fn clamp(param: &ParamDesc, value: f32) -> f32 {
+    value.clamp(param.min, param.max)
+}
+
+/// Every section of an equalizer as a handle over the plot.
+///
+/// The handles are HTML rather than SVG deliberately: the plot is stretched to
+/// whatever shape its panel has (`preserveAspectRatio="none"`), which would
+/// squash a circle drawn inside it into an ellipse. The axis labels are overlaid
+/// for the same reason.
+fn handles(
+    plugin: &Plugin,
+    view: &Viewport,
+    selected: Section,
+    drag: Option<Drag>,
+    link: &yew::html::Scope<EqPlot>,
+    ontoggle: &Callback<Section>,
+) -> Html {
+    let dots = Section::all(plugin)
+        .map(|section| {
+            // A handle being dragged is drawn where the pointer has put it,
+            // rather than where the last broadcast said it was.
+            let held = drag.filter(|drag| drag.section == section);
+
+            let freq = match held {
+                Some(drag) => drag.freq,
+                None => plugin.at(section.freq()),
+            };
+
+            let gain = match (held, section.gain()) {
+                (Some(drag), _) => drag.gain.unwrap_or(0.0),
+                (None, Some(index)) => plugin.at(index),
+                (None, None) => 0.0,
+            };
+
+            let x = view.x_of(f64::from(freq)) / view.width * 100.0;
+            let y = view.y_of(f64::from(gain)) / view.height * 100.0;
+
+            let enabled = plugin.flag(section.enabled());
+            let onpointerdown = link.callback(move |e: PointerEvent| {
+                // Otherwise the browser starts a selection or a native drag out
+                // of the gesture.
+                e.prevent_default();
+                Msg::Grab(section)
+            });
+
+            let ondblclick = {
+                let ontoggle = ontoggle.clone();
+                Callback::from(move |_: MouseEvent| ontoggle.emit(section))
+            };
+
+            html! {
+                <div
+                    class={classes!(
+                        "eq-handle",
+                        if enabled { "on" } else { "off" },
+                        (section == selected).then_some("selected"),
+                    )}
+                    style={format!("left: {x:.3}%; top: {y:.3}%")}
+                    title={format!(
+                        "{} — drag to move, double-click to {}",
+                        section.title(plugin),
+                        if enabled { "bypass" } else { "engage" },
+                    )}
+                    {onpointerdown}
+                    {ondblclick}
+                >
+                    {section.tag()}
+                </div>
+            }
+        })
+        .collect::<Html>();
+
+    // While a handle is held, one surface over the whole plot takes the pointer.
+    // The gesture then continues wherever it goes, and cannot be interrupted by
+    // whatever it happens to pass over on the way.
+    let shield = drag.is_some().then(|| {
+        let view = *view;
+
+        let onpointermove = link.batch_callback(move |e: PointerEvent| {
+            let target = e.target_dyn_into::<Element>()?;
+            let rect = target.get_bounding_client_rect();
+
+            if rect.width() <= 0.0 || rect.height() <= 0.0 {
+                return None;
+            }
+
+            let across = ((f64::from(e.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let down = ((f64::from(e.client_y()) - rect.top()) / rect.height()).clamp(0.0, 1.0);
+
+            Some(Msg::Drag(view.freq_at(across), view.db_at(down)))
+        });
+
+        let onpointerup = link.callback(|_: PointerEvent| Msg::Drop);
+        let onpointerleave = link.callback(|_: PointerEvent| Msg::Drop);
+
+        html! {
+            <div class="eq-handle-shield" {onpointermove} {onpointerup} {onpointerleave} />
+        }
+    });
+
+    html! {
+        <>
+            {dots}
+            {shield}
+        </>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use api::{Insertion, PluginId, PluginKind, PluginValue};
+    use dsp::eq;
+
+    use crate::state::Plugin;
+
+    use super::{Section, bands, param};
+
+    fn plugin() -> Plugin {
+        Plugin {
+            id: PluginId::new(1),
+            kind: PluginKind::Eq,
+            insertion: Insertion::PreFader,
+            order: 0,
+            enabled: true,
+            settings: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn an_equalizer_is_its_pass_filters_and_the_bands_it_has() {
+        let mut plugin = plugin();
+
+        assert_eq!(bands(&plugin), eq::DEFAULT_BANDS);
+        assert_eq!(
+            Section::all(&plugin).count(),
+            eq::DEFAULT_BANDS + 2,
+            "the two pass filters are sections too"
+        );
+
+        plugin
+            .settings
+            .insert("bands".to_owned(), PluginValue::Int(0));
+
+        assert_eq!(
+            Section::all(&plugin).collect::<Vec<_>>(),
+            [Section::HighPass, Section::LowPass],
+            "an equalizer with no bands is still two pass filters"
+        );
+    }
+
+    #[test]
+    fn a_section_is_named_by_what_it_does_and_where() {
+        let mut plugin = plugin();
+
+        assert_eq!(
+            Section::Band(2).title(&plugin),
+            "Bell at 800 Hz",
+            "a band names the shape it is set to"
+        );
+        assert_eq!(Section::LowPass.title(&plugin), "Low pass at 12.00 kHz");
+        assert_eq!(Section::HighPass.title(&plugin), "High pass at 80 Hz");
+
+        plugin
+            .settings
+            .insert("band[2].type".to_owned(), PluginValue::Int(1));
+        plugin
+            .settings
+            .insert("band[2].freq".to_owned(), PluginValue::Float(120.0));
+
+        assert_eq!(Section::Band(2).title(&plugin), "Low shelf at 120 Hz");
+    }
+
+    #[test]
+    fn only_a_band_has_a_gain_to_be_dragged_to() {
+        assert_eq!(Section::HighPass.gain(), None);
+        assert_eq!(Section::LowPass.gain(), None);
+        assert_eq!(
+            Section::Band(3).gain(),
+            Some(eq::band(3, eq::BAND_GAIN)),
+            "a band's handle is dragged in two directions"
+        );
+
+        // A pass filter's slope is among its controls; that it was not is the
+        // reason a low-pass could only ever be 12 dB/octave.
+        assert!(Section::LowPass.params().contains(&eq::LOWPASS_SLOPE));
+        assert_eq!(param(eq::LOWPASS_SLOPE).key, "lowpass.slope");
+
+        // A section never offers its own enable toggle as a control.
+        for section in [Section::HighPass, Section::LowPass, Section::Band(0)] {
+            assert!(!section.params().contains(&section.enabled()));
+        }
+    }
+}

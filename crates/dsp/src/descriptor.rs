@@ -67,6 +67,9 @@ pub enum Unit {
     Bool,
     /// One of a fixed set of choices. Stored as its index.
     Choice(&'static [&'static str]),
+    /// A whole number of things, such as how many bands an equalizer has.
+    /// Stored as an integer.
+    Count,
 }
 
 impl Unit {
@@ -74,7 +77,7 @@ impl Unit {
     /// integers rather than reals.
     #[inline]
     pub const fn is_discrete(self) -> bool {
-        matches!(self, Unit::Bool | Unit::Choice(..))
+        matches!(self, Unit::Bool | Unit::Choice(..) | Unit::Count)
     }
 
     /// The suffix to show after a value, if any.
@@ -85,7 +88,7 @@ impl Unit {
             Unit::Hz => " Hz",
             Unit::Ratio => ":1",
             Unit::Ms => " ms",
-            Unit::Q | Unit::Bool | Unit::Choice(..) => "",
+            Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
         }
     }
 }
@@ -148,6 +151,10 @@ impl ParamDesc {
             default as f32,
             Unit::Choice(names),
         )
+    }
+
+    const fn count(key: &'static str, max: usize, default: usize) -> Self {
+        Self::new(key, 0.0, max as f32, default as f32, Unit::Count)
     }
 
     /// A stored value as the number the audio thread works in.
@@ -271,20 +278,46 @@ pub mod eq {
     /// The filter shape a band takes.
     pub static TYPES: &[&str] = &["Bell", "Low shelf", "High shelf"];
 
-    pub const HIGHPASS_ENABLED: usize = 0;
-    pub const HIGHPASS_FREQ: usize = 1;
-    pub const HIGHPASS_Q: usize = 2;
-    pub const LOWPASS_ENABLED: usize = 3;
-    pub const LOWPASS_FREQ: usize = 4;
-    pub const LOWPASS_Q: usize = 5;
-    pub const OUTPUT_GAIN: usize = 6;
+    /// The slopes a pass filter can be set to. A slope's index is one less than
+    /// the number of second-order sections the filter is built from, so this
+    /// table's length is what decides how steep a filter can get.
+    pub static SLOPES: &[&str] = &["12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"];
 
-    /// How many bells the equalizer has. Fixed, so an instance's whole state is
-    /// an array and nothing about it ever allocates.
-    pub const BANDS: usize = 6;
+    /// The most sections a pass filter uses, which is what the last entry of
+    /// [`SLOPES`] asks for.
+    pub const MAX_STAGES: usize = SLOPES.len();
+
+    /// How many bands an equalizer can be given.
+    ///
+    /// A ceiling rather than a fixed count: an instance's whole state is still
+    /// an array, so nothing about it ever allocates, but how much of that array
+    /// is in use is [`BAND_COUNT`] and is a thing the user sets.
+    pub const MAX_BANDS: usize = 16;
+
+    /// How many bands a new equalizer starts with.
+    pub const DEFAULT_BANDS: usize = 6;
+
+    /// The largest boost a band or the output offers. Cuts carry on past it,
+    /// down to silence, so a band can be taken out of the signal with its gain
+    /// rather than only with its switch.
+    ///
+    /// It is also how much room above unity the editor's plot leaves, so a band
+    /// boosted to the top of its range is drawn rather than clipped off.
+    pub const MAX_GAIN_DB: f32 = 30.0;
+
+    pub const BAND_COUNT: usize = 0;
+    pub const HIGHPASS_ENABLED: usize = 1;
+    pub const HIGHPASS_FREQ: usize = 2;
+    pub const HIGHPASS_Q: usize = 3;
+    pub const HIGHPASS_SLOPE: usize = 4;
+    pub const LOWPASS_ENABLED: usize = 5;
+    pub const LOWPASS_FREQ: usize = 6;
+    pub const LOWPASS_Q: usize = 7;
+    pub const LOWPASS_SLOPE: usize = 8;
+    pub const OUTPUT_GAIN: usize = 9;
 
     /// Where the per-band parameters begin.
-    pub const BAND_BASE: usize = 7;
+    pub const BAND_BASE: usize = 10;
 
     /// How many parameters each band has.
     pub const BAND_STRIDE: usize = 5;
@@ -301,8 +334,20 @@ pub mod eq {
         BAND_BASE + index * BAND_STRIDE + field
     }
 
+    /// How many bands a stored [`BAND_COUNT`] means.
+    #[inline]
+    pub fn bands(count: f32) -> usize {
+        (count.round().max(0.0) as usize).min(MAX_BANDS)
+    }
+
+    /// How many second-order sections a stored slope means.
+    #[inline]
+    pub fn stages(slope: f32) -> usize {
+        (slope.round().max(0.0) as usize).min(MAX_STAGES - 1) + 1
+    }
+
     /// The total number of parameters, which is what the table below must hold.
-    pub const PARAMS: usize = BAND_BASE + BANDS * BAND_STRIDE;
+    pub const PARAMS: usize = BAND_BASE + MAX_BANDS * BAND_STRIDE;
 }
 
 /// Build the equalizer's parameter table.
@@ -321,7 +366,7 @@ macro_rules! eq_params {
                 ParamDesc::toggle(concat!("band[", $index, "].enabled"), false),
                 ParamDesc::choice(concat!("band[", $index, "].type"), eq::TYPES, 0),
                 ParamDesc::hz(concat!("band[", $index, "].freq"), $freq),
-                ParamDesc::db(concat!("band[", $index, "].gain"), MIN_DB, 24.0, 0.0),
+                ParamDesc::db(concat!("band[", $index, "].gain"), MIN_DB, eq::MAX_GAIN_DB, 0.0),
                 ParamDesc::q(concat!("band[", $index, "].q"), 1.0),
             )*
         ]
@@ -329,22 +374,37 @@ macro_rules! eq_params {
 }
 
 static EQ_PARAMS: &[ParamDesc] = eq_params![
+    ParamDesc::count("bands", eq::MAX_BANDS, eq::DEFAULT_BANDS),
     ParamDesc::toggle("highpass.enabled", false),
     ParamDesc::hz("highpass.freq", 80.0),
     ParamDesc::q("highpass.q", core::f32::consts::FRAC_1_SQRT_2),
+    ParamDesc::choice("highpass.slope", eq::SLOPES, 0),
     ParamDesc::toggle("lowpass.enabled", false),
     ParamDesc::hz("lowpass.freq", 12_000.0),
     ParamDesc::q("lowpass.q", core::f32::consts::FRAC_1_SQRT_2),
-    ParamDesc::db("output.gain", MIN_DB, 24.0, 0.0),
+    ParamDesc::choice("lowpass.slope", eq::SLOPES, 0),
+    ParamDesc::db("output.gain", MIN_DB, eq::MAX_GAIN_DB, 0.0),
     ;
-    // Spread across the spectrum so a fresh equalizer has a band roughly where
-    // you would reach for one.
+    // The first [`eq::DEFAULT_BANDS`] are spread across the spectrum so a fresh
+    // equalizer has a band roughly where you would reach for one. Each of the
+    // rest sits in the widest gap the ones before it leave, so a band added
+    // later lands somewhere there was not one already.
     0 => 80.0,
     1 => 240.0,
     2 => 800.0,
     3 => 2500.0,
     4 => 6000.0,
     5 => 12000.0,
+    6 => 40.0,
+    7 => 450.0,
+    8 => 1400.0,
+    9 => 140.0,
+    10 => 3800.0,
+    11 => 8500.0,
+    12 => 30.0,
+    13 => 60.0,
+    14 => 330.0,
+    15 => 600.0,
 ];
 
 static EQ: PluginDescriptor = PluginDescriptor {
@@ -472,7 +532,7 @@ mod tests {
     fn band_indices_land_on_the_keys_they_name() {
         let d = descriptor(PluginKind::Eq);
 
-        for band in 0..eq::BANDS {
+        for band in 0..eq::MAX_BANDS {
             let index = eq::band(band, eq::BAND_FREQ);
             assert_eq!(d.params[index].key, format!("band[{band}].freq"));
             assert_eq!(d.params[index].unit, Unit::Hz);
@@ -548,7 +608,7 @@ mod tests {
         reaches_silence(PluginKind::Expander, expander::THRESHOLD);
         reaches_silence(PluginKind::Expander, expander::MAKEUP);
 
-        for band in 0..eq::BANDS {
+        for band in 0..eq::MAX_BANDS {
             reaches_silence(PluginKind::Eq, eq::band(band, eq::BAND_GAIN));
         }
 
@@ -569,6 +629,47 @@ mod tests {
             let param = &descriptor(kind).params[index];
             assert_eq!(param.min, 0.0, "{kind} knee starts below zero width");
             assert!(param.max <= 24.0, "{kind} knee spans {} dB", param.max);
+        }
+    }
+
+    #[test]
+    fn how_many_bands_and_how_steep_a_slope_stay_inside_what_exists() {
+        let count = &descriptor(PluginKind::Eq).params[eq::BAND_COUNT];
+        assert_eq!(count.unit, Unit::Count);
+        assert_eq!(eq::bands(count.default), eq::DEFAULT_BANDS);
+        assert_eq!(eq::bands(count.max), eq::MAX_BANDS);
+        assert_eq!(eq::bands(0.0), 0);
+        // A count out of range names bands whose parameters do not exist, so it
+        // is clamped rather than trusted.
+        assert_eq!(eq::bands(-4.0), 0);
+        assert_eq!(eq::bands(1000.0), eq::MAX_BANDS);
+
+        for (index, slope) in eq::SLOPES.iter().enumerate() {
+            assert_eq!(
+                eq::stages(index as f32),
+                index + 1,
+                "{slope} asks for the wrong number of sections"
+            );
+        }
+
+        assert_eq!(eq::stages(-1.0), 1);
+        assert_eq!(eq::stages(100.0), eq::MAX_STAGES);
+    }
+
+    #[test]
+    fn a_pass_filter_has_a_slope_and_a_band_does_not() {
+        // A slope that could not be set was the reason a low-pass could only
+        // ever be 12 dB/octave, so it is what has to be there.
+        let d = descriptor(PluginKind::Eq);
+        assert_eq!(d.params[eq::HIGHPASS_SLOPE].key, "highpass.slope");
+        assert_eq!(d.params[eq::LOWPASS_SLOPE].key, "lowpass.slope");
+        assert_eq!(d.params[eq::LOWPASS_SLOPE].unit, Unit::Choice(eq::SLOPES));
+
+        for band in 0..eq::MAX_BANDS {
+            for field in 0..eq::BAND_STRIDE {
+                let key = d.params[eq::band(band, field)].key;
+                assert!(!key.ends_with(".slope"), "{key} has a slope");
+            }
         }
     }
 

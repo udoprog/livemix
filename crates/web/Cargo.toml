@@ -30,7 +30,6 @@ features = [
     "Element",
     "EventTarget",
     "HtmlElement",
-    "HtmlSelectElement",
     "Location",
     "MouseEvent",
     "Navigator",
