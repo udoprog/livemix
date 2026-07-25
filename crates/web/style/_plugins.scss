@@ -5,7 +5,7 @@
 // while adjusting a slot, but it collapses cleanly in narrow docked windows.
 .plugin-window {
     display: grid;
-    grid-template-columns: minmax(12rem, 16rem) minmax(20rem, 1fr);
+    grid-template-columns: minmax(12rem, 16rem) minmax(22rem, 1fr);
     gap: 0.75rem;
     min-width: 0;
 }
@@ -86,11 +86,21 @@
 }
 
 .plugin-power {
-    color: $link-color;
+    .icon {
+        height: 1rem;
+        --icon-color: #{$link-color};
+    }
 }
 
-.plugin-remove:hover {
-    color: #ff8585;
+.plugin-move,
+.plugin-remove {
+    .icon {
+        height: 1rem;
+    }
+}
+
+.plugin-remove:hover .icon {
+    --icon-color: #ff8585;
 }
 
 .plugin-adds {
@@ -129,24 +139,27 @@
 
 .plugin-params {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
     gap: 0.35rem 0.6rem;
 }
 
 .plugin-param {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(6rem, 2fr) auto;
+    grid-template-columns: max-content minmax(7rem, 1fr) minmax(4.7rem, max-content);
     align-items: center;
     gap: 0.4rem;
     min-width: 0;
     font-size: 0.78em;
 }
 
-.plugin-param-name,
 .plugin-param-value {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.plugin-param-name {
+    white-space: normal;
 }
 
 .plugin-param-value {
@@ -187,6 +200,20 @@
     vector-effect: non-scaling-stroke;
 }
 
+.plugin-rta-trace {
+    fill: none;
+    stroke: #4fc3f7;
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    opacity: 0.78;
+    vector-effect: non-scaling-stroke;
+
+    &.channel-1 {
+        stroke: #ff8a65;
+    }
+}
+
 .plugin-eq-bypassed,
 .transfer-bypassed {
     opacity: 0.45;
@@ -211,15 +238,32 @@
 }
 
 .transfer-readout {
-    display: grid;
-    grid-template-columns: auto auto;
-    gap: 0.15rem 0.45rem;
+    display: flex;
+    align-items: stretch;
+    gap: 0.65rem;
     font-size: 0.78em;
     font-variant-numeric: tabular-nums;
 }
 
+.transfer-level-group {
+    display: grid;
+    grid-template-rows: auto minmax(5rem, 1fr) auto;
+    justify-items: center;
+    gap: 0.25rem;
+
+    levels {
+        width: 0.55rem;
+        min-height: 8rem;
+    }
+}
+
 .transfer-readout-label {
     color: color.scale($text-color, $lightness: -35%);
+}
+
+.transfer-readout-value {
+    min-width: 4.3rem;
+    text-align: center;
 }
 
 .transfer-unity {

@@ -150,6 +150,12 @@ pub(crate) struct Plugins {
 }
 
 impl Plugins {
+    /// Drop all cached chains before an initial snapshot is replayed.
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.chains.clear();
+    }
+
     /// Insert or replace a plugin, keeping its host's chain in order.
     pub(crate) fn update(&mut self, host: ChainHost, plugin: Plugin) {
         let chain = self.chains.entry(host).or_default();
@@ -198,11 +204,6 @@ impl Plugins {
         self.chain(host)
             .iter()
             .filter(move |p| p.insertion.is_post_fader() == insertion.is_post_fader())
-    }
-
-    /// One plugin, wherever it is.
-    pub(crate) fn get(&self, host: ChainHost, id: PluginId) -> Option<&Plugin> {
-        self.chain(host).iter().find(|p| p.id == id)
     }
 
     /// Every engaged equalizer on a host, which is what the analyzer overlays.

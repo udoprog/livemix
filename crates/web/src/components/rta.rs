@@ -43,7 +43,7 @@ const PALETTE: [&str; 8] = [
 const DB_LINES: [f64; 4] = [0.0, -24.0, -48.0, -72.0];
 
 /// Frequency gridlines/labels (Hz), drawn only where they fall within range.
-const FREQ_LINES: [f64; 4] = [100.0, 1000.0, 10000.0, 20000.0];
+const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
 
 /// One analyzer trace: a name, colour, and its per-band levels in dB.
 struct Series {
@@ -195,13 +195,12 @@ pub(crate) fn rta() -> Html {
             Band {
                 lo,
                 hi,
-                f_lo: lo as f64 * bin_hz,
+                f_lo: if i == 0 { 0.0 } else { lo as f64 * bin_hz },
                 f_hi: hi as f64 * bin_hz,
             }
         })
         .collect();
 
-    let f_min = bands.first().map(|b| b.f_lo).unwrap_or(bin_hz);
     let f_max = bands.last().map(|b| b.f_hi).unwrap_or(sample_rate / 2.0);
 
     // The same mapping an overlaid equalizer response is drawn with, so a curve
@@ -209,7 +208,7 @@ pub(crate) fn rta() -> Html {
     let view = Viewport {
         width: VB_W,
         height: VB_H,
-        f_min,
+        f_min: 0.0,
         f_max,
         floor_db: FLOOR_DB,
         ceiling_db: 0.0,
@@ -277,7 +276,7 @@ pub(crate) fn rta() -> Html {
     // Frequency gridlines + labels, only for marks within range.
     let freq_grid = FREQ_LINES
         .iter()
-        .filter(|&&f| f > f_min && f < f_max)
+        .filter(|&&f| f < f_max)
         .map(|&f| {
             let x = x_of(f);
             html! {
@@ -296,7 +295,11 @@ pub(crate) fn rta() -> Html {
         let mut points = String::with_capacity(RTA_BANDS * 12);
 
         for (band, &db) in bands.iter().zip(s.db.iter()) {
-            let center = (band.f_lo * band.f_hi).sqrt();
+            let center = if band.f_lo == 0.0 {
+                0.0
+            } else {
+                (band.f_lo * band.f_hi).sqrt()
+            };
             let x = x_of(center);
             let y = y_of(db as f64);
             points.push_str(&format!("{x:.1},{y:.1} "));
@@ -333,7 +336,7 @@ pub(crate) fn rta() -> Html {
     let readout = match hover.as_ref() {
         Some(&t) => {
             // Map the hover fraction back to a frequency, then to its band.
-            let freq = f_min * (f_max / f_min).powf(t);
+            let freq = view.freq_at(t);
             let bi = bands
                 .iter()
                 .position(|b| freq < b.f_hi)

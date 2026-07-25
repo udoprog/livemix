@@ -4,11 +4,13 @@
 //! it is switched off, so the inner loop has no branch per band and engaging a
 //! band cannot introduce a discontinuity from a section that was not running.
 
-use api::MAX_CHANNELS;
+use std::collections::BTreeMap;
+
+use api::{MAX_CHANNELS, PluginKind, PluginValue};
 use dsp::descriptor::eq;
 use dsp::{Biquad, Coeffs};
 
-use super::{Aux, Blocks, Ctx, Levels, Plugin};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin, setting};
 
 /// The high-pass, the low-pass, and one section per band.
 const SECTIONS: usize = eq::BANDS + 2;
@@ -47,8 +49,8 @@ impl Default for Eq {
 }
 
 impl Plugin for Eq {
-    fn reconfigure(&mut self, params: &[f32], ctx: &Ctx) {
-        let get = |index: usize| params.get(index).copied().unwrap_or(0.0);
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx) {
+        let get = |index| setting(PluginKind::Eq, settings, index);
         let rate = ctx.rate.max(1.0);
 
         self.coeffs[HIGHPASS] = if get(eq::HIGHPASS_ENABLED) >= 0.5 {

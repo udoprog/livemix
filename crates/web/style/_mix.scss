@@ -185,6 +185,12 @@ levels {
         margin-bottom: -40px;
     }
 
+    // Gain reduction grows away from 0 dB in the opposite direction to an
+    // absolute signal level.
+    &.reverse {
+        transform: rotate(180deg);
+    }
+
     >cover {
         width: auto;
         margin-left: -1px;

@@ -436,11 +436,10 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
                 let to_port = ports.get(&link.to).map(|p| p.name.as_str()).unwrap_or("?");
 
                 html! {
-                    <span class="member-token bus-token" title={format!("Bus '{}': {} → {}", name, from_port, to_port)}>
-                        {format!("{}→{}",
-                            summarize(from_port),
-                            summarize(to_port)
-                        )}
+                    <span class="member-token bus-token" title={format!("Bus '{}': {} to {}", name, from_port, to_port)}>
+                        {summarize(from_port)}
+                        <span class="icon arrow-right" />
+                        {summarize(to_port)}
                     </span>
                 }
             }

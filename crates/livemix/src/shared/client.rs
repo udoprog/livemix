@@ -72,10 +72,15 @@ pub enum ClientEvent {
     /// A host's plugin chain changed structurally — a plugin added, moved,
     /// bypassed, or shifted between the pre-fader and post-fader chains.
     ///
-    /// Parameter changes deliberately do *not* come this way: they reach the
-    /// audio backend through the lock-free parameter block, and observers
-    /// through the coalescing dirty flag, exactly as a fader does.
     PluginsChanged(ChainHost),
+    /// One setting changed. The key is parsed and normalized before it enters
+    /// the queue.
+    PluginSettingChanged {
+        host: ChainHost,
+        plugin_id: PluginId,
+        key: crate::plugins::ConfigKey,
+        value: api::PluginValue,
+    },
     /// A plugin has been removed. Always followed by a `PluginsChanged` for the
     /// same host, so the deletion lands before the chain is re-stated.
     PluginRemoved(ChainHost, PluginId),
@@ -270,6 +275,13 @@ impl SharedClient {
         if !shared.runtime_links().lock().is_empty() {
             queue.push_back(ClientEvent::RuntimeLinksChanged);
         }
+
+        // Existing chains need the same structural event as a newly changed
+        // chain. In particular, a freshly connected web client starts with an
+        // empty plugin store and can only populate it from these events.
+        for &host in shared.plugins().lock().keys() {
+            queue.push_back(ClientEvent::PluginsChanged(host));
+        }
     }
 
     /// Get the next event for the client.
@@ -305,5 +317,51 @@ impl SharedClient {
             ClientNotify::Notify(notify) => notify.notified().await,
             ClientNotify::EventFd(..) => future::pending().await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use api::{ChainHost, Insertion, PluginId, PluginKind};
+
+    use super::ClientEvent;
+    use crate::config::{Config, Plugin};
+    use crate::shared::Shared;
+
+    #[test]
+    fn initialize_announces_existing_plugin_chains_after_their_hosts() {
+        let mut config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let host = ChainHost::Bus { id: bus_id };
+
+        config.plugins.insert(
+            host,
+            vec![Plugin {
+                id: PluginId::random(),
+                kind: PluginKind::Eq,
+                insertion: Insertion::PreFader,
+                order: 0,
+                enabled: true,
+                settings: BTreeMap::new(),
+            }],
+        );
+
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+        client.initialize();
+
+        let events = std::iter::from_fn(|| client.next()).collect::<Vec<_>>();
+        let bus = events
+            .iter()
+            .position(|event| matches!(event, ClientEvent::BusUpdated(id) if *id == bus_id))
+            .unwrap();
+        let plugins = events
+            .iter()
+            .position(|event| matches!(event, ClientEvent::PluginsChanged(h) if *h == host))
+            .unwrap();
+
+        assert!(bus < plugins);
     }
 }

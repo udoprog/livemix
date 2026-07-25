@@ -5,6 +5,7 @@ use api::{
     GraphLinkId, Insertion, Kind, Link, PluginId, PluginKind, PluginValue, PortId,
 };
 
+use crate::plugins::ConfigKey;
 use crate::shared;
 
 /// The in-memory configuration model.
@@ -202,7 +203,7 @@ pub(crate) struct Plugin {
     pub(crate) enabled: bool,
     /// Every setting stored for it. A parameter that has never been written is
     /// simply absent, and falls back to its descriptor's default.
-    pub(crate) settings: BTreeMap<String, PluginValue>,
+    pub(crate) settings: BTreeMap<ConfigKey, PluginValue>,
 }
 
 impl Plugin {

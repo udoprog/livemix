@@ -16,6 +16,7 @@ use system::EventFd;
 use tokio::sync::Notify;
 
 use crate::config::{self, Config};
+use crate::plugins::ConfigKey;
 
 use super::spectra::SpectraFrame;
 use super::{ClientEvent, ClientNotify, SharedClient, client};
@@ -987,10 +988,8 @@ impl<'a> SharedState<'a> {
 
     /// Set one of a plugin's settings.
     ///
-    /// Turning a plugin's knob is the same kind of change as turning a fader, so
-    /// it takes the same coalescing path: the value goes straight into the
-    /// lock-free block the audio backend polls, and observers are marked dirty
-    /// rather than sent an event per change.
+    /// The normalized value is sent to persistence, the audio backend, and web
+    /// observers through the same event.
     pub(crate) fn set_plugin_setting(
         &self,
         host: ChainHost,
@@ -998,7 +997,10 @@ impl<'a> SharedState<'a> {
         key: &str,
         value: &PluginValue,
     ) {
-        {
+        let (key, value) = {
+            let Ok(key) = key.parse::<crate::plugins::ConfigKey>() else {
+                return;
+            };
             let mut plugins = self.inner.plugins.lock();
 
             let Some(plugin) = plugins
@@ -1008,12 +1010,23 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if !plugin.set_setting(key, value) {
+            if !plugin.set_setting(&key, value) {
                 return;
             }
-        }
+            let value = plugin
+                .settings
+                .get(&key)
+                .cloned()
+                .expect("setting was inserted");
+            (key, value)
+        };
 
-        self.inner.mark_observers_state_dirty();
+        self.inner.notify(ClientEvent::PluginSettingChanged {
+            host,
+            plugin_id,
+            key,
+            value,
+        });
     }
 
     /// Create a new control group with the given target in it.
@@ -1420,11 +1433,8 @@ impl Bus {
 
 /// One instantiated plugin in a chain.
 ///
-/// The stored settings and the audio thread's view of them are deliberately two
-/// different things. `settings` is what persistence and the browser see: keyed,
-/// typed, and only holding what has been set. `params` is what the audio thread
-/// sees: a dense block of `f32` in descriptor order, with no keys, no
-/// allocation, and no locking. Everything that changes a setting updates both.
+/// Settings are kept in their canonical stored form and adopted by the audio
+/// backend between processing cycles.
 #[derive(Debug, Clone)]
 pub struct Plugin {
     /// The plugin identifier, unique within its host's own table.
@@ -1440,9 +1450,7 @@ pub struct Plugin {
     /// Every setting, keyed by parameter key. Seeded with the descriptor's
     /// defaults so an instance is fully described by what is stored for it and
     /// changing a default later cannot silently change an existing patch.
-    settings: BTreeMap<String, PluginValue>,
-    /// Lock-free parameter block read by the audio backend.
-    pub(crate) params: Arc<AtomicParams>,
+    settings: BTreeMap<ConfigKey, PluginValue>,
     /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
 }
@@ -1460,30 +1468,26 @@ impl Plugin {
         insertion: Insertion,
         order: u32,
         enabled: bool,
-        mut settings: BTreeMap<String, PluginValue>,
+        mut settings: BTreeMap<ConfigKey, PluginValue>,
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
-        let params = AtomicParams::shared(descriptor.params.len());
-
-        for (index, param) in descriptor.params.iter().enumerate() {
+        for param in descriptor.params {
             // A key that was never stored — a plugin from before the parameter
             // existed, or one just created — takes the default and is recorded,
             // so what is stored always describes the whole instance.
-            let value = match settings.get(param.key) {
-                Some(value) => param.decode(value),
-                None => {
-                    settings.insert(param.key.to_owned(), param.encoded_default());
-                    param.default
-                }
-            };
-
-            params.set(index, value);
+            let key = param
+                .key
+                .parse::<ConfigKey>()
+                .expect("descriptor parameter key must be valid");
+            settings
+                .entry(key)
+                .or_insert_with(|| param.encoded_default());
         }
 
         // Keys we do not recognize are dropped rather than carried: they cannot
         // reach the audio thread, and keeping them would make the stored form
         // disagree with what the plugin actually is.
-        settings.retain(|key, _| descriptor.index_of(key).is_some());
+        settings.retain(|key, _| descriptor.params.iter().any(|param| key.matches(param.key)));
 
         Self {
             id,
@@ -1492,14 +1496,13 @@ impl Plugin {
             order,
             enabled,
             settings,
-            params,
             levels: AtomicPluginLevels::shared(),
         }
     }
 
     /// Every setting stored for this plugin.
     #[inline]
-    pub(crate) fn settings(&self) -> impl Iterator<Item = (&String, &PluginValue)> {
+    pub(crate) fn settings(&self) -> impl Iterator<Item = (&ConfigKey, &PluginValue)> {
         self.settings.iter()
     }
 
@@ -1507,12 +1510,15 @@ impl Plugin {
     ///
     /// The value is normalized through the parameter's descriptor on the way in,
     /// so a request cannot store something out of range or of the wrong storage
-    /// class, and the dense block the audio thread reads cannot disagree with
-    /// what was persisted.
-    pub(crate) fn set_setting(&mut self, key: &str, value: &PluginValue) -> bool {
+    /// class.
+    pub(crate) fn set_setting(&mut self, key: &ConfigKey, value: &PluginValue) -> bool {
         let descriptor = dsp::descriptor(self.kind);
 
-        let Some(index) = descriptor.index_of(key) else {
+        let Some(index) = descriptor
+            .params
+            .iter()
+            .position(|param| key.matches(param.key))
+        else {
             return false;
         };
 
@@ -1527,8 +1533,7 @@ impl Plugin {
             return false;
         }
 
-        self.settings.insert(key.to_owned(), stored);
-        self.params.set(index, decoded);
+        self.settings.insert(key.clone(), stored);
         true
     }
 }
@@ -1636,70 +1641,6 @@ impl AtomicValue {
     #[inline]
     pub(crate) fn load(&self) -> f32 {
         f32::from_bits(self.bits.load(Ordering::Relaxed))
-    }
-}
-
-/// A lock-free parameter block for one plugin instance.
-///
-/// Values are dense and indexed in descriptor order rather than keyed, so the
-/// audio thread never hashes, never allocates, and never sees a `String`. Keys
-/// are resolved to indices once, on the control plane, when a setting is written.
-///
-/// `epoch` is what lets the audio thread skip the work of reloading: it bumps on
-/// every write, and a chain slot that sees the same epoch it saw last cycle
-/// knows its cached parameters — and every filter coefficient derived from them
-/// — are still current.
-#[derive(Debug)]
-pub struct AtomicParams {
-    values: Box<[AtomicU32]>,
-    epoch: AtomicU64,
-}
-
-impl AtomicParams {
-    /// Create a block for a plugin with `len` parameters, all at zero until
-    /// they are seeded.
-    #[inline]
-    pub(crate) fn shared(len: usize) -> Arc<Self> {
-        Arc::new(Self {
-            values: (0..len).map(|_| AtomicU32::new(0)).collect(),
-            epoch: AtomicU64::new(0),
-        })
-    }
-
-    /// How many parameters this block holds.
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    /// Store one parameter.
-    ///
-    /// The value is written before the epoch is bumped. A reader that samples
-    /// the epoch first can then only ever see values *newer* than the epoch it
-    /// read, never older — so a change can be seen a cycle early, but never
-    /// missed entirely.
-    #[inline]
-    pub(crate) fn set(&self, index: usize, value: f32) {
-        let Some(slot) = self.values.get(index) else {
-            return;
-        };
-
-        slot.store(value.to_bits(), Ordering::Relaxed);
-        self.epoch.fetch_add(1, Ordering::Release);
-    }
-
-    /// The current epoch, sampled before reading values.
-    #[inline]
-    pub(crate) fn epoch(&self) -> u64 {
-        self.epoch.load(Ordering::Acquire)
-    }
-
-    /// Copy every parameter into `out`, which the caller owns and reuses.
-    #[inline]
-    pub(crate) fn load_into(&self, out: &mut [f32]) {
-        for (slot, out) in self.values.iter().zip(out) {
-            *out = f32::from_bits(slot.load(Ordering::Relaxed));
-        }
     }
 }
 
@@ -2091,9 +2032,20 @@ impl Health {
 
 #[cfg(test)]
 mod tests {
-    use api::MeterLevels;
+    use api::{Insertion, MeterLevels, PluginId, PluginKind, PluginValue};
 
-    use super::{AtomicMeter, AtomicState, State};
+    use super::{AtomicMeter, AtomicState, Plugin, State};
+    use crate::plugins::ConfigKey;
+
+    #[test]
+    fn plugin_setting_reports_only_real_value_changes() {
+        let mut plugin = Plugin::new(PluginId::random(), PluginKind::Eq, Insertion::PreFader, 0);
+        let key = "band[0].gain".parse::<ConfigKey>().unwrap();
+
+        assert!(!plugin.set_setting(&key, &PluginValue::Float(0.0)));
+        assert!(plugin.set_setting(&key, &PluginValue::Float(6.0)));
+        assert!(!plugin.set_setting(&key, &PluginValue::Float(6.0)));
+    }
 
     #[test]
     fn atomic_meter_round_trips() {

@@ -56,6 +56,10 @@
     color: $text-color;
     cursor: pointer;
 
+    .icon {
+        height: 1rem;
+    }
+
     &:hover {
         background: color.scale($input-background, $lightness: 10%);
     }

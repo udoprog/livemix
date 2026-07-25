@@ -1,10 +1,10 @@
 //! What each builtin plugin has: its inputs, and its parameters.
 //!
 //! These tables are the single place a plugin's shape is written down. The
-//! server resolves a stored setting key to a dense parameter index with them,
-//! the audio thread indexes that dense block by the constants below, and the
-//! browser builds its controls from the same list. A parameter that is not here
-//! does not exist anywhere.
+//! server validates and decodes stored settings with them, the audio thread
+//! addresses parameters using the constants below, and the browser builds its
+//! controls from the same list. A parameter that is not here does not exist
+//! anywhere.
 
 use api::{PluginKind, PluginValue};
 
@@ -194,20 +194,19 @@ pub struct PluginDescriptor {
     pub kind: PluginKind,
     /// Its inputs, in index order. Index `0` is always the main audio.
     pub inputs: &'static [InputDesc],
-    /// Its parameters, in index order. This order *is* the dense parameter block
-    /// the audio thread reads, so the constants alongside each plugin's table
-    /// below must move with it.
+    /// Its parameters, in stable index order. The constants alongside each
+    /// plugin's table below must move with it.
     pub params: &'static [ParamDesc],
 }
 
 impl PluginDescriptor {
-    /// The dense index a stored key refers to.
+    /// The descriptor index a stored key refers to.
     #[inline]
     pub fn index_of(&self, key: &str) -> Option<usize> {
         self.params.iter().position(|p| p.key == key)
     }
 
-    /// The parameter at a dense index.
+    /// The parameter at a descriptor index.
     #[inline]
     pub fn param(&self, index: usize) -> Option<&'static ParamDesc> {
         self.params.get(index)
@@ -283,7 +282,7 @@ pub mod eq {
     pub const BAND_GAIN: usize = 3;
     pub const BAND_Q: usize = 4;
 
-    /// The dense index of one field of one band.
+    /// The descriptor index of one field of one band.
     #[inline]
     pub const fn band(index: usize, field: usize) -> usize {
         BAND_BASE + index * BAND_STRIDE + field

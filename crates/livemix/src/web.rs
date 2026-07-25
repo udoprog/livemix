@@ -229,6 +229,18 @@ async fn handler(
                         }
                     }
                 }
+                ClientEvent::PluginSettingChanged {
+                    host, plugin_id, ..
+                } => {
+                    let plugins = shared.plugins().lock();
+
+                    if let Some(plugin) = plugins
+                        .get(&host)
+                        .and_then(|chain| chain.iter().find(|p| p.id == plugin_id))
+                    {
+                        server.broadcast(plugin_event(host, plugin))?;
+                    }
+                }
                 ClientEvent::PluginRemoved(host, id) => {
                     server.broadcast(api::StateEvent::PluginRemoved(api::PluginRemovedEvent {
                         host,
@@ -328,7 +340,7 @@ async fn handler(
             enabled: p.enabled,
             settings: p
                 .settings()
-                .map(|(key, value)| (key.clone(), value.clone()))
+                .map(|(key, value)| (key.to_string(), value.clone()))
                 .collect(),
         })
     }

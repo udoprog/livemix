@@ -21,6 +21,7 @@ use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
 use crate::config::{Bus, BusLink, Config, ControlGroup, GraphLink, Plugin, Port};
+use crate::plugins::ConfigKey;
 use crate::shared::ClientEvent;
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
@@ -572,6 +573,19 @@ impl Db {
                         }
                     }
                 }
+                ClientEvent::PluginSettingChanged {
+                    host,
+                    plugin_id,
+                    key,
+                    value,
+                } => {
+                    ops.push(Op::UpsertPluginSetting {
+                        host,
+                        id: plugin_id,
+                        key: key.to_string(),
+                        value,
+                    });
+                }
                 ClientEvent::PluginRemoved(host, id) => {
                     // The settings go with it through the foreign key's cascade.
                     ops.push(Op::RemovePlugin { host, id });
@@ -656,7 +670,7 @@ impl Db {
                         ops.push(Op::UpsertPluginSetting {
                             host,
                             id: p.id,
-                            key: key.clone(),
+                            key: key.to_string(),
                             value: value.clone(),
                         });
                     }
@@ -960,7 +974,7 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
         ops.push(Op::UpsertPluginSetting {
             host,
             id: p.id,
-            key: key.clone(),
+            key: key.to_string(),
             value: value.clone(),
         });
     }
@@ -1217,13 +1231,19 @@ fn load_all(r: &mut Read) -> Result<Config> {
 /// Collect a settings table into a map per plugin.
 fn load_settings(
     mut q: sqll::BoundStatement<'_, (), (PluginId, String, PluginValue)>,
-) -> Result<std::collections::BTreeMap<PluginId, std::collections::BTreeMap<String, PluginValue>>> {
+) -> Result<std::collections::BTreeMap<PluginId, std::collections::BTreeMap<ConfigKey, PluginValue>>>
+{
     let mut settings: std::collections::BTreeMap<
         PluginId,
-        std::collections::BTreeMap<String, PluginValue>,
+        std::collections::BTreeMap<ConfigKey, PluginValue>,
     > = std::collections::BTreeMap::new();
 
     while let Some((plugin_id, key, value)) = q.next()? {
+        let Ok(key) = key.parse::<ConfigKey>() else {
+            tracing::warn!(?plugin_id, key, "Skipping invalid plugin setting key");
+            continue;
+        };
+
         settings.entry(plugin_id).or_default().insert(key, value);
     }
 
@@ -1530,12 +1550,14 @@ mod tests {
 
         // An `ANY` column keeps what it was given: a discrete parameter must not
         // come back as a real, or it stops being discrete.
+        let highpass_freq = "highpass.freq".parse::<ConfigKey>().unwrap();
+        let highpass_enabled = "highpass.enabled".parse::<ConfigKey>().unwrap();
         assert_eq!(
-            port_chain[0].settings.get("highpass.freq"),
+            port_chain[0].settings.get(&highpass_freq),
             Some(&PluginValue::Float(120.0))
         );
         assert_eq!(
-            port_chain[0].settings.get("highpass.enabled"),
+            port_chain[0].settings.get(&highpass_enabled),
             Some(&PluginValue::Int(1))
         );
 

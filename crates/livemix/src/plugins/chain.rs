@@ -1,12 +1,13 @@
 //! An ordered run of plugins at one insertion point of one host.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{Insertion, PluginId, PluginKind};
+use api::{Insertion, PluginId, PluginKind, PluginValue};
 
-use crate::shared::{AtomicParams, AtomicPluginLevels};
+use crate::shared::AtomicPluginLevels;
 
-use super::{Aux, Blocks, Ctx, Levels, Plugin};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin};
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
@@ -16,14 +17,9 @@ struct Slot {
     kind: PluginKind,
     enabled: bool,
     plugin: Box<dyn Plugin>,
-    /// The lock-free block the control plane writes parameters into.
-    params: Arc<AtomicParams>,
-    /// A copy of that block, so the plugin is handed a plain slice.
-    cached: Box<[f32]>,
-    /// The epoch `cached` was taken at. A slot that still sees this epoch knows
-    /// its configuration — and every coefficient derived from it — is current.
-    epoch: u64,
-    /// Whether `cached` has ever been loaded.
+    /// Canonical persisted settings, adopted on the control-plane pass.
+    settings: BTreeMap<ConfigKey, PluginValue>,
+    /// Whether the plugin has been configured at least once.
     configured: bool,
     /// The rate the plugin was last configured for.
     rate: f32,
@@ -36,7 +32,7 @@ impl Slot {
         id: PluginId,
         kind: PluginKind,
         enabled: bool,
-        params: Arc<AtomicParams>,
+        settings: BTreeMap<ConfigKey, PluginValue>,
         levels: Arc<AtomicPluginLevels>,
     ) -> Self {
         Self {
@@ -44,31 +40,33 @@ impl Slot {
             kind,
             enabled,
             plugin: super::instantiate(kind),
-            cached: vec![0.0; params.len()].into_boxed_slice(),
-            params,
-            epoch: 0,
+            settings,
             configured: false,
             rate: 0.0,
             levels,
         }
     }
 
-    /// Reload and reconfigure, but only if something actually moved.
+    /// Reconfigure after adoption or a sample-rate change.
     fn advance(&mut self, ctx: &Ctx) {
-        // Sampled before the values are read: a write that lands in between is
-        // seen a cycle early rather than missed, because the epoch is bumped
-        // after the value it describes.
-        let epoch = self.params.epoch();
-
-        if self.configured && epoch == self.epoch && self.rate == ctx.rate {
+        if self.configured && self.rate == ctx.rate {
             return;
         }
 
-        self.params.load_into(&mut self.cached);
-        self.plugin.reconfigure(&self.cached, ctx);
-        self.epoch = epoch;
+        self.plugin.reconfigure(&self.settings, ctx);
         self.rate = ctx.rate;
         self.configured = true;
+    }
+
+    /// Adopt one normalized setting without rebuilding this runtime slot.
+    fn set_setting(&mut self, key: &ConfigKey, value: &PluginValue) -> bool {
+        if self.settings.get(key) == Some(value) {
+            return false;
+        }
+
+        self.settings.insert(key.clone(), value.clone());
+        self.configured = false;
+        true
     }
 }
 
@@ -97,7 +95,7 @@ impl Default for Chain {
 }
 
 impl Chain {
-    /// Poll every slot's parameters, reconfiguring the ones that changed.
+    /// Reconfigure slots after adoption or a sample-rate change.
     ///
     /// Called once per cycle from the same pass that advances every fader, so
     /// all of a block's configuration is settled before any of it is processed.
@@ -131,6 +129,15 @@ impl Chain {
         }
     }
 
+    /// Apply one setting delta to the runtime slot it addresses.
+    fn set_setting(&mut self, plugin_id: PluginId, key: &ConfigKey, value: &PluginValue) -> bool {
+        let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == plugin_id) else {
+            return false;
+        };
+
+        slot.set_setting(key, value)
+    }
+
     /// Rebuild this chain from the control plane's description of it.
     ///
     /// Slots are matched to their replacements by identifier, so a plugin that
@@ -157,7 +164,7 @@ impl Chain {
                     want.id,
                     want.kind,
                     want.enabled,
-                    want.params.clone(),
+                    want.settings.clone(),
                     want.levels.clone(),
                 ),
             };
@@ -170,16 +177,11 @@ impl Chain {
             }
 
             slot.enabled = want.enabled;
-            // The cells are re-adopted every rebuild, so a slot always points at
-            // the control plane's current instance rather than one that has been
-            // replaced underneath it.
-            slot.params = want.params.clone();
-            slot.levels = want.levels.clone();
-
-            if slot.cached.len() != slot.params.len() {
-                slot.cached = vec![0.0; slot.params.len()].into_boxed_slice();
+            if slot.settings != want.settings {
+                slot.settings = want.settings.clone();
                 slot.configured = false;
             }
+            slot.levels = want.levels.clone();
 
             self.slots.push(slot);
         }
@@ -193,7 +195,7 @@ struct Wanted {
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
-    params: Arc<AtomicParams>,
+    settings: BTreeMap<ConfigKey, PluginValue>,
     levels: Arc<AtomicPluginLevels>,
 }
 
@@ -220,6 +222,20 @@ impl Inserts {
         self.post.publish = publish;
     }
 
+    /// Apply one setting delta to whichever insertion contains the plugin.
+    pub(crate) fn set_setting(
+        &mut self,
+        plugin_id: PluginId,
+        key: &ConfigKey,
+        value: &PluginValue,
+    ) -> bool {
+        // A valid chain contains an id exactly once. Updating both halves keeps
+        // this robust while a structural event is moving a slot between them.
+        let pre = self.pre.set_setting(plugin_id, key, value);
+        let post = self.post.set_setting(plugin_id, key, value);
+        pre || post
+    }
+
     /// Adopt a host's chain as the control plane currently describes it.
     pub(crate) fn attach(&mut self, plugins: &[crate::shared::Plugin]) {
         let split = |insertion: Insertion| {
@@ -230,7 +246,10 @@ impl Inserts {
                     id: p.id,
                     kind: p.kind,
                     enabled: p.enabled,
-                    params: p.params.clone(),
+                    settings: p
+                        .settings()
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect(),
                     levels: p.levels.clone(),
                 })
                 .collect::<Vec<_>>()
@@ -245,5 +264,51 @@ impl Inserts {
     pub(crate) fn clear(&mut self) {
         self.pre.rebuild(&[]);
         self.post.rebuild(&[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use api::{PluginId, PluginKind, PluginValue};
+
+    use crate::shared::AtomicPluginLevels;
+
+    use super::{Chain, Slot};
+    use crate::plugins::ConfigKey;
+
+    fn slot(id: PluginId) -> Slot {
+        let mut slot = Slot::new(
+            id,
+            PluginKind::Eq,
+            true,
+            BTreeMap::new(),
+            AtomicPluginLevels::shared(),
+        );
+        slot.configured = true;
+        slot
+    }
+
+    #[test]
+    fn setting_delta_only_invalidates_the_addressed_slot() {
+        let changed = PluginId::random();
+        let untouched = PluginId::random();
+        let mut chain = Chain::default();
+        chain.slots = vec![slot(changed), slot(untouched)];
+
+        let key = " band [ 0 ] . gain ".parse::<ConfigKey>().unwrap();
+        let value = PluginValue::Float(6.0);
+        assert!(chain.set_setting(changed, &key, &value));
+
+        assert_eq!(key.to_string(), "band[0].gain");
+        assert_eq!(chain.slots[0].settings.get(&key), Some(&value));
+        assert!(!chain.slots[0].configured);
+        assert!(chain.slots[1].settings.is_empty());
+        assert!(chain.slots[1].configured);
+
+        chain.slots[0].configured = true;
+        assert!(!chain.set_setting(changed, &key, &value));
+        assert!(chain.slots[0].configured);
     }
 }

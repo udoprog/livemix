@@ -266,7 +266,7 @@ impl ConfigModal {
 
                 let name = |id: PortId| ports.get(&id).map(|p| p.name.clone());
                 let title = match (name(link.from), name(link.to)) {
-                    (Some(from), Some(to)) => AttrValue::from(format!("{from} → {to}")),
+                    (Some(from), Some(to)) => AttrValue::from(format!("{from} to {to}")),
                     _ => AttrValue::from("Route"),
                 };
 

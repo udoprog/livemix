@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 // type share the bare `Id` names, so the api identifiers are aliased here.
 use api::{
     BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS,
-    MeterLevels, PortId as ApiPortId,
+    MeterLevels, PluginId, PluginValue, PortId as ApiPortId,
 };
 use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
@@ -32,7 +32,7 @@ use tokio::io::unix::AsyncFd;
 use crate::SharedClient;
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
-use crate::plugins::{Aux, Blocks, Ctx, Inserts};
+use crate::plugins::{Aux, Blocks, ConfigKey, Ctx, Inserts};
 use crate::shared::{
     AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, ClientEvent, ExternalPort, Health,
     RuntimeLink, Timings,
@@ -2405,6 +2405,58 @@ impl Processor {
         }
     }
 
+    /// Apply one plugin setting without rebuilding the host's chains.
+    ///
+    /// A port owns one runtime chain. A bus owns one independent runtime chain
+    /// per destination, so the same delta is forwarded to every active copy.
+    /// Each matching slot keeps its DSP history and is reconfigured before the
+    /// next block is processed.
+    fn set_plugin_setting(
+        &mut self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        key: &ConfigKey,
+        value: &PluginValue,
+    ) {
+        match host {
+            ChainHost::Port { id } => {
+                let Some(mapping) = self.to_port.get(&id) else {
+                    return;
+                };
+
+                let Some(slot) = mapping.slot() else {
+                    return;
+                };
+
+                let inserts = match mapping.direction {
+                    Direction::Input => self.inputs.get_mut(slot).map(|data| &mut data.inserts),
+                    Direction::Output => self.outputs.get_mut(slot).map(|data| &mut data.inserts),
+                };
+
+                if let Some(inserts) = inserts {
+                    inserts.set_setting(plugin_id, key, value);
+                }
+            }
+            ChainHost::Bus { id } => {
+                let Some(bus_id) = self.to_bus.get(&id) else {
+                    return;
+                };
+
+                let Some(bus) = self.buses.get_mut(bus_id.index()) else {
+                    return;
+                };
+
+                for output_id in bus.dests.as_slice().iter_ones() {
+                    let Some(dest) = bus.dest_state.get_mut(output_id as usize) else {
+                        continue;
+                    };
+
+                    dest.inserts.set_setting(plugin_id, key, value);
+                }
+            }
+        }
+    }
+
     fn update_from_client(
         &mut self,
         client: &SharedClient,
@@ -2806,6 +2858,12 @@ impl Processor {
                     attach.push(ChainHost::Bus { id: bus_id });
                 }
                 ClientEvent::PluginsChanged(host) => attach.push(host),
+                ClientEvent::PluginSettingChanged {
+                    host,
+                    plugin_id,
+                    key,
+                    value,
+                } => self.set_plugin_setting(host, plugin_id, &key, &value),
                 ClientEvent::PluginRemoved(..) => {
                     // Always followed by a `PluginsChanged` for the same host,
                     // which is what adopts the chain the removal left behind.

@@ -31,7 +31,9 @@ pub(crate) fn modal(props: &Props) -> Html {
                         <h2 class="modal-title">{title.clone()}</h2>
                     }
 
-                    <button class="modal-close" title="Close" onclick={on_button}>{"✕"}</button>
+                    <button class="modal-close" title="Close" onclick={on_button}>
+                        <span class="icon x-mark" />
+                    </button>
                 </div>
 
                 <div class="modal-content">

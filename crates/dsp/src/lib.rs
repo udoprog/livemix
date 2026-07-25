@@ -8,9 +8,9 @@
 //! the sound.
 //!
 //! The parameter [`descriptor`] tables live here for the same reason: the
-//! server resolves a stored key to a dense parameter index with them, and the
-//! browser builds its controls from them, so neither can invent a parameter the
-//! other does not have.
+//! server validates and decodes stored settings with them, and the browser
+//! builds its controls from them, so neither can invent a parameter the other
+//! does not have.
 
 pub mod biquad;
 pub mod descriptor;

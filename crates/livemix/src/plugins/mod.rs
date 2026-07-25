@@ -5,21 +5,42 @@
 //! [`Chain::process`] and gets them back processed. What is in the chain, and
 //! what each slot does with the block, is entirely behind the [`Plugin`] trait.
 //!
-//! Parameters reach a plugin as a dense `[f32]` in descriptor order, refreshed
-//! only when the control plane says they moved (see [`Chain::advance`]). Nothing
-//! here hashes a key, allocates, or takes a lock while audio is being processed;
-//! the one exception is a block-size change, which grows a scratch buffer
-//! exactly as [`crate::audio_backend`]'s own accumulators do.
+//! Canonical settings are adopted between processing cycles and decoded while a
+//! plugin is reconfigured (see [`Chain::advance`]). Nothing hashes a key,
+//! allocates, or takes a lock while audio is being processed; the one exception
+//! is a block-size change, which grows a scratch buffer exactly as
+//! [`crate::audio_backend`]'s own accumulators do.
 
 mod chain;
 mod compressor;
+mod config_key;
 mod dynamics;
 mod eq;
 mod expander;
 
-pub(crate) use self::chain::Inserts;
+use std::collections::BTreeMap;
 
-use api::{MAX_CHANNELS, PluginKind};
+pub(crate) use self::chain::Inserts;
+pub(crate) use self::config_key::ConfigKey;
+
+use api::{MAX_CHANNELS, PluginKind, PluginValue};
+
+/// Decode one descriptor field from canonical persisted settings.
+#[inline]
+pub(crate) fn setting(
+    kind: PluginKind,
+    settings: &BTreeMap<ConfigKey, PluginValue>,
+    index: usize,
+) -> f32 {
+    let Some(param) = dsp::descriptor(kind).param(index) else {
+        return 0.0;
+    };
+    settings
+        .iter()
+        .find(|(key, _)| key.matches(param.key))
+        .map(|(_, value)| param.decode(value))
+        .unwrap_or(param.default)
+}
 
 /// Everything a plugin needs to know about the block it has been handed.
 #[derive(Debug, Clone, Copy)]
@@ -163,12 +184,12 @@ impl Levels {
 /// One builtin plugin.
 pub(crate) trait Plugin: Send {
     /// Recompute derived state — filter coefficients, time constants — from the
-    /// parameter block.
+    /// plugin's canonical settings.
     ///
     /// Called only when a parameter or the sample rate actually changed, never
     /// per block and never per sample, which is what keeps the expensive parts
     /// of a filter design off the hot path.
-    fn reconfigure(&mut self, params: &[f32], ctx: &Ctx);
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx);
 
     /// Process one block in place.
     fn process(&mut self, audio: &mut Blocks<'_>, aux: &Aux<'_>, ctx: &Ctx, levels: &mut Levels);

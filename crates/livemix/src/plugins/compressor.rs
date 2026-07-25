@@ -3,11 +3,14 @@
 //! All the behaviour is in [`super::dynamics`]; what is here is the translation
 //! from this plugin's parameters into that behaviour.
 
+use std::collections::BTreeMap;
+
+use api::{PluginKind, PluginValue};
 use dsp::Detector;
 use dsp::descriptor::compressor as param;
 
 use super::dynamics::{Config, Curve, Shaper, time_coeff};
-use super::{Aux, Blocks, Ctx, Levels, Plugin};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin, setting};
 
 #[derive(Default)]
 pub(super) struct Compressor {
@@ -16,8 +19,8 @@ pub(super) struct Compressor {
 }
 
 impl Plugin for Compressor {
-    fn reconfigure(&mut self, params: &[f32], ctx: &Ctx) {
-        let get = |index: usize| params.get(index).copied().unwrap_or(0.0);
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx) {
+        let get = |index| setting(PluginKind::Compressor, settings, index);
 
         self.config = Config {
             curve: Curve::Compressor {

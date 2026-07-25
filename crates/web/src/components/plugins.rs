@@ -327,12 +327,18 @@ impl Plugins {
                     onclick={ontoggle}
                     title={if enabled { "Bypass" } else { "Engage" }}
                 >
-                    { if enabled { "●" } else { "○" } }
+                    <span class="icon power" />
                 </button>
                 <span class="plugin-name">{plugin.kind.label()}</span>
-                <button class="plugin-move" onclick={onup} title="Move earlier">{"↑"}</button>
-                <button class="plugin-move" onclick={ondown} title="Move later">{"↓"}</button>
-                <button class="plugin-remove" onclick={onremove} title="Remove">{"✕"}</button>
+                <button class="plugin-move" onclick={onup} title="Move earlier">
+                    <span class="icon arrow-up" />
+                </button>
+                <button class="plugin-move" onclick={ondown} title="Move later">
+                    <span class="icon arrow-down" />
+                </button>
+                <button class="plugin-remove" onclick={onremove} title="Remove">
+                    <span class="icon trash" />
+                </button>
             </li>
         }
     }
@@ -376,7 +382,7 @@ impl Plugins {
                         {plugin_curve::insertion_label(insertion)}{"-fader"}
                     </button>
                 </header>
-                { plugin_curve::visual(plugin, levels, rate) }
+                { plugin_curve::visual(plugin, levels, rate, ctx.props().host) }
                 <div class="plugin-params">{ for controls }</div>
             </div>
         }
@@ -387,6 +393,10 @@ impl Plugins {
         let id = plugin.id;
         let link = ctx.link();
         let value = plugin.value(param);
+        let onreset = link.callback(move |event: MouseEvent| {
+            event.prevent_default();
+            Msg::SetParam(id, param, param.default)
+        });
 
         let body = match param.unit {
             Unit::Bool => {
@@ -441,7 +451,11 @@ impl Plugins {
         };
 
         html! {
-            <label class="plugin-param" title={param.key}>
+            <label
+                class="plugin-param"
+                title={format!("{} — Double-click to reset", param.key)}
+                ondblclick={onreset}
+            >
                 <span class="plugin-param-name">{label_of(param.key)}</span>
                 {body}
                 <span class="plugin-param-value">{format_value(param, value)}</span>

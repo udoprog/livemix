@@ -202,6 +202,7 @@ impl Component for App {
                         self.global.graph_links().borrow_mut().clear();
                         self.global.external_ports().borrow_mut().clear();
                         self.global.runtime_links().borrow_mut().clear();
+                        self.global.plugins().borrow_mut().clear();
                         // Hosts are re-announced after a reconnect. Do not
                         // leave windows pointing at the previous graph while
                         // that happens.
