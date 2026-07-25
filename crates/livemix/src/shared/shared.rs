@@ -32,6 +32,67 @@ fn renumber(chain: &mut [Plugin]) {
     }
 }
 
+/// Put a plugin in one of the visible gaps around the fader.
+///
+/// `position` addresses a gap in the chain before the dragged plugin is
+/// removed. Moving an item toward the tail of its current side therefore needs
+/// one index taken back after removal.
+fn place_plugin(
+    chain: &mut Vec<Plugin>,
+    plugin_id: PluginId,
+    insertion: Insertion,
+    position: u32,
+) -> bool {
+    let Some(source) = chain.iter().position(|plugin| plugin.id == plugin_id) else {
+        return false;
+    };
+
+    let source_insertion = chain[source].insertion.to_chain();
+    let source_position = chain[..source]
+        .iter()
+        .filter(|plugin| plugin.insertion.to_chain() == source_insertion)
+        .count();
+    let mut target_position = usize::try_from(position).unwrap_or(usize::MAX);
+
+    if source_insertion == insertion && source_position < target_position {
+        target_position = target_position.saturating_sub(1);
+    }
+
+    if source_insertion == insertion && source_position == target_position {
+        return false;
+    }
+
+    let mut plugin = chain.remove(source);
+    plugin.insertion = insertion;
+
+    let destination = chain
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| plugin.insertion.to_chain() == insertion)
+        .nth(target_position)
+        .map(|(index, _)| index)
+        .or_else(|| {
+            chain
+                .iter()
+                .rposition(|plugin| plugin.insertion.to_chain() == insertion)
+                .map(|index| index + 1)
+        })
+        .unwrap_or_else(|| {
+            if insertion.is_post_fader() {
+                chain.len()
+            } else {
+                chain
+                    .iter()
+                    .position(|plugin| plugin.insertion.is_post_fader())
+                    .unwrap_or(chain.len())
+            }
+        });
+
+    chain.insert(destination, plugin);
+    renumber(chain);
+    true
+}
+
 #[derive(Default)]
 pub(crate) struct ControlGroup {
     pub(crate) targets: BTreeSet<ControlTarget>,
@@ -921,57 +982,27 @@ impl<'a> SharedState<'a> {
         self.inner.notify(ClientEvent::PluginsChanged(host));
     }
 
-    /// Move a plugin within its own chain.
-    ///
-    /// A plugin only ever moves past others at the same insertion point: the two
-    /// chains are separate lists as far as the user is concerned, and a slot
-    /// stepping over the fader would be a different operation entirely.
-    pub(crate) fn reorder_plugin(&self, host: ChainHost, plugin_id: PluginId, delta: i32) {
-        let Ok(delta) = isize::try_from(delta) else {
-            return;
-        };
-
-        {
+    /// Place a plugin in an exact visible gap, possibly across the fader.
+    pub(crate) fn reorder_plugin(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        insertion: Insertion,
+        position: u32,
+    ) {
+        let changed = {
             let mut plugins = self.inner.plugins.lock();
 
             let Some(chain) = plugins.get_mut(&host) else {
                 return;
             };
 
-            let Some(insertion) = chain
-                .iter()
-                .find(|p| p.id == plugin_id)
-                .map(|p| p.insertion)
-            else {
-                return;
-            };
+            place_plugin(chain, plugin_id, insertion.to_chain(), position)
+        };
 
-            let group = chain
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.insertion == insertion)
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-
-            let Some(current) = group.iter().position(|&i| chain[i].id == plugin_id) else {
-                return;
-            };
-
-            let new = current
-                .saturating_add_signed(delta)
-                .min(group.len().saturating_sub(1));
-
-            if current == new {
-                return;
-            }
-
-            let (from, to) = (group[current], group[new]);
-            let plugin = chain.remove(from);
-            chain.insert(to, plugin);
-            renumber(chain);
+        if changed {
+            self.inner.notify(ClientEvent::PluginsChanged(host));
         }
-
-        self.inner.notify(ClientEvent::PluginsChanged(host));
     }
 
     /// Bypass or engage a plugin, leaving it in its chain either way.
@@ -2157,7 +2188,7 @@ impl Health {
 mod tests {
     use api::{Insertion, MeterLevels, PluginId, PluginKind, PluginValue};
 
-    use super::{AtomicMeter, AtomicState, Plugin, State};
+    use super::{AtomicMeter, AtomicState, Plugin, State, place_plugin};
     use crate::plugins::ConfigKey;
 
     #[test]
@@ -2168,6 +2199,48 @@ mod tests {
         assert!(!plugin.set_setting(&key, &PluginValue::Float(0.0)));
         assert!(plugin.set_setting(&key, &PluginValue::Float(6.0)));
         assert!(!plugin.set_setting(&key, &PluginValue::Float(6.0)));
+    }
+
+    #[test]
+    fn plugin_drop_gaps_reorder_and_cross_the_fader() {
+        let [a, b, c, d] = std::array::from_fn(|_| PluginId::random());
+        let mut chain = vec![
+            Plugin::new(a, PluginKind::Eq, Insertion::PreFader, 0),
+            Plugin::new(b, PluginKind::Compressor, Insertion::PreFader, 1),
+            Plugin::new(c, PluginKind::Expander, Insertion::PostFader, 2),
+            Plugin::new(d, PluginKind::Eq, Insertion::PostFader, 3),
+        ];
+
+        // The position names the visible gap before the dragged plugin is
+        // removed, so gap 2 moves the first pre-fader effect after the second.
+        assert!(place_plugin(&mut chain, a, Insertion::PreFader, 2));
+        assert_eq!(
+            chain
+                .iter()
+                .filter(|plugin| !plugin.insertion.is_post_fader())
+                .map(|plugin| plugin.id)
+                .collect::<Vec<_>>(),
+            [b, a]
+        );
+
+        // Crossing the fader places the effect at the exact destination gap.
+        assert!(place_plugin(&mut chain, b, Insertion::PostFader, 1));
+        assert_eq!(
+            chain
+                .iter()
+                .filter(|plugin| plugin.insertion.is_post_fader())
+                .map(|plugin| plugin.id)
+                .collect::<Vec<_>>(),
+            [c, b, d]
+        );
+        assert_eq!(
+            chain.iter().map(|plugin| plugin.order).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+
+        // Either gap touching the dragged effect means it stays in place.
+        assert!(!place_plugin(&mut chain, b, Insertion::PostFader, 1));
+        assert!(!place_plugin(&mut chain, b, Insertion::PostFader, 2));
     }
 
     #[test]

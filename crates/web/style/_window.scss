@@ -7,13 +7,27 @@
     grid-area: dock;
     align-self: start;
     justify-self: end;
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 0.5em;
     padding: 0.5em;
+    max-width: 100vw;
     max-height: 100%;
     overflow: auto;
     z-index: 500;
+
+    &-resize {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 0.6rem;
+        z-index: 3;
+        cursor: ew-resize;
+
+        &:hover {
+            background: rgba($primary-color, 0.22);
+        }
+    }
 
     &-dragging {
         min-width: min(20rem, calc(100vw - 1rem));
@@ -53,8 +67,13 @@
         max-height: 100vh;
     }
 
+    &-dragging {
+        opacity: 0.5;
+    }
+
     &-minimized {
-        width: min(20rem, calc(100vw - 1rem));
+        width: 100%;
+        min-width: min(20rem, calc(100vw - 1rem));
 
         .window-title {
             border-bottom: 0;
@@ -73,12 +92,6 @@
     font-weight: bold;
     user-select: none;
     cursor: grab;
-}
-
-.window-minimized-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
 }
 
 .window-title-text {

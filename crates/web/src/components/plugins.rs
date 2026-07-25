@@ -1,4 +1,4 @@
-//! The plugin window: a host's two chains, and the controls of one slot.
+//! The plugin window: a host's signal-flow chain, and the controls of one slot.
 //!
 //! Every control on screen is generated from the plugin's parameter descriptor
 //! rather than written out per plugin, so a parameter cannot exist in the audio
@@ -30,6 +30,15 @@ const STEPS: f64 = 1000.0;
 /// takes with it the error its response might have carried.
 const PENDING_SETTINGS: usize = 8;
 
+/// Existing application icon which best describes each built-in effect.
+fn plugin_icon(kind: PluginKind) -> &'static str {
+    match kind {
+        PluginKind::Eq => "adjustments-horizontal",
+        PluginKind::Compressor => "arrows-pointing-in",
+        PluginKind::Expander => "arrows-pointing-out",
+    }
+}
+
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetSamples(GlobalSamples),
@@ -38,9 +47,12 @@ pub(crate) enum Msg {
     Select(PluginId),
     Add(PluginKind, Insertion),
     Remove(PluginId),
-    Reorder(PluginId, i32),
+    BeginDrag(PluginId),
+    EndDrag,
+    HoverDrop(Insertion, u32),
+    LeaveDrop(Insertion, u32),
+    Drop(Insertion, u32),
     SetEnabled(PluginId, bool),
-    SetInsertion(PluginId, Insertion),
     SetParam(PluginId, &'static ParamDesc, f32),
     /// Work on one section of the equalizer being edited.
     SelectSection(Section),
@@ -76,6 +88,10 @@ pub(crate) struct Plugins {
     settings: VecDeque<ws::Request>,
     /// Which slot's controls are on screen.
     selected: Option<PluginId>,
+    /// The slot currently being placed in the signal-flow chain.
+    dragging: Option<PluginId>,
+    /// The exact gap currently offered as the drop destination.
+    drop_target: Option<(Insertion, u32)>,
     /// Which section of an equalizer they are the controls of.
     section: Section,
 }
@@ -117,6 +133,8 @@ impl Component for Plugins {
             request: ws::Request::default(),
             settings: VecDeque::new(),
             selected: None,
+            dragging: None,
+            drop_target: None,
             section: Section::HighPass,
         }
     }
@@ -182,14 +200,52 @@ impl Component for Plugins {
 
                 true
             }
-            Msg::Reorder(plugin_id, delta) => {
+            Msg::BeginDrag(plugin_id) => {
+                self.dragging = Some(plugin_id);
+                self.drop_target = None;
+                true
+            }
+            Msg::EndDrag => {
+                let was_dragging = self.dragging.take().is_some();
+                let had_target = self.drop_target.take().is_some();
+                was_dragging || had_target
+            }
+            Msg::HoverDrop(insertion, position) => {
+                if self.dragging.is_none() {
+                    return false;
+                }
+
+                let target = Some((insertion.to_chain(), position));
+                if self.drop_target == target {
+                    return false;
+                }
+
+                self.drop_target = target;
+                true
+            }
+            Msg::LeaveDrop(insertion, position) => {
+                let target = Some((insertion.to_chain(), position));
+                if self.drop_target != target {
+                    return false;
+                }
+
+                self.drop_target = None;
+                true
+            }
+            Msg::Drop(insertion, position) => {
+                let Some(plugin_id) = self.dragging.take() else {
+                    return false;
+                };
+                self.drop_target = None;
+
                 self.request = self
                     .ws
                     .request()
                     .body(api::ReorderPluginRequest {
                         host,
                         plugin_id,
-                        delta,
+                        insertion,
+                        position,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
@@ -207,21 +263,6 @@ impl Component for Plugins {
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
-
-                true
-            }
-            Msg::SetInsertion(plugin_id, insertion) => {
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::SetPluginInsertionRequest {
-                        host,
-                        plugin_id,
-                        insertion,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
                 true
             }
             Msg::SetParam(plugin_id, param, value) => {
@@ -331,43 +372,55 @@ impl Component for Plugins {
         let selected = self
             .selected
             .and_then(|id| chain.iter().find(|p| p.id == id))
-            .or_else(|| chain.first());
+            .or_else(|| plugins.at(host, Insertion::PreFader).next())
+            .or_else(|| plugins.at(host, Insertion::PostFader).next());
 
-        let section = |insertion: Insertion| {
-            let slots = plugins
-                .at(host, insertion)
-                .map(|p| self.slot(ctx, p, selected));
+        let side = |insertion: Insertion| {
+            let mut nodes = vec![self.drop_zone(ctx, insertion, 0)];
 
-            let add = |kind: PluginKind| {
-                let onclick = ctx
-                    .link()
-                    .callback(move |_: MouseEvent| Msg::Add(kind, insertion));
+            for (index, plugin) in plugins.at(host, insertion).enumerate() {
+                nodes.push(self.slot(ctx, plugin, selected));
+                nodes.push(self.drop_zone(ctx, insertion, (index + 1) as u32));
+            }
 
-                html! {
-                    <button class="btn plugin-add" {onclick} title={format!("Add {}", kind.label())}>
-                        {kind.label()}
-                    </button>
-                }
-            };
+            nodes
+        };
+
+        let add = |kind: PluginKind| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::Add(kind, Insertion::PostFader));
 
             html! {
-                <section class="plugin-section">
-                    <h5 class="plugin-section-title">
-                        {insertion.to_chain().label()}
-                    </h5>
-                    <ol class="plugin-slots">{ for slots }</ol>
-                    <div class="plugin-adds">
-                        { for PluginKind::ALL.iter().copied().map(add) }
-                    </div>
-                </section>
+                <button
+                    class="btn plugin-add"
+                    {onclick}
+                    title={format!("Add {} after the fader", kind.label())}
+                >
+                    <span class={classes!("icon", plugin_icon(kind))} aria-hidden="true" />
+                    <span>{kind.label()}</span>
+                </button>
             }
         };
 
         html! {
             <div class="plugin-window">
-                <div class="plugin-chains">
-                    { section(Insertion::PreFader) }
-                    { section(Insertion::PostFader) }
+                <div class={classes!("plugin-chains", self.dragging.is_some().then_some("dragging"))}>
+                    <ol class="plugin-slots">
+                        { for side(Insertion::PreFader) }
+                        <li class="plugin-fader" aria-label="Fader">
+                            <span class="plugin-fader-line" />
+                            <span class="plugin-fader-label">
+                                <span class="icon adjustments-vertical" aria-hidden="true" />
+                                {"Fader"}
+                            </span>
+                            <span class="plugin-fader-line" />
+                        </li>
+                        { for side(Insertion::PostFader) }
+                    </ol>
+                    <div class="plugin-adds">
+                        { for PluginKind::ALL.iter().copied().map(add) }
+                    </div>
                 </div>
                 { match selected {
                     Some(plugin) => self.editor(ctx, plugin),
@@ -439,6 +492,48 @@ impl Plugins {
 }
 
 impl Plugins {
+    /// One addressable gap in a side of the signal-flow chain.
+    fn drop_zone(&self, ctx: &Context<Self>, insertion: Insertion, position: u32) -> Html {
+        let target = (insertion.to_chain(), position);
+        let ondragover = ctx.link().callback(move |event: DragEvent| {
+            event.prevent_default();
+
+            if let Some(transfer) = event.data_transfer() {
+                transfer.set_drop_effect("move");
+            }
+
+            Msg::HoverDrop(insertion, position)
+        });
+        let ondragleave = ctx
+            .link()
+            .callback(move |_: DragEvent| Msg::LeaveDrop(insertion, position));
+        let ondrop = ctx.link().callback(move |event: DragEvent| {
+            event.prevent_default();
+            event.stop_propagation();
+            Msg::Drop(insertion, position)
+        });
+
+        html! {
+            <li
+                class={classes!(
+                    "plugin-drop-zone",
+                    insertion.is_post_fader().then_some("post-fader"),
+                    (!insertion.is_post_fader()).then_some("pre-fader"),
+                    (self.drop_target == Some(target)).then_some("target"),
+                )}
+                {ondragover}
+                {ondragleave}
+                {ondrop}
+                data-drop-label={if insertion.is_post_fader() {
+                    "Drop post-fader"
+                } else {
+                    "Drop pre-fader"
+                }}
+                data-test="plugin-drop-zone"
+            />
+        }
+    }
+
     /// One row in a chain: its name, whether it is engaged, and how to move it.
     fn slot(&self, ctx: &Context<Self>, plugin: &Plugin, selected: Option<&Plugin>) -> Html {
         let id = plugin.id;
@@ -447,25 +542,29 @@ impl Plugins {
         let is_selected = selected.is_some_and(|s| s.id == id);
         let enabled = plugin.enabled;
 
-        let class = match (is_selected, enabled) {
-            (true, true) => "plugin-slot selected",
-            (true, false) => "plugin-slot selected bypassed",
-            (false, true) => "plugin-slot",
-            (false, false) => "plugin-slot bypassed",
-        };
+        let post_fader = plugin.insertion.is_post_fader();
+        let class = classes!(
+            "plugin-slot",
+            post_fader.then_some("post-fader"),
+            (!post_fader).then_some("pre-fader"),
+            is_selected.then_some("selected"),
+            (!enabled).then_some("bypassed"),
+            (self.dragging == Some(id)).then_some("dragging"),
+        );
 
         let onselect = link.callback(move |_: MouseEvent| Msg::Select(id));
+        let ondragstart = link.callback(move |event: DragEvent| {
+            if let Some(transfer) = event.data_transfer() {
+                transfer.set_effect_allowed("move");
+                let _ = transfer.set_data("text/plain", "effect");
+            }
+
+            Msg::BeginDrag(id)
+        });
+        let ondragend = link.callback(|_: DragEvent| Msg::EndDrag);
         let ontoggle = link.callback(move |e: MouseEvent| {
             e.stop_propagation();
             Msg::SetEnabled(id, !enabled)
-        });
-        let onup = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::Reorder(id, -1)
-        });
-        let ondown = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::Reorder(id, 1)
         });
         let onremove = link.callback(move |e: MouseEvent| {
             e.stop_propagation();
@@ -473,7 +572,18 @@ impl Plugins {
         });
 
         html! {
-            <li {class} onclick={onselect} data-test="plugin-slot">
+            <li
+                {class}
+                onclick={onselect}
+                draggable="true"
+                {ondragstart}
+                {ondragend}
+                data-test="plugin-slot"
+                title="Drag to reorder or move across the fader"
+            >
+                <span class="plugin-grip" aria-hidden="true">
+                    <span class="icon bars-3" />
+                </span>
                 <button
                     class="plugin-power"
                     onclick={ontoggle}
@@ -481,13 +591,13 @@ impl Plugins {
                 >
                     <span class="icon power" />
                 </button>
-                <span class="plugin-name">{plugin.kind.label()}</span>
-                <button class="plugin-move" onclick={onup} title="Move earlier">
-                    <span class="icon arrow-up" />
-                </button>
-                <button class="plugin-move" onclick={ondown} title="Move later">
-                    <span class="icon arrow-down" />
-                </button>
+                <span class="plugin-name">
+                    <span
+                        class={classes!("icon", "plugin-kind-icon", plugin_icon(plugin.kind))}
+                        aria-hidden="true"
+                    />
+                    <span class="plugin-name-text">{plugin.kind.label()}</span>
+                </span>
                 <button class="plugin-remove" onclick={onremove} title="Remove">
                     <span class="icon trash" />
                 </button>
@@ -498,7 +608,6 @@ impl Plugins {
     /// The controls for one plugin, plus whatever it has to show for itself.
     fn editor(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         let id = plugin.id;
-        let link = ctx.link();
 
         let (levels, rate) = {
             let borrow = self.samples.samples().borrow();
@@ -509,17 +618,6 @@ impl Plugins {
         // designed; the common default keeps the curve drawable and honest to
         // within the small shift a different rate would cause.
         let rate = if rate > 0 { rate as f32 } else { 48_000.0 };
-
-        let insertion = plugin.insertion;
-        let onmove = link.callback(move |_: MouseEvent| {
-            let flipped = if insertion.is_post_fader() {
-                Insertion::PreFader
-            } else {
-                Insertion::PostFader
-            };
-
-            Msg::SetInsertion(id, flipped)
-        });
 
         // An equalizer has more parameters than a panel holds, nearly all of them
         // belonging to one band or another, so it edits a section at a time.
@@ -545,9 +643,6 @@ impl Plugins {
             <div class="plugin-editor" data-test="plugin-editor">
                 <header class="plugin-editor-head">
                     <h5>{plugin.kind.label()}</h5>
-                    <button class="btn" onclick={onmove} title="Move to the other side of the fader">
-                        {insertion.to_chain().label()}
-                    </button>
                 </header>
                 {body}
             </div>

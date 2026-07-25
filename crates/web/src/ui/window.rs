@@ -3,8 +3,8 @@
 //!
 //! [`WindowManager`] hosts a set of panels that live *docked* in a top-right
 //! region and can be *popped out* into a floating, draggable window (and popped
-//! back in), or minimized into a title-only stack in the dock. Which panels
-//! exist is derived from application state — the RTA is shown whenever any
+//! back in), or minimized into a title at its dock position. Which panels exist
+//! is derived from application state — the RTA is shown whenever any
 //! channel has analysis enabled, and plugin windows are opened by their strip —
 //! while geometry, placement, minimize state, and stacking order are persisted
 //! as the mixer layout.
@@ -140,8 +140,8 @@ struct WinUi {
     height: f64,
     /// Whether only this window's title is shown in the dock.
     minimized: bool,
-    /// Position among expanded windows in the dock. This is independent of
-    /// `z`, which only controls overlapping floating windows.
+    /// Position among windows in the dock, including minimized titles. This is
+    /// independent of `z`, which only controls overlapping floating windows.
     dock_order: u32,
     /// Relative stacking order. Larger values are in front.
     z: u32,
@@ -170,6 +170,10 @@ struct StoredLayout {
     rta_attack: Attack,
     #[serde(default)]
     rta_release: Release,
+    /// Explicit dock width after the user has resized it. Older layouts retain
+    /// the content-sized dock by leaving this absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dock_width: Option<f64>,
     windows: Vec<StoredWindow>,
 }
 
@@ -273,6 +277,7 @@ struct DecodedLayout {
     open_plugins: BTreeSet<ChainHost>,
     rta_attack: Attack,
     rta_release: Release,
+    dock_width: Option<f64>,
 }
 
 /// An in-progress titlebar drag.
@@ -331,13 +336,32 @@ struct Resize {
     start_ui: WinUi,
 }
 
+/// An in-progress drag of the dock's left edge.
+#[derive(Debug, Clone, Copy)]
+struct DockResize {
+    start_x: f64,
+    start_width: f64,
+}
+
 const MIN_FLOATING_WIDTH: f64 = 352.0;
 const MIN_FLOATING_HEIGHT: f64 = 192.0;
+const MIN_DOCK_WIDTH: f64 = 320.0;
+const MIN_MAIN_WIDTH: f64 = 240.0;
 const DRAG_THRESHOLD: f64 = 3.0;
 
 #[inline]
 fn finite_or(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value } else { fallback }
+}
+
+/// Resize from the dock's left edge, leaving useful mixer space whenever the
+/// viewport is wide enough to hold both minimums.
+fn resized_dock(start_width: f64, dx: f64, viewport_width: f64) -> f64 {
+    let maximum = (viewport_width - MIN_MAIN_WIDTH)
+        .max(1.0)
+        .min(viewport_width.max(1.0));
+    let minimum = MIN_DOCK_WIDTH.min(maximum);
+    (start_width - dx).clamp(minimum, maximum)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -382,11 +406,18 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
         windows.insert(id, ui);
     }
 
+    let viewport_width = viewport_size().0;
+    let dock_width = layout
+        .dock_width
+        .filter(|width| width.is_finite())
+        .map(|width| resized_dock(width, 0.0, viewport_width));
+
     Some(DecodedLayout {
         windows,
         open_plugins,
         rta_attack: layout.rta_attack,
         rta_release: layout.rta_release,
+        dock_width,
     })
 }
 
@@ -395,6 +426,7 @@ fn encode_layout(
     open_plugins: &BTreeSet<ChainHost>,
     rta_attack: Attack,
     rta_release: Release,
+    dock_width: Option<f64>,
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
@@ -417,6 +449,7 @@ fn encode_layout(
         version: LAYOUT_VERSION,
         rta_attack,
         rta_release,
+        dock_width,
         windows: entries
             .into_iter()
             .map(|(id, ui)| {
@@ -466,10 +499,9 @@ fn sort_for_render(windows: &mut [(WindowId, WinUi)]) {
     windows.sort_by_key(|(id, ui)| (ui.dock_order, *id));
 }
 
-/// Dock `id` at `index` and compact the order of every visible docked window.
-/// `docked` must contain the other expanded docked windows in their current
-/// order.
-fn dock_window_at(
+/// Put `id` at `index` and compact the order of every window represented in the
+/// dock. `docked` must contain the other dock residents in their current order.
+fn order_in_dock(
     windows: &mut HashMap<WindowId, WinUi>,
     mut docked: Vec<WindowId>,
     id: WindowId,
@@ -482,12 +514,20 @@ fn dock_window_at(
     for (dock_order, window_id) in docked.into_iter().enumerate() {
         let ui = windows.entry(window_id).or_default();
         ui.dock_order = dock_order as u32;
-
-        if window_id == id {
-            ui.floating = false;
-            ui.minimized = false;
-        }
     }
+}
+
+/// Dock `id` at `index` and expand it there.
+fn dock_window_at(
+    windows: &mut HashMap<WindowId, WinUi>,
+    docked: Vec<WindowId>,
+    id: WindowId,
+    index: usize,
+) {
+    order_in_dock(windows, docked, id, index);
+    let ui = windows.entry(id).or_default();
+    ui.floating = false;
+    ui.minimized = false;
 }
 
 /// Select an insertion position from the vertical midpoints of the docked
@@ -533,9 +573,9 @@ pub(crate) enum Msg {
     ToggleFloat(WindowId),
     /// Put a window above the other floating windows.
     Focus(WindowId),
-    /// Collapse a window into the dock's title stack.
+    /// Collapse a window into a title at its position in the dock.
     Minimize(WindowId),
-    /// Expand a window from the dock's title stack.
+    /// Expand a window from its title in the dock.
     Restore(WindowId),
     /// Persist the main analyzer's rising-bar speed.
     SetRtaAttack(Attack),
@@ -554,6 +594,12 @@ pub(crate) enum Msg {
     ResizeMove(MouseEvent),
     /// Finish the active resize.
     ResizeEnd,
+    /// Begin resizing the dock from its left edge.
+    DockResizeStart(MouseEvent),
+    /// Update the dock width during an edge drag.
+    DockResizeMove(MouseEvent),
+    /// Finish resizing the dock and persist its width.
+    DockResizeEnd,
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
@@ -592,6 +638,9 @@ pub(crate) struct WindowManager {
     window_refs: RefCell<HashMap<WindowId, NodeRef>>,
     /// The dock DOM root, used to hit-test title drags.
     dock_ref: NodeRef,
+    /// User-selected dock width. `None` retains the original content-sized
+    /// behavior until the resize handle is used.
+    dock_width: Option<f64>,
     /// Last layout payload loaded or sent, to avoid replaying our own update.
     layout_payload: Option<String>,
     /// The current titlebar drag, if any.
@@ -603,6 +652,8 @@ pub(crate) struct WindowManager {
     rta_release: Release,
     /// The current edge/corner resize, if any.
     resize: Option<Resize>,
+    /// The current dock-width resize, if any.
+    dock_resize: Option<DockResize>,
     /// Retains the in-flight "disable analysis" requests issued on close so they
     /// are not cancelled before the server replies.
     close_reqs: Vec<ws::Request>,
@@ -642,13 +693,14 @@ impl WindowManager {
         present
     }
 
-    /// Expanded windows currently in the dock, optionally omitting the window
-    /// being dragged.
+    /// Windows currently represented in the dock, optionally omitting the
+    /// window being dragged. A minimized floating window lives here until it is
+    /// restored to its saved floating geometry.
     fn docked_window_ids(&self, exclude: Option<WindowId>) -> Vec<WindowId> {
         self.present_windows()
             .into_iter()
             .filter_map(|(id, ui)| {
-                (!ui.floating && !ui.minimized && Some(id) != exclude).then_some(id)
+                ((!ui.floating || ui.minimized) && Some(id) != exclude).then_some(id)
             })
             .collect()
     }
@@ -717,6 +769,7 @@ impl WindowManager {
             self.windows = layout.windows;
             self.rta_attack = layout.rta_attack;
             self.rta_release = layout.rta_release;
+            self.dock_width = layout.dock_width;
             self.plugin_windows.set_open(layout.open_plugins);
         }
 
@@ -729,6 +782,7 @@ impl WindowManager {
             self.plugin_windows.open_windows(),
             self.rta_attack,
             self.rta_release,
+            self.dock_width,
         ) {
             Ok(payload) => payload,
             Err(error) => {
@@ -788,9 +842,14 @@ impl WindowManager {
                 .collect::<Html>()
         });
 
+        let dragging = self.drag.is_some_and(|drag| drag.id == id) && ui.floating;
         let (class, style, node_ref) = if ui.floating {
             (
-                classes!("window", "window-floating"),
+                classes!(
+                    "window",
+                    "window-floating",
+                    dragging.then_some("window-dragging"),
+                ),
                 Some(format!(
                     "left: {}px; top: {}px; width: {}px; height: {}px; z-index: {};",
                     ui.x,
@@ -845,7 +904,7 @@ impl WindowManager {
         let on_close = ctx.link().callback(move |_| Msg::Close(id));
 
         html! {
-            <div class="window window-minimized">
+            <div class="window window-minimized" ref={self.window_ref(id)}>
                 <div class="window-title" onclick={on_restore} title="Expand">
                     <span class="window-title-text">{id.title(&self.global)}</span>
                     <span
@@ -946,12 +1005,14 @@ impl Component for WindowManager {
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
             dock_ref: NodeRef::default(),
+            dock_width: None,
             layout_payload: None,
             drag: None,
             dock_target: None,
             rta_attack: Attack::default(),
             rta_release: Release::default(),
             resize: None,
+            dock_resize: None,
             close_reqs: Vec::new(),
             layout_req: ws::Request::default(),
         };
@@ -1027,6 +1088,17 @@ impl Component for WindowManager {
             Msg::Minimize(id) => {
                 self.remember_docked_geometry(id);
                 let mut ui = self.ui(id);
+
+                // A floating window has no current dock position. Put its
+                // minimized title after the existing dock residents, while
+                // retaining its floating geometry for restoration.
+                if ui.floating {
+                    let docked = self.docked_window_ids(Some(id));
+                    let index = docked.len();
+                    order_in_dock(&mut self.windows, docked, id, index);
+                    ui = self.ui(id);
+                }
+
                 ui.minimized = true;
                 self.windows.insert(id, ui);
                 bring_to_front(&mut self.windows, id);
@@ -1065,6 +1137,7 @@ impl Component for WindowManager {
 
                 e.prevent_default();
                 self.resize = None;
+                self.dock_resize = None;
                 self.dock_target = None;
                 bring_to_front(&mut self.windows, id);
 
@@ -1148,6 +1221,7 @@ impl Component for WindowManager {
                 e.prevent_default();
                 e.stop_propagation();
                 self.drag = None;
+                self.dock_resize = None;
                 self.dock_target = None;
                 bring_to_front(&mut self.windows, id);
                 let ui = self.ui(id);
@@ -1177,6 +1251,41 @@ impl Component for WindowManager {
             }
             Msg::ResizeEnd => {
                 let was = self.resize.take();
+                if was.is_some() {
+                    self.persist_layout(ctx);
+                }
+                was.is_some()
+            }
+            Msg::DockResizeStart(e) => {
+                let Some(dock) = self.dock_ref.cast::<HtmlElement>() else {
+                    return false;
+                };
+
+                e.prevent_default();
+                e.stop_propagation();
+                self.drag = None;
+                self.resize = None;
+                self.dock_target = None;
+                self.dock_resize = Some(DockResize {
+                    start_x: e.client_x() as f64,
+                    start_width: dock.get_bounding_client_rect().width(),
+                });
+                true
+            }
+            Msg::DockResizeMove(e) => {
+                let Some(resize) = self.dock_resize else {
+                    return false;
+                };
+
+                self.dock_width = Some(resized_dock(
+                    resize.start_width,
+                    e.client_x() as f64 - resize.start_x,
+                    viewport_size().0,
+                ));
+                true
+            }
+            Msg::DockResizeEnd => {
+                let was = self.dock_resize.take();
                 if was.is_some() {
                     self.persist_layout(ctx);
                 }
@@ -1218,13 +1327,13 @@ impl Component for WindowManager {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         // Determine which windows are present, then split by placement.
+        // Minimized titles remain in the dock sequence at their saved order.
         let mut docked = Vec::new();
         let mut floating = Vec::new();
-        let mut minimized = Vec::new();
 
         for (id, ui) in self.present_windows() {
             if ui.minimized {
-                minimized.push((id, ui));
+                docked.push((id, self.render_minimized(ctx, id)));
                 continue;
             }
 
@@ -1247,34 +1356,32 @@ impl Component for WindowManager {
                     onmouseleave={ctx.link().callback(|_| Msg::DragEnd(false))}
                 />
             })
-        } else {
-            self.resize.map(|resize| {
-                let edge = ResizeEdges::ALL
-                    .iter()
-                    .find_map(|(name, edges)| (*edges == resize.edges).then_some(*name))
-                    .unwrap_or("south-east");
+        } else if let Some(resize) = self.resize {
+            let edge = ResizeEdges::ALL
+                .iter()
+                .find_map(|(name, edges)| (*edges == resize.edges).then_some(*name))
+                .unwrap_or("south-east");
 
+            Some(html! {
+                <div
+                    class={classes!("window-drag-catcher", format!("window-resizing-{edge}"))}
+                    onmousemove={ctx.link().callback(Msg::ResizeMove)}
+                    onmouseup={ctx.link().callback(|_| Msg::ResizeEnd)}
+                    onmouseleave={ctx.link().callback(|_| Msg::ResizeEnd)}
+                />
+            })
+        } else {
+            self.dock_resize.map(|_| {
                 html! {
                     <div
-                        class={classes!("window-drag-catcher", format!("window-resizing-{edge}"))}
-                        onmousemove={ctx.link().callback(Msg::ResizeMove)}
-                        onmouseup={ctx.link().callback(|_| Msg::ResizeEnd)}
-                        onmouseleave={ctx.link().callback(|_| Msg::ResizeEnd)}
+                        class="window-drag-catcher window-resizing-west"
+                        onmousemove={ctx.link().callback(Msg::DockResizeMove)}
+                        onmouseup={ctx.link().callback(|_| Msg::DockResizeEnd)}
+                        onmouseleave={ctx.link().callback(|_| Msg::DockResizeEnd)}
                     />
                 }
             })
         };
-
-        // Newest minimized window first, matching the window that was most
-        // recently clicked.
-        minimized.sort_by_key(|(id, ui)| (std::cmp::Reverse(ui.z), *id));
-        let minimized_stack = (!minimized.is_empty()).then(|| {
-            html! {
-                <div class="window-minimized-stack">
-                    { for minimized.into_iter().map(|(id, _)| self.render_minimized(ctx, id)) }
-                </div>
-            }
-        });
 
         let docked_count = docked.len();
         let mut docked_nodes = Vec::with_capacity(docked_count + 1);
@@ -1290,26 +1397,33 @@ impl Component for WindowManager {
         }
 
         let dock_dragging = self.drag.is_some_and(|drag| self.ui(drag.id).floating);
+        let dock_style = self.dock_width.map(|width| format!("width: {width}px;"));
+        let on_dock_resize = ctx
+            .link()
+            .callback(|event: MouseEvent| Msg::DockResizeStart(event));
 
-        // Minimized titles belong to the dock as well. Render the dock when it
-        // holds either expanded docked windows or minimized ones; otherwise its
-        // grid column collapses and the mixer reclaims the width. A title drag
-        // keeps an empty dock available as a drop target.
-        let dock =
-            (!docked_nodes.is_empty() || minimized_stack.is_some() || dock_dragging).then(|| {
-                html! {
+        // Render the dock when it holds any windows; otherwise its grid column
+        // collapses and the mixer reclaims the width. A title drag keeps an
+        // empty dock available as a drop target.
+        let dock = (!docked_nodes.is_empty() || dock_dragging).then(|| {
+            html! {
+                <div
+                    class={classes!(
+                        "window-dock",
+                        dock_dragging.then_some("window-dock-dragging")
+                    )}
+                    style={dock_style}
+                    ref={self.dock_ref.clone()}
+                >
                     <div
-                        class={classes!(
-                            "window-dock",
-                            dock_dragging.then_some("window-dock-dragging")
-                        )}
-                        ref={self.dock_ref.clone()}
-                    >
-                        { minimized_stack }
-                        { for docked_nodes }
-                    </div>
-                }
-            });
+                        class="window-dock-resize"
+                        title="Resize dock"
+                        onmousedown={on_dock_resize}
+                    />
+                    { for docked_nodes }
+                </div>
+            }
+        });
 
         html! {
             <>
@@ -1344,7 +1458,8 @@ mod tests {
 
     use super::{
         Attack, Release, ResizeEdges, WinUi, WindowId, bring_to_front, decode_layout,
-        dock_insertion_index, dock_window_at, encode_layout, resized, sort_for_render,
+        dock_insertion_index, dock_window_at, encode_layout, order_in_dock, resized, resized_dock,
+        sort_for_render,
     };
 
     fn window() -> WinUi {
@@ -1376,13 +1491,21 @@ mod tests {
         );
         let open_plugins = BTreeSet::from([host]);
 
-        let payload = encode_layout(&windows, &open_plugins, Attack::Slow, Release::Fast).unwrap();
+        let payload = encode_layout(
+            &windows,
+            &open_plugins,
+            Attack::Slow,
+            Release::Fast,
+            Some(512.0),
+        )
+        .unwrap();
         let decoded = decode_layout(&payload).unwrap();
 
         assert_eq!(decoded.windows, windows);
         assert_eq!(decoded.open_plugins, open_plugins);
         assert_eq!(decoded.rta_attack, Attack::Slow);
         assert_eq!(decoded.rta_release, Release::Fast);
+        assert_eq!(decoded.dock_width, Some(512.0));
     }
 
     #[test]
@@ -1395,6 +1518,7 @@ mod tests {
             &open_plugins,
             Attack::default(),
             Release::default(),
+            None,
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
@@ -1409,6 +1533,15 @@ mod tests {
 
         assert_eq!(decoded.rta_attack, Attack::Fast);
         assert_eq!(decoded.rta_release, Release::Medium);
+        assert_eq!(decoded.dock_width, None);
+    }
+
+    #[test]
+    fn dock_resize_tracks_its_left_edge_and_keeps_mixer_space() {
+        assert_eq!(resized_dock(600.0, -100.0, 1920.0), 700.0);
+        assert_eq!(resized_dock(600.0, 100.0, 1920.0), 500.0);
+        assert_eq!(resized_dock(600.0, 1000.0, 1920.0), 320.0);
+        assert_eq!(resized_dock(600.0, -2000.0, 1920.0), 1680.0);
     }
 
     #[test]
@@ -1433,6 +1566,7 @@ mod tests {
                 plugin,
                 WinUi {
                     dock_order: 0,
+                    minimized: true,
                     z: 10,
                     ..window()
                 },
@@ -1452,6 +1586,44 @@ mod tests {
         assert_eq!(
             present.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
             vec![plugin, WindowId::Rta]
+        );
+    }
+
+    #[test]
+    fn minimizing_a_floating_window_appends_without_losing_its_geometry() {
+        let first = WindowId::Rta;
+        let minimized = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
+        let floating = WinUi {
+            floating: true,
+            x: 321.0,
+            y: 123.0,
+            width: 700.0,
+            height: 500.0,
+            dock_order: 0,
+            ..WinUi::default()
+        };
+        let mut windows = HashMap::from([
+            (
+                first,
+                WinUi {
+                    floating: false,
+                    dock_order: 4,
+                    ..window()
+                },
+            ),
+            (minimized, floating),
+        ]);
+
+        order_in_dock(&mut windows, vec![first], minimized, 1);
+
+        assert_eq!(windows[&first].dock_order, 0);
+        assert_eq!(windows[&minimized].dock_order, 1);
+        assert_eq!(
+            windows[&minimized],
+            WinUi {
+                dock_order: 1,
+                ..floating
+            }
         );
     }
 

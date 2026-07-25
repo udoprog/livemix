@@ -2327,15 +2327,18 @@ pub struct RemovePluginRequest {
     pub plugin_id: PluginId,
 }
 
-/// Move a plugin within its chain.
+/// Place a plugin at an exact position on either side of the fader.
 #[derive(Debug, Encode, Decode)]
 pub struct ReorderPluginRequest {
     /// The chain host the plugin belongs to.
     pub host: ChainHost,
     /// The plugin to move.
     pub plugin_id: PluginId,
-    /// How far to move it, in slots.
-    pub delta: i32,
+    /// Which side of the fader to place it on.
+    pub insertion: Insertion,
+    /// The drop gap within that side's chain, before removing the dragged
+    /// plugin. This makes every visible gap an addressable destination.
+    pub position: u32,
 }
 
 /// Bypass or engage a plugin, leaving it in its chain either way.

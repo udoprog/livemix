@@ -780,9 +780,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .reorder_plugin(request.host, request.plugin_id, request.delta);
+                self.client.shared().reorder_plugin(
+                    request.host,
+                    request.plugin_id,
+                    request.insertion.to_chain(),
+                    request.position,
+                );
 
                 outgoing.write(api::Empty);
             }

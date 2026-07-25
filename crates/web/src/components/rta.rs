@@ -32,8 +32,8 @@ use crate::{Global, GlobalSamples};
 const VB_W: f64 = 1000.0;
 const VB_H: f64 = 300.0;
 
-const BAND1: f32 = -20.0;
-const BAND2: f32 = -10.0;
+const BAND1: f32 = -40.0;
+const BAND2: f32 = -20.0;
 
 /// Dynamic range of the display, in dB below full scale. `0 dB` sits at the top
 /// of the plot, `-FLOOR_DB` at the bottom.
