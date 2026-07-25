@@ -39,6 +39,15 @@ fn plugin_icon(kind: PluginKind) -> &'static str {
     }
 }
 
+fn selected_band_for_delete(key: &str, section: Section) -> Option<usize> {
+    (key == "Delete")
+        .then_some(section)
+        .and_then(|section| match section {
+            Section::Band(index) => Some(index),
+            Section::HighPass | Section::LowPass => None,
+        })
+}
+
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetSamples(GlobalSamples),
@@ -736,9 +745,15 @@ impl Plugins {
         });
 
         let output = eq_ui::param(eq::OUTPUT_GAIN);
+        let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
+            let index = selected_band_for_delete(&event.key(), selected)?;
+            event.prevent_default();
+            event.stop_propagation();
+            Some(Msg::RemoveBand(id, index))
+        });
 
         html! {
-            <>
+            <div class="plugin-equalizer" {onkeydown}>
                 <EqPlot
                     plugin={plugin.clone()}
                     {rate}
@@ -748,6 +763,7 @@ impl Plugins {
                     onmove={link.callback(move |moved: Move| Msg::MoveSection(id, moved))}
                     ontoggle={link.callback(move |section: Section| Msg::ToggleSection(id, section))}
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
+                    ondelete={link.callback(move |index: usize| Msg::RemoveBand(id, index))}
                 />
                 <div class="eq-sections">
                     { for sections }
@@ -768,7 +784,7 @@ impl Plugins {
                     { for controls }
                     { self.control(ctx, plugin, output, label_of(output.key)) }
                 </div>
-            </>
+            </div>
         }
     }
 
@@ -1032,7 +1048,10 @@ mod tests {
     use api::PluginKind;
     use dsp::{ParamDesc, compressor, descriptor, eq};
 
-    use super::{DEEP_SHARE, STEPS, format_value, from_slider, is_deep_db, to_slider};
+    use super::{
+        DEEP_SHARE, STEPS, Section, format_value, from_slider, is_deep_db,
+        selected_band_for_delete, to_slider,
+    };
 
     fn param(kind: PluginKind, index: usize) -> &'static ParamDesc {
         &descriptor(kind).params[index]
@@ -1101,5 +1120,19 @@ mod tests {
         let p = param(PluginKind::Eq, eq::OUTPUT_GAIN);
         assert_eq!(format_value(p, p.min), "-∞ dB");
         assert_eq!(format_value(p, 0.0), "0.0 dB");
+    }
+
+    #[test]
+    fn delete_only_targets_a_selected_bell_band() {
+        assert_eq!(
+            selected_band_for_delete("Delete", Section::Band(4)),
+            Some(4)
+        );
+        assert_eq!(
+            selected_band_for_delete("Backspace", Section::Band(4)),
+            None
+        );
+        assert_eq!(selected_band_for_delete("Delete", Section::HighPass), None);
+        assert_eq!(selected_band_for_delete("Delete", Section::LowPass), None);
     }
 }

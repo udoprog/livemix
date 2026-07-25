@@ -949,6 +949,7 @@ impl Component for Rta {
                     <svg
                         ref={self.svg_ref.clone()}
                         class="rta-plot"
+                        tabindex="0"
                         viewBox={format!("0 0 {VB_W} {VB_H}")}
                         preserveAspectRatio="none"
                         {onmousemove}

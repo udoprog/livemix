@@ -10,7 +10,7 @@
 
 use api::{PluginKind, SampleTarget};
 use dsp::{ParamDesc, descriptor, eq};
-use web_sys::Element;
+use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::components::plugin_curve::Viewport;
@@ -149,6 +149,8 @@ pub(crate) struct NewBand {
 }
 
 pub(crate) enum Msg {
+    /// Keyboard focus moved to a handle.
+    Focus(Section),
     /// A handle was pressed, either beginning a drag or completing a
     /// component-recognized double-click.
     Press(Section, f64, i32, i32),
@@ -156,6 +158,8 @@ pub(crate) enum Msg {
     Drag(f64, f64),
     /// The plot backdrop was double-clicked at a frequency and level.
     Add(f64, f64),
+    /// Delete the focused bell-band handle.
+    Delete(Section),
     /// The handle was let go, or the pointer left the plot with it.
     Drop,
 }
@@ -206,6 +210,7 @@ pub(crate) struct Props {
     pub(crate) onmove: Callback<Move>,
     pub(crate) ontoggle: Callback<Section>,
     pub(crate) onadd: Callback<NewBand>,
+    pub(crate) ondelete: Callback<usize>,
 }
 
 /// An equalizer's response over the analyzer of whatever it is inserted on, with
@@ -231,6 +236,10 @@ impl Component for EqPlot {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
+            Msg::Focus(section) => {
+                ctx.props().onselect.emit(section);
+                false
+            }
             Msg::Press(section, at, x, y) => {
                 let press = Press { section, at, x, y };
 
@@ -297,6 +306,16 @@ impl Component for EqPlot {
                 self.drag = None;
                 self.last_press = None;
                 ctx.props().onadd.emit(band);
+                true
+            }
+            Msg::Delete(section) => {
+                let Section::Band(index) = section else {
+                    return false;
+                };
+
+                self.drag = None;
+                self.last_press = None;
+                ctx.props().ondelete.emit(index);
                 true
             }
             Msg::Drop => self.drag.take().is_some(),
@@ -390,11 +409,27 @@ fn handles(
 
             let enabled = plugin.flag(section.enabled());
             let onpointerdown = link.callback(move |e: PointerEvent| {
+                // Preventing the native pointer action also prevents its focus
+                // behavior, so focus the handle explicitly before doing so.
+                if let Some(handle) = e.target_dyn_into::<HtmlElement>() {
+                    _ = handle.focus();
+                }
+
                 // Otherwise the browser starts a selection or a native drag out
                 // of the gesture.
                 e.prevent_default();
 
                 Msg::Press(section, e.time_stamp(), e.client_x(), e.client_y())
+            });
+            let onfocus = link.callback(move |_: FocusEvent| Msg::Focus(section));
+            let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
+                if event.key() != "Delete" || !matches!(section, Section::Band(_)) {
+                    return None;
+                }
+
+                event.prevent_default();
+                event.stop_propagation();
+                Some(Msg::Delete(section))
             });
             let ondblclick = Callback::from(|event: MouseEvent| event.stop_propagation());
 
@@ -406,12 +441,15 @@ fn handles(
                         (section == selected).then_some("selected"),
                     )}
                     style={format!("left: {x:.3}%; top: {y:.3}%")}
+                    tabindex="0"
                     title={format!(
                         "{} — drag to move, double-click to {}",
                         section.title(plugin),
                         if enabled { "bypass" } else { "engage" },
                     )}
                     {onpointerdown}
+                    {onfocus}
+                    {onkeydown}
                     {ondblclick}
                 >
                     {section.tag()}

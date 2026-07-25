@@ -275,6 +275,13 @@
     min-width: 0;
 }
 
+.plugin-equalizer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    min-width: 0;
+}
+
 .plugin-editor-head {
     display: flex;
     align-items: center;
