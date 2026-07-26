@@ -9,13 +9,15 @@ use std::collections::VecDeque;
 use api::{ChainHost, Insertion, PluginId, PluginKind, SampleTarget};
 use dsp::{ParamDesc, Unit, eq};
 use musli_web::web03::prelude::*;
-use wasm_bindgen::UnwrapThrowExt;
-use web_sys::HtmlInputElement;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, UnwrapThrowExt};
+use web_sys::{Document, Element, EventTarget, HtmlElement, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Section};
 use crate::components::plugin_curve;
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::{L10n, args};
 use crate::state::Plugin;
 use crate::{Global, GlobalSamples};
 
@@ -49,8 +51,35 @@ fn selected_band_for_delete(key: &str, section: Section) -> Option<usize> {
         })
 }
 
+/// Whether a key press was typed into something, in which case it is text
+/// rather than a shortcut and nothing here may act on it.
+fn is_typing(target: Option<EventTarget>) -> bool {
+    let Some(element) = target.and_then(|target| target.dyn_into::<Element>().ok()) else {
+        return false;
+    };
+
+    matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+        || element
+            .dyn_into::<HtmlElement>()
+            .is_ok_and(|element| element.is_content_editable())
+}
+
+fn document() -> Option<Document> {
+    web_sys::window()?.document()
+}
+
+/// The document-level listeners an editor keeps for as long as it is on screen.
+///
+/// Held only so they outlive the registration; dropping them detaches the
+/// callback from the closure the browser is holding.
+struct Listeners {
+    keydown: Closure<dyn FnMut(KeyboardEvent)>,
+    pointerdown: Closure<dyn FnMut(PointerEvent)>,
+}
+
 pub(crate) enum Msg {
     SetGlobal(Global),
+    SetL10n(L10n),
     SetSamples(GlobalSamples),
     SetWs(ws::Handle),
     OnResponse(Result<ws::RawPacket, ws::Error>),
@@ -75,17 +104,29 @@ pub(crate) enum Msg {
     AddBand(PluginId, Option<NewBand>),
     /// Take one of its bands away.
     RemoveBand(PluginId, usize),
+    /// A press landed somewhere in the document, which is what decides whether
+    /// this editor is the one an unaimed key press is meant for.
+    PressedAnywhere(Option<Element>),
+    /// A key was pressed somewhere in the document.
+    KeyAnywhere(KeyboardEvent),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     /// What the chains being edited belong to.
     pub(crate) host: ChainHost,
+    /// The effect this window was opened onto, when it was opened from a strip
+    /// that named one. Only ever a starting point: which slot is being edited
+    /// is the panel's own business once it is up.
+    #[prop_or_default]
+    pub(crate) focus: Option<PluginId>,
 }
 
 pub(crate) struct Plugins {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
     ws: ws::Handle,
@@ -105,6 +146,14 @@ pub(crate) struct Plugins {
     drop_target: Option<(Insertion, u32)>,
     /// Which section of an equalizer they are the controls of.
     section: Section,
+    /// The editor's own element, against which a document-wide press is
+    /// measured.
+    root: NodeRef,
+    /// Whether this is the editor being worked on, and so the one an unaimed
+    /// key press belongs to. Several may be open at once.
+    active: bool,
+    /// Kept alive for as long as the editor is on screen.
+    listeners: Option<Listeners>,
 }
 
 impl Component for Plugins {
@@ -116,6 +165,11 @@ impl Component for Plugins {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
 
         let (samples, _samples_handle) = ctx
             .link()
@@ -135,6 +189,8 @@ impl Component for Plugins {
         Self {
             global,
             _global_handle,
+            l10n,
+            _l10n_handle,
             samples,
             _samples_handle,
             ws,
@@ -143,11 +199,88 @@ impl Component for Plugins {
             _errors_handle,
             request: ws::Request::default(),
             settings: VecDeque::new(),
-            selected: None,
+            selected: ctx.props().focus,
             dragging: None,
             drop_target: None,
             section: Section::HighPass,
+            root: NodeRef::default(),
+            active: false,
+            listeners: None,
         }
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        // Double-clicking an effect on a strip whose window is already up
+        // brings that effect's controls forward, which is the only thing the
+        // gesture can mean once there is nothing left to open.
+        if ctx.props().focus != old.focus
+            && let Some(plugin_id) = ctx.props().focus
+        {
+            if self.selected != Some(plugin_id) {
+                self.section = Section::HighPass;
+            }
+
+            self.selected = Some(plugin_id);
+        }
+
+        true
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
+        if !first_render {
+            return;
+        }
+
+        let Some(document) = document() else {
+            return;
+        };
+
+        // Removing a band is a key press with nothing to type it into, so it is
+        // caught on the document rather than on whatever holds focus. Focus is
+        // no basis for it: a handle sits in an overlay that is rebuilt every
+        // time the response behind it is redrawn, and what had focus goes with
+        // it.
+        let link = ctx.link().clone();
+        let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+            link.send_message(Msg::KeyAnywhere(event));
+        });
+
+        let link = ctx.link().clone();
+        let pointerdown = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
+            let target = event.target().and_then(|t| t.dyn_into::<Element>().ok());
+            link.send_message(Msg::PressedAnywhere(target));
+        });
+
+        _ = document.add_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref());
+
+        // Captured, so a press still says which editor is being worked on even
+        // where something on the way down keeps it to itself.
+        _ = document.add_event_listener_with_callback_and_bool(
+            "pointerdown",
+            pointerdown.as_ref().unchecked_ref(),
+            true,
+        );
+
+        self.listeners = Some(Listeners {
+            keydown,
+            pointerdown,
+        });
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        let (Some(listeners), Some(document)) = (self.listeners.take(), document()) else {
+            return;
+        };
+
+        _ = document.remove_event_listener_with_callback(
+            "keydown",
+            listeners.keydown.as_ref().unchecked_ref(),
+        );
+        _ = document.remove_event_listener_with_callback_and_bool(
+            "pointerdown",
+            listeners.pointerdown.as_ref().unchecked_ref(),
+            true,
+        );
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -156,6 +289,10 @@ impl Component for Plugins {
         match msg {
             Msg::SetGlobal(global) => {
                 self.global = global;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
                 true
             }
             Msg::SetSamples(samples) => {
@@ -181,6 +318,7 @@ impl Component for Plugins {
                 }
 
                 self.selected = Some(plugin_id);
+                self.active = true;
                 true
             }
             Msg::Add(kind, insertion) => {
@@ -281,7 +419,11 @@ impl Component for Plugins {
                 true
             }
             Msg::SelectSection(section) => {
+                // Choosing a section is working on this editor, which is also
+                // how it becomes the one a key press is meant for without a
+                // pointer being involved — tabbing onto a handle selects it.
                 self.section = section;
+                self.active = true;
                 true
             }
             Msg::ToggleSection(plugin_id, section) => {
@@ -345,35 +487,35 @@ impl Component for Plugins {
                 self.section = Section::Band(count);
                 true
             }
-            Msg::RemoveBand(plugin_id, index) => {
-                let Some(plugin) = self.plugin(host, plugin_id) else {
+            Msg::RemoveBand(plugin_id, index) => self.remove_band(ctx, plugin_id, index),
+            Msg::PressedAnywhere(target) => {
+                self.active = match (target, self.root.cast::<Element>()) {
+                    (Some(target), Some(root)) => root.contains(Some(&target)),
+                    _ => false,
+                };
+
+                false
+            }
+            Msg::KeyAnywhere(event) => {
+                if !self.active || is_typing(event.target()) {
+                    return false;
+                }
+
+                let Some(plugin) = self.editing(host) else {
                     return false;
                 };
 
-                let count = eq_ui::bands(&plugin);
-
-                if index >= count {
+                if plugin.kind != PluginKind::Eq {
                     return false;
                 }
 
-                // The bands are summed rather than run in order, so which slot
-                // holds which band means nothing to the sound. The last one
-                // therefore moves into the gap, instead of every band after this
-                // one shifting down — which would be a write per parameter of
-                // each of them for a result that sounds the same.
-                let last = count - 1;
+                let Some(index) = selected_band_for_delete(&event.key(), self.section_of(&plugin))
+                else {
+                    return false;
+                };
 
-                if index != last {
-                    for field in 0..eq::BAND_STRIDE {
-                        let from = eq_ui::param(eq::band(last, field));
-                        let into = eq_ui::param(eq::band(index, field));
-                        self.set_param(ctx, plugin_id, into, plugin.value(from));
-                    }
-                }
-
-                let bands = eq_ui::param(eq::BAND_COUNT);
-                self.set_param(ctx, plugin_id, bands, last as f32);
-                true
+                event.prevent_default();
+                self.remove_band(ctx, plugin.id, index)
             }
         }
     }
@@ -381,21 +523,13 @@ impl Component for Plugins {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let host = ctx.props().host;
         let plugins = self.global.plugins().borrow();
-        let chain = plugins.chain(host);
-
-        // A chain that has lost the slot the panel was showing falls back to its
-        // first, so the panel is never blank while there is something in it.
-        let selected = self
-            .selected
-            .and_then(|id| chain.iter().find(|p| p.id == id))
-            .or_else(|| plugins.at(host, Insertion::PreFader).next())
-            .or_else(|| plugins.at(host, Insertion::PostFader).next());
+        let selected = self.editing(host);
 
         let side = |insertion: Insertion| {
             let mut nodes = vec![self.drop_zone(ctx, insertion, 0)];
 
             for (index, plugin) in plugins.at(host, insertion).enumerate() {
-                nodes.push(self.slot(ctx, plugin, selected));
+                nodes.push(self.slot(ctx, plugin, selected.as_ref()));
                 nodes.push(self.drop_zone(ctx, insertion, (index + 1) as u32));
             }
 
@@ -414,7 +548,7 @@ impl Component for Plugins {
                 <button
                     class="btn plugin-add"
                     {onclick}
-                    title={format!("Add {} ahead of the fader", kind.label())}
+                    title={self.l10n.msg("fx-add", &args([("effect", kind.label())]))}
                 >
                     <span class={classes!("icon", plugin_icon(kind))} aria-hidden="true" />
                     <span>{kind.label()}</span>
@@ -423,7 +557,7 @@ impl Component for Plugins {
         };
 
         html! {
-            <div class="plugin-window">
+            <div class="plugin-window" ref={self.root.clone()}>
                 <div class={classes!("plugin-chains", self.dragging.is_some().then_some("dragging"))}>
                     <ol class="plugin-slots">
                         { for side(Insertion::PreFader) }
@@ -431,7 +565,7 @@ impl Component for Plugins {
                             <span class="plugin-fader-line" />
                             <span class="plugin-fader-label">
                                 <span class="icon adjustments-vertical" aria-hidden="true" />
-                                {"Fader"}
+                                {self.l10n.text("fx-fader")}
                             </span>
                             <span class="plugin-fader-line" />
                         </li>
@@ -441,10 +575,10 @@ impl Component for Plugins {
                         { for PluginKind::ALL.iter().copied().map(add) }
                     </div>
                 </div>
-                { match selected {
+                { match selected.as_ref() {
                     Some(plugin) => self.editor(ctx, plugin),
                     None => html! {
-                        <div class="plugin-empty">{"No plugins on this channel yet."}</div>
+                        <div class="plugin-empty">{self.l10n.text("fx-empty")}</div>
                     },
                 } }
             </div>
@@ -479,10 +613,71 @@ impl Plugins {
             .cloned()
     }
 
-    /// Send one parameter edit.
+    /// The plugin whose controls are on screen.
+    ///
+    /// A chain that has lost the slot the panel was showing falls back to its
+    /// first, so the panel is never blank while there is something in it.
+    fn editing(&self, host: ChainHost) -> Option<Plugin> {
+        let plugins = self.global.plugins().borrow();
+
+        plugins
+            .chain(host)
+            .iter()
+            .find(|p| Some(p.id) == self.selected)
+            .or_else(|| plugins.at(host, Insertion::PreFader).next())
+            .or_else(|| plugins.at(host, Insertion::PostFader).next())
+            .cloned()
+    }
+
+    /// Take one band out of an equalizer.
+    fn remove_band(&mut self, ctx: &Context<Self>, plugin_id: PluginId, index: usize) -> bool {
+        let host = ctx.props().host;
+
+        let Some(plugin) = self.plugin(host, plugin_id) else {
+            return false;
+        };
+
+        let count = eq_ui::bands(&plugin);
+
+        if index >= count {
+            return false;
+        }
+
+        // The bands are summed rather than run in order, so which slot holds
+        // which band means nothing to the sound. The last one therefore moves
+        // into the gap, instead of every band after this one shifting down —
+        // which would be a write per parameter of each of them for a result
+        // that sounds the same.
+        let last = count - 1;
+
+        if index != last {
+            for field in 0..eq::BAND_STRIDE {
+                let from = eq_ui::param(eq::band(last, field));
+                let into = eq_ui::param(eq::band(index, field));
+                self.set_param(ctx, plugin_id, into, plugin.value(from));
+            }
+        }
+
+        let bands = eq_ui::param(eq::BAND_COUNT);
+        self.set_param(ctx, plugin_id, bands, last as f32);
+        true
+    }
+
+    /// Send one parameter edit, and apply it here as it goes.
     ///
     /// The handle joins a short queue rather than replacing the last one, so a
     /// gesture that moves two parameters at once has both of them answered for.
+    ///
+    /// The value is stored locally as well because a gesture is often several
+    /// edits computed from what the one before it left behind — removing a band
+    /// is a whole band's worth of writes and then the new count. Reading the
+    /// server's copy between them would give the state before any of it, so a
+    /// second removal would re-send a count the server already holds. An
+    /// unchanged setting is not broadcast, which is exactly why such a removal
+    /// used to leave a band on screen that had been asked away.
+    ///
+    /// What is stored is what the server stores: it normalizes through the same
+    /// descriptor, so its echo replaces this with an identical value.
     fn set_param(
         &mut self,
         ctx: &Context<Self>,
@@ -490,14 +685,21 @@ impl Plugins {
         param: &'static ParamDesc,
         value: f32,
     ) {
+        let host = ctx.props().host;
+        let value = param.encode(value);
+
+        if let Some(plugin) = self.global.plugins().borrow_mut().get_mut(host, plugin_id) {
+            plugin.settings.insert(param.key.to_owned(), value.clone());
+        }
+
         let request = self
             .ws
             .request()
             .body(api::SetPluginSettingRequest {
-                host: ctx.props().host,
+                host,
                 plugin_id,
                 key: param.key,
-                value: param.encode(value),
+                value,
             })
             .on_raw_packet(ctx.link().callback(Msg::OnResponse))
             .send();
@@ -543,11 +745,11 @@ impl Plugins {
                 {ondragover}
                 {ondragleave}
                 {ondrop}
-                data-drop-label={if insertion.is_post_fader() {
-                    "Drop post-fader"
+                data-drop-label={self.l10n.text(if insertion.is_post_fader() {
+                    "fx-drop-post"
                 } else {
-                    "Drop pre-fader"
-                }}
+                    "fx-drop-pre"
+                })}
                 data-test="plugin-drop-zone"
             />
         }
@@ -598,7 +800,7 @@ impl Plugins {
                 {ondragstart}
                 {ondragend}
                 data-test="plugin-slot"
-                title="Drag to reorder or move across the fader"
+                title={self.l10n.text("fx-slot-hint")}
             >
                 <span class="plugin-grip" aria-hidden="true">
                     <span class="icon bars-3" />
@@ -606,7 +808,7 @@ impl Plugins {
                 <button
                     class="plugin-power"
                     onclick={ontoggle}
-                    title={if enabled { "Bypass" } else { "Engage" }}
+                    title={self.l10n.text(if enabled { "fx-bypass" } else { "fx-engage" })}
                 >
                     <span class="icon power" />
                 </button>
@@ -617,7 +819,7 @@ impl Plugins {
                     />
                     <span class="plugin-name-text">{plugin.kind.label()}</span>
                 </span>
-                <button class="plugin-remove" onclick={onremove} title="Remove">
+                <button class="plugin-remove" onclick={onremove} title={self.l10n.text("config-remove")}>
                     <span class="icon trash" />
                 </button>
             </li>
@@ -720,7 +922,7 @@ impl Plugins {
                     )}
                     {onclick}
                 >
-                    {section.title(plugin)}
+                    {section.title(plugin, &self.l10n)}
                 </button>
             }
         });
@@ -729,7 +931,7 @@ impl Plugins {
             let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id, None));
 
             html! {
-                <button type="button" class="eq-section eq-add" {onclick} title="Add a band">
+                <button type="button" class="eq-section eq-add" {onclick} title={self.l10n.text("eq-add-band")}>
                     {"+ Band"}
                 </button>
             }
@@ -740,7 +942,7 @@ impl Plugins {
                 let onclick = link.callback(move |_: MouseEvent| Msg::RemoveBand(id, index));
 
                 Some(html! {
-                    <button class="plugin-remove" {onclick} title="Remove this band">
+                    <button class="plugin-remove" {onclick} title={self.l10n.text("eq-remove-band")}>
                         <span class="icon trash" />
                     </button>
                 })
@@ -761,15 +963,11 @@ impl Plugins {
         });
 
         let output = eq_ui::param(eq::OUTPUT_GAIN);
-        let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
-            let index = selected_band_for_delete(&event.key(), selected)?;
-            event.prevent_default();
-            event.stop_propagation();
-            Some(Msg::RemoveBand(id, index))
-        });
 
+        // Delete is not bound here: it is caught on the document, so that it
+        // removes the selected band whatever happens to hold focus.
         html! {
-            <div class="plugin-equalizer" {onkeydown}>
+            <div class="plugin-equalizer">
                 <EqPlot
                     plugin={plugin.clone()}
                     {rate}
@@ -779,7 +977,6 @@ impl Plugins {
                     onmove={link.callback(move |moved: Move| Msg::MoveSection(id, moved))}
                     ontoggle={link.callback(move |section: Section| Msg::ToggleSection(id, section))}
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
-                    ondelete={link.callback(move |index: usize| Msg::RemoveBand(id, index))}
                 />
 
                 <div class="eq-sections">
@@ -791,11 +988,11 @@ impl Plugins {
                     <button
                         class="plugin-power"
                         onclick={ontoggle}
-                        title={if enabled { "Bypass" } else { "Engage" }}
+                        title={self.l10n.text(if enabled { "fx-bypass" } else { "fx-engage" })}
                     >
                         <span class="icon power" />
                     </button>
-                    <h6 class="eq-section-title">{selected.title(plugin)}</h6>
+                    <h6 class="eq-section-title">{selected.title(plugin, &self.l10n)}</h6>
                     {remove}
                 </header>
                 <div class="plugin-params">

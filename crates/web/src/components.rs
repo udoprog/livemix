@@ -1,11 +1,14 @@
 mod slider;
-pub(crate) use self::slider::{Reorder, Slider};
+pub(crate) use self::slider::{ChainSlot, Reorder, Slider};
 
-mod balance;
-pub(crate) use self::balance::BalanceKnob;
+mod rotary;
+pub(crate) use self::rotary::{Readout, Rotary};
 
 mod mix;
 pub(crate) use self::mix::Mix;
+
+mod mix_view;
+pub(crate) use self::mix_view::{MixConfig, MixView, PAGE_ALL, PAGE_SIZES};
 
 mod routing;
 pub(crate) use self::routing::Routing;
@@ -39,7 +42,7 @@ mod plugins;
 pub(crate) use self::plugins::Plugins;
 
 mod control_groups;
-pub(crate) use self::control_groups::ControlGroups;
+pub(crate) use self::control_groups::{ControlGroupMembers, ControlGroups};
 
 mod modal;
 pub(crate) use self::modal::Modal;

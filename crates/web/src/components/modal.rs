@@ -1,5 +1,7 @@
 use yew::prelude::*;
 
+use crate::l10n::L10n;
+
 /// A centered overlay dialog. Clicking the dimmed backdrop or the close button
 /// fires `on_close`; clicks inside the dialog are contained so they don't close
 /// it. Purely presentational — the caller owns whether it is mounted.
@@ -13,6 +15,8 @@ pub(crate) struct Props {
 
 #[function_component(Modal)]
 pub(crate) fn modal(props: &Props) -> Html {
+    let l10n = use_context::<L10n>().expect("missing l10n");
+
     let on_backdrop = {
         let on_close = props.on_close.clone();
         Callback::from(move |_: MouseEvent| on_close.emit(()))
@@ -31,7 +35,7 @@ pub(crate) fn modal(props: &Props) -> Html {
                         <h2 class="modal-title">{title.clone()}</h2>
                     }
 
-                    <button class="modal-close" title="Close" onclick={on_button}>
+                    <button class="modal-close" title={l10n.text("window-close")} onclick={on_button}>
                         <span class="icon x-mark" />
                     </button>
                 </div>

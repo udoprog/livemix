@@ -1,0 +1,122 @@
+@use 'sass:color';
+@use 'variables' as *;
+
+// A knob whose angle is its value.
+//
+// The dial is drawn rather than imaged: a conic gradient fills the arc from the
+// detent to where the pointer stands, so the amount of colour on the ring is the
+// size of the correction being made — the same thing a meter's height says, and
+// legible at the same glance.
+.rotary {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.1em;
+    padding: 0.2em 0.125em;
+    border-radius: $border-radius;
+    background-color: $input-background;
+    font-size: $font-size-sm;
+    cursor: ns-resize;
+    user-select: none;
+    touch-action: none;
+
+    // The colour a knob lights up in. Green while the correction is one nobody
+    // would question, amber where it is worth noticing, red at the point where
+    // the knob has nearly nothing left to give.
+    --rotary-color: #{$success-color};
+
+    &.rotary-warn {
+        --rotary-color: #{$warning-color};
+    }
+
+    &.rotary-hot {
+        --rotary-color: #{$danger-color};
+    }
+
+    &.unavailable {
+        opacity: 0.5;
+        pointer-events: none;
+        cursor: default;
+    }
+}
+
+.rotary-dial {
+    position: relative;
+    width: 1.9em;
+    height: 1.9em;
+    border-radius: 50%;
+    background:
+        radial-gradient(
+            closest-side,
+            color.scale($input-background, $lightness: 25%) 68%,
+            transparent 69%
+        ),
+        conic-gradient(
+            from 180deg,
+            color.scale($input-background, $lightness: -30%) 0deg,
+            color.scale($input-background, $lightness: -30%) 45deg,
+            var(--rotary-color) 45deg,
+            var(--rotary-color) 315deg,
+            color.scale($input-background, $lightness: -30%) 315deg
+        );
+    // The ring is only as bright as the knob is far from its detent, so a
+    // centred knob is a plain dial and a maxed one glows.
+    opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
+}
+
+// The line that says where the knob is pointing. Rotated about the dial's
+// centre, so the angle is the whole of what it reports.
+.rotary-pointer {
+    position: absolute;
+    left: 50%;
+    top: 12%;
+    width: 2px;
+    height: 34%;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: $text-color;
+    transform-origin: 50% 147%;
+    transform: rotate(var(--rotary-turn, 0deg));
+}
+
+.rotary-label {
+    font-weight: bold;
+    font-size: 0.85em;
+    opacity: 0.6;
+    letter-spacing: 0.02em;
+}
+
+// The value while the knob is being read or turned. It sits over the strip
+// rather than in it — the same trick as a context menu — so reading what you are
+// setting never costs the strip a row it has to keep when nobody is setting
+// anything.
+//
+// Shown on hover as well as while turning, because the wheel is a way of setting
+// one of these that has no gesture to hang a readout off: the pointer is over
+// the knob or the wheel would have gone somewhere else.
+.rotary-bubble {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 0.25em);
+    transform: translateX(-50%);
+    z-index: 20;
+
+    opacity: 0;
+    transition: opacity 80ms ease;
+
+    padding: 0.15em 0.45em;
+    border-radius: $border-radius;
+    border: 1px solid $table-border;
+    background: rgba(0, 0, 0, 0.85);
+    color: $text-color;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.rotary:hover > .rotary-bubble,
+.rotary.turning > .rotary-bubble {
+    opacity: 1;
+}

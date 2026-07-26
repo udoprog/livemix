@@ -25,6 +25,7 @@ use yew::prelude::*;
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::{L10n, args};
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -139,6 +140,7 @@ fn bands_for_width(width: f64) -> usize {
 
 pub(crate) enum Msg {
     SetGlobal(Global),
+    SetL10n(L10n),
     SetSamples(GlobalSamples),
     SetWs(ws::Handle),
     Hover(Option<f64>),
@@ -197,6 +199,8 @@ pub(crate) struct Props {
 pub(crate) struct Rta {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
     ws: ws::Handle,
@@ -227,6 +231,10 @@ impl Component for Rta {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
         let (samples, _samples_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetSamples))
@@ -243,6 +251,8 @@ impl Component for Rta {
         Self {
             global,
             _global_handle,
+            l10n,
+            _l10n_handle,
             samples,
             _samples_handle,
             ws,
@@ -267,6 +277,7 @@ impl Component for Rta {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetGlobal(global) => self.global = global,
+            Msg::SetL10n(l10n) => self.l10n = l10n,
             Msg::SetSamples(samples) => self.samples = samples,
             Msg::SetWs(ws) => {
                 self.ws = ws;
@@ -451,7 +462,7 @@ impl Component for Rta {
         // is drawn from.
         let mut targets: Vec<(SampleTarget, String, Option<ChainHost>)> = Vec::new();
         if let Some(target) = ctx.props().target {
-            targets.push((target, target_name(global, target), None));
+            targets.push((target, target_name(global, &self.l10n, target), None));
         } else {
             let ports = global.ports().borrow();
             let buses = global.buses().borrow();
@@ -544,7 +555,7 @@ impl Component for Rta {
         if (published_count.is_none() && ctx.props().target.is_none()) || sample_rate <= 0.0 {
             return html! {
                 <div class="rta">
-                    <div class="rta-empty">{"Waiting for audio…"}</div>
+                    <div class="rta-empty">{self.l10n.text("rta-waiting")}</div>
                 </div>
             };
         }
@@ -779,7 +790,7 @@ impl Component for Rta {
                 }
             }
             None => html! {
-                <div class="rta-readout rta-readout-idle">{"Hover a band for levels"}</div>
+                <div class="rta-readout rta-readout-idle">{self.l10n.text("rta-hover")}</div>
             },
         };
 
@@ -844,7 +855,7 @@ impl Component for Rta {
                     aria-pressed={selected.to_string()}
                     {onclick}
                 >
-                    {next.label()}
+                    {self.l10n.text(next.label())}
                 </button>
             }
         });
@@ -862,7 +873,7 @@ impl Component for Rta {
                     aria-pressed={selected.to_string()}
                     {onclick}
                 >
-                    {next.label()}
+                    {self.l10n.text(next.label())}
                 </button>
             }
         });
@@ -896,7 +907,7 @@ impl Component for Rta {
                             <span class="rta-source-name">{name.clone()}</span>
                             <button
                                 class="rta-source-remove"
-                                title={format!("Stop analyzing {name}")}
+                                title={self.l10n.msg("rta-stop", &args([("name", name.as_str())]))}
                                 onclick={onremove}
                             >
                                 <span class="icon x-mark" />
@@ -911,7 +922,7 @@ impl Component for Rta {
             if rows.is_empty() {
                 return html! {
                     <div class="rta-sources rta-sources-empty">
-                        {"No sources. Turn on a strip's analyzer to add one."}
+                        {self.l10n.text("rta-empty")}
                     </div>
                 };
             }
@@ -923,13 +934,13 @@ impl Component for Rta {
             <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
                 <div class="rta-toolbar">
                     <div class="rta-ballistics">
-                        <span class="rta-ballistics-label">{"Attack"}</span>
+                        <span class="rta-ballistics-label">{self.l10n.text("meters-attack")}</span>
                         <div class="rta-ballistics-options" role="group" aria-label="RTA bar attack time">
                             { for attack_controls }
                         </div>
                     </div>
                     <div class="rta-ballistics">
-                        <span class="rta-ballistics-label">{"Release"}</span>
+                        <span class="rta-ballistics-label">{self.l10n.text("meters-release")}</span>
                         <div class="rta-ballistics-options" role="group" aria-label="RTA bar release time">
                             { for release_controls }
                         </div>
@@ -965,27 +976,27 @@ impl Component for Rta {
     }
 }
 
-fn target_name(global: &Global, target: SampleTarget) -> String {
+fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> String {
     match target {
         SampleTarget::Port { id } => global
             .ports()
             .borrow()
             .get(&id)
             .map(|port| port.name.clone())
-            .unwrap_or_else(|| "Channel".to_owned()),
+            .unwrap_or_else(|| l10n.text("rta-unnamed-port")),
         SampleTarget::Bus { id } => global
             .buses()
             .borrow()
             .get(&id)
             .map(|bus| bus.name.clone())
-            .unwrap_or_else(|| "Bus".to_owned()),
+            .unwrap_or_else(|| l10n.text("rta-unnamed-bus")),
         SampleTarget::BusInput { bus, port } => {
             let bus = global
                 .buses()
                 .borrow()
                 .get(&bus)
                 .map(|bus| bus.name.clone())
-                .unwrap_or_else(|| "Bus".to_owned());
+                .unwrap_or_else(|| l10n.text("rta-unnamed-bus"));
             let port = global
                 .ports()
                 .borrow()

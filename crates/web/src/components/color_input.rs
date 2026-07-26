@@ -2,6 +2,8 @@ use api::Color;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::l10n::L10n;
+
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     /// The colour as it is currently stored. [`Color::EMPTY`] means none has
@@ -21,6 +23,7 @@ pub(crate) struct Props {
 /// clearing is a button of its own rather than a value the picker can reach.
 #[function_component]
 pub(crate) fn ColorInput(props: &Props) -> Html {
+    let l10n = use_context::<L10n>().expect("missing l10n");
     let onchange = {
         let onchange = props.onchange.clone();
 
@@ -48,9 +51,9 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
     };
 
     let (clear_class, clear_title) = if empty {
-        (classes!("btn", "disabled"), "No colour to clear")
+        (classes!("btn", "disabled"), "colour-none")
     } else {
-        (classes!("btn"), "Clear this colour")
+        (classes!("btn"), "colour-clear")
     };
 
     // `<input type="color">` only takes `#rrggbb`. `Color::EMPTY` prints its
@@ -71,7 +74,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                 {value}
                 {onchange}
                 title={props.title.clone()} />
-            <span class={clear_class} onclick={onclear} title={clear_title}>
+            <span class={clear_class} onclick={onclear} title={l10n.text(clear_title)}>
                 <span class="icon backspace" />
             </span>
         </div>

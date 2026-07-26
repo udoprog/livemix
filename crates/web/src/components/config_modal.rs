@@ -1,13 +1,15 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ConfigValue, Direction, Insertion, Kind, PortId, Style,
+    BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, Direction, Insertion, Kind,
+    PortId, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ButtonLink, ChannelSelect, ColorInput, KindSelect, Modal};
+use crate::components::{ButtonLink, ChannelSelect, ColorInput, ControlGroups, KindSelect, Modal};
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::{L10n, args};
 use crate::{Global, Route, gain};
 
 /// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
@@ -22,8 +24,21 @@ pub(crate) enum ConfigTarget {
     Bus(BusId),
 }
 
+impl ConfigTarget {
+    /// The same target, as the thing a control group moves.
+    #[inline]
+    fn control_target(self) -> ControlTarget {
+        match self {
+            ConfigTarget::Port(id) => ControlTarget::Port { id },
+            ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
+            ConfigTarget::Bus(id) => ControlTarget::Bus { id },
+        }
+    }
+}
+
 pub(crate) enum Msg {
     SetGlobal(Global),
+    SetL10n(L10n),
     SetWs(ws::Handle),
     OnResponse(Result<ws::RawPacket, ws::Error>),
     SetMeter(Insertion),
@@ -54,6 +69,8 @@ pub(crate) struct ConfigModal {
     _global_handle: ContextHandle<Global>,
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     request: ws::Request,
@@ -80,6 +97,11 @@ impl Component for ConfigModal {
             .link()
             .context(ctx.link().callback(Msg::SetWs))
             .expect_throw("missing ws");
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         let (errors, _errors_handle) = ctx
             .link()
             .context::<ErrorSink>(Callback::noop())
@@ -90,6 +112,8 @@ impl Component for ConfigModal {
             _global_handle,
             ws,
             _ws_handle,
+            l10n,
+            _l10n_handle,
             errors,
             _errors_handle,
             request: ws::Request::default(),
@@ -110,6 +134,10 @@ impl Component for ConfigModal {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
             Msg::SetGlobal(global) => {
                 self.global = global;
 
@@ -249,11 +277,9 @@ impl Component for ConfigModal {
 
             html! {
                 <div class="form-field">
-                    <label class="form-label">{"Input trim"}</label>
-                    {trim_control(trim, on_trim)}
-                    <span class="form-hint">
-                        {"Correction applied at the head of the strip, ahead of the meter, the fader and every route."}
-                    </span>
+                    <label class="form-label">{self.l10n.text("config-trim")}</label>
+                    {trim_control(&self.l10n, trim, on_trim)}
+                    <span class="form-hint">{self.l10n.text("config-trim-hint")}</span>
                 </div>
             }
         });
@@ -263,12 +289,9 @@ impl Component for ConfigModal {
 
             html! {
                 <div class="form-field">
-                    <label class="form-label">{"Routing insertion"}</label>
+                    <label class="form-label">{self.l10n.text("config-insertion")}</label>
                     {insertion_toggle(insertion, on_insertion)}
-                    <span class="form-hint">
-                        {"Where this route reads the source: ahead of its fader or after it, and \
-                          ahead of that side's effects or after them."}
-                    </span>
+                    <span class="form-hint">{self.l10n.text("config-insertion-hint")}</span>
                 </div>
             }
         });
@@ -278,13 +301,12 @@ impl Component for ConfigModal {
         let (meter_toggle, meter_hint) = if meter_effects {
             (
                 insertion_toggle(meter, on_meter),
-                "Where the meter and spectrum tap the signal: relative to the fader, and to the \
-                 effects on that side of it.",
+                self.l10n.text("config-meter-hint-effects"),
             )
         } else {
             (
                 fader_toggle(meter, on_meter),
-                "Where the meter and spectrum tap the route, relative to its fader.",
+                self.l10n.text("config-meter-hint"),
             )
         };
 
@@ -322,12 +344,12 @@ impl Component for ConfigModal {
 
                 html! {
                     <div class="form-field">
-                        <label class="form-label">{"Channel"}</label>
+                        <label class="form-label">{self.l10n.text("config-channel")}</label>
                         <div class="form-options">
                             <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
                         </div>
                         <span class="form-hint">
-                            {"The position this port carries, as the graph sees it."}
+                            {self.l10n.text("config-channel-hint")}
                         </span>
                     </div>
                 }
@@ -339,45 +361,48 @@ impl Component for ConfigModal {
             let oncolor = ctx.link().callback(Msg::SetColor);
             let ontextcolor = ctx.link().callback(Msg::SetTextColor);
 
-            let noun = if is_port { "port" } else { "bus" };
+            let noun = self.l10n.text(if is_port {
+                "config-noun-port"
+            } else {
+                "config-noun-bus"
+            });
 
             let colour_fields = html! {
                 <>
                     <div class="form-field">
-                        <label class="form-label">{"Colour"}</label>
+                        <label class="form-label">{self.l10n.text("config-colour")}</label>
                         <ColorInput
                             value={id.style.color}
                             onchange={oncolor}
-                            title={format!("The band this {noun} is drawn with")} />
+                            title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
                         <span class="form-hint">
-                            {format!("How this {noun} is banded wherever it is drawn. Cleared, it is drawn without a band.")}
+                            {self.l10n.msg("config-colour-hint", &args([("noun", noun.as_str())]))}
                         </span>
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{"Text colour"}</label>
+                        <label class="form-label">{self.l10n.text("config-text-colour")}</label>
                         <ColorInput
                             value={id.style.text_color}
                             onchange={ontextcolor}
-                            title={format!("The colour this {noun}'s name is written in")} />
+                            title={self.l10n.msg("config-text-colour-title", &args([("noun", noun.as_str())]))} />
                         <span class="form-hint">
-                            {format!("What colour this {noun}'s name is written in. Cleared, it keeps the colour it would otherwise have had.")}
+                            {self.l10n.msg("config-text-colour-hint", &args([("noun", noun.as_str())]))}
                         </span>
                     </div>
                 </>
             };
 
-            let layout_hint = if is_port {
-                "A stereo port is two channels behind one fader, with a meter each."
+            let layout_hint = self.l10n.text(if is_port {
+                "config-layout-hint-port"
             } else {
-                "How wide the mix is. Every route in and out of the bus follows it \
-                 unless it maps its channels explicitly."
-            };
+                "config-layout-hint-bus"
+            });
 
             html! {
                 <>
                     <div class="form-field">
-                        <label class="form-label">{"Name"}</label>
+                        <label class="form-label">{self.l10n.text("config-name")}</label>
                         <input
                             class="input-text"
                             type="text"
@@ -388,7 +413,7 @@ impl Component for ConfigModal {
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{"Layout"}</label>
+                        <label class="form-label">{self.l10n.text("config-layout")}</label>
                         <div class="btn-group">
                             <KindSelect value={id.kind} onchange={onkind} />
                         </div>
@@ -413,13 +438,22 @@ impl Component for ConfigModal {
                     {identity_fields}
 
                     <div class="form-field">
-                        <label class="form-label">{"Meter & analyzer"}</label>
+                        <label class="form-label">{self.l10n.text("config-meter")}</label>
                         {meter_toggle}
                         <span class="form-hint">{meter_hint}</span>
                     </div>
 
                     {trim_field}
                     {insertion_field}
+
+                    // Which faders this one moves is a property of the target
+                    // like any other, so it is set here rather than from a menu
+                    // hanging off the strip.
+                    <div class="form-field">
+                        <label class="form-label">{self.l10n.text("config-control-groups")}</label>
+                        <ControlGroups target={ctx.props().target.control_target()} />
+                        <span class="form-hint">{self.l10n.text("config-control-groups-hint")}</span>
+                    </div>
                 </div>
             </Modal>
         }
@@ -487,17 +521,20 @@ impl ConfigModal {
     /// and deleting it. They lead the form rather than trail it — they are what
     /// the dialog is for when you are not here to adjust something.
     fn actions(&self, ctx: &Context<Self>, id: &Identity) -> Html {
-        let (noun, routes) = match (ctx.props().target, id.port) {
+        let (noun_key, routes) = match (ctx.props().target, id.port) {
             (ConfigTarget::Port(port_id), Some(port)) => (
-                "Port",
+                "config-noun-port",
                 Route::PortRouting {
                     direction: port.direction,
                     port_id,
                 },
             ),
-            (ConfigTarget::Bus(bus_id), _) => ("Bus", Route::BusRouting { bus_id }),
+            (ConfigTarget::Bus(bus_id), _) => ("config-noun-bus", Route::BusRouting { bus_id }),
             _ => return Html::default(),
         };
+
+        let noun = self.l10n.text(noun_key);
+        let heading = self.l10n.text(&format!("{noun_key}-heading"));
 
         let remove = if self.arm_remove {
             let onconfirm = ctx.link().callback(|_: MouseEvent| Msg::RemoveTarget);
@@ -505,42 +542,54 @@ impl ConfigModal {
 
             html! {
                 <>
-                    <span class="btn btn-input disabled">{"Remove?"}</span>
-                    <span class="btn btn-danger" onclick={onconfirm} title="Confirm">
+                    <span class="btn btn-input disabled">
+                        {self.l10n.text("config-remove-armed")}
+                    </span>
+                    <span
+                        class="btn btn-danger"
+                        onclick={onconfirm}
+                        title={self.l10n.text("confirm")}
+                    >
                         <span class="icon trash" />
                     </span>
-                    <span class="btn btn-primary" onclick={oncancel} title="Cancel">
+                    <span
+                        class="btn btn-primary"
+                        onclick={oncancel}
+                        title={self.l10n.text("cancel")}
+                    >
                         <span class="icon x-mark" />
                     </span>
                 </>
             }
         } else {
             let onremove = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true));
-            let title = format!(
-                "Remove this {} (requires confirmation)",
-                noun.to_lowercase()
-            );
+            let title = self
+                .l10n
+                .msg("config-remove-hint", &args([("noun", noun.as_str())]));
 
             html! {
                 <span class="btn" onclick={onremove} {title}>
                     <span class="icon trash" />
-                    <span>{"Remove"}</span>
+                    <span>{self.l10n.text("config-remove")}</span>
                 </span>
             }
         };
 
         html! {
             <div class="form-field">
-                <label class="form-label">{noun}</label>
+                <label class="form-label">{heading}</label>
                 <div class="btn-group">
-                    <ButtonLink to={routes} title={format!("See routes for this {}", noun.to_lowercase())}>
+                    <ButtonLink
+                        to={routes}
+                        title={self.l10n.msg("config-routes-hint", &args([("noun", noun.as_str())]))}
+                    >
                         <span class="icon link" />
-                        <span>{"Routes"}</span>
+                        <span>{self.l10n.text("config-routes")}</span>
                     </ButtonLink>
                     {remove}
                 </div>
                 <span class="form-hint">
-                    {format!("Removing a {} takes its routes and its plugin chain with it.", noun.to_lowercase())}
+                    {self.l10n.msg("config-remove-cascade", &args([("noun", noun.as_str())]))}
                 </span>
             </div>
         }
@@ -679,7 +728,7 @@ impl ConfigModal {
 
                 let Some(p) = ports.get(&port_id) else {
                     return Current {
-                        title: AttrValue::from("Port"),
+                        title: AttrValue::from(self.l10n.text("config-noun-port-heading")),
                         meter: Insertion::PostFaderEffects,
                         meter_effects: true,
                         insertion: None,
@@ -707,7 +756,7 @@ impl ConfigModal {
                     bus.map(|b| b.name.clone()),
                 ) {
                     (Some(from), Some(to)) => AttrValue::from(format!("{from} to {to}")),
-                    _ => AttrValue::from("Route"),
+                    _ => AttrValue::from(self.l10n.text("config-noun-route-heading")),
                 };
 
                 Current {
@@ -725,7 +774,9 @@ impl ConfigModal {
                 Current {
                     title: b
                         .map(|b| AttrValue::from(b.name.clone()))
-                        .unwrap_or_else(|| AttrValue::from("Bus")),
+                        .unwrap_or_else(|| {
+                            AttrValue::from(self.l10n.text("config-noun-bus-heading"))
+                        }),
                     meter: b.map(|b| b.meter).unwrap_or_default(),
                     meter_effects: true,
                     insertion: None,
@@ -738,7 +789,7 @@ impl ConfigModal {
 
 /// A trim slider spanning the supported range, with a readout that resets to
 /// unity when clicked.
-fn trim_control(trim: f32, on_change: Callback<i32>) -> Html {
+fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
     let oninput = on_change.reform(|e: InputEvent| {
         let input: HtmlInputElement = e.target_unchecked_into();
         str::parse::<i32>(&input.value()).unwrap_or(0)
@@ -756,7 +807,7 @@ fn trim_control(trim: f32, on_change: Callback<i32>) -> Html {
                 max={gain::TRIM_MAX.to_string()}
                 value={knob.to_string()}
                 {oninput} />
-            <span class="form-range-value clickable" title="Click to reset to 0 dB" onclick={onreset}>
+            <span class="form-range-value clickable" title={l10n.text("config-trim-reset")} onclick={onreset}>
                 {format!("{} dB", gain::to_trim_db(knob))}
             </span>
         </div>

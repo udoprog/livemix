@@ -24,7 +24,7 @@ use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{
-    GraphLinks, MeterConfig, MeterConfigModal, Mix, NavExtra, NavLink, Routing,
+    GraphLinks, MeterConfig, MeterConfigModal, Mix, MixConfig, MixView, NavExtra, NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -62,12 +62,18 @@ enum Msg {
     Error(Error),
     ClearError,
     SetLang(Locale),
-    /// Open a host's plugin window, or close it if it is already open.
-    TogglePluginWindow(api::ChainHost),
+    /// Open a host's plugin window, or close it if it is already open. Naming
+    /// an effect opens it on that effect and never closes it.
+    TogglePluginWindow((api::ChainHost, Option<api::PluginId>)),
     /// Replace the open plugin windows with the set restored from the layout.
     SetPluginWindows(Rc<BTreeSet<api::ChainHost>>),
     /// Open or close the global meter settings dialog.
     ToggleMeterConfig(bool),
+    /// Change what the mixer is showing, and remember it.
+    SetMixConfig(MixConfig),
+    /// Unlock or lock the mixer for rearranging.
+    SetEditing(bool),
+    MixConfigSaved(Result<ws::RawPacket, ws::Error>),
 }
 
 impl From<ws::Error> for Msg {
@@ -108,11 +114,22 @@ struct App {
     /// and reconnect synchronization replace `plugin_windows` without advancing
     /// it, so the window manager does not write transient state back.
     plugin_windows_revision: u64,
+    /// The effect a window was last opened onto, from a double-click on the
+    /// strip that owns it.
+    plugin_focus: Option<(api::ChainHost, api::PluginId)>,
     /// How every meter behaves, decoded once here rather than in each of the
     /// dozens of meters on screen, and handed down through context.
     meters: MeterConfig,
     /// Whether the meter settings dialog is open.
     meter_config_open: bool,
+    /// What the mixer is showing. Decoded here because the status bar carries
+    /// the controls for it and the mixer obeys them, and neither owns the other.
+    mix: MixConfig,
+    /// Whether the mixer is unlocked for rearranging. Deliberately not
+    /// persisted: a mode that outlives the session it was needed in is a mode
+    /// nobody remembers turning on.
+    editing: bool,
+    set_mix: ws::Request,
 }
 
 impl App {
@@ -175,12 +192,16 @@ impl Component for App {
             onsetlang: link.callback(Msg::SetLang),
             plugin_windows: Rc::new(BTreeSet::new()),
             plugin_windows_revision: 0,
+            plugin_focus: None,
             meters: MeterConfig::default(),
             meter_config_open: false,
+            mix: MixConfig::default(),
+            editing: false,
+            set_mix: ws::Request::default(),
         }
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::WebSocketError(error) => {
                 self.error = Some(RcError::from(Error::from(error)));
@@ -430,6 +451,13 @@ impl Component for App {
                         // this build cannot read leaves the defaults in place.
                         if key == MeterConfig::KEY {
                             self.meters = MeterConfig::decode(&payload).unwrap_or_default();
+                        }
+
+                        // Likewise read once here: the status bar shows these
+                        // settings and the mixer obeys them, so neither of them
+                        // is the place they are kept.
+                        if key == MixConfig::KEY {
+                            self.mix = MixConfig::decode(&payload).unwrap_or_default();
                         }
 
                         self.global.configs().borrow_mut().insert(key, payload);
@@ -715,11 +743,23 @@ impl Component for App {
                 l10n::store(lang);
                 true
             }
-            Msg::TogglePluginWindow(host) => {
+            Msg::TogglePluginWindow((host, focus)) => {
                 let mut open = (*self.plugin_windows).clone();
 
-                if !open.remove(&host) {
-                    open.insert(host);
+                match focus {
+                    // A press that named an effect has asked to see it, so it
+                    // opens the window rather than toggling one shut.
+                    Some(plugin_id) => {
+                        open.insert(host);
+                        self.plugin_focus = Some((host, plugin_id));
+                    }
+                    None => {
+                        if !open.remove(&host) {
+                            open.insert(host);
+                        }
+
+                        self.plugin_focus = None;
+                    }
                 }
 
                 self.plugin_windows = Rc::new(open);
@@ -741,6 +781,53 @@ impl Component for App {
 
                 self.meter_config_open = open;
                 true
+            }
+            Msg::SetMixConfig(mix) => {
+                if self.mix == mix {
+                    return false;
+                }
+
+                self.mix = mix;
+
+                // Kept where the rest of the application's settings are, so the
+                // surface comes back the way it was left rather than the way it
+                // ships.
+                match mix.encode() {
+                    Ok(payload) => {
+                        self.set_mix = self
+                            .service
+                            .handle()
+                            .request()
+                            .body(api::SetConfigRequest {
+                                key: MixConfig::KEY.to_owned(),
+                                payload,
+                            })
+                            .on_raw_packet(ctx.link().callback(Msg::MixConfigSaved))
+                            .send();
+                    }
+                    Err(error) => {
+                        self.error =
+                            Some(RcError::from(Error::new(Message::UpdatingConfig, error)));
+                    }
+                }
+
+                true
+            }
+            Msg::SetEditing(editing) => {
+                if self.editing == editing {
+                    return false;
+                }
+
+                self.editing = editing;
+                true
+            }
+            Msg::MixConfigSaved(response) => {
+                if let Err(error) = response {
+                    self.error = Some(RcError::from(Error::from(error)));
+                    return true;
+                }
+
+                false
             }
         }
     }
@@ -811,8 +898,16 @@ impl Component for App {
         let plugin_windows = PluginWindows::new(
             self.plugin_windows.clone(),
             self.plugin_windows_revision,
+            self.plugin_focus,
             ctx.link().callback(Msg::TogglePluginWindow),
             ctx.link().callback(Msg::SetPluginWindows),
+        );
+
+        let mix_view = MixView::new(
+            self.mix,
+            self.editing,
+            ctx.link().callback(Msg::SetMixConfig),
+            ctx.link().callback(Msg::SetEditing),
         );
 
         let meter_config = self.meter_config_open.then(|| {
@@ -830,6 +925,7 @@ impl Component for App {
                     <ContextProvider<ws::Handle> context={self.service.handle()}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PluginWindows> context={plugin_windows}>
+                    <ContextProvider<MixView> context={mix_view}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         <BrowserRouter>
                             <section class="container">
@@ -862,6 +958,7 @@ impl Component for App {
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
+                    </ContextProvider<MixView>>
                     </ContextProvider<PluginWindows>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<ws::Handle>>
@@ -891,6 +988,8 @@ struct StatusBarProps {
 fn StatusBar(props: &StatusBarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
     let global = use_context::<Global>().expect("Expected global in context");
+    let mix_view = use_context::<MixView>().expect("Expected mix view in context");
+    let route = use_route().unwrap_or(Route::Mix);
 
     // Whether the error detail popover is open. Starts closed on every new error:
     // an error is worth showing, not worth interrupting for.
@@ -1043,6 +1142,37 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         }
     });
 
+    // Which groups of strips are on show belongs to the mixer, but the buttons
+    // for it do not belong on the surface: they are read once and then sat next
+    // to for the rest of a session, which is what the status bar is for.
+    let filters = matches!(route, Route::Mix | Route::MixBus { .. }).then(|| {
+        let config = mix_view.config();
+
+        let toggle = |label: &str, title: &str, active: bool, next: MixConfig| {
+            let view = mix_view.clone();
+            let onclick = Callback::from(move |_: MouseEvent| view.set_config(next));
+
+            html! {
+                <button
+                    class={classes!("btn", "btn-primary", active.then_some("active"))}
+                    title={l10n.text(title)}
+                    {onclick}
+                >
+                    {l10n.text(label)}
+                </button>
+            }
+        };
+
+        html! {
+            <div class="btn-group status-filters">
+                <span class="btn btn-input disabled">{l10n.text("mix-show")}</span>
+                {toggle("mix-show-inputs", "mix-show-inputs-hint", config.show_inputs, MixConfig { show_inputs: !config.show_inputs, ..config })}
+                {toggle("mix-show-buses", "mix-show-buses-hint", config.show_buses, MixConfig { show_buses: !config.show_buses, ..config })}
+                {toggle("mix-show-outputs", "mix-show-outputs-hint", config.show_outputs, MixConfig { show_outputs: !config.show_outputs, ..config })}
+            </div>
+        }
+    });
+
     html! {
         <status>
             <div id="connection" class="columns">
@@ -1076,6 +1206,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             </div>
 
             {dsp}
+
+            {filters}
 
             <span
                 class="item-inline clickable"

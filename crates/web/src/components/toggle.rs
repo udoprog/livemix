@@ -1,5 +1,7 @@
 use yew::prelude::*;
 
+use crate::l10n::L10n;
+
 /// An icon-based connection toggle used in the patchbay matrices in place of a
 /// native checkbox. A connected cell shows a link glyph in the primary colour;
 /// an empty cell shows a faint plus that brightens on hover.
@@ -20,25 +22,23 @@ pub(crate) struct ToggleProps {
 
 #[function_component(Toggle)]
 pub(crate) fn toggle(props: &ToggleProps) -> Html {
+    let l10n = use_context::<L10n>().expect("missing l10n");
+
     let onclick = {
         let onclick = props.onclick.clone();
         Callback::from(move |_: MouseEvent| onclick.emit(()))
     };
 
     let (class, icon, default_title) = if props.checked {
-        (
-            "link-toggle on",
-            "icon link",
-            "Connected — click to disconnect",
-        )
+        ("link-toggle on", "icon link", "toggle-connected")
     } else {
-        ("link-toggle off", "icon plus", "Click to connect")
+        ("link-toggle off", "icon plus", "toggle-disconnected")
     };
 
     let title = props
         .title
         .clone()
-        .unwrap_or_else(|| AttrValue::from(default_title));
+        .unwrap_or_else(|| AttrValue::from(l10n.text(default_title)));
 
     html! {
         <div {class} {onclick} {title}>

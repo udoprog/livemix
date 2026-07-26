@@ -2,76 +2,58 @@
 
 control-group {
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: start;
+    flex-direction: column;
     gap: 0.25em;
+}
 
-    .menu-backdrop {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        z-index: 1000;
-        background: transparent;
-    }
+// The read-only view, on a strip: one row per group the strip is in, each
+// naming every member. Ruled in the group's own colour, so two strips that move
+// together can be matched across the surface without reading the names.
+.control-group-members {
+    font-size: $font-size-sm;
 
-    .menu {
-        position: fixed;
-        inset: 0 auto auto 0;
-
-        --menu-anchor-x: 0px;
-        --menu-anchor-y: 0px;
-        --menu-offset-x: 0px;
-        --menu-offset-y: 4px;
-
-        // Viewport-aware positioning using CSS custom properties.
-        //
-        // See <https://mionskowski.pl/posts/positioning-a-context-menu-using-pure-css/>
-        transform: translate(min(calc(var(--menu-anchor-x) + var(--menu-offset-x)), calc(100vw - 100%)),
-                min(calc(var(--menu-anchor-y) + var(--menu-offset-y)), calc(100vh - 100%)));
-
-        padding: $padding;
+    .control-group-row {
         display: flex;
-        flex-direction: column;
-        gap: $gap;
-
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.125em;
+        padding: 0.125em;
+        border-left: 3px solid var(--group-color, #{$primary-color});
+        border-radius: 2px;
         background: $input-background;
-        border: 1px solid $table-border;
-        border-radius: $border-radius;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-        min-width: 180px;
-        max-height: calc(100vh - 8px);
-        overflow-y: auto;
-        z-index: 1001;
     }
+}
 
-    .menu-header {
-        font-weight: bold;
-    }
+// The editor, in the target's settings dialog: every group there is, with the
+// ones this target belongs to marked.
+.control-group-edit {
+    gap: $gap;
 
-    .menu-subtitle {
-        color: $light-text-color;
-    }
-
-    .menu-item {
+    .control-group-list {
         display: flex;
         flex-direction: column;
-        gap: $gap;
-
-        &.clickable {
-            &:hover {
-                background: $alternate-color;
-            }
-        }
+        gap: 0.125em;
+        max-height: 12rem;
+        overflow-y: auto;
     }
 
     .group {
         display: flex;
         flex-direction: row;
+        align-items: center;
         gap: 0.25em;
-        height: $input-height;
+        padding: 0.125em 0.25em;
+        border-left: 3px solid var(--group-color, #{$primary-color});
+        border-radius: 2px;
+        min-height: $input-height;
+
+        &:hover {
+            background: $alternate-color;
+        }
+
+        &.active {
+            background: $alternate-color;
+        }
     }
 
     .member-tokens {
@@ -79,62 +61,49 @@ control-group {
         flex: 1;
         align-items: center;
         flex-wrap: wrap;
-    }
-
-    .badge {
-        cursor: pointer;
-        user-select: none;
-        width: $input-height;
-        height: $input-height;
-        border-radius: $border-radius;
-        color: $light-text-color;
-        font-weight: bold;
-        display: inline-block;
-    }
-
-    .button:hover {
-        opacity: 1;
-    }
-
-    .member-preview {
-        display: flex;
-        align-items: center;
         gap: 0.125em;
-        flex-wrap: wrap;
     }
+}
 
-    .member-token {
-        user-select: none;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0.125em 0.25em;
-        height: $input-height;
-        border-radius: 2px;
-        font-weight: bold;
-        color: $light-text-color;
-        text-align: center;
+.member-preview {
+    display: flex;
+    align-items: center;
+    gap: 0.125em;
+    flex-wrap: wrap;
+}
 
-        .icon {
-            height: 0.9em;
-            margin: 0 0.125em;
-        }
+.member-token {
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.125em 0.25em;
+    border-radius: 2px;
+    font-weight: bold;
+    color: $light-text-color;
+    text-align: center;
+
+    .icon {
+        height: 0.9em;
+        margin: 0 0.125em;
     }
+}
 
-    .port-token {
-        background: $primary-color;
-    }
+// The strip reading its own groups marks itself in each of them, so what is
+// left of the row is the answer to "who else moves with this".
+.member-self {
+    outline: 1px solid $light-text-color;
+    outline-offset: -1px;
+}
 
-    .bus-token {
-        background: $warning-color;
-    }
+.port-token {
+    background: $primary-color;
+}
 
-    .overflow-token {
-        background: $table-border;
-        color: $text-color;
-    }
+.bus-token {
+    background: $warning-color;
+}
 
-    .icon.check {
-        --icon-color: #{$success-color};
-    }
+.icon.check {
+    --icon-color: #{$success-color};
 }

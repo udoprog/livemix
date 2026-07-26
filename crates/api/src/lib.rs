@@ -522,6 +522,18 @@ impl PluginKind {
             PluginKind::Reverb => "Reverb",
         }
     }
+
+    /// The few characters a plugin is known by where a whole name will not fit,
+    /// such as one slot of a chain drawn down the width of a mixer strip.
+    #[inline]
+    pub fn tag(self) -> &'static str {
+        match self {
+            PluginKind::Eq => "EQ",
+            PluginKind::Compressor => "CMP",
+            PluginKind::Expander => "EXP",
+            PluginKind::Reverb => "RVB",
+        }
+    }
 }
 
 impl fmt::Display for PluginKind {

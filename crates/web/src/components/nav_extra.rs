@@ -1,6 +1,7 @@
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use crate::l10n::{L10n, args};
 use crate::{Global, Route};
 
 #[derive(Properties, Clone, PartialEq)]
@@ -10,6 +11,7 @@ pub(crate) struct NavExtraProps;
 pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
     let route = use_route().unwrap_or(Route::Mix);
     let global = use_context::<Global>().expect("missing global");
+    let l10n = use_context::<L10n>().expect("missing l10n");
 
     match route {
         Route::Mix { .. }
@@ -20,25 +22,30 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
             html!()
         }
         Route::PortRouting { direction, port_id } => {
-            let text = if let Some(p) = global.ports().borrow().get(&port_id) {
-                format!("Routing for {} port: {}", direction.port_name(), p.name)
-            } else {
-                format!(
-                    "Routing for {} port: {direction}/{{{port_id}}}",
-                    direction.port_name()
-                )
+            let name = match global.ports().borrow().get(&port_id) {
+                Some(p) => p.name.clone(),
+                None => format!("{direction}/{{{port_id}}}"),
             };
+
+            let text = l10n.msg(
+                "nav-port-routing",
+                &args([
+                    ("direction", direction.port_name()),
+                    ("name", name.as_str()),
+                ]),
+            );
 
             html! {
                 <section class="nav-item nav-extra active">{text}</section>
             }
         }
         Route::BusRouting { bus_id } => {
-            let text = if let Some(b) = global.buses().borrow().get(&bus_id) {
-                format!("Routing for bus: {}", b.name)
-            } else {
-                format!("Routing for bus: {{{bus_id}}}")
+            let name = match global.buses().borrow().get(&bus_id) {
+                Some(b) => b.name.clone(),
+                None => format!("{{{bus_id}}}"),
             };
+
+            let text = l10n.msg("nav-bus-routing", &args([("name", name.as_str())]));
 
             html! {
                 <section class="nav-item nav-extra active">{text}</section>
@@ -46,7 +53,9 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
         }
         Route::NotFound => {
             html! {
-                <section class="nav-item nav-extra text-danger active">{"Not Found"}</section>
+                <section class="nav-item nav-extra text-danger active">
+                    {l10n.text("nav-not-found")}
+                </section>
             }
         }
     }

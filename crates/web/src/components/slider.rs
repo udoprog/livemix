@@ -1,12 +1,15 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
-use api::{ChainHost, Channel, ControlTarget, Style};
+use api::{ChainHost, Channel, ControlTarget, Insertion, PluginId, PluginKind, Style};
+use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{BalanceKnob, ControlGroups, Meter, SampleSource};
+use crate::components::{ControlGroupMembers, Meter, Readout, Rotary, SampleSource};
 use crate::gain;
 use crate::knob::Knob;
+use crate::l10n::{L10n, args};
 
 const MAX_STRING: &str = "1000";
 const MAX: u32 = 1000;
@@ -14,6 +17,27 @@ const MAX: u32 = 1000;
 pub(crate) enum Msg {
     SetInput(u32),
     SetTrim(i32),
+    SetL10n(L10n),
+    /// An effect in the rail was picked up, hovered over a gap, or let go of.
+    ChainDragStart(PluginId),
+    ChainDragEnd,
+    ChainHoverDrop(Insertion, u32),
+    ChainLeaveDrop(Insertion, u32),
+    ChainDrop(Insertion, u32),
+}
+
+/// One effect of a strip's chain, as the strip itself shows it.
+///
+/// The strip does not read the chain: what it is given is already in signal
+/// order and already says which side of the fader each effect sits on, because
+/// the surface that hands it down is the one holding the model open.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChainSlot {
+    pub(crate) id: PluginId,
+    pub(crate) kind: PluginKind,
+    pub(crate) enabled: bool,
+    /// Whether it comes after the fader, which is where the fader marker goes.
+    pub(crate) post_fader: bool,
 }
 
 /// How a strip is taking part in drag-to-reorder.
@@ -119,23 +143,44 @@ pub(crate) struct Props {
     /// Whether the plugin window for [`Self::chain_host`] is currently open.
     #[prop_or_default]
     pub(crate) plugins_open: bool,
+    /// The strip's effects in signal order, listed under the FX button. Behind
+    /// an `Rc` because every strip on the surface is handed one on every frame a
+    /// meter moves.
+    #[prop_or_default]
+    pub(crate) chain: Rc<Vec<ChainSlot>>,
+    /// Fired when one listed effect's inline power button is pressed, with the
+    /// state it should take.
+    #[prop_or_default]
+    pub(crate) onpluginenabled: Callback<(PluginId, bool)>,
+    /// Fired when an effect is dropped into a new place in the rail, with the
+    /// side of the fader it landed on and its position within that side.
+    #[prop_or_default]
+    pub(crate) onpluginreorder: Callback<(PluginId, Insertion, u32)>,
     /// Number of effects currently engaged (not bypassed) on the chain host.
     #[prop_or_default]
     pub(crate) enabled_plugins: usize,
-    /// Fired when the plugin ("FX") button is clicked.
+    /// Fired when the chain's settings should be opened: the FX button is
+    /// clicked, or one listed effect is double-clicked. The effect named is the
+    /// one the editor should open on.
     #[prop_or_default]
-    pub(crate) onplugins: Callback<()>,
+    pub(crate) onplugins: Callback<Option<PluginId>>,
     #[prop_or_default]
     pub(crate) control_target: Option<ControlTarget>,
 }
 
 pub(crate) struct Slider {
     node: NodeRef,
-    trim_node: NodeRef,
-    /// The fader and trim positions under the hand. Both answer to the pointer
-    /// first and to the server second; see [`Knob`].
+    /// The fader position under the hand. It answers to the pointer first and
+    /// to the server second; see [`Knob`]. The knobs beside it own theirs the
+    /// same way, so there is nothing of theirs here.
     gain: Knob<u32>,
-    trim: Knob<i32>,
+    /// The effect being carried up or down the rail, and the gap it is over.
+    /// Local because it is a gesture, not a fact about the mix — nothing
+    /// outside this strip has any use for it until it is dropped.
+    chain_drag: Option<PluginId>,
+    chain_over: Option<(Insertion, u32)>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
 }
 
 impl Component for Slider {
@@ -143,11 +188,18 @@ impl Component for Slider {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         Self {
             node: NodeRef::default(),
-            trim_node: NodeRef::default(),
             gain: Knob::new(gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS)),
-            trim: Knob::new(trim_knob(ctx.props().trim)),
+            chain_drag: None,
+            chain_over: None,
+            l10n,
+            _l10n_handle,
         }
     }
 
@@ -169,13 +221,60 @@ impl Component for Slider {
                 true
             }
             Msg::SetTrim(knob) => {
-                let knob = knob.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
-
-                if !self.trim.set(knob) {
+                // The knob has already moved itself and holds its own position
+                // until the server catches up, so there is nothing to redraw.
+                ctx.props().ontrim.emit(gain::trim_to_gain(
+                    knob.clamp(gain::TRIM_MIN, gain::TRIM_MAX),
+                ));
+                false
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::ChainDragStart(plugin_id) => {
+                self.chain_drag = Some(plugin_id);
+                self.chain_over = None;
+                true
+            }
+            Msg::ChainDragEnd => {
+                let carried = self.chain_drag.take().is_some();
+                let hovered = self.chain_over.take().is_some();
+                carried || hovered
+            }
+            Msg::ChainHoverDrop(insertion, position) => {
+                if self.chain_drag.is_none() {
                     return false;
                 }
 
-                ctx.props().ontrim.emit(gain::trim_to_gain(knob));
+                let target = Some((insertion.to_chain(), position));
+
+                if self.chain_over == target {
+                    return false;
+                }
+
+                self.chain_over = target;
+                true
+            }
+            Msg::ChainLeaveDrop(insertion, position) => {
+                if self.chain_over != Some((insertion.to_chain(), position)) {
+                    return false;
+                }
+
+                self.chain_over = None;
+                true
+            }
+            Msg::ChainDrop(insertion, position) => {
+                // A gap can be dropped on by a strip being dragged past it as
+                // well, which is not a move of anything in this rail.
+                let Some(plugin_id) = self.chain_drag.take() else {
+                    return false;
+                };
+
+                self.chain_over = None;
+                ctx.props()
+                    .onpluginreorder
+                    .emit((plugin_id, insertion, position));
                 true
             }
         }
@@ -187,16 +286,8 @@ impl Component for Slider {
             .gain
             .offer(gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS));
 
-        // A strip with no trim states no position, so there is nothing for the
-        // knob to follow and it is left where it stands.
-        let trim_moved = ctx
-            .props()
-            .trim
-            .is_some_and(|trim| self.trim.offer(gain::trim_from_gain(trim)));
-
         gain_moved
-            || trim_moved
-            || ctx.props().trim.is_some() != old.trim.is_some()
+            || ctx.props().trim != old.trim
             || ctx.props().balance != old.balance
             || ctx.props().disabled != old.disabled
             || ctx.props().name != old.name
@@ -213,13 +304,13 @@ impl Component for Slider {
             || ctx.props().chain_host != old.chain_host
             || ctx.props().plugins_open != old.plugins_open
             || ctx.props().enabled_plugins != old.enabled_plugins
+            || ctx.props().chain != old.chain
             || ctx.props().control_target != old.control_target
     }
 
     #[inline]
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
         sync(&self.node, self.gain.get());
-        sync(&self.trim_node, self.trim.get());
     }
 
     #[inline]
@@ -302,7 +393,7 @@ impl Component for Slider {
         // The same icon the global settings dialog is opened with, so "this
         // opens settings" looks the same wherever it appears.
         let config = html! {
-            <config data-test="config" title="Configure metering & routing" onclick={onconfig}>
+            <config data-test="config" title={self.l10n.text("strip-config")} onclick={onconfig}>
                 <span class="icon adjustments-vertical" />
             </config>
         };
@@ -316,11 +407,11 @@ impl Component for Slider {
                 let onsources = ctx.props().onsources.reform(|_: MouseEvent| ());
                 let classes = classes!(shown.then_some("active"));
 
-                let title = if shown {
-                    "Hide the sources feeding this bus"
+                let title = self.l10n.text(if shown {
+                    "strip-sources-hide"
                 } else {
-                    "Show the sources feeding this bus"
-                };
+                    "strip-sources-show"
+                });
 
                 html! {
                     <sources class={classes} data-test="sources" {title} onclick={onsources}>
@@ -329,7 +420,11 @@ impl Component for Slider {
                 }
             }
             None => html! {
-                <sources class="unavailable" aria-disabled="true" title="Only a bus has sources to show">
+                <sources
+                    class="unavailable"
+                    aria-disabled="true"
+                    title={self.l10n.text("strip-sources-none")}
+                >
                     <span class="icon view-columns" />
                 </sources>
             },
@@ -339,20 +434,14 @@ impl Component for Slider {
         // signal passing through, not somewhere processing can sit.
         let plugins = match ctx.props().chain_host {
             Some(_) => {
-                let onplugins = {
-                    let onplugins = ctx.props().onplugins.clone();
-                    Callback::from(move |_: MouseEvent| onplugins.emit(()))
-                };
+                let onplugins = ctx.props().onplugins.reform(|_: MouseEvent| None);
 
                 let classes = classes!(
                     "plugin-toggle",
-                    ctx.props().plugins_open.then_some("active")
+                    ctx.props().plugins_open.then_some("active"),
                 );
                 let count = ctx.props().enabled_plugins;
-                let title = format!(
-                    "Plugin chain — {count} enabled effect{}",
-                    if count == 1 { "" } else { "s" }
-                );
+                let title = self.l10n.msg("strip-fx", &args([("count", count)]));
 
                 html! {
                     <plugins class={classes} data-test="plugins" {title} onclick={onplugins}>
@@ -362,10 +451,172 @@ impl Component for Slider {
                 }
             }
             None => html! {
-                <plugins class="plugin-toggle unavailable" aria-disabled="true" title="Plugins are not available on this route">
+                <plugins
+                    class="plugin-toggle unavailable"
+                    aria-disabled="true"
+                    title={self.l10n.text("strip-fx-none")}
+                >
                     {"FX"}
                 </plugins>
             },
+        };
+
+        // What a strip's signal runs through, in the order it runs through it.
+        // Always on show: an effect nobody can see is one nobody remembers is
+        // on, and the count on the FX button says how many without saying which.
+        let chain = {
+            let slot = |plugin: &ChainSlot| {
+                let id = plugin.id;
+                let enabled = plugin.enabled;
+
+                // The power button is the whole of what a click on it means, so
+                // it does not also select the effect it belongs to.
+                let onpower = ctx.props().onpluginenabled.reform(move |e: MouseEvent| {
+                    e.stop_propagation();
+                    (id, !enabled)
+                });
+
+                let onopen = ctx.props().onplugins.reform(move |_: MouseEvent| Some(id));
+
+                let title = self.l10n.msg(
+                    if enabled {
+                        "strip-chain-slot-engaged"
+                    } else {
+                        "strip-chain-slot-bypassed"
+                    },
+                    &args([("effect", plugin.kind.label())]),
+                );
+
+                // Which side of the fader an effect sits on is marked the same
+                // way the editor marks it, because it is the same fact: a slot
+                // that is red here is the slot that is red there.
+                let side = if plugin.post_fader {
+                    "post-fader"
+                } else {
+                    "pre-fader"
+                };
+
+                let ondragstart = ctx.link().callback(move |event: DragEvent| {
+                    // A drag that carries nothing never starts in Firefox.
+                    if let Some(transfer) = event.data_transfer() {
+                        transfer.set_effect_allowed("move");
+                        _ = transfer.set_data("text/plain", "effect");
+                    }
+
+                    Msg::ChainDragStart(id)
+                });
+
+                let ondragend = ctx.link().callback(|_: DragEvent| Msg::ChainDragEnd);
+
+                html! {
+                    <chain-slot
+                        key={format!("{id}")}
+                        class={classes!(
+                            side,
+                            (!enabled).then_some("bypassed"),
+                            (self.chain_drag == Some(id)).then_some("dragging"),
+                        )}
+                        {title}
+                        draggable="true"
+                        onclick={onopen}
+                        {ondragstart}
+                        {ondragend}
+                    >
+                        <span class="chain-power icon power" onclick={onpower} />
+                        <span class="chain-name">{plugin.kind.tag()}</span>
+                    </chain-slot>
+                }
+            };
+
+            // One addressable gap in the rail. Closed to a hairline until
+            // something is being carried, then opening under the pointer — the
+            // same gesture the editor's chain uses, in the width a strip has.
+            let zone = |insertion: Insertion, position: u32| {
+                let link = ctx.link();
+
+                let ondragover = link.callback(move |event: DragEvent| {
+                    // Without this the browser refuses the drop outright; and
+                    // without stopping it the strip beneath would take the
+                    // hover as an offer to reorder the whole strip.
+                    event.prevent_default();
+                    event.stop_propagation();
+
+                    if let Some(transfer) = event.data_transfer() {
+                        transfer.set_drop_effect("move");
+                    }
+
+                    Msg::ChainHoverDrop(insertion, position)
+                });
+
+                let ondragleave =
+                    link.callback(move |_: DragEvent| Msg::ChainLeaveDrop(insertion, position));
+
+                let ondrop = link.callback(move |event: DragEvent| {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    Msg::ChainDrop(insertion, position)
+                });
+
+                html! {
+                    <chain-drop
+                        class={classes!(
+                            if insertion.is_post_fader() { "post-fader" } else { "pre-fader" },
+                            (self.chain_over == Some((insertion.to_chain(), position)))
+                                .then_some("target"),
+                        )}
+                        {ondragover}
+                        {ondragleave}
+                        {ondrop}
+                    />
+                }
+            };
+
+            // The fader is drawn where it sits in the signal, so a chain reads
+            // top to bottom as the audio runs through it. A route has no chain
+            // to sit in the middle of, and the rail is then just the marker —
+            // which is still true, and still leaves every strip on the surface
+            // with its fader at the same height.
+            let fader = html! {
+                <chain-slot class="chain-fader" title={self.l10n.text("strip-chain-fader-hint")}>
+                    <span class="icon adjustments-vertical" />
+                    <span class="chain-name">{self.l10n.text("strip-chain-fader")}</span>
+                </chain-slot>
+            };
+
+            // Each side of the fader is its own run, and a gap either end of
+            // every slot in it: dropping into the gap below the last pre-fader
+            // slot and into the one above the first post-fader slot are two
+            // different moves, so the fader has one on each side of it.
+            let mut rail = Vec::new();
+
+            for (insertion, post_fader) in
+                [(Insertion::PreFader, false), (Insertion::PostFader, true)]
+            {
+                if post_fader {
+                    rail.push(fader.clone());
+                }
+
+                let mut position = 0;
+
+                for plugin in ctx
+                    .props()
+                    .chain
+                    .iter()
+                    .filter(|p| p.post_fader == post_fader)
+                {
+                    rail.push(zone(insertion, position));
+                    rail.push(slot(plugin));
+                    position += 1;
+                }
+
+                rail.push(zone(insertion, position));
+            }
+
+            html! {
+                <chain class={classes!(self.chain_drag.is_some().then_some("dragging"))}>
+                    { for rail }
+                </chain>
+            }
         };
 
         // Generate data-test attributes for slider root based on control target
@@ -450,16 +701,19 @@ impl Component for Slider {
             let name = ctx.props().name.clone();
 
             let mut title = match &ctx.props().feeds {
-                Some(bus) => format!(
-                    "{name} feeding {bus} — the fader, mute and solo here are the send's, not {name}'s"
+                Some(bus) => self.l10n.msg(
+                    "strip-name-feeding",
+                    &args([("name", name.as_str()), ("bus", bus.as_str())]),
                 ),
                 None => name.clone(),
             };
 
+            // Only a surface that has been unlocked can be rearranged, so the
+            // name only offers it when it is actually a handle.
             let movable = ctx.props().reorder.is_some();
 
             if movable {
-                title.push_str(" — drag to reorder");
+                title.push_str(&self.l10n.text("strip-name-drag"));
             }
 
             let draggable = movable.then_some("true");
@@ -499,8 +753,10 @@ impl Component for Slider {
         // name is a small thing to aim a drag at, and the strip beneath it is
         // unambiguously the place being pointed to. A strip that cannot be
         // reordered takes no listeners at all, so the browser refuses a drop on
-        // it rather than swallowing one.
-        let (ondragover, ondrop) = match ctx.props().reorder {
+        // it rather than swallowing one — and neither does one whose own rail
+        // is mid-drag, or carrying an effect across the strip would read as an
+        // offer to move the strip.
+        let (ondragover, ondrop) = match ctx.props().reorder.filter(|_| self.chain_drag.is_none()) {
             Some(_) => {
                 let ondragover = {
                     let ondragover = ctx.props().ondragover.clone();
@@ -539,115 +795,102 @@ impl Component for Slider {
             gain::to_db(gain::to_gain(self.gain.get(), &gain::SLIDER_STEPS))
         );
 
-        // A trim knob only appears where a trim exists — at the head of an input
-        // port's strip. It is horizontal and detented at unity, so a glance
-        // tells a corrected source from an untouched one.
-        let trim = ctx.props().trim.is_some().then(|| {
-            let oninput = ctx.link().callback(|e: InputEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                Msg::SetTrim(str::parse::<i32>(&input.value()).unwrap_or(0))
-            });
+        // Trim exists only at the head of an input port's strip, and balance
+        // only where there are two channels to sit between. A knob that does
+        // not apply keeps its place all the same: every strip has to have the
+        // same geometry, or a row of them cannot be read across.
+        let has_trim = ctx.props().trim.is_some();
 
-            let onwheel = {
-                let value = self.trim.get();
-
-                ctx.link().batch_callback(move |e: WheelEvent| {
-                    if e.ctrl_key() {
-                        return None;
-                    }
-
-                    // A tenth of a dB per notch is too fine to aim with, so the
-                    // wheel steps whole dB, or five at a time with shift.
-                    let delta = if e.shift_key() { 50 } else { 10 };
-
-                    let value = match e.delta_y() {
-                        v if v >= 1f64 => value - delta,
-                        v if v <= -1f64 => value + delta,
-                        _ => return None,
-                    };
-
-                    e.prevent_default();
-                    Some(Msg::SetTrim(value))
-                })
-            };
-
-            let onreset = ctx.link().callback(|_: MouseEvent| Msg::SetTrim(0));
-            let trim_display = format!("{} dB", gain::to_trim_db(self.trim.get()));
-
-            html! {
-                <trim data-test="trim" title="Input trim: applied ahead of the meter and the fader">
-                    <span class="trim-label">{"TRIM"}</span>
-                    <span class="trim-value clickable" title="Click to reset to 0 dB" onclick={onreset}>
-                        {trim_display}
-                    </span>
-                    <input
-                        ref={&self.trim_node}
-                        class="trim"
-                        type="range"
-                        min={gain::TRIM_MIN.to_string()}
-                        max={gain::TRIM_MAX.to_string()}
-                        disabled={ctx.props().disabled}
-                        {onwheel}
-                        {oninput} />
-                </trim>
-            }
-        }).unwrap_or_else(|| html! {
-            <trim class="unavailable" aria-disabled="true" title="Input trim is not available here">
-                <span class="trim-label">{"TRIM"}</span>
-                <span class="trim-value">{"—"}</span>
-                <input class="trim" type="range" min="0" max="1" disabled=true />
-            </trim>
-        });
-
-        // A balance knob only appears on a stereo target, which is the only kind
-        // with two sides to sit between.
-        let balance = ctx
-            .props()
-            .balance
-            .map(|balance| {
-                html! {
-                    <BalanceKnob
-                        {balance}
-                        disabled={ctx.props().disabled}
-                        onbalance={ctx.props().onbalance.clone()} />
-                }
-            })
-            .unwrap_or_else(|| {
-                html! {
-                    <BalanceKnob balance={0.0} disabled=true class="unavailable" />
-                }
-            });
-
-        let control_groups = match ctx.props().control_target {
-            Some(target) => html! { <ControlGroups {target} /> },
-            None => html! {
-                <control-group class="unavailable" aria-disabled="true">
-                    <div class="btn-group">
-                        <div class="btn">
-                            <span class="icon link" />
-                        </div>
-                    </div>
-                </control-group>
-            },
+        let trim = html! {
+            <Rotary
+                name={self.l10n.text("strip-trim")}
+                label={self.l10n.text("strip-trim-label")}
+                readout={Readout::TrimDb}
+                value={gain::trim_from_gain(ctx.props().trim.unwrap_or(1.0))}
+                min={gain::TRIM_MIN}
+                max={gain::TRIM_MAX}
+                // A tenth of a dB per notch is too fine to aim with, so the
+                // wheel steps whole dB.
+                step={10}
+                disabled={ctx.props().disabled || !has_trim}
+                class={classes!((!has_trim).then_some("unavailable"))}
+                onchange={ctx.link().callback(Msg::SetTrim)} />
         };
+
+        let has_balance = ctx.props().balance.is_some();
+
+        let balance = html! {
+            <Rotary
+                name={self.l10n.text("strip-balance")}
+                label={self.l10n.text("strip-balance-label")}
+                readout={Readout::Balance}
+                value={gain::balance_from_value(ctx.props().balance.unwrap_or(0.0))}
+                min={gain::BALANCE_MIN}
+                max={gain::BALANCE_MAX}
+                disabled={ctx.props().disabled || !has_balance}
+                class={classes!((!has_balance).then_some("unavailable"))}
+                onchange={ctx.props().onbalance.reform(gain::balance_to_value)} />
+        };
+
+        // Only the groups the strip is actually in, and nothing at all when it
+        // is in none: an empty row on every strip would cost the surface more
+        // than the reminder is worth. Assigning one is done from the strip's
+        // settings, with everything else that is set once.
+        let control_groups = ctx
+            .props()
+            .control_target
+            .map(|target| html! { <ControlGroupMembers {target} /> });
 
         html! {
             <slider data-test="slider" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
                 {ports}
 
+                // What the strip carries — one channel or two, and which side
+                // a mono port is delivered to — belongs with its name: both say
+                // what the strip *is*, ahead of anything that shapes it.
+                <channel>{channel}</channel>
+
                 {config}
                 {sources}
                 {plugins}
-                {trim}
-                {balance}
+                {chain}
 
-                <channel>{channel}</channel>
-                <mute class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</mute>
-                <solo class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</solo>
+                // Two knobs on one row rather than two labelled sliders on four.
+                <knobs>
+                    {trim}
+                    {balance}
+                </knobs>
+
+                // Mute and solo are one decision each and are read as a pair, so
+                // they sit as a pair, initialled.
+                <states>
+                    <mute
+                        class={mute_classes}
+                        data-test="mute"
+                        title={self.l10n.text("strip-mute")}
+                        onclick={onmute}
+                    >
+                        {self.l10n.text("strip-mute-label")}
+                    </mute>
+                    <solo
+                        class={solo_classes}
+                        data-test="solo"
+                        title={self.l10n.text("strip-solo")}
+                        onclick={onsolo}
+                    >
+                        {self.l10n.text("strip-solo-label")}
+                    </solo>
+                </states>
 
                 {control_groups}
 
-                <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
+                <span
+                    class="gain-value clickable"
+                    title={self.l10n.text("strip-gain-unity")}
+                    onclick={unary_gain}
+                >
+                    {gain_display}
+                </span>
 
                 <controls>
                     <Meter sample_source={ctx.props().sample_source} channel={0} />
@@ -672,18 +915,17 @@ impl Component for Slider {
                 // The analyzer reads what the meter beside the fader reads, so
                 // its toggle sits under them rather than up among the controls
                 // that shape the signal on the way in.
-                <analyze class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>
+                <analyze
+                    class={analyze_classes}
+                    data-test="analyze"
+                    title={self.l10n.text("strip-analyze")}
+                    onclick={onanalyze}
+                >
                     <span class="icon chart-bar" />
                 </analyze>
             </slider>
         }
     }
-}
-
-/// The knob position a trim prop stands at, unity for a strip that has no trim.
-#[inline]
-fn trim_knob(trim: Option<f32>) -> i32 {
-    trim.map(gain::trim_from_gain).unwrap_or(0)
 }
 
 /// Push an owned position into a range element.

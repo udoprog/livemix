@@ -12,9 +12,11 @@ use crate::components::Modal;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::meter::MeterConfig;
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::L10n;
 
 pub(crate) enum Msg {
     SetWs(ws::Handle),
+    SetL10n(L10n),
     OnResponse(Result<ws::RawPacket, ws::Error>),
     SetAttack(Attack),
     SetRelease(Release),
@@ -33,6 +35,8 @@ pub(crate) struct Props {
 pub(crate) struct MeterConfigModal {
     ws: ws::Handle,
     _ws_handle: ContextHandle<ws::Handle>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     request: ws::Request,
@@ -48,6 +52,11 @@ impl Component for MeterConfigModal {
             .context(ctx.link().callback(Msg::SetWs))
             .expect_throw("missing ws");
 
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         let (errors, _errors_handle) = ctx
             .link()
             .context::<ErrorSink>(Callback::noop())
@@ -56,6 +65,8 @@ impl Component for MeterConfigModal {
         Self {
             ws,
             _ws_handle,
+            l10n,
+            _l10n_handle,
             errors,
             _errors_handle,
             request: ws::Request::default(),
@@ -68,6 +79,10 @@ impl Component for MeterConfigModal {
         let next = match msg {
             Msg::SetWs(ws) => {
                 self.ws = ws;
+                return true;
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
                 return true;
             }
             Msg::OnResponse(response) => {
@@ -110,6 +125,7 @@ impl Component for MeterConfigModal {
         let config = ctx.props().config;
 
         let attack = options(
+            &self.l10n,
             Attack::ALL,
             config.attack,
             Attack::label,
@@ -117,6 +133,7 @@ impl Component for MeterConfigModal {
         );
 
         let release = options(
+            &self.l10n,
             Release::ALL,
             config.release,
             Release::label,
@@ -124,6 +141,7 @@ impl Component for MeterConfigModal {
         );
 
         let peak = options(
+            &self.l10n,
             PeakHold::ALL,
             config.peak,
             PeakHold::label,
@@ -131,39 +149,27 @@ impl Component for MeterConfigModal {
         );
 
         html! {
-            <Modal title="Meters" on_close={ctx.props().on_close.clone()}>
+            <Modal title={self.l10n.text("meters-title")} on_close={ctx.props().on_close.clone()}>
                 <div class="form">
                     <div class="form-field">
-                        <label class="form-label">{"Attack"}</label>
+                        <label class="form-label">{self.l10n.text("meters-attack")}</label>
                         {attack}
-                        <span class="form-hint">
-                            {"How quickly a meter rises to a louder signal. Fast shows the peak as \
-                              it arrives; slower averages transients away."}
-                        </span>
+                        <span class="form-hint">{self.l10n.text("meters-attack-hint")}</span>
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{"Release"}</label>
+                        <label class="form-label">{self.l10n.text("meters-release")}</label>
                         {release}
-                        <span class="form-hint">
-                            {"How long a meter takes to fall the length of its scale once the \
-                              signal drops."}
-                        </span>
+                        <span class="form-hint">{self.l10n.text("meters-release-hint")}</span>
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{"Peak hold"}</label>
+                        <label class="form-label">{self.l10n.text("meters-peak")}</label>
                         {peak}
-                        <span class="form-hint">
-                            {"How long the peak marker stays at the loudest level seen before it \
-                              falls back to the bar."}
-                        </span>
+                        <span class="form-hint">{self.l10n.text("meters-peak-hint")}</span>
                     </div>
 
-                    <span class="form-hint">
-                        {"These settings apply to every meter in the mixer, so meters can be read \
-                          against each other."}
-                    </span>
+                    <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
                 </div>
             </Modal>
         }
@@ -184,6 +190,7 @@ impl MeterConfigModal {
 /// A button per choice, with the current one marked. The same shape as the
 /// insertion toggles on the per-strip dialog, so the two dialogs read alike.
 fn options<T, const N: usize>(
+    l10n: &L10n,
     all: [T; N],
     current: T,
     label: fn(T) -> &'static str,
@@ -192,7 +199,7 @@ fn options<T, const N: usize>(
 where
     T: Copy + PartialEq + 'static,
 {
-    let button = move |value: T| {
+    let button = |value: T| {
         let active = value == current;
         let onclick = on_change.reform(move |_: MouseEvent| value);
 
@@ -203,7 +210,7 @@ where
                 aria-pressed={active.to_string()}
                 {onclick}
             >
-                {label(value)}
+                {l10n.text(label(value))}
             </button>
         }
     };

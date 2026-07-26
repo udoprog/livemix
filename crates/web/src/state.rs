@@ -311,6 +311,19 @@ impl Plugins {
         self.chains.remove(&host);
     }
 
+    /// One plugin of a host's chain, to be edited in place.
+    ///
+    /// A parameter edit is applied here as it is sent, so an edit computed from
+    /// what the last one left behind reads what was actually written rather than
+    /// what the server last got round to confirming. The server's echo replaces
+    /// the whole plugin either way, so it remains what decides.
+    pub(crate) fn get_mut(&mut self, host: ChainHost, id: PluginId) -> Option<&mut Plugin> {
+        self.chains
+            .get_mut(&host)?
+            .iter_mut()
+            .find(|plugin| plugin.id == id)
+    }
+
     /// A host's whole chain, in order.
     #[inline]
     pub(crate) fn chain(&self, host: ChainHost) -> &[Plugin] {

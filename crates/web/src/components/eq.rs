@@ -10,11 +10,13 @@
 
 use api::{PluginKind, SampleTarget};
 use dsp::{ParamDesc, descriptor, eq};
+use wasm_bindgen::UnwrapThrowExt;
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::components::plugin_curve::Viewport;
 use crate::components::plugins;
+use crate::l10n::{L10n, args};
 use crate::state::Plugin;
 
 /// One thing an equalizer's editor works on at a time.
@@ -90,20 +92,28 @@ impl Section {
     /// A band names the shape it is set to rather than the slot it occupies.
     /// Which slot holds which band is how they are stored; what it is doing to
     /// the sound is what is being edited.
-    pub(crate) fn title(self, plugin: &Plugin) -> String {
+    pub(crate) fn title(self, plugin: &Plugin, l10n: &L10n) -> String {
+        // A band's shape is named by the descriptor, which is the same table the
+        // audio engine works from — a term of art rather than a phrase, and the
+        // one thing here that is not translated.
         let kind = match self {
-            Section::HighPass => "High pass",
-            Section::LowPass => "Low pass",
+            Section::HighPass => l10n.text("eq-highpass"),
+            Section::LowPass => l10n.text("eq-lowpass"),
             Section::Band(index) => eq::TYPES
                 .get(plugin.at(eq::band(index, eq::BAND_TYPE)).round().max(0.0) as usize)
                 .copied()
-                .unwrap_or("Band"),
+                .map(str::to_owned)
+                .unwrap_or_else(|| l10n.text("eq-band")),
         };
 
         let freq = self.freq();
-        format!(
-            "{kind} at {}",
-            plugins::format_value(param(freq), plugin.at(freq))
+
+        l10n.msg(
+            "eq-section-title",
+            &args([
+                ("kind", kind),
+                ("freq", plugins::format_value(param(freq), plugin.at(freq))),
+            ]),
         )
     }
 
@@ -158,8 +168,7 @@ pub(crate) enum Msg {
     Drag(f64, f64),
     /// The plot backdrop was double-clicked at a frequency and level.
     Add(f64, f64),
-    /// Delete the focused bell-band handle.
-    Delete(Section),
+    SetL10n(L10n),
     /// The handle was let go, or the pointer left the plot with it.
     Drop,
 }
@@ -210,7 +219,6 @@ pub(crate) struct Props {
     pub(crate) onmove: Callback<Move>,
     pub(crate) ontoggle: Callback<Section>,
     pub(crate) onadd: Callback<NewBand>,
-    pub(crate) ondelete: Callback<usize>,
 }
 
 /// An equalizer's response over the analyzer of whatever it is inserted on, with
@@ -221,16 +229,25 @@ pub(crate) struct Props {
 pub(crate) struct EqPlot {
     drag: Option<Drag>,
     last_press: Option<Press>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
 }
 
 impl Component for EqPlot {
     type Message = Msg;
     type Properties = Props;
 
-    fn create(_: &Context<Self>) -> Self {
+    fn create(ctx: &Context<Self>) -> Self {
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         Self {
             drag: None,
             last_press: None,
+            l10n,
+            _l10n_handle,
         }
     }
 
@@ -308,14 +325,8 @@ impl Component for EqPlot {
                 ctx.props().onadd.emit(band);
                 true
             }
-            Msg::Delete(section) => {
-                let Section::Band(index) = section else {
-                    return false;
-                };
-
-                self.drag = None;
-                self.last_press = None;
-                ctx.props().ondelete.emit(index);
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
                 true
             }
             Msg::Drop => self.drag.take().is_some(),
@@ -327,11 +338,14 @@ impl Component for EqPlot {
 
         let overlay = {
             let plugin = props.plugin.clone();
+            let l10n = self.l10n.clone();
             let selected = props.selected;
             let drag = self.drag;
             let link = ctx.link().clone();
 
-            Callback::from(move |view: Viewport| handles(&plugin, &view, selected, drag, &link))
+            Callback::from(move |view: Viewport| {
+                handles(&plugin, &l10n, &view, selected, drag, &link)
+            })
         };
 
         let class = if props.plugin.enabled {
@@ -382,6 +396,7 @@ fn new_band_at(plugin: &Plugin, freq: f64, gain: f64) -> Option<NewBand> {
 /// for the same reason.
 fn handles(
     plugin: &Plugin,
+    l10n: &L10n,
     view: &Viewport,
     selected: Section,
     drag: Option<Drag>,
@@ -422,15 +437,6 @@ fn handles(
                 Msg::Press(section, e.time_stamp(), e.client_x(), e.client_y())
             });
             let onfocus = link.callback(move |_: FocusEvent| Msg::Focus(section));
-            let onkeydown = link.batch_callback(move |event: KeyboardEvent| {
-                if event.key() != "Delete" || !matches!(section, Section::Band(_)) {
-                    return None;
-                }
-
-                event.prevent_default();
-                event.stop_propagation();
-                Some(Msg::Delete(section))
-            });
             let ondblclick = Callback::from(|event: MouseEvent| event.stop_propagation());
 
             html! {
@@ -442,14 +448,12 @@ fn handles(
                     )}
                     style={format!("left: {x:.3}%; top: {y:.3}%")}
                     tabindex="0"
-                    title={format!(
-                        "{} — drag to move, double-click to {}",
-                        section.title(plugin),
-                        if enabled { "bypass" } else { "engage" },
+                    title={l10n.msg(
+                        if enabled { "eq-handle-engaged" } else { "eq-handle-bypassed" },
+                        &args([("section", section.title(plugin, l10n))]),
                     )}
                     {onpointerdown}
                     {onfocus}
-                    {onkeydown}
                     {ondblclick}
                 >
                     {section.tag()}
@@ -501,6 +505,7 @@ mod tests {
     use api::{ConfigValue, Insertion, PluginId, PluginKind};
     use dsp::eq;
 
+    use crate::l10n::{L10n, Locale};
     use crate::state::Plugin;
 
     use super::{Press, Section, bands, is_double_click, new_band_at, param};
@@ -541,14 +546,21 @@ mod tests {
     #[test]
     fn a_section_is_named_by_what_it_does_and_where() {
         let mut plugin = plugin();
+        let l10n = L10n::new(Locale::EN_US);
 
         assert_eq!(
-            Section::Band(2).title(&plugin),
+            Section::Band(2).title(&plugin, &l10n),
             "Bell at 2.50 kHz",
             "a band names the shape it is set to"
         );
-        assert_eq!(Section::LowPass.title(&plugin), "Low pass at 12.00 kHz");
-        assert_eq!(Section::HighPass.title(&plugin), "High pass at 80 Hz");
+        assert_eq!(
+            Section::LowPass.title(&plugin, &l10n),
+            "Low pass at 12.00 kHz"
+        );
+        assert_eq!(
+            Section::HighPass.title(&plugin, &l10n),
+            "High pass at 80 Hz"
+        );
 
         plugin
             .settings
@@ -557,7 +569,10 @@ mod tests {
             .settings
             .insert("band[2].freq".to_owned(), ConfigValue::Float(120.0));
 
-        assert_eq!(Section::Band(2).title(&plugin), "Low shelf at 120 Hz");
+        assert_eq!(
+            Section::Band(2).title(&plugin, &l10n),
+            "Low shelf at 120 Hz"
+        );
     }
 
     #[test]

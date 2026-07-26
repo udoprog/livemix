@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::ChainHost;
+use api::{ChainHost, PluginId};
 use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
 use web_sys::{HtmlElement, MouseEvent};
@@ -26,6 +26,7 @@ use yew::prelude::*;
 
 use crate::components::{Attack, Plugins, Release, Rta};
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::{L10n, args};
 use crate::state::Global;
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
@@ -53,7 +54,11 @@ pub(crate) struct PluginWindows {
     open: Rc<BTreeSet<ChainHost>>,
     /// Changes only when an open/close action should be persisted.
     revision: u64,
-    toggle: Callback<ChainHost>,
+    /// The effect a window was last asked to work on, so a strip can open one
+    /// straight onto the effect that was double-clicked rather than onto
+    /// whichever the editor would have picked.
+    focus: Option<(ChainHost, PluginId)>,
+    toggle: Callback<(ChainHost, Option<PluginId>)>,
     set: Callback<Rc<BTreeSet<ChainHost>>>,
 }
 
@@ -61,12 +66,14 @@ impl PluginWindows {
     pub(crate) fn new(
         open: Rc<BTreeSet<ChainHost>>,
         revision: u64,
-        toggle: Callback<ChainHost>,
+        focus: Option<(ChainHost, PluginId)>,
+        toggle: Callback<(ChainHost, Option<PluginId>)>,
         set: Callback<Rc<BTreeSet<ChainHost>>>,
     ) -> Self {
         Self {
             open,
             revision,
+            focus,
             toggle,
             set,
         }
@@ -75,7 +82,22 @@ impl PluginWindows {
     /// Open the window for a host, or close it if it is already open.
     #[inline]
     pub(crate) fn toggle(&self, host: ChainHost) {
-        self.toggle.emit(host);
+        self.toggle.emit((host, None));
+    }
+
+    /// Open the window for a host on one particular effect. Never a close: a
+    /// press that names what to work on has asked to see it.
+    #[inline]
+    pub(crate) fn open_at(&self, host: ChainHost, plugin_id: PluginId) {
+        self.toggle.emit((host, Some(plugin_id)));
+    }
+
+    /// The effect this host's window was last asked to work on.
+    #[inline]
+    fn focus_of(&self, host: ChainHost) -> Option<PluginId> {
+        self.focus
+            .filter(|(focused, _)| *focused == host)
+            .map(|(_, plugin_id)| plugin_id)
     }
 
     #[inline]
@@ -108,19 +130,24 @@ impl PluginWindows {
 
 impl WindowId {
     /// The title shown in the window's titlebar.
-    fn title(self, global: &Global) -> String {
+    fn title(self, global: &Global, l10n: &L10n) -> String {
         match self {
-            WindowId::Rta => "RTA".to_owned(),
+            WindowId::Rta => l10n.text("window-rta"),
             WindowId::Plugins(ChainHost::Port { id }) => {
                 let ports = global.ports().borrow();
                 let direction = ports.get(&id).map(|p| p.direction.long()).unwrap_or("?");
                 let name = ports.get(&id).map(|p| p.name.as_str()).unwrap_or("?");
-                format!("FX · {direction} · {name}")
+
+                l10n.msg(
+                    "window-fx-port",
+                    &args([("direction", direction), ("name", name)]),
+                )
             }
             WindowId::Plugins(ChainHost::Bus { id }) => {
                 let buses = global.buses().borrow();
                 let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
-                format!("FX · {name}")
+
+                l10n.msg("window-fx-bus", &args([("name", name)]))
             }
         }
     }
@@ -567,6 +594,7 @@ fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f
 }
 
 pub(crate) enum Msg {
+    SetL10n(L10n),
     SetWs(ws::Handle),
     SetGlobal(Global),
     SetPluginWindows(PluginWindows),
@@ -629,6 +657,8 @@ pub(crate) struct WindowManager {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     plugin_windows: PluginWindows,
@@ -837,7 +867,10 @@ impl WindowManager {
                     onrelease={link.callback(Msg::SetRtaRelease)}
                 />
             },
-            WindowId::Plugins(host) => html! { <Plugins {host} /> },
+            WindowId::Plugins(host) => {
+                let focus = self.plugin_windows.focus_of(host);
+                html! { <Plugins {host} {focus} /> }
+            }
         };
 
         let resize_handles = ui.floating.then(|| {
@@ -884,12 +917,16 @@ impl WindowManager {
         } else {
             "icon arrow-up-right"
         };
-        let toggle_title = if ui.floating { "Dock" } else { "Pop out" };
+        let toggle_title = self.l10n.text(if ui.floating {
+            "window-dock"
+        } else {
+            "window-float"
+        });
 
         html! {
             <div {class} style={style} ref={node_ref} onmousedown={on_focus}>
                 <div class="window-title" onmousedown={on_drag_start}>
-                    <span class="window-title-text">{id.title(&self.global)}</span>
+                    <span class="window-title-text">{id.title(&self.global, &self.l10n)}</span>
                     <span
                         class="window-actions"
                         onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -899,10 +936,10 @@ impl WindowManager {
                             title={toggle_title}
                             onclick={on_toggle_float}
                         ><span class={toggle_icon} /></span>
-                        <span class="window-btn" title="Minimize" onclick={on_minimize}>
+                        <span class="window-btn" title={self.l10n.text("window-minimize")} onclick={on_minimize}>
                             <span class="icon minus" />
                         </span>
-                        <span class="window-btn" title="Close" onclick={on_close}>
+                        <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
                             <span class="icon x-mark" />
                         </span>
                     </span>
@@ -920,18 +957,18 @@ impl WindowManager {
 
         html! {
             <div class="window window-minimized" ref={self.window_ref(id)}>
-                <div class="window-title" onclick={on_restore} title="Expand">
-                    <span class="window-title-text">{id.title(&self.global)}</span>
+                <div class="window-title" onclick={on_restore} title={self.l10n.text("window-expand")}>
+                    <span class="window-title-text">{id.title(&self.global, &self.l10n)}</span>
                     <span
                         class="window-actions"
                         onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                     >
-                        <span class="window-btn" title="Expand" onclick={
+                        <span class="window-btn" title={self.l10n.text("window-expand")} onclick={
                             ctx.link().callback(move |_| Msg::Restore(id))
                         }>
                             <span class="icon plus" />
                         </span>
-                        <span class="window-btn" title="Close" onclick={on_close}>
+                        <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
                             <span class="icon x-mark" />
                         </span>
                     </span>
@@ -1025,6 +1062,12 @@ impl Component for WindowManager {
             .link()
             .context::<Global>(ctx.link().callback(Msg::SetGlobal))
             .expect("missing global");
+
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context::<L10n>(ctx.link().callback(Msg::SetL10n))
+            .expect("missing l10n");
+
         let (errors, _errors_handle) = ctx
             .link()
             .context::<ErrorSink>(Callback::noop())
@@ -1040,6 +1083,8 @@ impl Component for WindowManager {
             _ws_handle,
             global,
             _global_handle,
+            l10n,
+            _l10n_handle,
             errors,
             _errors_handle,
             plugin_windows,
@@ -1069,6 +1114,10 @@ impl Component for WindowManager {
             Msg::SetWs(ws) => {
                 self.ws = ws;
                 false
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
             }
             Msg::SetGlobal(global) => {
                 self.global = global;
@@ -1480,7 +1529,7 @@ impl Component for WindowManager {
                 >
                     <div
                         class="window-dock-resize"
-                        title="Resize dock"
+                        title={self.l10n.text("window-resize-dock")}
                         onmousedown={on_dock_resize}
                     />
                     { for docked_nodes }

@@ -8,6 +8,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{LineMeter, Toggle};
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::L10n;
 
 /// A row in a matrix: an external port endpoint.
 /// `(node.name identity, node display label, port.name, object.path)`.
@@ -23,6 +24,7 @@ type LivemixColumn = (PortId, u32, String, Style);
 type LinkLookup = HashMap<(PortId, u32, String, String), GraphLinkId>;
 
 pub(crate) enum Msg {
+    SetL10n(L10n),
     SetWs(ws::Handle),
     SetGlobal(Global),
     OnResponse(Result<ws::RawPacket, ws::Error>),
@@ -53,6 +55,8 @@ pub(crate) struct GraphLinks {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     request: ws::Request,
@@ -75,6 +79,12 @@ impl Component for GraphLinks {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         let (errors, _errors_handle) = ctx
             .link()
             .context::<ErrorSink>(Callback::noop())
@@ -85,6 +95,8 @@ impl Component for GraphLinks {
             _ws_handle,
             global,
             _global_handle,
+            l10n,
+            _l10n_handle,
             errors,
             _errors_handle,
             request: ws::Request::default(),
@@ -102,6 +114,10 @@ impl Component for GraphLinks {
         match msg {
             Msg::SetWs(ws) => {
                 self.ws = ws;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
                 true
             }
             Msg::SetGlobal(global) => {
@@ -234,8 +250,8 @@ impl Component for GraphLinks {
             .collect::<Vec<_>>();
 
         let title = match direction {
-            Direction::Input => "Inputs — capture from external outputs",
-            Direction::Output => "Outputs — send to external inputs",
+            Direction::Input => "graph-inputs",
+            Direction::Output => "graph-outputs",
         };
 
         // For outputs the signal leaves livemix towards the external node, so put
@@ -345,7 +361,7 @@ impl GraphLinks {
             .collect::<Vec<_>>();
 
         if entries.is_empty() {
-            html! { <span class="btn btn-warning">{"No live links"}</span> }
+            html! { <span class="btn btn-warning">{self.l10n.text("graph-no-links")}</span> }
         } else {
             html! { <ul class="rows">{for entries}</ul> }
         }
@@ -370,8 +386,8 @@ impl GraphLinks {
         if rows.is_empty() || cols.is_empty() {
             return html! {
                 <div class="page">
-                    <h4>{title}</h4>
-                    <span class="btn btn-warning">{"No ports available"}</span>
+                    <h4>{self.l10n.text(title)}</h4>
+                    <span class="btn btn-warning">{self.l10n.text("graph-no-ports")}</span>
                 </div>
             };
         }
@@ -569,7 +585,7 @@ impl GraphLinks {
 
         html! {
             <div class="page">
-                <h4>{title}</h4>
+                <h4>{self.l10n.text(title)}</h4>
                 <div class="graph-matrix" style={format!("grid-template-columns: {template_columns};")}>
                     {for items.into_iter()}
                 </div>

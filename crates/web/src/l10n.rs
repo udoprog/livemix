@@ -19,7 +19,6 @@ pub(crate) use fluent::{FluentArgs, FluentValue};
 
 /// Build [`FluentArgs`] from `(name, value)` pairs, for the common case of a
 /// message with a few same-typed placeables.
-#[allow(unused)]
 pub(crate) fn args<'a, I, V>(pairs: I) -> FluentArgs<'a>
 where
     I: IntoIterator<Item = (&'a str, V)>,
@@ -176,7 +175,6 @@ impl L10n {
     }
 
     /// A message with placeables, e.g. `msg("nav-mix", &args)`.
-    #[allow(unused)]
     pub(crate) fn msg(&self, key: &str, args: &FluentArgs<'_>) -> String {
         self.format(key, Some(args))
     }

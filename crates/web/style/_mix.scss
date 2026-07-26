@@ -29,7 +29,8 @@ port {
     // A band carrying a level is a block rather than a pill: the rule runs the
     // full width of the foot, and rounded corners would cut its ends off.
     &:has(> line-meter) {
-        border-radius: 0;
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
     }
 
     &[draggable="true"] {
@@ -102,6 +103,14 @@ slider {
         cursor: default;
     }
 
+    // Every row on a strip is exactly its own height and gives none of it up.
+    // Without this they are all shrinkable, so anything that opens on a strip —
+    // the chain, a second meter — is taken out of the controls rather than out
+    // of the fader, and a row of strips stops lining up with itself.
+    >* {
+        flex: 0 0 auto;
+    }
+
     >controls {
         display: flex;
         flex-direction: row;
@@ -112,6 +121,10 @@ slider {
         $thumb-height: round(calc($height * $thumb-factor));
         $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
 
+        // The fader is drawn at exactly the height its artwork was cut for —
+        // the notches beside it and the thumb on it are images, and stretching
+        // the block stretches them. What a strip has spare goes to the chain
+        // above instead, which is text and scales.
         height: $height;
 
         >.meter {
@@ -180,53 +193,36 @@ slider {
         user-select: none;
     }
 
-    mute, solo {
-        border-radius: $border-radius;
-        height: $input-height;
-        user-select: none;
-    }
-
-    // The trim knob sits at the top of the strip because that is where trim sits
-    // in the signal: ahead of the meter and the fader.
-    trim {
+    // Mute and solo are read as a pair, so they are drawn as one: two halves of
+    // a single row, each initialled rather than spelled out.
+    states {
         display: flex;
-        flex-direction: column;
-        align-items: center;
+        flex-direction: row;
         gap: 0.125em;
-        padding: 0.125em;
-        border-radius: $border-radius;
-        background-color: $input-background;
-        font-size: 0.75em;
 
-        .trim-label {
+        mute, solo {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: $border-radius;
+            height: $input-height;
             font-weight: bold;
-            opacity: 0.6;
-        }
-
-        .trim-value {
-            font-weight: bold;
+            user-select: none;
         }
     }
-}
 
-// A balance knob sits inside a strip, beside the fader it belongs to.
-balance {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.125em;
-    padding: 0.125em;
-    border-radius: $border-radius;
-    background-color: $input-background;
-    font-size: $font-size-sm;
+    // Trim and balance side by side. Two rotaries cost one row between them,
+    // where two labelled sliders cost four.
+    knobs {
+        display: flex;
+        flex-direction: row;
+        gap: 0.125em;
 
-    .balance-label {
-        font-weight: bold;
-        opacity: 0.6;
-    }
-
-    .balance-value {
-        font-weight: bold;
+        > .rotary {
+            flex: 1 1 0;
+            min-width: 0;
+        }
     }
 }
 
@@ -239,25 +235,77 @@ groups {
     display: flex;
     flex-direction: row;
     gap: $gap * 2;
-    align-items: end;
+    // Every group is as tall as the surface, so a fader's travel is the same
+    // length wherever it is — which is the only way two strips can be read
+    // against each other at a glance.
+    align-items: stretch;
+    min-height: 0;
 }
 
 group {
     display: flex;
     flex-direction: column;
     gap: $gap;
+    min-height: 0;
 
     background-color: $group-background;
 
+    // The heading is the whole of a group's chrome: the name in the middle, and
+    // once there is more than a page of strips, the way to the next one at
+    // either end of it.
+    //
+    // It is told how wide it is and never decides: a group is exactly as wide
+    // as the strips in it. A group sizes itself to the widest thing in it,
+    // heading included, so a long name would otherwise pull a whole run of
+    // strips out of line with the runs beside it. `width: 0` keeps the heading
+    // out of that measurement entirely, and `min-width: 100%` puts it back
+    // across whatever width the strips settled on — a percentage resolves
+    // against the group only once it has one, so it cannot feed back into it.
     .group-title {
+        box-sizing: border-box;
+        width: 0;
+        min-width: 100%;
+
+        font-size: $font-size;
         font-family: $monospace-font;
         display: flex;
         flex-direction: row;
         align-items: center;
-        justify-content: center;
+        gap: 0.25em;
         border-radius: $border-radius;
-        padding: $padding;
         background-color: $input-background;
+        padding: 0.25em;
+    }
+
+    // With the heading pinned to the group's width, a name too long for it is
+    // cut rather than allowed to overflow.
+    .group-name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: center;
+    }
+
+    // An arrow at each end of the heading, not two buttons on a toolbar. `.btn`
+    // is here for its hover and disabled states; the box it would otherwise
+    // draw — a full input's height, and half a rem of padding on every side
+    // squeezing the glyph down to nothing — is taken back off it.
+    .group-page-step {
+        flex: 0 0 auto;
+        padding: 0;
+        height: auto;
+
+        .icon {
+            height: 1.25em;
+            width: 1.25em;
+        }
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
     }
 }
 
@@ -266,6 +314,10 @@ sliders {
     flex-direction: row;
     gap: $gap;
     align-items: stretch;
+    // Takes what the group has left over from its heading, so the strips in it
+    // are the thing that grows.
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 // The empty slot at the end of a run of ports, standing exactly where the next
@@ -373,11 +425,182 @@ line-meter {
     }
 }
 
+// The chain, listed in place under the FX button that reveals it. It hangs off
+// the button rather than floating below it — no gap, square top — so the two
+// read as one thing that was opened rather than as a list that happens to be
+// there.
+//
+// The signal runs down it: everything ahead of the fader, the fader, then
+// everything after it.
+chain {
+    display: flex;
+    flex-direction: column;
+    // No gap: the gaps are elements. Every space between two slots is a place
+    // an effect can be dropped, so it is that element which sets the spacing,
+    // and a `gap` on top of it would double every one of them.
+    gap: 0;
+    margin-top: -$gap;
+    padding: 1px;
+    border-bottom-left-radius: $border-radius;
+    border-bottom-right-radius: $border-radius;
+    background-color: color.scale($input-background, $lightness: -35%);
+
+    // The chain is the one part of a strip that has no size of its own, so
+    // it is what the strip's spare height goes to. Everything else is drawn
+    // at a fixed size, and a taller surface means a longer chain on show
+    // rather than a stretched fader.
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+// One addressable gap in the rail, and the whole of how a drop is aimed.
+// Closed to nothing at rest, so the rail reads as a stack of slots; opened to a
+// hairline while something is being carried, and to a landing strip under the
+// pointer. The same gesture, timing and colours as the editor's own chain (see
+// `.plugin-drop-zone`), in the width a strip has.
+chain-drop {
+    display: block;
+    // Its resting size is the rail's spacing, which is why the rail has no gap
+    // of its own.
+    flex: 0 0 4px;
+    border-radius: 1px;
+    transition:
+        flex-basis 100ms ease,
+        background 100ms ease;
+}
+
+chain.dragging chain-drop {
+    flex-basis: 0.35rem;
+
+    &.pre-fader {
+        background: color.change($danger-color, $alpha: 0.25);
+    }
+
+    &.post-fader {
+        background: color.change($success-color, $alpha: 0.25);
+    }
+
+    &.target {
+        flex-basis: 1.4rem;
+
+        &.pre-fader {
+            background: color.change($danger-color, $alpha: 0.5);
+        }
+
+        &.post-fader {
+            background: color.change($success-color, $alpha: 0.5);
+        }
+    }
+}
+
+// One slot of that chain. Narrow enough that a strip's width is never set by
+// it, and identical whether it holds an effect or the fader — the point of the
+// list is the order, and an odd one out would read as a break in it.
+chain-slot {
+    // The one being carried is dimmed rather than lifted out, so the rail keeps
+    // its shape while the drag is under way.
+    &.dragging {
+        opacity: 0.35;
+    }
+
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 0.25em;
+    overflow: hidden;
+    padding: 0 0.25em;
+    height: 1.35em;
+    border-radius: 2px;
+    background-color: $input-background;
+    user-select: none;
+
+    .chain-name {
+        font-weight: bold;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    > .icon {
+        height: 80%;
+        --icon-color: currentColor;
+    }
+
+    // A bypassed effect keeps its place in the order: what a chain does is
+    // as much about what is switched out of it as what is in it.
+    &.bypassed {
+        opacity: 0.45;
+    }
+
+    // The fader is not something that can be switched or opened, so it is
+    // marked rather than made to look pressable.
+    &.chain-fader {
+        background-color: color.scale($input-background, $lightness: -25%);
+        cursor: default;
+    }
+
+    // A slot is both clicked and carried, and is marked for the carrying: the
+    // click is the obvious thing to try on a button, the drag is not.
+    &:not(.chain-fader) {
+        cursor: grab;
+
+        &:active {
+            cursor: grabbing;
+        }
+
+        &:hover {
+            background-color: color.scale($input-background, $lightness: 12%);
+        }
+    }
+
+    // Which side of the fader a slot sits on, in the colours the plugin
+    // editor already uses for it (see `_plugins.scss`). The rail and the
+    // editor are two views of one chain, so a slot has to be the same
+    // colour in both or they read as two different things.
+    //
+    // Last, because these carry the same weight as the plain hover above
+    // and would otherwise lose the tie to it.
+    &.pre-fader {
+        border-inline-start: 0.25rem solid $danger-color;
+        background: color.change($danger-color, $alpha: 0.08);
+
+        &:hover {
+            background: color.change($danger-color, $alpha: 0.18);
+        }
+    }
+
+    &.post-fader {
+        border-inline-start: 0.25rem solid $success-color;
+        background: color.change($success-color, $alpha: 0.08);
+
+        &:hover {
+            background: color.change($success-color, $alpha: 0.18);
+        }
+    }
+
+    .chain-power {
+        flex: 0 0 auto;
+        cursor: pointer;
+
+        &:hover {
+            --icon-color: #{$primary-color};
+        }
+    }
+}
+
 workspace {
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
     gap: $gap;
     padding: $padding;
+
+    // The toolbar is the one thing on the surface that is not a strip: it
+    // unlocks the surface and says how much of it is shown at a time.
+    .mix-toolbar {
+        width: fit-content;
+    }
 
     channel, config, analyze, plugins, sources {
         @include block-variant($button-color, slider-channel);
@@ -416,6 +639,11 @@ workspace {
         gap: 0.5em;
         @include block-variant($button-color, slider-plugins, $hover: true);
 
+        // The chain rail sits directly beneath, so the button is the head of it
+        // rather than a separate tile above it.
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+
         .plugin-count {
             display: flex;
             align-items: center;
@@ -449,43 +677,5 @@ workspace {
     .gain-value {
         font-weight: bold;
         text-align: center;
-    }
-
-    input[type=range].trim, input[type=range].balance {
-        width: 100%;
-        min-width: 0;
-        margin: 0;
-        padding: 0;
-
-        -webkit-appearance: none;
-        appearance: none;
-
-        background-color: $input-background;
-
-        &::-webkit-slider-runnable-track {
-            -webkit-appearance: none;
-            appearance: none;
-        }
-
-        &::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            appearance: none;
-            width: 6px;
-            height: 14px;
-            border: 0;
-            border-radius: 2px;
-            background: $button-color;
-            cursor: pointer;
-        }
-
-        &::-moz-range-thumb {
-            appearance: none;
-            width: 6px;
-            height: 14px;
-            border: 0;
-            border-radius: 2px;
-            background: $button-color;
-            cursor: pointer;
-        }
     }
 }

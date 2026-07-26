@@ -1,14 +1,19 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use api::{BusId, ChainHost, ControlTarget, Direction, Kind, PortId};
+use api::{BusId, ChainHost, ControlTarget, Direction, Insertion, Kind, PluginId, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::Global;
-use crate::components::{ConfigModal, ConfigTarget, Reorder, SampleSource, Slider};
+use crate::components::{
+    ChainSlot, ConfigModal, ConfigTarget, MixConfig, MixView, PAGE_ALL, PAGE_SIZES, Reorder,
+    SampleSource, Slider,
+};
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::{L10n, args};
 use crate::ui::PluginWindows;
 
 /// A strip whose position on the surface is its own to choose, and so can be
@@ -21,9 +26,9 @@ pub(crate) enum Strip {
 }
 
 /// The run of strips a [`Strip`] is ordered within. Only strips sharing one can
-/// be dropped on each other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Group {
+/// be dropped on each other, and each is paged separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Group {
     Ports(Direction),
     Buses,
 }
@@ -56,17 +61,24 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     SetWs(ws::Handle),
     SetPluginWindows(PluginWindows),
-    /// Open a host's plugin window, or close it if it is already open.
-    TogglePlugins(ChainHost),
+    SetMixView(MixView),
+    SetL10n(L10n),
+    /// Open a host's plugin window, or close it if it is already open, working
+    /// on one of its effects if the press named one.
+    TogglePlugins(ChainHost, Option<PluginId>),
+    /// Engage or bypass one effect from the strip it sits on.
+    SetPluginEnabled(ChainHost, PluginId, bool),
+    /// Move one effect within its chain, from the strip it sits on.
+    ReorderPlugin(ChainHost, PluginId, Insertion, u32),
     OnResponse(Result<ws::RawPacket, ws::Error>),
-    /// Show or hide every input port's fader.
-    ToggleInputs,
-    /// Show or hide every output port's fader.
-    ToggleOutputs,
-    /// Show or hide the bus strips.
-    ToggleBuses,
     /// Show or hide the sources feeding one bus.
     ToggleBusInputs(BusId),
+    /// Unlock or lock the surface for rearranging.
+    SetEditing(bool),
+    /// Change how many strips a group shows at a time.
+    SetPageSize(usize),
+    /// Turn one group to another page of its strips.
+    SetPage(Group, usize),
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
     SetPortBalance(PortId, f32),
@@ -105,21 +117,26 @@ pub(crate) struct Mix {
     _errors_handle: ContextHandle<ErrorSink>,
     plugin_windows: PluginWindows,
     _plugin_windows_handle: ContextHandle<PluginWindows>,
+    /// What to show and whether the surface is unlocked. Owned above the mixer
+    /// because the buttons for it are in the status bar.
+    view: MixView,
+    _view_handle: ContextHandle<MixView>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     update_state: ws::Request,
     set_trim: ws::Request,
     set_balance: ws::Request,
     set_analyze: ws::Request,
     config_target: Option<ConfigTarget>,
-    /// Which groups of faders are on show. Every group is independent, so the
-    /// page can be narrowed to exactly the strips being worked on rather than to
-    /// one preset arrangement of them.
-    show_inputs: bool,
-    show_outputs: bool,
-    show_buses: bool,
     /// The buses whose sources are shown. A bus in here always shows its own strip
     /// too: the routes feeding a bus are meaningless without the fader they all
     /// pass through.
     show_bus_inputs: BTreeSet<BusId>,
+    /// Which page each group is turned to. Not remembered anywhere: a page is
+    /// where you happen to be looking, not a setting.
+    pages: BTreeMap<Group, usize>,
+    set_plugin_enabled: ws::Request,
+    reorder_plugin: ws::Request,
     add_port: ws::Request,
     add_bus: ws::Request,
     reorder: ws::Request,
@@ -154,6 +171,16 @@ impl Component for Mix {
             .context(ctx.link().callback(Msg::SetPluginWindows))
             .expect_throw("missing plugin windows");
 
+        let (view, _view_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetMixView))
+            .expect_throw("missing mix view");
+
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         Self {
             global,
             _global_handle,
@@ -163,19 +190,21 @@ impl Component for Mix {
             _errors_handle,
             plugin_windows,
             _plugin_windows_handle,
+            view,
+            _view_handle,
+            l10n,
+            _l10n_handle,
             update_state: ws::Request::default(),
             set_trim: ws::Request::default(),
             set_balance: ws::Request::default(),
             set_analyze: ws::Request::default(),
             config_target: None,
-            // The ports on either side and the strip of every bus: the whole
-            // signal path at a glance, without the routes inside each bus.
-            show_inputs: true,
-            show_outputs: true,
-            show_buses: true,
             // A `/mix/:bus_id` link opens with that bus's routes already shown,
             // which is the only thing naming a bus in the URL can usefully mean.
             show_bus_inputs: ctx.props().bus.into_iter().collect(),
+            pages: BTreeMap::new(),
+            set_plugin_enabled: ws::Request::default(),
+            reorder_plugin: ws::Request::default(),
             add_port: ws::Request::default(),
             add_bus: ws::Request::default(),
             reorder: ws::Request::default(),
@@ -210,8 +239,49 @@ impl Component for Mix {
                 self.plugin_windows = plugin_windows;
                 true
             }
-            Msg::TogglePlugins(host) => {
-                self.plugin_windows.toggle(host);
+            Msg::SetMixView(view) => {
+                self.view = view;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::TogglePlugins(host, focus) => {
+                match focus {
+                    Some(plugin_id) => self.plugin_windows.open_at(host, plugin_id),
+                    None => self.plugin_windows.toggle(host),
+                }
+
+                false
+            }
+            Msg::SetPluginEnabled(host, plugin_id, enabled) => {
+                self.set_plugin_enabled = self
+                    .ws
+                    .request()
+                    .body(api::SetPluginEnabledRequest {
+                        host,
+                        plugin_id,
+                        enabled,
+                    })
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                false
+            }
+            Msg::ReorderPlugin(host, plugin_id, insertion, position) => {
+                self.reorder_plugin = self
+                    .ws
+                    .request()
+                    .body(api::ReorderPluginRequest {
+                        host,
+                        plugin_id,
+                        insertion,
+                        position,
+                    })
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
                 false
             }
             Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
@@ -221,16 +291,28 @@ impl Component for Mix {
                     false
                 }
             },
-            Msg::ToggleInputs => {
-                self.show_inputs = !self.show_inputs;
+            Msg::SetEditing(editing) => {
+                self.view.set_editing(editing);
+                false
+            }
+            Msg::SetPageSize(page_size) => {
+                let config = self.view.config();
+
+                // Every group starts again from the top: the strip that was in
+                // front of you is on a different page now, and there is no
+                // sensible page to be on if it is not the first.
+                self.pages.clear();
+                self.view.set_config(MixConfig {
+                    page_size,
+                    ..config
+                });
                 true
             }
-            Msg::ToggleOutputs => {
-                self.show_outputs = !self.show_outputs;
-                true
-            }
-            Msg::ToggleBuses => {
-                self.show_buses = !self.show_buses;
+            Msg::SetPage(group, page) => {
+                if self.pages.insert(group, page) == Some(page) {
+                    return false;
+                }
+
                 true
             }
             Msg::ToggleBusInputs(bus_id) => {
@@ -467,11 +549,13 @@ impl Component for Mix {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let buses = self.global.buses().borrow();
+        let config = self.view.config();
+        let editing = self.view.editing();
 
         let direction_sliders = |direction: Direction| {
             let shown = match direction {
-                Direction::Input => self.show_inputs,
-                Direction::Output => self.show_outputs,
+                Direction::Input => config.show_inputs,
+                Direction::Output => config.show_outputs,
             };
 
             if !shown {
@@ -479,17 +563,26 @@ impl Component for Mix {
             }
 
             let ports = self.global.ports().borrow();
+            let group = Group::Ports(direction);
+
+            let of_direction = ports
+                .values()
+                .filter(|p| p.direction == direction)
+                .collect::<Vec<_>>();
+
+            let (page, on_page) = self.page_of(group, &of_direction);
+            let (previous, next) = self.pager(ctx, group, page, of_direction.len());
 
             Some(html! {
                 <group>
-                    <h4 class="group-title">{direction.long()}</h4>
+                    <h4 class="group-title">
+                        {previous}
+                        <span class="group-name">{direction.long()}</span>
+                        {next}
+                    </h4>
 
                     <sliders>
-                        {for ports.values().flat_map(|p| {
-                            if p.direction != direction {
-                                return None;
-                            }
-
+                        {for on_page.iter().map(|p| {
                             let port_id = p.id;
 
                             let base = MixPortState {
@@ -514,7 +607,9 @@ impl Component for Mix {
 
                             let control_target = Some(ControlTarget::Port { id: port_id });
                             let host = ChainHost::Port { id: port_id };
-                            let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
+                            let onplugins = ctx.link().callback(move |focus| Msg::TogglePlugins(host, focus));
+                            let onpluginenabled = ctx.link().callback(move |(plugin_id, enabled)| Msg::SetPluginEnabled(host, plugin_id, enabled));
+                            let onpluginreorder = ctx.link().callback(move |(plugin_id, insertion, position)| Msg::ReorderPlugin(host, plugin_id, insertion, position));
                             let enabled_plugins =
                                 self.global.plugins().borrow().enabled_count(host);
 
@@ -525,7 +620,7 @@ impl Component for Mix {
                             // Only a stereo port has two sides to sit between.
                             let balance = p.kind.is_stereo().then_some(p.balance);
 
-                            Some(html! {
+                            html! {
                                 <Slider
                                     key={format!("port-{port_id}")}
                                     {ongain}
@@ -551,16 +646,21 @@ impl Component for Mix {
                                     plugins_open={self.plugin_windows.is_open(host)}
                                     {enabled_plugins}
                                     {onplugins}
-                                    reorder={Some(self.reorder_of(strip))}
+                                    {onpluginenabled}
+                                    {onpluginreorder}
+                                    chain={self.chain_of(host)}
+                                    reorder={self.reorder_of(strip)}
                                     {ondragstart}
                                     {ondragend}
                                     {ondragover}
                                     {ondrop}
                                     {control_target} />
-                            })
+                            }
                         })}
 
-                        {self.add_strip(ctx, Add::Port(direction))}
+                        if editing {
+                            {self.add_strip(ctx, Add::Port(direction))}
+                        }
                     </sliders>
                 </group>
             })
@@ -573,11 +673,11 @@ impl Component for Mix {
         // Showing a bus's routes always shows the bus itself, whatever the
         // Buses toggle says: a set of sends with no fader to land in is not a bus, and
         // the bus strip carries the button the routes are revealed from.
-        let bus_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
+        let bus_sliders = |bus: &&crate::state::Bus| -> Vec<Html> {
             let bus_id = bus.id;
             let inputs_shown = self.show_bus_inputs.contains(&bus_id);
 
-            if !inputs_shown && !self.show_buses {
+            if !inputs_shown && !config.show_buses {
                 return Vec::new();
             }
 
@@ -628,7 +728,17 @@ impl Component for Mix {
                 let onconfig = ctx
                     .link()
                     .callback(move |_| Msg::OpenConfig(ConfigTarget::Bus(bus_id)));
-                let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
+                let onplugins = ctx
+                    .link()
+                    .callback(move |focus| Msg::TogglePlugins(host, focus));
+                let onpluginenabled = ctx.link().callback(move |(plugin_id, enabled)| {
+                    Msg::SetPluginEnabled(host, plugin_id, enabled)
+                });
+                let onpluginreorder =
+                    ctx.link()
+                        .callback(move |(plugin_id, insertion, position)| {
+                            Msg::ReorderPlugin(host, plugin_id, insertion, position)
+                        });
                 let onsources = ctx.link().callback(move |()| Msg::ToggleBusInputs(bus_id));
 
                 let strip = Strip::Bus(bus_id);
@@ -666,7 +776,10 @@ impl Component for Mix {
                         plugins_open={self.plugin_windows.is_open(host)}
                         {enabled_plugins}
                         {onplugins}
-                        reorder={Some(self.reorder_of(strip))}
+                        {onpluginenabled}
+                        {onpluginreorder}
+                        chain={self.chain_of(host)}
+                        reorder={self.reorder_of(strip)}
                         {ondragstart}
                         {ondragend}
                         {ondragover}
@@ -742,18 +855,29 @@ impl Component for Mix {
         let mut inner = VList::default();
         inner.extend(direction_sliders(Direction::Input));
 
-        let bus_group = buses.values().flat_map(bus_sliders).collect::<Vec<_>>();
+        // A bus's own routes are shown beside it, so a page holds that many
+        // buses rather than that many strips: paging by strip would cut a bus
+        // off from the sends feeding it.
+        let all_buses = buses.values().collect::<Vec<_>>();
+        let (bus_page, shown_buses) = self.page_of(Group::Buses, &all_buses);
+        let bus_group = shown_buses.iter().flat_map(bus_sliders).collect::<Vec<_>>();
 
         // The group stands even with no bus in it, because the slot that makes
         // the first one lives in it. Hiding the buses hides it too: a run of
         // strips nobody asked to see should not be held open by its own slot.
-        if self.show_buses || !bus_group.is_empty() {
+        if config.show_buses || !bus_group.is_empty() {
+            let (previous, next) = self.pager(ctx, Group::Buses, bus_page, all_buses.len());
+
             inner.push(html! {
                 <group>
-                    <h4 class="group-title">{"Buses"}</h4>
+                    <h4 class="group-title">
+                        {previous}
+                        <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
+                        {next}
+                    </h4>
                     <sliders>
                         {for bus_group}
-                        if self.show_buses {
+                        if config.show_buses && editing {
                             {self.add_strip(ctx, Add::Bus)}
                         }
                     </sliders>
@@ -763,26 +887,6 @@ impl Component for Mix {
 
         inner.extend(direction_sliders(Direction::Output));
 
-        let group_toggles = [
-            toggle(
-                ctx,
-                "Inputs",
-                "Show the input ports",
-                self.show_inputs,
-                || Msg::ToggleInputs,
-            ),
-            toggle(ctx, "Buses", "Show buses", self.show_buses, || {
-                Msg::ToggleBuses
-            }),
-            toggle(
-                ctx,
-                "Outputs",
-                "Show the output ports",
-                self.show_outputs,
-                || Msg::ToggleOutputs,
-            ),
-        ];
-
         let config_modal = self.config_target.map(|target| {
             let on_close = ctx.link().callback(|_| Msg::CloseConfig);
 
@@ -791,11 +895,51 @@ impl Component for Mix {
             }
         });
 
+        let onedit = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::SetEditing(!editing));
+
+        let page_sizes = PAGE_SIZES.iter().map(|&size| {
+            let label = if size == PAGE_ALL {
+                self.l10n.text("mix-page-all")
+            } else {
+                size.to_string()
+            };
+
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetPageSize(size));
+
+            html! {
+                <button
+                    class={classes!("btn", (config.page_size == size).then_some("active"))}
+                    {onclick}
+                >
+                    {label}
+                </button>
+            }
+        });
+
         html! {
             <workspace>
-                <div class="btn-group">
-                    <span class="btn btn-input disabled">{"Show:"}</span>
-                    {for group_toggles}
+                <div class="btn-group mix-toolbar">
+                    <button
+                        class={classes!("btn", "btn-primary", editing.then_some("active"))}
+                        title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
+                        data-test="mix-edit"
+                        onclick={onedit}
+                    >
+                        <span class="icon pencil-square" />
+                        <span>{self.l10n.text("mix-edit")}</span>
+                    </button>
+
+                    <span
+                        class="btn btn-input disabled"
+                        title={self.l10n.text("mix-page-size-hint")}
+                    >
+                        {self.l10n.text("mix-page-size")}
+                    </span>
+                    {for page_sizes}
                 </div>
 
                 <groups>
@@ -805,26 +949,6 @@ impl Component for Mix {
                 {config_modal}
             </workspace>
         }
-    }
-}
-
-/// One group-visibility button. A press is the whole of what it reports, so the
-/// message it sends is built on demand rather than held.
-fn toggle<F>(
-    ctx: &Context<Mix>,
-    label: &'static str,
-    title: &'static str,
-    active: bool,
-    make: F,
-) -> Html
-where
-    F: Fn() -> Msg + 'static,
-{
-    let onclick = ctx.link().callback(move |_: MouseEvent| make());
-    let classes = classes!("btn", "btn-primary", active.then_some("active"));
-
-    html! {
-        <button class={classes} {title} {onclick}>{label}</button>
     }
 }
 
@@ -869,13 +993,11 @@ impl Mix {
         });
 
         let title = match what {
-            Add::Port(direction) => format!(
-                "Add an {} port — name, layout and colour are set from its own strip",
-                direction.port_name()
+            Add::Port(direction) => self.l10n.msg(
+                "mix-add-port-hint",
+                &args([("direction", direction.port_name())]),
             ),
-            Add::Bus => {
-                "Add a stereo bus — its name and layout are set from its own strip".to_owned()
-            }
+            Add::Bus => self.l10n.text("mix-add-bus-hint"),
         };
 
         // The group's heading already says what this run holds, so the slot only
@@ -883,20 +1005,103 @@ impl Mix {
         html! {
             <add-strip data-test="add-strip" {title} {onclick}>
                 <span class="icon plus" />
-                <span>{"Add"}</span>
+                <span>{self.l10n.text("mix-add")}</span>
             </add-strip>
         }
     }
 
-    /// How a strip should draw itself while a drag is in progress.
-    fn reorder_of(&self, strip: Strip) -> Reorder {
-        if self.drag == Some(strip) {
+    /// A host's chain, as its strip lists it: in signal order, each effect
+    /// saying which side of the fader it sits on.
+    fn chain_of(&self, host: ChainHost) -> Rc<Vec<ChainSlot>> {
+        Rc::new(
+            self.global
+                .plugins()
+                .borrow()
+                .chain(host)
+                .iter()
+                .map(|plugin| ChainSlot {
+                    id: plugin.id,
+                    kind: plugin.kind,
+                    enabled: plugin.enabled,
+                    post_fader: plugin.insertion.is_post_fader(),
+                })
+                .collect(),
+        )
+    }
+
+    /// The page of a group that is on screen, and the strips it holds.
+    ///
+    /// The page is clamped rather than corrected: strips come and go without
+    /// anyone turning a page, and a group that has shrunk past where you were
+    /// looking should show its last page, not nothing at all.
+    fn page_of<'a, T>(&self, group: Group, all: &'a [T]) -> (usize, &'a [T]) {
+        let config = self.view.config();
+        let page = self
+            .pages
+            .get(&group)
+            .copied()
+            .unwrap_or(0)
+            .min(config.pages(all.len()) - 1);
+
+        let (start, end) = config.page_range(page, all.len());
+        (page, &all[start..end])
+    }
+
+    /// The two arrows a group is turned by, for the ends of its heading, or
+    /// nothing at all when the group fits on one page.
+    ///
+    /// Which page of how many is on the arrows' own titles rather than between
+    /// them. It is worth having, but not worth a heading's width — and a
+    /// surface is read by the names of the strips on it, not by a page count.
+    fn pager(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> (Html, Html) {
+        let pages = self.view.config().pages(total);
+
+        if pages <= 1 {
+            return (Html::default(), Html::default());
+        }
+
+        let arrow = |to: usize, icon: &'static str, key: &'static str, enabled: bool| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetPage(group, to));
+
+            html! {
+                <button
+                    class="btn group-page-step"
+                    disabled={!enabled}
+                    title={self.l10n.msg(key, &args([("page", page + 1), ("pages", pages)]))}
+                    {onclick}
+                >
+                    <span class={classes!("icon", icon)} />
+                </button>
+            }
+        };
+
+        (
+            arrow(
+                page.saturating_sub(1),
+                "chevron-left",
+                "mix-page-previous",
+                page > 0,
+            ),
+            arrow(page + 1, "chevron-right", "mix-page-next", page + 1 < pages),
+        )
+    }
+
+    /// How a strip should draw itself while a drag is in progress, or `None`
+    /// when the surface is locked and there is no dragging to be done.
+    fn reorder_of(&self, strip: Strip) -> Option<Reorder> {
+        if !self.view.editing() {
+            return None;
+        }
+
+        Some(if self.drag == Some(strip) {
             Reorder::Source
         } else if self.over == Some(strip) {
             Reorder::Target
         } else {
             Reorder::Idle
-        }
+        })
     }
 
     fn try_update(&self, msg: Msg) -> Result<(), Error> {

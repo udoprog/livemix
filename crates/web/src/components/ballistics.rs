@@ -27,11 +27,14 @@ pub(crate) enum Release {
 impl Release {
     pub(crate) const ALL: [Self; 3] = [Self::Fast, Self::Medium, Self::Slow];
 
+    /// The message this speed is named by. A key rather than the name itself:
+    /// every one of these is read off a button in whatever language the surface
+    /// is in.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Fast => "Fast",
-            Self::Medium => "Medium",
-            Self::Slow => "Slow",
+            Self::Fast => "ballistics-fast",
+            Self::Medium => "ballistics-medium",
+            Self::Slow => "ballistics-slow",
         }
     }
 
@@ -66,11 +69,14 @@ pub(crate) enum Attack {
 impl Attack {
     pub(crate) const ALL: [Self; 3] = [Self::Fast, Self::Medium, Self::Slow];
 
+    /// The message this speed is named by. A key rather than the name itself:
+    /// every one of these is read off a button in whatever language the surface
+    /// is in.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Fast => "Fast",
-            Self::Medium => "Medium",
-            Self::Slow => "Slow",
+            Self::Fast => "ballistics-fast",
+            Self::Medium => "ballistics-medium",
+            Self::Slow => "ballistics-slow",
         }
     }
 
@@ -134,12 +140,13 @@ pub(crate) enum PeakHold {
 impl PeakHold {
     pub(crate) const ALL: [Self; 4] = [Self::Off, Self::Short, Self::Medium, Self::Long];
 
+    /// See [`Release::label`]: a message key, not the name itself.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Short => "Short",
-            Self::Medium => "Medium",
-            Self::Long => "Long",
+            Self::Off => "peak-hold-off",
+            Self::Short => "peak-hold-short",
+            Self::Medium => "peak-hold-medium",
+            Self::Long => "peak-hold-long",
         }
     }
 

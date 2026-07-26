@@ -9,6 +9,7 @@
 @use 'input';
 @use 'flow';
 @use 'mix';
+@use 'rotary';
 @use 'icons';
 @use 'flags';
 @use 'language';
@@ -233,6 +234,18 @@ status {
     padding: 0.5rem;
     font-weight: bold;
     background-color: $input-background;
+}
+
+// Pushed to the far end of the bar, taking everything after it along: what the
+// mixer is showing is a setting, and settings live to the right of the
+// indicators that report on the running system.
+.status-filters {
+    margin-left: auto;
+
+    .btn {
+        padding: 0.1rem 0.4rem;
+        font-size: 0.75rem;
+    }
 }
 
 #connection {

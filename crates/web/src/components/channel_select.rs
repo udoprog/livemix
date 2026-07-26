@@ -9,6 +9,8 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
+use crate::l10n::L10n;
+
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct ChannelSelectProps {
     pub(crate) onchange: Callback<Channel>,
@@ -77,12 +79,12 @@ pub const LFE: &[Element<'_>] = &[
 ];
 
 pub const OTHER: &[Element<'static>] = &[
-    Element::Category("Front", FRONT),
-    Element::Category("Side", SIDE),
-    Element::Category("Rear", REAR),
-    Element::Category("Top", TOP),
-    Element::Category("Bottom", BOTTOM),
-    Element::Category("LFE", LFE),
+    Element::Category("channel-cat-front", FRONT),
+    Element::Category("channel-cat-side", SIDE),
+    Element::Category("channel-cat-rear", REAR),
+    Element::Category("channel-cat-top", TOP),
+    Element::Category("channel-cat-bottom", BOTTOM),
+    Element::Category("channel-cat-lfe", LFE),
     Element::Aux,
 ];
 
@@ -92,11 +94,12 @@ pub const BASE: &[Element<'static>] = &[
     Element::Channel(Channel::Mono),
     Element::Channel(Channel::FrontLeft),
     Element::Channel(Channel::FrontRight),
-    Element::Category("Other", OTHER),
+    Element::Category("channel-cat-other", OTHER),
 ];
 
 #[function_component]
 pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
+    let l10n = use_context::<L10n>().expect("missing l10n");
     let parents = use_mut_ref(|| Vec::new());
     let this = use_mut_ref(|| BASE);
 
@@ -119,7 +122,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
         });
 
         html.push(html! {
-            <section {class} {onclick}>{"Back"}</section>
+            <section {class} {onclick}>{l10n.text("channel-back")}</section>
         });
     } else {
         if !current
@@ -195,7 +198,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
 
                 html.push(html! {
                     <>
-                        <section {class}>{"Aux:"}</section>
+                        <section {class}>{l10n.text("channel-aux")}</section>
                         <input class="input-text input-narrow" type="text" {onkeydown} {oninput} {value} />
                     </>
                 });
@@ -215,7 +218,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 });
 
                 html.push(html! {
-                    <section {class} {onclick}>{title}</section>
+                    <section {class} {onclick}>{l10n.text(title)}</section>
                 });
             }
         }

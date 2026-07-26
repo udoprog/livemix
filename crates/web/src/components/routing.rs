@@ -5,9 +5,11 @@ use yew::prelude::*;
 
 use crate::components::{LineMeter, PortLink, Toggle};
 use crate::error::{Error, ErrorSink, Message};
+use crate::l10n::{L10n, args};
 use crate::{Global, Route};
 
 pub(crate) enum Msg {
+    SetL10n(L10n),
     SetWs(ws::Handle),
     SetGlobal(Global),
     OnResponse(Result<ws::RawPacket, ws::Error>),
@@ -34,6 +36,8 @@ pub(crate) struct Routing {
     _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     set_channels: ws::Request,
@@ -54,6 +58,12 @@ impl Component for Routing {
             .link()
             .context(ctx.link().callback(Msg::SetGlobal))
             .expect_throw("missing global");
+
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
         let (errors, _errors_handle) = ctx
             .link()
             .context::<ErrorSink>(Callback::noop())
@@ -64,6 +74,8 @@ impl Component for Routing {
             _ws_handle,
             global,
             _global_handle,
+            l10n,
+            _l10n_handle,
             errors,
             _errors_handle,
             set_channels: ws::Request::default(),
@@ -83,6 +95,10 @@ impl Component for Routing {
         match msg {
             Msg::SetWs(ws) => {
                 self.ws = ws;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
                 true
             }
             Msg::SetGlobal(global) => {
@@ -175,7 +191,7 @@ impl Component for Routing {
                 <section class="table table-routing">
                     <section class="table-row">
                         <section class="table-cell corner">
-                            <span class="btn btn-input disabled">{"in"}</span>
+                            <span class="btn btn-input disabled">{self.l10n.text("routing-in")}</span>
                         </section>
 
                         {for bus.channels().map(|bus_channel| html! {
@@ -201,7 +217,7 @@ impl Component for Routing {
                                     <PortLink
                                         to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
                                         style={from.style.port_style()}
-                                        title={format!("Only show all routes related to `{}`", from.name)}>
+                                        title={self.l10n.msg("routing-only", &args([("name", from.name.as_str())]))}>
                                         {from.channel_label(from_channel)}
 
                                         <LineMeter
@@ -238,7 +254,7 @@ impl Component for Routing {
                 <section class="table table-routing">
                     <section class="table-row">
                         <section class="table-cell corner">
-                            <span class="btn btn-input disabled">{"out"}</span>
+                            <span class="btn btn-input disabled">{self.l10n.text("routing-out")}</span>
                         </section>
 
                         {for outputs.iter().map(|&(to, to_channel)| html! {
@@ -246,7 +262,7 @@ impl Component for Routing {
                                 <PortLink
                                     to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
                                     style={to.style.port_style()}
-                                    title={format!("Only show all routes related to `{}`", to.name)}>
+                                    title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
                                     {to.channel_label(to_channel)}
 
                                     <LineMeter
@@ -293,10 +309,10 @@ impl Component for Routing {
             let content = html! {
                 <div class="rows">
                     <h4>
-                        <PortLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</PortLink>
+                        <PortLink to={Route::BusRouting { bus_id }} title={self.l10n.text("routing-only-bus")}>{bus.name.clone()}</PortLink>
 
                         {bus.kind.is_stereo().then(|| html! {
-                            <span class="btn btn-input disabled" title="This bus mixes two channels">{"stereo"}</span>
+                            <span class="btn btn-input disabled" title={self.l10n.text("routing-stereo-hint")}>{self.l10n.text("routing-stereo")}</span>
                         })}
                     </h4>
 

@@ -33,6 +33,210 @@ status-health-output-stalled-hint = A downstream sink had not read the block it 
 status-health-output-inactive = Output inactive
 status-health-output-inactive-hint = An output port took no part in the cycle because its format was not negotiated or it had no buffers yet, so its peers re-read the previous block. Expected briefly while a link is being set up; sustained counts mean a port never finished negotiating.
 
+## Mixer (mix.rs, and its filters in the status bar)
+
+mix-show = Show:
+mix-show-inputs = Inputs
+mix-show-inputs-hint = Show the input ports
+mix-show-outputs = Outputs
+mix-show-outputs-hint = Show the output ports
+mix-show-buses = Buses
+mix-show-buses-hint = Show the buses
+mix-edit = Edit
+mix-edit-hint = Unlock the surface: add, remove and drag strips into place
+mix-editing-hint = Lock the surface again
+mix-page-size = Per page:
+mix-page-size-hint = How many strips a group shows at a time
+mix-page-all = All
+mix-page-previous = Previous strips — page { $page } of { $pages }
+mix-page-next = More strips — page { $page } of { $pages }
+mix-group-buses = Buses
+mix-add = Add
+mix-add-port-hint = Add an { $direction } port — name, layout and colour are set from its own strip
+mix-add-bus-hint = Add a stereo bus — its name and layout are set from its own strip
+
+## Mixer strip (slider.rs)
+
+strip-name-feeding = { $name } feeding { $bus } — the fader, mute and solo here are the send's, not { $name }'s
+strip-name-drag = { " " }— drag to reorder
+strip-config = Configure metering & routing
+strip-sources-show = Show the sources feeding this bus
+strip-sources-hide = Hide the sources feeding this bus
+strip-sources-none = Only a bus has sources to show
+strip-fx = Plugin chain — { $count ->
+        [one] { $count } enabled effect
+       *[other] { $count } enabled effects
+    } — click to open the editor
+strip-fx-none = Plugins are not available on this route
+strip-chain-slot-engaged = { $effect } — click to open its settings, or the power button to bypass it
+strip-chain-slot-bypassed = { $effect } — click to open its settings, or the power button to engage it
+strip-chain-fader = FADER
+strip-chain-fader-hint = The strip's fader
+strip-trim = Input trim, applied ahead of the meter and the fader
+strip-trim-label = TRIM
+strip-balance = Balance between the left and right channels
+strip-balance-label = BAL
+strip-mute = Mute
+strip-mute-label = M
+strip-solo = Solo
+strip-solo-label = S
+strip-analyze = Toggle realtime analyzer (RTA)
+strip-gain-unity = Click to return the fader to unity
+
+## Control groups (control_groups.rs)
+
+control-group-members = Moves with { $count ->
+        [one] { $count } other member
+       *[other] { $count } other members
+    }
+control-group-new = Add new control group
+control-group-remove-all = Remove from all control groups
+control-group-port = Port: { $name }
+control-group-bus = Bus: { $name }
+control-group-bus-input = Bus '{ $bus }': fed by { $port }
+
+## Rotary knobs (rotary.rs)
+
+rotary-hint = { $name }: { $value } — drag to set, double-click to centre
+
+## Channel layout and position pickers (kind_select.rs, channel_select.rs)
+
+kind-mono = Mono
+kind-mono-hint = One channel
+kind-stereo = Stereo
+kind-stereo-hint = Two channels, one fader and a meter each
+channel-back = Back
+channel-aux = Aux:
+channel-cat-front = Front
+channel-cat-side = Side
+channel-cat-rear = Rear
+channel-cat-top = Top
+channel-cat-bottom = Bottom
+channel-cat-lfe = LFE
+channel-cat-other = Other
+
+## Meter ballistics (ballistics.rs, meter_config_modal.rs, rta.rs)
+
+ballistics-fast = Fast
+ballistics-medium = Medium
+ballistics-slow = Slow
+peak-hold-off = Off
+peak-hold-short = Short
+peak-hold-medium = Medium
+peak-hold-long = Long
+meters-title = Meters
+meters-attack = Attack
+meters-attack-hint = How quickly a meter rises to a louder signal. Fast shows the peak as it arrives; slower averages transients away.
+meters-release = Release
+meters-release-hint = How long a meter takes to fall the length of its scale once the signal drops.
+meters-peak = Peak hold
+meters-peak-hint = How long the peak marker stays at the loudest level seen before it falls back to the bar.
+meters-global-hint = These settings apply to every meter in the mixer, so meters can be read against each other.
+
+## Realtime analyzer (rta.rs)
+
+rta-waiting = Waiting for audio…
+rta-empty = No sources. Turn on a strip's analyzer to add one.
+rta-stop = Stop analyzing { $name }
+rta-unnamed-port = Channel
+rta-unnamed-bus = Bus
+rta-hover = Hover a band for levels
+
+## Navigation breadcrumbs (nav_extra.rs)
+
+nav-port-routing = Routing for { $direction } port: { $name }
+nav-bus-routing = Routing for bus: { $name }
+nav-not-found = Not Found
+
+## Strip settings dialog (config_modal.rs)
+
+config-noun-port = port
+config-noun-port-heading = Port
+config-noun-bus = bus
+config-noun-bus-heading = Bus
+config-noun-route-heading = Route
+config-name = Name
+config-layout = Layout
+config-layout-hint-port = A stereo port is two channels behind one fader, with a meter each.
+config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly.
+config-channel = Channel
+config-channel-hint = The position this port carries, as the graph sees it.
+config-colour = Colour
+config-colour-title = The band this { $noun } is drawn with
+config-colour-hint = How this { $noun } is banded wherever it is drawn. Cleared, it is drawn without a band.
+config-text-colour = Text colour
+config-text-colour-title = The colour this { $noun }'s name is written in
+config-text-colour-hint = What colour this { $noun }'s name is written in. Cleared, it keeps the colour it would otherwise have had.
+config-meter = Meter & analyzer
+config-meter-hint = Where the meter and spectrum tap the route, relative to its fader.
+config-meter-hint-effects = Where the meter and spectrum tap the signal: relative to the fader, and to the effects on that side of it.
+config-trim = Input trim
+config-trim-hint = Correction applied at the head of the strip, ahead of the meter, the fader and every route.
+config-insertion = Routing insertion
+config-insertion-hint = Where this route reads the source: ahead of its fader or after it, and ahead of that side's effects or after them.
+config-control-groups = Control groups
+config-control-groups-hint = Click a group to join or leave it. Everything in a group moves together, by the same amount, from whichever of them is touched.
+config-routes = Routes
+config-routes-hint = See routes for this { $noun }
+config-remove = Remove
+config-remove-armed = Remove?
+config-remove-hint = Remove this { $noun } (requires confirmation)
+config-remove-cascade = Removing a { $noun } takes its routes and its plugin chain with it.
+config-trim-reset = Click to reset to 0 dB
+colour-none = No colour to clear
+colour-clear = Clear this colour
+confirm = Confirm
+cancel = Cancel
+
+## Plugin chains and the equalizer (plugins.rs, eq.rs)
+
+fx-add = Add { $effect } ahead of the fader
+fx-fader = Fader
+fx-empty = No plugins on this channel yet.
+fx-drop-pre = Drop pre-fader
+fx-drop-post = Drop post-fader
+fx-slot-hint = Drag to reorder or move across the fader
+fx-bypass = Bypass
+fx-engage = Engage
+eq-highpass = High pass
+eq-lowpass = Low pass
+eq-band = Band
+eq-section-title = { $kind } at { $freq }
+eq-handle-engaged = { $section } — drag to move, double-click to bypass
+eq-handle-bypassed = { $section } — drag to move, double-click to engage
+eq-add-band = Add a band
+eq-remove-band = Remove this band
+
+## Window manager (ui/window.rs)
+
+window-rta = RTA
+window-fx-port = FX · { $direction } · { $name }
+window-fx-bus = FX · { $name }
+window-dock = Dock
+window-float = Pop out
+window-minimize = Minimize
+window-expand = Expand
+window-close = Close
+window-resize-dock = Resize dock
+
+## Routing and graph pages (routing.rs, graph_links.rs)
+
+routing-in = in
+routing-out = out
+routing-only = Only show all routes related to `{ $name }`
+routing-only-bus = Only show routes for bus
+routing-stereo = stereo
+routing-stereo-hint = This bus mixes two channels
+graph-inputs = Inputs — capture from external outputs
+graph-outputs = Outputs — send to external inputs
+graph-no-links = No live links
+graph-no-ports = No ports available
+
+## Patchbay toggles (toggle.rs)
+
+toggle-connected = Connected — click to disconnect
+toggle-disconnected = Click to connect
+
 ## Toolbar / shared
 
 toolbar-error = Error
