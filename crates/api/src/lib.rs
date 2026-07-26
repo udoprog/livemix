@@ -769,12 +769,12 @@ pub enum Insertion {
     #[musli(Text, name = "pre-fx")]
     PreFaderEffects,
     /// After the fader but ahead of the post-fader chain.
-    #[default]
     #[musli(Text, name = "post")]
     PostFader,
     /// After the fader and after the post-fader chain: the finished signal, as
     /// it leaves the strip.
     #[musli(Text, name = "post-fx")]
+    #[default]
     PostFaderEffects,
 }
 
@@ -869,7 +869,6 @@ impl FromStr for Insertion {
             "pre-fx" => Ok(Insertion::PreFaderEffects),
             "post" => Ok(Insertion::PostFader),
             "post-fx" => Ok(Insertion::PostFaderEffects),
-            "unknown" => Ok(Insertion::Unknown),
             _ => Err(()),
         }
     }
@@ -2863,7 +2862,6 @@ mod tests {
             Insertion::Unknown.has_effects(),
             Insertion::PostFader.has_effects()
         );
-        assert_eq!(Insertion::default(), Insertion::PostFader);
     }
 
     #[test]

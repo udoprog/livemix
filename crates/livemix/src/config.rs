@@ -55,7 +55,7 @@ impl Config {
                 id: main_bus_id,
                 name: String::from("main"),
                 order: 0,
-                kind: Kind::Mono,
+                kind: Kind::Stereo,
                 gain: 1.0,
                 balance: 0.0,
                 mute: false,
@@ -132,7 +132,7 @@ impl Port {
 }
 
 /// One source feeding a bus: a fader with a channel assignment onto the bus.
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct BusInput {
     /// Whether the link is enabled or not. Enabled is whether or not it's
     /// checked in the matrix and determines whether the link is in use.
@@ -194,7 +194,7 @@ impl BusOutput {
     }
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Bus {
     /// The unique id of the bus.
     pub(crate) id: BusId,

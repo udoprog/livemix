@@ -540,7 +540,7 @@ impl Analysis {
     fn clear(&mut self) {
         self.meters = [PeakMeter::default(); MAX_CHANNELS];
         self.meter_cell = None;
-        self.insertion = Insertion::default();
+        self.insertion = Insertion::PostFaderEffects;
         self.configured = false;
         self.requested = false;
 

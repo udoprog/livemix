@@ -264,7 +264,7 @@ impl ConfigModal {
                 let Some(p) = ports.get(&port_id) else {
                     return Current {
                         title: AttrValue::from("Port"),
-                        meter: Insertion::default(),
+                        meter: Insertion::PostFaderEffects,
                         meter_effects: true,
                         insertion: None,
                         trim: None,

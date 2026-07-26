@@ -1611,7 +1611,7 @@ impl Default for BusInput {
             },
             0.0,
             false,
-            Insertion::default(),
+            Insertion::PostFaderEffects,
             // A route takes the source as it finally leaves the strip: past the
             // fader and past everything shaping it. Anything earlier is a
             // deliberate choice — a pre-fader send — rather than what routing a
@@ -1688,7 +1688,7 @@ impl Bus {
                 solo: false,
             },
             0.0,
-            Insertion::default(),
+            Insertion::PostFaderEffects,
             false,
         )
     }
@@ -2174,7 +2174,7 @@ impl Port {
             1.0,
             0.0,
             false,
-            Insertion::default(),
+            Insertion::PostFaderEffects,
         )
     }
 
