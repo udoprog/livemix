@@ -59,7 +59,7 @@ impl Config {
                 gain: 1.0,
                 mute: false,
                 solo: false,
-                meter: Insertion::PostFader,
+                meter: Insertion::PostFaderEffects,
                 analyze: false,
                 links: BTreeMap::new(),
             },

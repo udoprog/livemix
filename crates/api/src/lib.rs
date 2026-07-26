@@ -814,10 +814,10 @@ impl Insertion {
     #[inline]
     pub fn label(self) -> &'static str {
         match self {
-            Insertion::Unknown | Insertion::PostFader => "Post-fader",
+            Insertion::PostFader => "Post-fader",
             Insertion::PreFader => "Pre-fader",
             Insertion::PreFaderEffects => "Pre-fader + FX",
-            Insertion::PostFaderEffects => "Post-fader + FX",
+            Insertion::Unknown | Insertion::PostFaderEffects => "Post-fader + FX",
         }
     }
 }
@@ -848,8 +848,8 @@ impl ::sqll::FromColumn<'_> for Insertion {
 
         Ok(match value {
             1 => Insertion::PreFader,
-            2 => Insertion::PostFader,
-            3 => Insertion::PreFaderEffects,
+            2 => Insertion::PreFaderEffects,
+            3 => Insertion::PostFader,
             4 => Insertion::PostFaderEffects,
             // Unknown, and any future/corrupt discriminant, decodes to the
             // post-fader-behaving sentinel rather than failing the load.
@@ -865,8 +865,8 @@ impl ::sqll::BindValue for Insertion {
         let value: i64 = match self {
             Insertion::Unknown => 0,
             Insertion::PreFader => 1,
-            Insertion::PostFader => 2,
-            Insertion::PreFaderEffects => 3,
+            Insertion::PreFaderEffects => 2,
+            Insertion::PostFader => 3,
             Insertion::PostFaderEffects => 4,
         };
 

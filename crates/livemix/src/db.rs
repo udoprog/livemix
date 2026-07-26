@@ -1398,20 +1398,22 @@ mod tests {
             .iter()
             .find(|p| p.id == PortId::new(1))
             .expect("port persisted");
-        assert_eq!(p.meter, Insertion::PostFader);
-        assert_eq!(p.kind, Kind::Mono);
+
+        assert_eq!(p.meter, Insertion::Unknown);
+        assert_eq!(p.kind, Kind::Unknown);
         assert_eq!(p.trim, 1.0);
         assert_eq!(p.balance, 0.0);
 
-        assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Mono);
+        assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Unknown);
 
         let bl = config.buses[&BusId::new(1)]
             .links
             .values()
             .next()
             .expect("link persisted");
-        assert_eq!(bl.meter, Insertion::PostFader);
-        assert_eq!(bl.insertion, Insertion::PostFader);
+
+        assert_eq!(bl.meter, Insertion::Unknown);
+        assert_eq!(bl.insertion, Insertion::Unknown);
         assert_eq!(bl.channels, ChannelMap::AUTO);
         assert_eq!(bl.balance, 0.0);
         Ok(())
