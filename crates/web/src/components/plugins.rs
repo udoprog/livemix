@@ -401,16 +401,19 @@ impl Component for Plugins {
             nodes
         };
 
+        // New effects land ahead of the fader: that is where processing that
+        // shapes a signal belongs, so the fader is riding what the chain has
+        // already made of it rather than the chain reacting to fader moves.
         let add = |kind: PluginKind| {
             let onclick = ctx
                 .link()
-                .callback(move |_: MouseEvent| Msg::Add(kind, Insertion::PostFader));
+                .callback(move |_: MouseEvent| Msg::Add(kind, Insertion::PreFader));
 
             html! {
                 <button
                     class="btn plugin-add"
                     {onclick}
-                    title={format!("Add {} after the fader", kind.label())}
+                    title={format!("Add {} ahead of the fader", kind.label())}
                 >
                     <span class={classes!("icon", plugin_icon(kind))} aria-hidden="true" />
                     <span>{kind.label()}</span>

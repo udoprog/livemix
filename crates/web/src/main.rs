@@ -305,6 +305,7 @@ impl Component for App {
                         name,
                         kind,
                         gain,
+                        balance,
                         mute,
                         solo,
                         meter,
@@ -317,6 +318,7 @@ impl Component for App {
                                 && b.name == name
                                 && b.order == order
                                 && b.kind == kind
+                                && b.balance == balance
                                 && b.meter == meter
                                 && b.analyze == analyze
                             {
@@ -326,6 +328,7 @@ impl Component for App {
                             b.name = name.clone();
                             b.kind = kind;
                             b.order = order;
+                            b.balance = balance;
                             b.meter = meter;
                             b.analyze = analyze;
                             b.master = Fader { gain, mute, solo };
@@ -338,6 +341,7 @@ impl Component for App {
                                 kind,
                                 meter,
                                 analyze,
+                                balance,
                                 master: Fader { gain, mute, solo },
                                 inputs: HashMap::new(),
                                 outputs: HashMap::new(),
@@ -393,6 +397,7 @@ impl Component for App {
                         balance,
                         mute,
                         solo,
+                        analyze,
                         meter,
                         insertion,
                         channels,
@@ -406,6 +411,7 @@ impl Component for App {
                                     enabled,
                                     fader: Fader { gain, mute, solo },
                                     balance,
+                                    analyze,
                                     meter,
                                     insertion,
                                     channels,

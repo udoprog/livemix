@@ -1240,14 +1240,14 @@ struct BusData {
     // mute and solo. Polled from its own lock-free cell exactly like a port
     // fader.
     dynamics: Dynamics,
+    // Applied with the master fader, over the summed signal.
+    balance: Balance,
     // Peak metering and analysis of the bus master signal.
     analysis: Analysis,
     // The channel layout of the bus, and so the width of its mix. It decides
     // what a link with no channel map of its own folds through: a mono bus sums
     // a stereo source on the way in, a stereo bus keeps both channels apart.
     kind: Kind,
-    // Whether frequency-domain analysis is enabled for this bus's routes.
-    analyze: bool,
 }
 
 impl BusData {
@@ -1292,6 +1292,7 @@ impl BusData {
             scratch,
             inserts,
             dynamics,
+            balance,
             analysis,
             kind,
             ..
@@ -1410,8 +1411,15 @@ impl BusData {
         // it an insertion point at all.
         let (bus_start, bus_end) = dynamics.ramp();
 
-        for c in scratch.channels.iter_mut().take(scratch.len) {
-            math::scale_ramp(c, bus_start, bus_end);
+        for (channel, c) in scratch.channels.iter_mut().take(scratch.len).enumerate() {
+            // Balance rides along with the master fader, exactly as it does on
+            // an output port: it is a per-channel trim of the same summed
+            // signal, so folding it in costs nothing over applying the fader
+            // alone, and a post-fader tap sees it for the same reason it sees
+            // the fader.
+            let (balance_start, balance_end) = balance.ramp(channel, bus_channels);
+
+            math::scale_ramp(c, bus_start * balance_start, bus_end * balance_end);
         }
 
         tap(analysis, scratch, Insertion::PostFader);
@@ -1771,6 +1779,7 @@ impl Processor {
 
         for bus in self.buses.iter_mut() {
             bus.dynamics.advance(cycle_nanos, smoothing_alpha);
+            bus.balance.advance(cycle_nanos, smoothing_alpha);
             bus.analysis.decay(meter_decay);
             bus.inserts.advance(&ctx);
 
@@ -2940,9 +2949,9 @@ impl Processor {
                                 scratch: Scratch::preallocated(),
                                 inserts: Inserts::default(),
                                 dynamics: Dynamics::default(),
+                                balance: Balance::default(),
                                 analysis: Analysis::default(),
                                 kind: bus.kind,
-                                analyze,
                             });
 
                             self.to_bus.insert(bus_id, BusId(at));
@@ -2966,21 +2975,15 @@ impl Processor {
                         is_new,
                     );
 
+                    d.balance.attach(&bus.balance_control, bus.balance, is_new);
+
                     d.analysis
                         .attach(&bus.meter, &bus.spectrum, bus.meter_insertion, analyze);
 
-                    // The analysis toggle and the channel layout are bus-wide
-                    // settings that every route in it follows.
-                    d.analyze = analyze;
+                    // The channel layout is the one setting that is still
+                    // bus-wide: the master's analyzer toggle is the master's
+                    // alone, and each route into the bus carries its own.
                     d.kind = bus.kind;
-
-                    for link in d.inputs.iter_mut() {
-                        link.analysis.configured = analyze;
-
-                        if analyze && link.analysis.meter_cell.is_some() {
-                            link.analysis.reserve_spectrum();
-                        }
-                    }
 
                     attach.push(ChainHost::Bus { id: bus_id });
                 }
@@ -3029,9 +3032,6 @@ impl Processor {
                         continue;
                     };
 
-                    // Analysis is a bus-wide setting, so every route in the bus
-                    // follows the bus it belongs to.
-                    let analyze = bus_data.analyze;
                     let data = entry(&mut bus_data.inputs, slot);
 
                     data.port = port;
@@ -3054,8 +3054,10 @@ impl Processor {
 
                     data.balance.attach(&bi.balance_control, bi.balance, is_new);
 
+                    // Each route carries its own analyzer toggle, so one source
+                    // through a bus can be examined on its own.
                     data.analysis
-                        .attach(&bi.meter, &bi.spectrum, bi.meter_insertion, analyze);
+                        .attach(&bi.meter, &bi.spectrum, bi.meter_insertion, bi.analyze);
 
                     // The enabled slots are what the mix walks, so they are
                     // recomputed here rather than derived every cycle.

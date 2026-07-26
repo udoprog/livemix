@@ -662,12 +662,17 @@ pub(crate) struct WindowManager {
 }
 
 impl WindowManager {
-    /// Whether the RTA window should be present: true when any port or bus has
-    /// analysis enabled.
+    /// Whether the RTA window should be present: true when anything with an
+    /// analyzer toggle has it on — a port, a bus master, or a single source
+    /// feeding a bus.
     fn rta_active(&self) -> bool {
         let ports = self.global.ports().borrow();
         let buses = self.global.buses().borrow();
-        ports.values().any(|p| p.analyze) || buses.values().any(|b| b.analyze)
+
+        ports.values().any(|p| p.analyze)
+            || buses
+                .values()
+                .any(|b| b.analyze || b.inputs.values().any(|i| i.enabled && i.analyze))
     }
 
     /// The placement for a window, or the default (docked) if untouched.
@@ -932,13 +937,26 @@ impl WindowManager {
         // Snapshot the ids first so the borrows are released before we send.
         let mut port_ids = Vec::new();
         let mut bus_ids = Vec::new();
+        let mut bus_input_ids = Vec::new();
 
         {
             let ports = self.global.ports().borrow();
             let buses = self.global.buses().borrow();
 
             port_ids.extend(ports.values().filter(|p| p.analyze).map(|p| p.id));
-            bus_ids.extend(buses.values().filter(|b| b.analyze).map(|b| b.id));
+
+            for bus in buses.values() {
+                if bus.analyze {
+                    bus_ids.push(bus.id);
+                }
+
+                bus_input_ids.extend(
+                    bus.inputs
+                        .iter()
+                        .filter(|(_, i)| i.enabled && i.analyze)
+                        .map(|(&port, _)| (bus.id, port)),
+                );
+            }
         }
 
         for port_id in port_ids {
@@ -960,6 +978,20 @@ impl WindowManager {
                 .request()
                 .body(api::SetBusAnalyzeRequest {
                     bus_id,
+                    analyze: false,
+                })
+                .on_raw_packet(ctx.link().callback(Msg::CloseResponse))
+                .send();
+            self.close_reqs.push(request);
+        }
+
+        for (bus_id, from_port) in bus_input_ids {
+            let request = self
+                .ws
+                .request()
+                .body(api::SetBusInputAnalyzeRequest {
+                    bus_id,
+                    from_port,
                     analyze: false,
                 })
                 .on_raw_packet(ctx.link().callback(Msg::CloseResponse))

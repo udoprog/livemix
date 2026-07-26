@@ -428,21 +428,22 @@ impl Component for Rta {
             }
 
             for b in buses.values() {
-                if !b.analyze {
-                    continue;
+                // The master and each route into the bus carry their own
+                // toggles, so one can be examined without the rest of the bus
+                // drawing traces beside it.
+                if b.analyze {
+                    targets.push((
+                        SampleTarget::Bus { id: b.id },
+                        format!("{} master", b.name),
+                        Some(ChainHost::Bus { id: b.id }),
+                    ));
                 }
-
-                targets.push((
-                    SampleTarget::Bus { id: b.id },
-                    format!("{} master", b.name),
-                    Some(ChainHost::Bus { id: b.id }),
-                ));
 
                 // Sort links for a stable trace order across frames.
                 let mut links: Vec<_> = b
                     .inputs
                     .iter()
-                    .filter(|(_, l)| l.enabled)
+                    .filter(|(_, l)| l.enabled && l.analyze)
                     .map(|(&port, _)| port)
                     .collect();
 

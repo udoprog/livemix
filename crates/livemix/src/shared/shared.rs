@@ -167,6 +167,7 @@ impl Shared {
                     mute: b.mute,
                     solo: b.solo,
                 },
+                b.balance,
                 b.meter,
                 b.analyze,
             );
@@ -611,7 +612,29 @@ impl<'a> SharedState<'a> {
         self.inner.notify(ClientEvent::PortUpdated(port_id));
     }
 
-    /// Enable or disable spectrum analysis for a bus (all of its links).
+    /// Enable or disable spectrum analysis for one source feeding a bus.
+    ///
+    /// Reuses the `BusInputUpdated` event so the change reaches the audio
+    /// backend, the web observers and persistence alike — the same way a port's
+    /// own toggle rides `PortUpdated`.
+    pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, port: PortId, analyze: bool) {
+        let changed = {
+            let buses = self.inner.buses.lock();
+
+            buses
+                .get(&bus_id)
+                .and_then(|b| b.inputs.get(&port))
+                .is_some_and(|bi| bi.analyze != analyze)
+        };
+
+        if !changed {
+            return;
+        }
+
+        self.update_bus_input(bus_id, port, |l| l.analyze = analyze);
+    }
+
+    /// Enable or disable spectrum analysis for a bus master.
     pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
         let mut buses = self.inner.buses.lock();
 
@@ -696,6 +719,32 @@ impl<'a> SharedState<'a> {
 
             port.balance = balance;
             port.balance_control.store(balance);
+        }
+
+        self.inner.mark_observers_state_dirty();
+    }
+
+    /// Set the balance of a bus master, across the bus's own channels.
+    ///
+    /// Takes the same coalescing path as [`Self::set_port_balance`], and for the
+    /// same reason: it is a knob. Only a stereo bus has sides to balance, so a
+    /// mono bus ignores it.
+    pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
+        let balance = api::clamp_balance(balance);
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if !bus.kind.is_stereo() || bus.balance == balance {
+                return;
+            }
+
+            bus.balance = balance;
+            bus.balance_control.store(balance);
         }
 
         self.inner.mark_observers_state_dirty();
@@ -1500,6 +1549,10 @@ pub struct BusInput {
     /// the link rather than the bus: a bus sums sources that each have a fader
     /// of their own, and balance belongs beside a fader.
     pub(crate) balance: f32,
+    /// Whether frequency-domain analysis is enabled for this link. Each source
+    /// carries its own, so one route through a bus can be examined without
+    /// every other route (and the master) drawing a trace beside it.
+    pub(crate) analyze: bool,
     /// Where this link's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
     /// Where this route reads the source signal, relative to the source fader.
@@ -1512,8 +1565,8 @@ pub struct BusInput {
     pub(crate) balance_control: Arc<AtomicValue>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
-    /// Latest spectrum magnitudes written by the audio backend when the owning
-    /// bus has analysis enabled.
+    /// Latest spectrum magnitudes written by the audio backend when this link
+    /// has analysis enabled.
     pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
@@ -1525,12 +1578,14 @@ impl BusInput {
         enabled: bool,
         state: State,
         balance: f32,
+        analyze: bool,
         meter_insertion: Insertion,
         insertion: Insertion,
         channels: ChannelMap,
     ) -> Self {
         Self {
             enabled,
+            analyze,
             meter_insertion,
             insertion,
             channels,
@@ -1555,8 +1610,13 @@ impl Default for BusInput {
                 solo: false,
             },
             0.0,
+            false,
             Insertion::default(),
-            Insertion::default(),
+            // A route takes the source as it finally leaves the strip: past the
+            // fader and past everything shaping it. Anything earlier is a
+            // deliberate choice — a pre-fader send — rather than what routing a
+            // channel somewhere ordinarily means.
+            Insertion::PostFaderEffects,
             ChannelMap::AUTO,
         )
     }
@@ -1590,6 +1650,11 @@ pub struct Bus {
     /// plus its mute and solo. A bus master is a fader like any other, so it
     /// carries the same [`State`] a port or a route does.
     pub(crate) state: State,
+    /// How the finished mix sits between the bus's channels, from -1 (fully
+    /// left) through 0 (centred) to +1 (fully right). Applied with the master
+    /// fader, over the summed signal — the same place an output port applies
+    /// its own. Only a stereo bus has sides to balance.
+    pub(crate) balance: f32,
     /// Where the bus master's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
     /// Whether frequency-domain analysis is enabled for this bus's links.
@@ -1600,6 +1665,8 @@ pub struct Bus {
     pub(crate) outputs: HashMap<PortId, BusOutput>,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
+    /// Lock-free mirror of `balance` read by the audio backend.
+    pub(crate) balance_control: Arc<AtomicValue>,
     /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when analysis is
@@ -1620,6 +1687,7 @@ impl Bus {
                 mute: false,
                 solo: false,
             },
+            0.0,
             Insertion::default(),
             false,
         )
@@ -1632,6 +1700,7 @@ impl Bus {
         name: String,
         kind: Kind,
         state: State,
+        balance: f32,
         meter_insertion: Insertion,
         analyze: bool,
     ) -> Self {
@@ -1641,11 +1710,13 @@ impl Bus {
             name,
             kind,
             state,
+            balance,
             meter_insertion,
             analyze,
             inputs: HashMap::new(),
             outputs: HashMap::new(),
             control: AtomicState::shared(state),
+            balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
         }

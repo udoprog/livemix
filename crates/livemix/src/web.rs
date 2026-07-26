@@ -330,6 +330,7 @@ async fn handler(
             name: bus.name.clone(),
             kind: bus.kind,
             gain: bus.state.gain,
+            balance: bus.balance,
             mute: bus.state.mute,
             solo: bus.state.solo,
             meter: bus.meter_insertion,
@@ -351,6 +352,7 @@ async fn handler(
             balance: bi.balance,
             mute: bi.state.mute,
             solo: bi.state.solo,
+            analyze: bi.analyze,
             meter: bi.meter_insertion,
             insertion: bi.insertion,
             channels: bi.channels,
@@ -706,6 +708,30 @@ impl ws::Handler for MyHandler {
                 self.client
                     .shared()
                     .set_port_balance(request.port_id, request.balance);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusInputAnalyze => {
+                let Some(request) = incoming.read::<api::SetBusInputAnalyzeRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_bus_input_analyze(
+                    request.bus_id,
+                    request.from_port,
+                    request.analyze,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusBalance => {
+                let Some(request) = incoming.read::<api::SetBusBalanceRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_bus_balance(request.bus_id, request.balance);
 
                 outgoing.write(api::Empty);
             }

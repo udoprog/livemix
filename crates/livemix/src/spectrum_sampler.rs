@@ -89,7 +89,7 @@ impl SpectrumSampler {
                 for (&port, bi) in b.inputs.iter() {
                     let target = SampleTarget::BusInput { bus: b.id, port };
 
-                    if !bi.enabled || (!b.analyze && !requested.contains(&target)) {
+                    if !bi.enabled || (!bi.analyze && !requested.contains(&target)) {
                         continue;
                     }
 

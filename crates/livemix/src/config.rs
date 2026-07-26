@@ -57,6 +57,7 @@ impl Config {
                 order: 0,
                 kind: Kind::Mono,
                 gain: 1.0,
+                balance: 0.0,
                 mute: false,
                 solo: false,
                 meter: Insertion::PostFaderEffects,
@@ -145,6 +146,8 @@ pub(crate) struct BusInput {
     pub(crate) mute: bool,
     /// If the port is soloed.
     pub(crate) solo: bool,
+    /// Whether frequency-domain analysis is enabled for this link.
+    pub(crate) analyze: bool,
     /// Where the link's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
     /// Where this route reads the source signal, relative to the source fader.
@@ -164,6 +167,7 @@ impl BusInput {
                 solo: self.solo,
             },
             self.balance,
+            self.analyze,
             self.meter,
             self.insertion,
             self.channels,
@@ -204,6 +208,10 @@ pub(crate) struct Bus {
     pub(crate) kind: Kind,
     /// Master gain on the bus.
     pub(crate) gain: f32,
+    /// How the finished mix sits between the bus's channels, from -1 (fully
+    /// left) through 0 (centred) to +1 (fully right). Only meaningful for a
+    /// stereo bus; a mono bus leaves it centred.
+    pub(crate) balance: f32,
     /// If the bus master is muted.
     pub(crate) mute: bool,
     /// If the bus master is soloed.

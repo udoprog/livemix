@@ -1,14 +1,15 @@
+use std::collections::BTreeSet;
+
 use api::{BusId, ChainHost, Color, ControlTarget, Direction, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
-use yew_router::prelude::*;
 
+use crate::Global;
 use crate::components::{ConfigModal, ConfigTarget, SampleSource, Slider};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::PluginWindows;
-use crate::{Global, Route};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
@@ -24,14 +25,22 @@ pub(crate) enum Msg {
     /// Open a host's plugin window, or close it if it is already open.
     TogglePlugins(ChainHost),
     OnResponse(Result<ws::RawPacket, ws::Error>),
-    SelectBus(BusId),
-    SelectIO,
+    /// Show or hide every input port's fader.
+    ToggleInputs,
+    /// Show or hide every output port's fader.
+    ToggleOutputs,
+    /// Show or hide the bus masters.
+    ToggleMasters,
+    /// Show or hide the sources feeding one bus.
+    ToggleBusInputs(BusId),
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
     SetPortBalance(PortId, f32),
+    SetBusBalance(BusId, f32),
     SetBusInputBalance(BusId, PortId, f32),
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
+    SetBusInputAnalyze(BusId, PortId, bool),
     OpenConfig(ConfigTarget),
     CloseConfig,
 }
@@ -53,12 +62,21 @@ pub(crate) struct Mix {
     _errors_handle: ContextHandle<ErrorSink>,
     plugin_windows: PluginWindows,
     _plugin_windows_handle: ContextHandle<PluginWindows>,
-    navigator: Navigator,
     update_state: ws::Request,
     set_trim: ws::Request,
     set_balance: ws::Request,
     set_analyze: ws::Request,
     config_target: Option<ConfigTarget>,
+    /// Which groups of faders are on show. Every group is independent, so the
+    /// page can be narrowed to exactly the strips being worked on rather than to
+    /// one preset arrangement of them.
+    show_inputs: bool,
+    show_outputs: bool,
+    show_masters: bool,
+    /// The buses whose sources are shown. A bus in here always shows its master
+    /// too: the routes feeding a bus are meaningless without the fader they all
+    /// pass through.
+    show_bus_inputs: BTreeSet<BusId>,
 }
 
 impl Component for Mix {
@@ -86,8 +104,6 @@ impl Component for Mix {
             .context(ctx.link().callback(Msg::SetPluginWindows))
             .expect_throw("missing plugin windows");
 
-        let navigator = ctx.link().navigator().expect("missing navigator");
-
         Self {
             global,
             _global_handle,
@@ -97,17 +113,30 @@ impl Component for Mix {
             _errors_handle,
             plugin_windows,
             _plugin_windows_handle,
-            navigator,
             update_state: ws::Request::default(),
             set_trim: ws::Request::default(),
             set_balance: ws::Request::default(),
             set_analyze: ws::Request::default(),
             config_target: None,
+            // The ports on either side and the master of every bus: the whole
+            // signal path at a glance, without the routes inside each bus.
+            show_inputs: true,
+            show_outputs: true,
+            show_masters: true,
+            // A `/mix/:bus_id` link opens with that bus's routes already shown,
+            // which is the only thing naming a bus in the URL can usefully mean.
+            show_bus_inputs: ctx.props().bus.into_iter().collect(),
         }
     }
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().bus != old.bus
+            && let Some(bus) = ctx.props().bus
+        {
+            self.show_bus_inputs.insert(bus);
+        }
+
         ctx.props().ready != old.ready || ctx.props().bus != old.bus
     }
 
@@ -137,12 +166,23 @@ impl Component for Mix {
                     false
                 }
             },
-            Msg::SelectBus(bus_id) => {
-                self.navigator.push(&Route::MixBus { bus_id });
+            Msg::ToggleInputs => {
+                self.show_inputs = !self.show_inputs;
                 true
             }
-            Msg::SelectIO => {
-                self.navigator.push(&Route::Mix);
+            Msg::ToggleOutputs => {
+                self.show_outputs = !self.show_outputs;
+                true
+            }
+            Msg::ToggleMasters => {
+                self.show_masters = !self.show_masters;
+                true
+            }
+            Msg::ToggleBusInputs(bus_id) => {
+                if !self.show_bus_inputs.remove(&bus_id) {
+                    self.show_bus_inputs.insert(bus_id);
+                }
+
                 true
             }
             Msg::UpdateState(target, state) => {
@@ -176,6 +216,18 @@ impl Component for Mix {
             }
             Msg::SetPortBalance(port_id, balance) => {
                 let req = api::SetPortBalanceRequest { port_id, balance };
+
+                self.set_balance = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetBusBalance(bus_id, balance) => {
+                let req = api::SetBusBalanceRequest { bus_id, balance };
 
                 self.set_balance = self
                     .ws
@@ -226,6 +278,22 @@ impl Component for Mix {
 
                 true
             }
+            Msg::SetBusInputAnalyze(bus_id, from_port, analyze) => {
+                let req = api::SetBusInputAnalyzeRequest {
+                    bus_id,
+                    from_port,
+                    analyze,
+                };
+
+                self.set_analyze = self
+                    .ws
+                    .request()
+                    .body(req)
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
             Msg::OpenConfig(target) => {
                 self.config_target = Some(target);
                 true
@@ -246,18 +314,16 @@ impl Component for Mix {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let buses = self.global.buses().borrow();
 
-        let bus = ctx.props().bus.and_then(|id| buses.get(&id));
-
-        // With a bus selected, only the ports it actually routes are shown: the
-        // sources feeding it on the input side, the destinations it delivers to
-        // on the output side.
-        let shows = |p: &crate::Port| match (bus, p.direction) {
-            (None, _) => true,
-            (Some(b), Direction::Input) => b.inputs.get(&p.id).is_some_and(|input| input.enabled),
-            (Some(b), Direction::Output) => b.delivers_to(p),
-        };
-
         let direction_sliders = |direction: Direction| {
+            let shown = match direction {
+                Direction::Input => self.show_inputs,
+                Direction::Output => self.show_outputs,
+            };
+
+            if !shown {
+                return None;
+            }
+
             let ports = self.global.ports().borrow();
 
             Some(html! {
@@ -266,7 +332,7 @@ impl Component for Mix {
 
                     <sliders>
                         {for ports.values().flat_map(|p| {
-                            if p.direction != direction || !shows(p) {
+                            if p.direction != direction {
                                 return None;
                             }
 
@@ -354,47 +420,40 @@ impl Component for Mix {
             })
         };
 
-        let direction_button = |direction: Direction| {
-            let onclick = ctx.link().callback(move |_| Msg::SelectIO);
-
-            let classes = classes!(
-                "btn",
-                "btn-primary",
-                ctx.props().bus.is_none().then_some("active")
-            );
-
-            html! {
-                <button class={classes} {onclick}>{direction.short()}</button>
-            }
-        };
-
-        // A bus on a metering surface is its master followed by the routes
-        // feeding it: one strip everything passes through, and the strips that
-        // pass through it. The same run is used on its own when a single bus is
-        // selected and end to end in the "Buses" section when none is.
+        // A bus on a metering surface is the routes feeding it followed by its
+        // master: the signal runs left to right, so the strip everything passes
+        // through comes after the strips that pass through it.
+        //
+        // Showing a bus's routes always shows its master, whatever the master
+        // toggle says: a set of sends with no fader to land in is not a bus.
         let bus_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
-            let ports = self.global.ports().borrow();
+            let bus_id = bus.id;
+            let inputs_shown = self.show_bus_inputs.contains(&bus_id);
 
+            if !inputs_shown && !self.show_masters {
+                return Vec::new();
+            }
+
+            let ports = self.global.ports().borrow();
             let mut links = Vec::new();
 
-            for (port_id, data) in bus.inputs.iter() {
-                if !data.enabled {
-                    continue;
+            if inputs_shown {
+                for (port_id, data) in bus.inputs.iter() {
+                    if !data.enabled {
+                        continue;
+                    }
+
+                    if let Some(from) = ports.get(port_id) {
+                        links.push((from, data));
+                    }
                 }
 
-                if let Some(from) = ports.get(port_id) {
-                    links.push((from, data));
-                }
+                links.sort_by_key(|(from, _)| (from.order, from.id));
             }
 
-            links.sort_by_key(|(from, _)| (from.order, from.id));
-
-            let bus_id = bus.id;
             let host = ChainHost::Bus { id: bus_id };
             let enabled_plugins = self.global.plugins().borrow().enabled_count(host);
 
-            // The bus master leads its group: everything to its right is a
-            // route feeding it, and the master is what they all pass through.
             let master = {
                 let base = MixPortState {
                     gain: bus.master.gain,
@@ -416,15 +475,24 @@ impl Component for Mix {
                 let onanalyze = ctx
                     .link()
                     .callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
+                let onbalance = ctx
+                    .link()
+                    .callback(move |balance| Msg::SetBusBalance(bus_id, balance));
                 let onconfig = ctx
                     .link()
                     .callback(move |_| Msg::OpenConfig(ConfigTarget::Bus(bus_id)));
                 let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
 
+                // The master balances the finished mix across the bus's own
+                // channels, so only a stereo bus has sides to sit between.
+                let balance = bus.kind.is_stereo().then_some(bus.balance);
+
                 html! {
                     <Slider
                         {ongain}
                         gain={bus.master.gain}
+                        {balance}
+                        {onbalance}
                         disabled={!ctx.props().ready}
                         from={bus.name.clone()}
                         channels={bus.kind.channels()}
@@ -444,7 +512,7 @@ impl Component for Mix {
                 }
             };
 
-            let mut sliders = vec![master];
+            let mut sliders = Vec::with_capacity(links.len() + 1);
 
             sliders.extend(links.into_iter().map(|(from, state)| {
                 let port = from.id;
@@ -470,7 +538,7 @@ impl Component for Mix {
                     .callback(move |balance| Msg::SetBusInputBalance(bus_id, port, balance));
                 let onanalyze = ctx
                     .link()
-                    .callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
+                    .callback(move |analyze| Msg::SetBusInputAnalyze(bus_id, port, analyze));
                 let onconfig = ctx
                     .link()
                     .callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
@@ -497,59 +565,67 @@ impl Component for Mix {
                         {onsolo}
                         solo={state.fader.solo}
                         {onanalyze}
-                        analyze={bus.analyze}
+                        analyze={state.analyze}
                         {onconfig}
                         control_target={target} />
                 }
             }));
 
+            sliders.push(master);
             sliders
         };
 
         let mut inner = VList::default();
         inner.extend(direction_sliders(Direction::Input));
 
-        // Selecting a bus narrows the page to that one bus; otherwise every bus
-        // is metered together, the same way the ports on either side of them
-        // are.
-        match bus {
-            Some(bus) => inner.push(html! {
-                <group>
-                    <h4 class="group-title">{bus.name.clone()}</h4>
-                    <sliders>{for bus_sliders(bus)}</sliders>
-                </group>
-            }),
-            None if !buses.is_empty() => inner.push(html! {
+        let bus_group = buses.values().flat_map(bus_sliders).collect::<Vec<_>>();
+
+        if !bus_group.is_empty() {
+            inner.push(html! {
                 <group>
                     <h4 class="group-title">{"Buses"}</h4>
-                    <sliders>{for buses.values().flat_map(bus_sliders)}</sliders>
+                    <sliders>{for bus_group}</sliders>
                 </group>
-            }),
-            None => {}
+            });
         }
 
         inner.extend(direction_sliders(Direction::Output));
 
-        let buses = buses.values().into_iter().map(|bus| {
+        let bus_toggles = buses.values().map(|bus| {
             let bus_id = bus.id;
 
-            let onclick = ctx.link().callback(move |_| Msg::SelectBus(bus_id));
-
-            let classes = classes!(
-                "btn",
-                "btn-primary",
-                (ctx.props().bus == Some(bus.id)).then_some("active")
-            );
-
-            html! {
-                <button class={classes} {onclick}>{bus.name.clone()}</button>
-            }
+            toggle(
+                ctx,
+                bus.name.clone(),
+                format!("Show the sources feeding `{}`", bus.name),
+                self.show_bus_inputs.contains(&bus_id),
+                move || Msg::ToggleBusInputs(bus_id),
+            )
         });
 
-        let controls = [direction_button(Direction::Input)]
-            .into_iter()
-            .chain(buses)
-            .chain([direction_button(Direction::Output)]);
+        let group_toggles = [
+            toggle(
+                ctx,
+                "Inputs".to_owned(),
+                "Show the input ports".to_owned(),
+                self.show_inputs,
+                || Msg::ToggleInputs,
+            ),
+            toggle(
+                ctx,
+                "Masters".to_owned(),
+                "Show every bus master".to_owned(),
+                self.show_masters,
+                || Msg::ToggleMasters,
+            ),
+            toggle(
+                ctx,
+                "Outputs".to_owned(),
+                "Show the output ports".to_owned(),
+                self.show_outputs,
+                || Msg::ToggleOutputs,
+            ),
+        ];
 
         let config_modal = self.config_target.map(|target| {
             let on_close = ctx.link().callback(|_| Msg::CloseConfig);
@@ -561,9 +637,18 @@ impl Component for Mix {
 
         html! {
             <workspace>
-                <div class="btn-group">
-                    <span class="btn btn-input disabled">{"Knobs:"}</span>
-                    {for controls}
+                <div class="mix-toolbar">
+                    <div class="btn-group">
+                        <span class="btn btn-input disabled">{"Knobs:"}</span>
+                        {for group_toggles}
+                    </div>
+
+                    if !buses.is_empty() {
+                        <div class="btn-group">
+                            <span class="btn btn-input disabled">{"Bus sources:"}</span>
+                            {for bus_toggles}
+                        </div>
+                    }
                 </div>
 
                 <groups>
@@ -573,6 +658,20 @@ impl Component for Mix {
                 {config_modal}
             </workspace>
         }
+    }
+}
+
+/// One group-visibility button. A press is the whole of what it reports, so the
+/// message it sends is built on demand rather than held.
+fn toggle<F>(ctx: &Context<Mix>, label: String, title: String, active: bool, make: F) -> Html
+where
+    F: Fn() -> Msg + 'static,
+{
+    let onclick = ctx.link().callback(move |_: MouseEvent| make());
+    let classes = classes!("btn", "btn-primary", active.then_some("active"));
+
+    html! {
+        <button class={classes} {title} {onclick}>{label}</button>
     }
 }
 

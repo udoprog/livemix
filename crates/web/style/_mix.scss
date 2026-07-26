@@ -200,6 +200,16 @@ balance {
     margin-bottom: $gap;
 }
 
+// The visibility toggles wrap onto as many rows as they need: a mixer with a
+// dozen buses has a dozen source toggles, and they must not push the faders off
+// the bottom of the page.
+.mix-toolbar {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: $gap;
+}
+
 groups {
     display: flex;
     flex-direction: row;
@@ -356,6 +366,16 @@ workspace {
             border-radius: $border-radius;
 
             background: rgba(0, 0, 0, 0.35);
+        }
+    }
+
+    // A block whose whole label is a glyph: inset it so it reads as a symbol on
+    // a button rather than as a filled tile, and paint it in the colour the
+    // block's own variant already sets on its text.
+    config, analyze {
+        > .icon {
+            height: 60%;
+            --icon-color: currentColor;
         }
     }
 

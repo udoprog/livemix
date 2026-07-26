@@ -18,10 +18,14 @@ pub(crate) struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
-    /// Whether spectrum analysis is enabled for this bus's links.
+    /// Whether spectrum analysis is enabled for the bus master. Each source
+    /// feeding the bus carries its own.
     pub(crate) analyze: bool,
     /// Where the bus master's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
+    /// How the finished mix sits between the bus's channels. Only a stereo bus
+    /// applies it.
+    pub(crate) balance: f32,
     /// The bus master fader, carrying the same state as any other fader.
     pub(crate) master: Fader,
     /// The sources feeding the bus, keyed by input port.
@@ -71,14 +75,6 @@ impl Bus {
                 .resolve(self.kind.channels(), to.kind.channels()),
             None => ChannelMap::NONE,
         }
-    }
-
-    /// Whether the mix reaches `to` at all.
-    #[inline]
-    pub(crate) fn delivers_to(&self, to: &Port) -> bool {
-        !self
-            .output_delivery(to)
-            .is_empty(self.kind.channels(), to.kind.channels())
     }
 }
 
@@ -149,6 +145,8 @@ pub(crate) struct BusInput {
     /// How the source sits between the bus channels it is delivered into, from
     /// -1 (fully left) through 0 (centred) to +1 (fully right).
     pub(crate) balance: f32,
+    /// Whether spectrum analysis is enabled for this link alone.
+    pub(crate) analyze: bool,
     /// Where the link's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
     /// Where this route reads the source signal, relative to the source fader.

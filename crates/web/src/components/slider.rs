@@ -252,8 +252,12 @@ impl Component for Slider {
             ctx.props().channel.as_repr()
         };
 
+        // The same icon the global settings dialog is opened with, so "this
+        // opens settings" looks the same wherever it appears.
         let config = html! {
-            <config data-test="config" title="Configure metering & routing" onclick={onconfig}>{"CFG"}</config>
+            <config data-test="config" title="Configure metering & routing" onclick={onconfig}>
+                <span class="icon adjustments-vertical" />
+            </config>
         };
 
         // A fader with no chain host has no inserts to open: a bus route is a
@@ -507,7 +511,6 @@ impl Component for Slider {
                 <channel>{channel}</channel>
                 <mute class={mute_classes} data-test="mute" onclick={onmute}>{"MUTE"}</mute>
                 <solo class={solo_classes} data-test="solo" onclick={onsolo}>{"SOLO"}</solo>
-                <analyze class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>{"RTA"}</analyze>
 
                 {control_groups}
 
@@ -532,6 +535,13 @@ impl Component for Slider {
                         <Meter sample_source={ctx.props().sample_source} channel={1} />
                     }
                 </controls>
+
+                // The analyzer reads what the meter beside the fader reads, so
+                // its toggle sits under them rather than up among the controls
+                // that shape the signal on the way in.
+                <analyze class={analyze_classes} data-test="analyze" title="Toggle realtime analyzer (RTA)" onclick={onanalyze}>
+                    <span class="icon chart-bar" />
+                </analyze>
             </slider>
         }
     }

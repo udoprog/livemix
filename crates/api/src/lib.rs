@@ -86,6 +86,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetBusInputAnalyze;
+    impl Endpoint for SetBusInputAnalyze {
+        impl Request for SetBusInputAnalyzeRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPortMeter;
     impl Endpoint for SetPortMeter {
         impl Request for SetPortMeterRequest;
@@ -107,6 +113,12 @@ api::define! {
     pub type SetPortBalance;
     impl Endpoint for SetPortBalance {
         impl Request for SetPortBalanceRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetBusBalance;
+    impl Endpoint for SetBusBalance {
+        impl Request for SetBusBalanceRequest;
         type Response<'de> = Empty;
     }
 
@@ -1929,6 +1941,8 @@ pub struct BusInputUpdatedEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+    /// Whether frequency-domain (spectrum) analysis is enabled for this link.
+    pub analyze: bool,
     /// Where the link's meter (and analyzer) taps its signal.
     pub meter: Insertion,
     /// Where this route injects the source signal, relative to the source fader.
@@ -1975,14 +1989,18 @@ pub struct BusUpdatedEvent {
     pub kind: Kind,
     /// The master gain of the bus.
     pub gain: f32,
+    /// How the finished mix sits between the bus's channels, from -1 (fully
+    /// left) through 0 (centred) to +1 (fully right). Only a stereo bus has
+    /// sides to balance; a mono bus always reports centre.
+    pub balance: f32,
     /// Whether the bus master is muted.
     pub mute: bool,
     /// Whether the bus master is soloed.
     pub solo: bool,
     /// Where the bus master's meter (and analyzer) taps its signal.
     pub meter: Insertion,
-    /// Whether frequency-domain (spectrum) analysis is enabled for the bus's
-    /// links.
+    /// Whether frequency-domain (spectrum) analysis is enabled for the bus
+    /// master. Each source feeding the bus carries its own.
     pub analyze: bool,
 }
 
@@ -2140,11 +2158,22 @@ pub struct SetPortAnalyzeRequest {
     pub analyze: bool,
 }
 
-/// Enable or disable spectrum analysis for a bus (all of its links).
+/// Enable or disable spectrum analysis for a bus master.
 #[derive(Debug, Encode, Decode)]
 pub struct SetBusAnalyzeRequest {
     /// The bus to update.
     pub bus_id: BusId,
+    /// Whether spectrum analysis should be enabled.
+    pub analyze: bool,
+}
+
+/// Enable or disable spectrum analysis for one source feeding a bus.
+#[derive(Debug, Encode, Decode)]
+pub struct SetBusInputAnalyzeRequest {
+    /// The bus the link belongs to.
+    pub bus_id: BusId,
+    /// The input port the link is from.
+    pub from_port: PortId,
     /// Whether spectrum analysis should be enabled.
     pub analyze: bool,
 }
@@ -2241,6 +2270,15 @@ pub fn balance_gain(balance: f32, channel: usize) -> f32 {
 pub struct SetPortBalanceRequest {
     /// The port to update.
     pub port_id: PortId,
+    /// The balance to apply, in [`MIN_BALANCE`]..=[`MAX_BALANCE`].
+    pub balance: f32,
+}
+
+/// Set the balance of a bus master, across the bus's own channels.
+#[derive(Debug, Encode, Decode)]
+pub struct SetBusBalanceRequest {
+    /// The bus to update.
+    pub bus_id: BusId,
     /// The balance to apply, in [`MIN_BALANCE`]..=[`MAX_BALANCE`].
     pub balance: f32,
 }
