@@ -34,7 +34,7 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) disabled: bool,
     /// What the strip is called: the port for an input or an output, the bus
-    /// for a master, and the source for a route feeding a bus.
+    /// for a bus, and the source for a route feeding a bus.
     #[prop_or_default]
     pub(crate) name: String,
     /// The colour the name is banded with, matching the one that port is drawn
@@ -87,7 +87,7 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
     /// Whether the sources feeding this strip are on show, when it has any to
-    /// show. Only a bus master does: it is the one strip other strips are
+    /// show. Only a bus does: it is the one strip other strips are
     /// summed into.
     #[prop_or_default]
     pub(crate) sources: Option<bool>,
@@ -307,7 +307,7 @@ impl Component for Slider {
             </config>
         };
 
-        // The strips feeding a bus are revealed from the master they are all
+        // The strips feeding a bus are revealed from the bus they are all
         // summed into, which is the only strip with anything to reveal. Every
         // other strip keeps the slot so the row of controls lines up across the
         // surface.
@@ -329,7 +329,7 @@ impl Component for Slider {
                 }
             }
             None => html! {
-                <sources class="unavailable" aria-disabled="true" title="Only a bus master has sources to show">
+                <sources class="unavailable" aria-disabled="true" title="Only a bus has sources to show">
                     <span class="icon view-columns" />
                 </sources>
             },
@@ -376,13 +376,13 @@ impl Component for Slider {
             _ => "unknown",
         };
 
-        // A bus master is the one strip in its group that everything else in the
+        // A bus is the one strip in its group that everything else in the
         // group passes through, so it is tinted apart from them rather than
         // being told apart by reading the labels.
         let classes = classes!(
             format!("slider-{}", ctx.props().channels),
             matches!(ctx.props().control_target, Some(ControlTarget::Bus { .. }))
-                .then_some("slider-master"),
+                .then_some("slider-bus"),
             match ctx.props().reorder {
                 Some(Reorder::Source) => Some("slider-dragging"),
                 Some(Reorder::Target) => Some("slider-drop"),
@@ -439,7 +439,7 @@ impl Component for Slider {
         });
 
         // One name per strip, and it is the name of the thing being worked: the
-        // port for an input or an output, the bus for a master. A route feeding
+        // port for an input or an output, the bus for a bus strip. A route feeding
         // a bus is named after its source, which is the only case where the
         // name alone is ambiguous, so that one is marked and says what it is.
         //
@@ -485,8 +485,8 @@ impl Component for Slider {
             let ondragend = ctx.props().ondragend.reform(|_: DragEvent| ());
 
             html! {
-                <ports {title} {draggable} {ondragstart} {ondragend}>
-                    <span class="port-color" style={ctx.props().color.border_style()}>{name}</span>
+                <ports {title} {draggable} {ondragstart} {ondragend} class="port-color" style={ctx.props().color.port_color()}>
+                    <span>{name}</span>
 
                     if ctx.props().feeds.is_some() {
                         <span class="icon arrow-long-right" />

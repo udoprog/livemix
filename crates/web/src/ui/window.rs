@@ -113,13 +113,14 @@ impl WindowId {
             WindowId::Rta => "RTA".to_owned(),
             WindowId::Plugins(ChainHost::Port { id }) => {
                 let ports = global.ports().borrow();
+                let direction = ports.get(&id).map(|p| p.direction.long()).unwrap_or("?");
                 let name = ports.get(&id).map(|p| p.name.as_str()).unwrap_or("?");
-                format!("FX · {name}")
+                format!("FX · {direction} · {name}")
             }
             WindowId::Plugins(ChainHost::Bus { id }) => {
                 let buses = global.buses().borrow();
                 let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
-                format!("FX · {name} master")
+                format!("FX · {name}")
             }
         }
     }
@@ -650,6 +651,15 @@ pub(crate) struct WindowManager {
     /// Display ballistics shared with the main RTA and stored in the layout.
     rta_attack: Attack,
     rta_release: Release,
+    /// Whether the analyzer panel is on show. It opens when something starts
+    /// being analyzed and stays open until it is closed, so dropping its last
+    /// source leaves the panel standing — with its own list of sources, which is
+    /// where a source is added back from — rather than making it disappear.
+    rta_open: bool,
+    /// What [`Self::rta_active`] last reported, so the panel opens on the edge
+    /// rather than on the level: closing it must not be undone by whatever
+    /// update arrives next while its sources are still being turned off.
+    rta_was_active: bool,
     /// The current edge/corner resize, if any.
     resize: Option<Resize>,
     /// The current dock-width resize, if any.
@@ -663,7 +673,7 @@ pub(crate) struct WindowManager {
 
 impl WindowManager {
     /// Whether the RTA window should be present: true when anything with an
-    /// analyzer toggle has it on — a port, a bus master, or a single source
+    /// analyzer toggle has it on — a port, a bus, or a single source
     /// feeding a bus.
     fn rta_active(&self) -> bool {
         let ports = self.global.ports().borrow();
@@ -688,7 +698,7 @@ impl WindowManager {
     /// order. Floating windows retain that order for when they are docked again.
     fn present_windows(&self) -> Vec<(WindowId, WinUi)> {
         let present = self
-            .rta_active()
+            .rta_open
             .then_some(WindowId::Rta)
             .into_iter()
             .chain(self.plugin_windows.iter().map(WindowId::Plugins));
@@ -1043,6 +1053,8 @@ impl Component for WindowManager {
             dock_target: None,
             rta_attack: Attack::default(),
             rta_release: Release::default(),
+            rta_open: false,
+            rta_was_active: false,
             resize: None,
             dock_resize: None,
             close_reqs: Vec::new(),
@@ -1060,6 +1072,19 @@ impl Component for WindowManager {
             }
             Msg::SetGlobal(global) => {
                 self.global = global;
+
+                // Something starting to be analyzed brings the panel up. It is
+                // the transition that opens it, not the state: the panel is
+                // closed by turning its sources off, and the updates carrying
+                // that away must not open it again on the way past.
+                let active = self.rta_active();
+
+                if active && !self.rta_was_active {
+                    self.rta_open = true;
+                }
+
+                self.rta_was_active = active;
+
                 self.load_layout();
                 true
             }
@@ -1325,12 +1350,18 @@ impl Component for WindowManager {
             }
             Msg::Close(id) => {
                 match id {
-                    // The analyzer is up because something is being analyzed, so
-                    // closing it means turning that off rather than hiding it.
-                    WindowId::Rta => self.close_rta(ctx),
+                    // Closing the analyzer also stops the analysis: leaving the
+                    // sources on would have the backend computing spectra that
+                    // nothing is drawing. The panel itself goes now rather than
+                    // when the last of those requests comes back.
+                    WindowId::Rta => {
+                        self.rta_open = false;
+                        self.close_rta(ctx);
+                    }
                     WindowId::Plugins(host) => self.plugin_windows.toggle(host),
                 }
-                false
+
+                true
             }
             Msg::WebSocketError(error) => {
                 self.errors.emit(Error::from(error));

@@ -206,17 +206,17 @@ pub(crate) struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
-    /// Master gain on the bus.
+    /// Gain on the bus.
     pub(crate) gain: f32,
     /// How the finished mix sits between the bus's channels, from -1 (fully
     /// left) through 0 (centred) to +1 (fully right). Only meaningful for a
     /// stereo bus; a mono bus leaves it centred.
     pub(crate) balance: f32,
-    /// If the bus master is muted.
+    /// If the bus is muted.
     pub(crate) mute: bool,
-    /// If the bus master is soloed.
+    /// If the bus is soloed.
     pub(crate) solo: bool,
-    /// Where the bus master's meter (and analyzer) taps its signal.
+    /// Where the bus's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
     /// Whether frequency-domain analysis is enabled for the bus's links.
     pub(crate) analyze: bool,

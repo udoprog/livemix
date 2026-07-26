@@ -75,7 +75,7 @@ pub(crate) struct Error {
 
 /// One variant per distinct operation, so a failure points at exactly what was
 /// being attempted.
-#[derive(Debug, Clone, Display)]
+#[derive(Debug, Clone, Copy, Display)]
 pub(crate) enum Message {
     #[display("WebSocket Error")]
     WebSocketError,

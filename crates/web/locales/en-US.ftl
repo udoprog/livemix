@@ -4,7 +4,6 @@
 ## Navigation (main.rs)
 
 nav-mix = Mix
-nav-buses = Buses
 nav-routing = Routing
 nav-inputs = Inputs
 nav-outputs = Outputs
@@ -14,8 +13,11 @@ nav-outputs = Outputs
 status-connected = Connected
 status-disconnected = Disconnected
 status-dsp = DSP
+status-dsp-open = DSP cycle times and health — click for details
+status-dsp-min = Fastest cycle
+status-dsp-avg = Average cycle
+status-dsp-max = Slowest cycle
 status-health = Health
-status-health-open = DSP health — click for details
 status-meters = Meter settings
 status-health-reset = Reset counters
 status-health-input-xruns = Input xruns

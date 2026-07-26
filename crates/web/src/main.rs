@@ -24,7 +24,7 @@ use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{
-    Buses, GraphLinks, MeterConfig, MeterConfigModal, Mix, NavExtra, NavLink, Routing,
+    GraphLinks, MeterConfig, MeterConfigModal, Mix, NavExtra, NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -34,8 +34,6 @@ pub(crate) enum Route {
     Mix,
     #[at("/mix/:bus_id")]
     MixBus { bus_id: BusId },
-    #[at("/buses")]
-    Buses,
     #[at("/routing")]
     Routing,
     #[at("/graph/inputs")]
@@ -333,7 +331,7 @@ impl Component for App {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
-                            if b.master == (Fader { gain, mute, solo })
+                            if b.fader == (Fader { gain, mute, solo })
                                 && b.name == name
                                 && b.order == order
                                 && b.kind == kind
@@ -350,7 +348,7 @@ impl Component for App {
                             b.balance = balance;
                             b.meter = meter;
                             b.analyze = analyze;
-                            b.master = Fader { gain, mute, solo };
+                            b.fader = Fader { gain, mute, solo };
                         }
                         Entry::Vacant(e) => {
                             e.insert(state::Bus {
@@ -361,7 +359,7 @@ impl Component for App {
                                 meter,
                                 analyze,
                                 balance,
-                                master: Fader { gain, mute, solo },
+                                fader: Fader { gain, mute, solo },
                                 inputs: HashMap::new(),
                                 outputs: HashMap::new(),
                             });
@@ -754,9 +752,6 @@ impl Component for App {
                         <Mix {ready} bus={bus_id} {onwebsocketerror} />
                     }
                 }
-                Route::Buses => html! {
-                    <Buses {ready} {onwebsocketerror} />
-                },
                 Route::Routing => html! {
                     <Routing {ready} {onwebsocketerror} />
                 },
@@ -817,7 +812,6 @@ impl Component for App {
                                 <nav>
                                     <section class="nav-items">
                                         <NavLink to={Route::Mix}>{self.l10n.text("nav-mix")}</NavLink>
-                                        <NavLink to={Route::Buses}>{self.l10n.text("nav-buses")}</NavLink>
                                         <NavLink to={Route::Routing}>{self.l10n.text("nav-routing")}</NavLink>
                                         <NavLink to={Route::GraphInputs}>{self.l10n.text("nav-inputs")}</NavLink>
                                         <NavLink to={Route::GraphOutputs}>{self.l10n.text("nav-outputs")}</NavLink>
@@ -900,21 +894,21 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
-    // The DSP-health detail popover has its own open state, anchor, and a
-    // baseline snapshot: "reset" records the current cumulative totals as the
-    // baseline so the displayed values are events *since* the reset.
-    let health_open = use_state(|| false);
-    let health_anchor = use_node_ref();
+    // The DSP popover has its own open state, anchor, and a baseline snapshot:
+    // "reset" records the current cumulative totals as the baseline so the
+    // displayed counters are events *since* the reset.
+    let dsp_open = use_state(|| false);
+    let dsp_anchor = use_node_ref();
     let health_baseline = use_state(GlobalHealth::default);
 
-    let on_health_open = {
-        let health_open = health_open.clone();
-        Callback::from(move |_| health_open.set(true))
+    let on_dsp_toggle = {
+        let dsp_open = dsp_open.clone();
+        Callback::from(move |_| dsp_open.set(!*dsp_open))
     };
 
-    let on_health_close = {
-        let health_open = health_open.clone();
-        Callback::from(move |()| health_open.set(false))
+    let on_dsp_close = {
+        let dsp_open = dsp_open.clone();
+        Callback::from(move |()| dsp_open.set(false))
     };
 
     let on_health_reset = {
@@ -931,30 +925,17 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         ("signal-slash", "danger", l10n.text("status-disconnected"))
     };
 
-    let timings = props.ready.then(|| {
+    // Cycle times and glitch counters are worth a glance, not a permanent row
+    // of numbers across the toolbar. They live behind one indicator, opened the
+    // same way the meter settings and the language picker are.
+    let dsp = props.ready.then(|| {
         let t = global.timings().borrow();
 
-        // Events since the last reset (baseline subtraction). The immediately
-        // surfaced value is just their sum; it turns danger-red when non-zero.
+        // Events since the last reset (baseline subtraction).
         let health = t.health.since(&health_baseline);
         let total = health.total();
 
-        let health_indicator = {
-            let color = if total == 0 { "text-success" } else { "text-danger" };
-
-            html! {
-                <span
-                    ref={health_anchor.clone()}
-                    class={classes!("item-inline", "clickable", color)}
-                    title={l10n.text("status-health-open")}
-                    onclick={on_health_open.clone()}
-                >
-                    {total.to_string()}
-                </span>
-            }
-        };
-
-        // Each meter gets its value (danger-highlighted when non-zero) and a
+        // Each counter gets its value (danger-highlighted when non-zero) and a
         // translated hint explaining what it means.
         let row = |name: &str, hint: &str, value: u64| {
             let value_color = (value > 0).then_some("text-danger");
@@ -970,21 +951,39 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             }
         };
 
-        let health_menu = (*health_open).then(|| {
+        let reading = |label: &str, value: u64| {
+            html! {
+                <div class="columns dsp-timing">
+                    <span class="fill">{l10n.text(label)}</span>
+                    <span class="dsp-timing-value">{timing(value)}</span>
+                </div>
+            }
+        };
+
+        let menu = (*dsp_open).then(|| {
             html! {
                 <ContextMenu
-                    icon="heart"
-                    prompt={l10n.text("status-health")}
-                    anchor={health_anchor.clone()}
-                    on_close={on_health_close.clone()}
+                    icon="cpu-chip"
+                    prompt={l10n.text("status-dsp")}
+                    anchor={dsp_anchor.clone()}
+                    on_close={on_dsp_close.clone()}
                 >
                     <div class="rows health-menu">
+                        <div class="rows dsp-timings">
+                            {reading("status-dsp-min", t.min)}
+                            {reading("status-dsp-avg", t.average())}
+                            {reading("status-dsp-max", t.max)}
+                        </div>
+
+                        <span class="dsp-heading">{l10n.text("status-health")}</span>
+
                         {row("status-health-input-xruns", "status-health-input-xruns-hint", health.input_xruns)}
                         {row("status-health-output-xruns", "status-health-output-xruns-hint", health.output_xruns)}
                         {row("status-health-input-size", "status-health-input-size-hint", health.input_size_mismatch)}
                         {row("status-health-output-size", "status-health-output-size-hint", health.output_size_mismatch)}
                         {row("status-health-output-stalled", "status-health-output-stalled-hint", health.output_stalled)}
                         {row("status-health-output-inactive", "status-health-output-inactive-hint", health.output_inactive)}
+
                         <button class="btn" onclick={on_health_reset.clone()}>
                             {l10n.text("status-health-reset")}
                         </button>
@@ -993,19 +992,30 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             }
         });
 
+        // The count is the one thing worth surfacing without opening anything,
+        // and only when there is something to report: a glitch has to be
+        // noticeable from across the room, a clean run needs no number at all.
+        let color = if total == 0 {
+            "text-success"
+        } else {
+            "text-danger"
+        };
+
         html! {
-            <div id="timings" class="columns">
-                <span>{format!("{}:", l10n.text("status-dsp"))}</span>
-                <span>{format!("min: {}", timing(t.min))}</span>
-                <span>{"-"}</span>
-                <span>{format!("avg: {}", timing(t.average()))}</span>
-                <span>{"-"}</span>
-                <span>{format!("max: {}", timing(t.max))}</span>
-                <span>{"-"}</span>
-                <span>{format!("{}:", l10n.text("status-health"))}</span>
-                {health_indicator}
-                {health_menu}
-            </div>
+            <>
+                <span
+                    ref={dsp_anchor.clone()}
+                    class={classes!("item-inline", "clickable", color)}
+                    title={l10n.text("status-dsp-open")}
+                    onclick={on_dsp_toggle.clone()}
+                >
+                    <span class="icon cpu-chip" />
+                    if total > 0 {
+                        <span class="status-count">{total.to_string()}</span>
+                    }
+                </span>
+                {menu}
+            </>
         }
     });
 
@@ -1041,7 +1051,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 }
             </div>
 
-            {timings}
+            {dsp}
 
             <span
                 class="item-inline clickable"

@@ -146,6 +146,8 @@ pub(crate) enum Msg {
     SetRelease(Release),
     Resize(f64),
     AnalyzerResponse(Result<ws::RawPacket, ws::Error>),
+    /// Drop one source from the analyzer, by turning its own toggle off.
+    RemoveSource(SampleTarget),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -210,6 +212,8 @@ pub(crate) struct Rta {
     requested_bands: usize,
     registered: bool,
     setting: ws::Request,
+    /// The in-flight request turning one source's analyzer off.
+    remove: ws::Request,
     resize_observer: Option<ResizeObserver>,
     resize_callback: Option<Closure<dyn FnMut()>>,
 }
@@ -254,6 +258,7 @@ impl Component for Rta {
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
             registered: false,
             setting: ws::Request::default(),
+            remove: ws::Request::default(),
             resize_observer: None,
             resize_callback: None,
         }
@@ -309,6 +314,40 @@ impl Component for Rta {
                     })
                     .on_raw_packet(ctx.link().callback(Msg::AnalyzerResponse))
                     .send();
+                return false;
+            }
+            Msg::RemoveSource(target) => {
+                // A source leaves the analyzer the same way it joined it: by its
+                // own toggle. Nothing here is analyzer-only state, so the strip
+                // the source belongs to stays in step without being told.
+                let on_response = ctx.link().callback(Msg::AnalyzerResponse);
+                let request = self.ws.request();
+
+                self.remove = match target {
+                    SampleTarget::Port { id } => request
+                        .body(api::SetPortAnalyzeRequest {
+                            port_id: id,
+                            analyze: false,
+                        })
+                        .on_raw_packet(on_response)
+                        .send(),
+                    SampleTarget::Bus { id } => request
+                        .body(api::SetBusAnalyzeRequest {
+                            bus_id: id,
+                            analyze: false,
+                        })
+                        .on_raw_packet(on_response)
+                        .send(),
+                    SampleTarget::BusInput { bus, port } => request
+                        .body(api::SetBusInputAnalyzeRequest {
+                            bus_id: bus,
+                            from_port: port,
+                            analyze: false,
+                        })
+                        .on_raw_packet(on_response)
+                        .send(),
+                };
+
                 return false;
             }
             Msg::AnalyzerResponse(response) => {
@@ -428,13 +467,13 @@ impl Component for Rta {
             }
 
             for b in buses.values() {
-                // The master and each route into the bus carry their own
+                // The bus and each route into it carry their own
                 // toggles, so one can be examined without the rest of the bus
                 // drawing traces beside it.
                 if b.analyze {
                     targets.push((
                         SampleTarget::Bus { id: b.id },
-                        format!("{} master", b.name),
+                        b.name.clone(),
                         Some(ChainHost::Bus { id: b.id }),
                     ));
                 }
@@ -828,6 +867,58 @@ impl Component for Rta {
             }
         });
 
+        // What the analyzer is drawing, listed under the plot so it can be read
+        // off the panel and so a source can be dropped without going back to
+        // find the strip it came from. An embedded analyzer is fixed to one
+        // target and has nothing to list.
+        let sources = ctx.props().target.is_none().then(|| {
+            let rows = targets
+                .iter()
+                .map(|(target, name, _)| {
+                    let target = *target;
+
+                    // The swatch is the colour of the source's first trace, so a
+                    // row and the trace it names are recognisably the same
+                    // thing. A source that has not published a frame yet has no
+                    // trace to take a colour from.
+                    let color = traces
+                        .iter()
+                        .position(|(t, ..)| *t == target)
+                        .map(|i| format!("background: {}", PALETTE[i % PALETTE.len()]));
+
+                    let onremove = ctx
+                        .link()
+                        .callback(move |_: MouseEvent| Msg::RemoveSource(target));
+
+                    html! {
+                        <div class="rta-source">
+                            <span class="rta-swatch" style={color} />
+                            <span class="rta-source-name">{name.clone()}</span>
+                            <button
+                                class="rta-source-remove"
+                                title={format!("Stop analyzing {name}")}
+                                onclick={onremove}
+                            >
+                                <span class="icon x-mark" />
+                            </button>
+                        </div>
+                    }
+                })
+                .collect::<Vec<_>>();
+
+            // The panel stays open with nothing in it, so it has to say why it
+            // is empty rather than just looking broken.
+            if rows.is_empty() {
+                return html! {
+                    <div class="rta-sources rta-sources-empty">
+                        {"No sources. Turn on a strip's analyzer to add one."}
+                    </div>
+                };
+            }
+
+            html! { <div class="rta-sources">{ for rows }</div> }
+        });
+
         html! {
             <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
                 <div class="rta-toolbar">
@@ -868,6 +959,7 @@ impl Component for Rta {
                     // is on top of the readout rather than under it.
                     { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
                 </div>
+                {sources}
             </div>
         }
     }
@@ -885,8 +977,8 @@ fn target_name(global: &Global, target: SampleTarget) -> String {
             .buses()
             .borrow()
             .get(&id)
-            .map(|bus| format!("{} master", bus.name))
-            .unwrap_or_else(|| "Bus master".to_owned()),
+            .map(|bus| bus.name.clone())
+            .unwrap_or_else(|| "Bus".to_owned()),
         SampleTarget::BusInput { bus, port } => {
             let bus = global
                 .buses()

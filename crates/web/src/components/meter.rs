@@ -98,8 +98,8 @@ pub(crate) enum SampleSource {
     Port(PortId),
     /// One source feeding a bus, as its own fader sees it.
     BusInput(BusId, PortId),
-    /// A bus master: everything the bus delivers, after its own fader.
-    BusMaster(BusId),
+    /// A bus: everything the bus delivers, after its own fader.
+    Bus(BusId),
 }
 
 impl SampleSource {
@@ -110,7 +110,7 @@ impl SampleSource {
             SampleSource::None => None,
             SampleSource::Port(id) => Some(SampleTarget::Port { id }),
             SampleSource::BusInput(bus, port) => Some(SampleTarget::BusInput { bus, port }),
-            SampleSource::BusMaster(id) => Some(SampleTarget::Bus { id }),
+            SampleSource::Bus(id) => Some(SampleTarget::Bus { id }),
         }
     }
 }

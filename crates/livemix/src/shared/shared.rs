@@ -634,7 +634,7 @@ impl<'a> SharedState<'a> {
         self.update_bus_input(bus_id, port, |l| l.analyze = analyze);
     }
 
-    /// Enable or disable spectrum analysis for a bus master.
+    /// Enable or disable spectrum analysis for a bus.
     pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
         let mut buses = self.inner.buses.lock();
 
@@ -724,7 +724,7 @@ impl<'a> SharedState<'a> {
         self.inner.mark_observers_state_dirty();
     }
 
-    /// Set the balance of a bus master, across the bus's own channels.
+    /// Set the balance of a bus, across its own channels.
     ///
     /// Takes the same coalescing path as [`Self::set_port_balance`], and for the
     /// same reason: it is a knob. Only a stereo bus has sides to balance, so a
@@ -1019,7 +1019,7 @@ impl<'a> SharedState<'a> {
             .notify(ClientEvent::BusOutputUpdated(bus_id, port));
     }
 
-    /// Set where a bus master's meter (and analyzer) taps its signal.
+    /// Set where a bus's meter (and analyzer) taps its signal.
     pub(crate) fn set_bus_meter_insertion(&self, bus_id: BusId, meter: Insertion) {
         let mut buses = self.inner.buses.lock();
 
@@ -1551,7 +1551,7 @@ pub struct BusInput {
     pub(crate) balance: f32,
     /// Whether frequency-domain analysis is enabled for this link. Each source
     /// carries its own, so one route through a bus can be examined without
-    /// every other route (and the master) drawing a trace beside it.
+    /// every other route (and the bus itself) drawing a trace beside it.
     pub(crate) analyze: bool,
     /// Where this link's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
@@ -1624,7 +1624,7 @@ impl Default for BusInput {
 
 /// One destination the bus mix is delivered to.
 ///
-/// The mix has already passed the master fader and both of its chains by the
+/// The mix has already passed the bus fader and both of its chains by the
 /// time it reaches here, so a destination is nothing but a channel assignment —
 /// no fader, no meter, no analyzer of its own.
 #[derive(Debug, Clone, Default)]
@@ -1646,16 +1646,16 @@ pub struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
-    /// The master state of the bus: the gain applied to every route through it,
-    /// plus its mute and solo. A bus master is a fader like any other, so it
+    /// The state of the bus: the gain applied to every route through it,
+    /// plus its mute and solo. A bus is a fader like any other, so it
     /// carries the same [`State`] a port or a route does.
     pub(crate) state: State,
     /// How the finished mix sits between the bus's channels, from -1 (fully
-    /// left) through 0 (centred) to +1 (fully right). Applied with the master
+    /// left) through 0 (centred) to +1 (fully right). Applied with the bus
     /// fader, over the summed signal — the same place an output port applies
     /// its own. Only a stereo bus has sides to balance.
     pub(crate) balance: f32,
-    /// Where the bus master's meter (and analyzer) taps its signal.
+    /// Where the bus's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
     /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,

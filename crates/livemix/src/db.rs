@@ -48,8 +48,8 @@ const TARGET_PORT: i64 = 0;
 /// One source feeding a bus. Uses `bus_id` and `from_port`; `to_port` is left
 /// null, as an input link names no destination.
 const TARGET_BUS_INPUT: i64 = 1;
-/// A bus master. Uses the same `bus_id` column as a bus input, with both port
-/// columns left null — the master is the bus itself, not a route into it.
+/// A bus. Uses the same `bus_id` column as a bus input, with both port
+/// columns left null — the row is the bus itself, not a route into it.
 const TARGET_BUS: i64 = 2;
 
 /// Read-only prepared statements.
@@ -1834,7 +1834,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bus_master_state_roundtrips() -> Result<()> {
+    async fn bus_state_roundtrips() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let db = Db::open(dir.path().join("config.db"))?;
 

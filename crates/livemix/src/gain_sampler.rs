@@ -58,7 +58,7 @@ impl GainSampler {
             let buses = state.buses().lock();
 
             for b in buses.values() {
-                // The bus master is a fader like any other and has a meter
+                // A bus is a fader like any other and has a meter
                 // beside it for the same reason.
                 self.samples
                     .push((SampleTarget::Bus { id: b.id }, b.meter.load()));

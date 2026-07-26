@@ -3,6 +3,10 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+.port-color {
+    background-color: var(--port-color, #00000000);
+}
+
 slider {
     display: flex;
     flex-direction: column;
@@ -14,15 +18,15 @@ slider {
 
     width: $slider-width;
 
-    // A bus master is the strip every route beside it passes through, so it is
+    // A bus is the strip every route beside it passes through, so it is
     // tinted and ruled off rather than left to be told apart by its label. In
     // the "Buses" section, where several buses run end to end, this is also
     // what shows where one bus stops and the next begins.
-    &.slider-master {
-        background-color: color.scale($master-color, $alpha: -88%);
+    &.slider-bus {
+        background-color: color.scale($bus-color, $alpha: -88%);
 
         >ports {
-            color: color.scale($master-color, $lightness: 45%);
+            color: color.scale($bus-color, $lightness: 45%);
         }
     }
 
@@ -32,10 +36,15 @@ slider {
         opacity: 0.4;
     }
 
-    // The strip about to be displaced is ruled down its leading edge: the mark
-    // sits where the carried strip would land.
+    // A drop puts the carried strip in this one's place, so the whole slot
+    // lights rather than one edge of it: a rule down a 64px strip in a row of
+    // identical strips is not something you can pick out at a glance. The ring
+    // is offset into the gap between strips, so nothing moves as it appears.
     &.slider-drop {
-        box-shadow: inset 3px 0 0 0 $primary-color;
+        background-color: color.scale($primary-color, $alpha: -85%);
+        outline: 2px solid $primary-color;
+        outline-offset: 2px;
+        border-radius: $border-radius;
     }
 
     // Optional strip controls keep their slot so every fader has identical
@@ -125,13 +134,10 @@ slider {
     ports {
         display: flex;
         flex-direction: row;
-        padding: 0.125em;
-        gap: 0.25em;
         border-radius: $border-radius;
-        font-size: 0.75em;
-        background-color: $input-background;
         align-items: center;
         justify-content: center;
+        height: $input-height;
 
         // The name is also the strip's drag handle, which is the only reason a
         // label would ever be grabbable.
@@ -141,18 +147,6 @@ slider {
             &:active {
                 cursor: grabbing;
             }
-        }
-
-        .port-color {
-            padding: 0.125em;
-            border-bottom-width: 6px;
-            border-bottom-style: solid;
-            border-bottom-color: #00000000;
-
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
         }
 
         // A route into a bus wears its source's name, so it is marked to show
@@ -403,11 +397,11 @@ workspace {
     }
 
     // Revealing a bus's sources is a change of what the surface shows, not of
-    // the signal, so it is tinted with the master colour the strips it reveals
+    // the signal, so it is tinted with the bus colour the strips it reveals
     // are grouped under rather than with a control colour.
     sources {
         cursor: pointer;
-        @include block-variant($master-color, slider-sources, $hover: true);
+        @include block-variant($bus-color, slider-sources, $hover: true);
     }
 
     plugins {

@@ -196,7 +196,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 html.push(html! {
                     <>
                         <section {class}>{"Aux:"}</section>
-                        <input class="input input-narrow" type="text" {onkeydown} {oninput} {value} />
+                        <input class="input-text input-narrow" type="text" {onkeydown} {oninput} {value} />
                     </>
                 });
             }

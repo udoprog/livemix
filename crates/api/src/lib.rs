@@ -411,7 +411,7 @@ pub enum ControlTarget {
     #[musli(Text, name = "port")]
     Port { id: PortId },
     /// One source feeding a bus. A bus's output side carries no fader of its
-    /// own — it is the master that everything through the bus passes — so only
+    /// own — it is the fader that everything through the bus passes — so only
     /// the input side is a control target.
     #[musli(Text, name = "bus-input")]
     BusInput { bus: BusId, port: PortId },
@@ -444,7 +444,7 @@ pub enum ChainHost {
     /// The chain of an input or output port.
     #[musli(Text, name = "port")]
     Port { id: PortId },
-    /// The chain of a mix bus, around its master fader.
+    /// The chain of a mix bus, around its fader.
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
 }
@@ -1651,11 +1651,11 @@ impl Color {
     }
 
     /// Coerce into a border style.
-    pub fn border_style(&self) -> String {
+    pub fn port_color(&self) -> String {
         if *self != Self::BLACK {
-            format!("border-color: {};", self)
+            format!("--port-color: {};", self)
         } else {
-            format!("border-color: #00000000;")
+            format!("--port-color: #00000000;")
         }
     }
 
@@ -1963,7 +1963,7 @@ pub struct BusInputUpdatedEvent {
 /// One destination the bus mix is delivered to has changed.
 ///
 /// The output side carries no fader: what leaves the bus has already passed the
-/// master and its chains, so a destination is nothing but a channel assignment.
+/// bus fader and its chains, so a destination is nothing but a channel assignment.
 /// Whether it delivers anything is that assignment resolved against the two
 /// layouts in play, so it is not carried separately and cannot go stale when one
 /// of them changes.
@@ -1996,20 +1996,20 @@ pub struct BusUpdatedEvent {
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take.
     pub kind: Kind,
-    /// The master gain of the bus.
+    /// The gain of the bus.
     pub gain: f32,
     /// How the finished mix sits between the bus's channels, from -1 (fully
     /// left) through 0 (centred) to +1 (fully right). Only a stereo bus has
     /// sides to balance; a mono bus always reports centre.
     pub balance: f32,
-    /// Whether the bus master is muted.
+    /// Whether the bus is muted.
     pub mute: bool,
-    /// Whether the bus master is soloed.
+    /// Whether the bus is soloed.
     pub solo: bool,
-    /// Where the bus master's meter (and analyzer) taps its signal.
+    /// Where the bus's meter (and analyzer) taps its signal.
     pub meter: Insertion,
-    /// Whether frequency-domain (spectrum) analysis is enabled for the bus
-    /// master. Each source feeding the bus carries its own.
+    /// Whether frequency-domain (spectrum) analysis is enabled for the bus.
+    /// Each source feeding the bus carries its own.
     pub analyze: bool,
 }
 
@@ -2167,7 +2167,7 @@ pub struct SetPortAnalyzeRequest {
     pub analyze: bool,
 }
 
-/// Enable or disable spectrum analysis for a bus master.
+/// Enable or disable spectrum analysis for a bus.
 #[derive(Debug, Encode, Decode)]
 pub struct SetBusAnalyzeRequest {
     /// The bus to update.
@@ -2196,12 +2196,12 @@ pub struct SetPortMeterRequest {
     pub meter: Insertion,
 }
 
-/// Set the pre/post-fader tap point for a bus master's meter (and analyzer).
+/// Set the pre/post-fader tap point for a bus's meter (and analyzer).
 #[derive(Debug, Encode, Decode)]
 pub struct SetBusMeterRequest {
     /// The bus to update.
     pub bus_id: BusId,
-    /// Where the bus master meter (and spectrum) taps its signal.
+    /// Where the bus meter (and spectrum) taps its signal.
     pub meter: Insertion,
 }
 
@@ -2283,7 +2283,7 @@ pub struct SetPortBalanceRequest {
     pub balance: f32,
 }
 
-/// Set the balance of a bus master, across the bus's own channels.
+/// Set the balance of a bus, across its own channels.
 #[derive(Debug, Encode, Decode)]
 pub struct SetBusBalanceRequest {
     /// The bus to update.

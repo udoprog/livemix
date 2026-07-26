@@ -132,35 +132,35 @@ impl Component for MeterConfigModal {
 
         html! {
             <Modal title="Meters" on_close={ctx.props().on_close.clone()}>
-                <div class="config-form">
-                    <div class="config-field">
-                        <label class="config-label">{"Attack"}</label>
+                <div class="form">
+                    <div class="form-field">
+                        <label class="form-label">{"Attack"}</label>
                         {attack}
-                        <span class="config-hint">
+                        <span class="form-hint">
                             {"How quickly a meter rises to a louder signal. Fast shows the peak as \
                               it arrives; slower averages transients away."}
                         </span>
                     </div>
 
-                    <div class="config-field">
-                        <label class="config-label">{"Release"}</label>
+                    <div class="form-field">
+                        <label class="form-label">{"Release"}</label>
                         {release}
-                        <span class="config-hint">
+                        <span class="form-hint">
                             {"How long a meter takes to fall the length of its scale once the \
                               signal drops."}
                         </span>
                     </div>
 
-                    <div class="config-field">
-                        <label class="config-label">{"Peak hold"}</label>
+                    <div class="form-field">
+                        <label class="form-label">{"Peak hold"}</label>
                         {peak}
-                        <span class="config-hint">
+                        <span class="form-hint">
                             {"How long the peak marker stays at the loudest level seen before it \
                               falls back to the bar."}
                         </span>
                     </div>
 
-                    <span class="config-hint">
+                    <span class="form-hint">
                         {"These settings apply to every meter in the mixer, so meters can be read \
                           against each other."}
                     </span>
@@ -199,7 +199,7 @@ where
         html! {
             <button
                 type="button"
-                class={classes!("config-toggle", active.then_some("active"))}
+                class={classes!("form-toggle", active.then_some("active"))}
                 aria-pressed={active.to_string()}
                 {onclick}
             >
@@ -209,7 +209,7 @@ where
     };
 
     html! {
-        <div class="config-toggle-group">
+        <div class="form-toggle-group">
             { for all.into_iter().map(button) }
         </div>
     }

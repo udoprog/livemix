@@ -203,3 +203,62 @@
     color: rgba(255, 255, 255, 0.5);
     text-align: center;
 }
+
+// What the analyzer is drawing, listed under the plot. The panel keeps standing
+// once its last source is dropped, so this is also where it says it is empty.
+.rta-sources {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    gap: 0.15rem;
+    margin-top: 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid $table-border;
+    font-size: 0.75rem;
+}
+
+.rta-sources-empty {
+    color: color.scale($text-color, $lightness: -35%);
+}
+
+.rta-source {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    min-width: 0;
+}
+
+.rta-source-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rta-source-remove {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    height: 1.2rem;
+    aspect-ratio: 1;
+    padding: 0;
+    border: 0;
+    border-radius: $border-radius;
+    background: transparent;
+    cursor: pointer;
+
+    .icon {
+        height: 0.7rem;
+        --icon-color: #{color.scale($text-color, $lightness: -30%)};
+    }
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.12);
+
+        .icon {
+            --icon-color: #{$danger-color};
+        }
+    }
+}

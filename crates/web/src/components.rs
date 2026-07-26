@@ -7,9 +7,6 @@ pub(crate) use self::balance::BalanceKnob;
 mod mix;
 pub(crate) use self::mix::Mix;
 
-mod buses;
-pub(crate) use self::buses::Buses;
-
 mod routing;
 pub(crate) use self::routing::Routing;
 

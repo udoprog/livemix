@@ -296,33 +296,36 @@
     white-space: nowrap;
 }
 
+// Every parameter in a panel shares one grid: name, control, reading. Sizing
+// the name column per row let a long name push its own control out of line with
+// the row above it, which is the one thing a rack of faders must not do.
 .plugin-params {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
-    gap: 0.35rem 0.6rem;
-}
-
-.plugin-param {
-    display: grid;
-    grid-template-columns: max-content minmax(7rem, 1fr) minmax(4.7rem, max-content);
+    grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content);
     align-items: center;
-    gap: 0.4rem;
-    min-width: 0;
+    gap: 0.35rem 0.6rem;
     font-size: 0.78em;
 }
 
-.plugin-param-value {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+// A row is a grouping, not a box: its three cells are placed in the panel's
+// grid. The row keeps its `title` and its double-click to reset, neither of
+// which needs a box of its own.
+.plugin-param {
+    display: contents;
 }
 
+// A name wraps rather than widening its column past what the panel can hold.
+// The column is sized to the longest name unwrapped, so it only ever wraps in a
+// panel too narrow for one.
 .plugin-param-name {
     white-space: normal;
 }
 
 .plugin-param-value {
     min-width: 4.7rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     text-align: right;
     font-variant-numeric: tabular-nums;
     color: color.scale($text-color, $lightness: -20%);

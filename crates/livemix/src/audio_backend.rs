@@ -836,7 +836,7 @@ struct BusInputMix {
 
 /// The processing state of one destination the bus mix is delivered to.
 ///
-/// The mix has already passed the master fader and both of its chains, so a
+/// The mix has already passed the bus fader and both of its chains, so a
 /// destination is nothing but a channel assignment.
 #[derive(Default, Clone)]
 struct BusOutputMix {
@@ -1232,17 +1232,17 @@ struct BusData {
     output_slots: Vec<usize>,
     // The bus mix for this cycle, `kind.channels()` wide.
     scratch: Scratch,
-    // The chains around the bus master fader. A bus sums its sources into one
+    // The chains around the bus fader. A bus sums its sources into one
     // signal, so there is one chain to run over it however many destinations it
     // is then delivered to.
     inserts: Inserts,
-    // Master state of the bus: the gain applied to the summed signal, plus its
+    // State of the bus: the gain applied to the summed signal, plus its
     // mute and solo. Polled from its own lock-free cell exactly like a port
     // fader.
     dynamics: Dynamics,
-    // Applied with the master fader, over the summed signal.
+    // Applied with the bus fader, over the summed signal.
     balance: Balance,
-    // Peak metering and analysis of the bus master signal.
+    // Peak metering and analysis of the bus signal.
     analysis: Analysis,
     // The channel layout of the bus, and so the width of its mix. It decides
     // what a link with no channel map of its own folds through: a mono bus sums
@@ -1276,7 +1276,7 @@ impl BusData {
     }
 
     /// Sum every enabled source into the bus mix, run the chains around the
-    /// master fader, and deliver the result to every enabled destination.
+    /// bus fader, and deliver the result to every enabled destination.
     fn mix(
         &mut self,
         inputs: &[InputPort],
@@ -1340,7 +1340,7 @@ impl BusData {
 
             // Premultiply the source and route gains at the block's start and
             // end; the per-sample value is interpolated between them. The bus
-            // master is deliberately *not* folded in here — it belongs after the
+            // bus fader is deliberately *not* folded in here — it belongs after the
             // pre-fader chain, on the summed signal.
             let gain_start = source_start * link_start;
             let gain_end = source_end * link_end;
@@ -1380,10 +1380,10 @@ impl BusData {
 
         let aux = Aux::default();
 
-        // The bus master's own meter and analyzer see the bus signal at the
+        // The bus's own meter and analyzer see the bus signal at the
         // point they are set to tap it. Like an output port, the bus builds its
         // signal in one place, so the tap is offered each of the four points as
-        // the master strip is walked and reads the one it sits at in place — no
+        // the bus strip is walked and reads the one it sits at in place — no
         // copy of any stage is needed. A stereo bus is metered a channel at a
         // time, like every other target.
         let tap = |analysis: &mut Analysis, scratch: &Scratch, at| {
@@ -1406,13 +1406,13 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
 
-        // The bus master sits between the two chains, ramped over the summed
+        // The bus fader sits between the two chains, ramped over the summed
         // signal rather than premultiplied into each route — which is what makes
         // it an insertion point at all.
         let (bus_start, bus_end) = dynamics.ramp();
 
         for (channel, c) in scratch.channels.iter_mut().take(scratch.len).enumerate() {
-            // Balance rides along with the master fader, exactly as it does on
+            // Balance rides along with the bus fader, exactly as it does on
             // an output port: it is a per-channel trim of the same summed
             // signal, so folding it in costs nothing over applying the fader
             // alone, and a post-fader tap sees it for the same reason it sees
@@ -2195,7 +2195,7 @@ impl Processor {
     /// it feeds, and no output can be finalized before a route reaches it.
     ///
     /// A bus is mixed once — its sources summed into one signal at its own
-    /// width, run through the master strip, and then handed to each of its
+    /// width, run through the bus strip, and then handed to each of its
     /// destinations — so its fader, its chains and its meter all act on the one
     /// signal the bus actually has.
     fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
@@ -2963,7 +2963,7 @@ impl Processor {
                         continue;
                     };
 
-                    // The master is a fader like any other: attached to its
+                    // A bus is a fader like any other: attached to its
                     // lock-free cell once, then polled and ramped every cycle. A
                     // freshly seen bus snaps to its gain, an existing one ramps.
                     let is_new = d.dynamics.control.is_none();
@@ -2981,7 +2981,7 @@ impl Processor {
                         .attach(&bus.meter, &bus.spectrum, bus.meter_insertion, analyze);
 
                     // The channel layout is the one setting that is still
-                    // bus-wide: the master's analyzer toggle is the master's
+                    // bus-wide: the bus's analyzer toggle is the bus's
                     // alone, and each route into the bus carries its own.
                     d.kind = bus.kind;
 

@@ -18,16 +18,16 @@ pub(crate) struct Bus {
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
     pub(crate) kind: Kind,
-    /// Whether spectrum analysis is enabled for the bus master. Each source
+    /// Whether spectrum analysis is enabled for the bus itself. Each source
     /// feeding the bus carries its own.
     pub(crate) analyze: bool,
-    /// Where the bus master's meter (and analyzer) taps its signal.
+    /// Where the bus's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
     /// How the finished mix sits between the bus's channels. Only a stereo bus
     /// applies it.
     pub(crate) balance: f32,
-    /// The bus master fader, carrying the same state as any other fader.
-    pub(crate) master: Fader,
+    /// The bus fader, carrying the same state as any other fader.
+    pub(crate) fader: Fader,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
@@ -140,7 +140,7 @@ pub(crate) struct Fader {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct BusInput {
     pub(crate) enabled: bool,
-    /// The link's own fader, ahead of the bus master.
+    /// The link's own fader, ahead of the bus fader.
     pub(crate) fader: Fader,
     /// How the source sits between the bus channels it is delivered into, from
     /// -1 (fully left) through 0 (centred) to +1 (fully right).
@@ -157,7 +157,7 @@ pub(crate) struct BusInput {
 
 /// One destination the bus mix is delivered to.
 ///
-/// The mix has already passed the master fader and its chains by the time it
+/// The mix has already passed the bus fader and its chains by the time it
 /// gets here, so a destination is nothing but a channel assignment.
 #[derive(Debug, Default)]
 pub(crate) struct BusOutput {
@@ -642,18 +642,6 @@ impl<I, T> ById<I, T> {
             data: Vec::new(),
             mapping: HashMap::new(),
         }
-    }
-
-    /// Get the length of the collection.
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    /// Test if the collection is empty.
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.data.is_empty()
     }
 
     /// Clear the current collection.

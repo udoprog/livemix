@@ -446,7 +446,7 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
                 let name = buses.get(id).map(|b| b.name.as_str()).unwrap_or("?");
 
                 html! {
-                    <span class="member-token bus-token" title={format!("Bus master: {name}")}>
+                    <span class="member-token bus-token" title={format!("Bus: {name}")}>
                         {summarize(name).to_string()}
                     </span>
                 }

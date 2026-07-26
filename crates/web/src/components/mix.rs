@@ -38,6 +38,13 @@ impl Strip {
     }
 }
 
+/// What an empty slot at the end of a run of strips adds when pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Add {
+    Port(Direction),
+    Bus,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
     pub(crate) gain: f32,
@@ -56,8 +63,8 @@ pub(crate) enum Msg {
     ToggleInputs,
     /// Show or hide every output port's fader.
     ToggleOutputs,
-    /// Show or hide the bus masters.
-    ToggleMasters,
+    /// Show or hide the bus strips.
+    ToggleBuses,
     /// Show or hide the sources feeding one bus.
     ToggleBusInputs(BusId),
     UpdateState(ControlTarget, MixPortState),
@@ -72,6 +79,8 @@ pub(crate) enum Msg {
     CloseConfig,
     /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction),
+    /// Add a bus, with a default configuration.
+    AddBus,
     /// A strip was picked up, hovered over, released, or let go of.
     DragStart(Strip),
     DragOver(Strip),
@@ -106,12 +115,13 @@ pub(crate) struct Mix {
     /// one preset arrangement of them.
     show_inputs: bool,
     show_outputs: bool,
-    show_masters: bool,
-    /// The buses whose sources are shown. A bus in here always shows its master
+    show_buses: bool,
+    /// The buses whose sources are shown. A bus in here always shows its own strip
     /// too: the routes feeding a bus are meaningless without the fader they all
     /// pass through.
     show_bus_inputs: BTreeSet<BusId>,
     add_port: ws::Request,
+    add_bus: ws::Request,
     reorder: ws::Request,
     /// The strip being dragged, and the one it is currently over. A drop moves
     /// the first into the second's place.
@@ -158,15 +168,16 @@ impl Component for Mix {
             set_balance: ws::Request::default(),
             set_analyze: ws::Request::default(),
             config_target: None,
-            // The ports on either side and the master of every bus: the whole
+            // The ports on either side and the strip of every bus: the whole
             // signal path at a glance, without the routes inside each bus.
             show_inputs: true,
             show_outputs: true,
-            show_masters: true,
+            show_buses: true,
             // A `/mix/:bus_id` link opens with that bus's routes already shown,
             // which is the only thing naming a bus in the URL can usefully mean.
             show_bus_inputs: ctx.props().bus.into_iter().collect(),
             add_port: ws::Request::default(),
+            add_bus: ws::Request::default(),
             reorder: ws::Request::default(),
             drag: None,
             over: None,
@@ -218,8 +229,8 @@ impl Component for Mix {
                 self.show_outputs = !self.show_outputs;
                 true
             }
-            Msg::ToggleMasters => {
-                self.show_masters = !self.show_masters;
+            Msg::ToggleBuses => {
+                self.show_buses = !self.show_buses;
                 true
             }
             Msg::ToggleBusInputs(bus_id) => {
@@ -350,7 +361,15 @@ impl Component for Mix {
                 true
             }
             Msg::AddPort(direction) => {
-                let name = self.next_port_name(direction);
+                let taken = self
+                    .global
+                    .ports()
+                    .borrow()
+                    .values()
+                    .map(|p| p.name.clone())
+                    .collect();
+
+                let name = next_name(direction.port_name(), &taken);
 
                 self.add_port = self
                     .ws
@@ -365,6 +384,32 @@ impl Component for Mix {
                         channel: Channel::Mono,
                         kind: Kind::Mono,
                         color: Color::default(),
+                    })
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                false
+            }
+            Msg::AddBus => {
+                let taken = self
+                    .global
+                    .buses()
+                    .borrow()
+                    .values()
+                    .map(|b| b.name.clone())
+                    .collect();
+
+                let name = next_name("bus", &taken);
+
+                self.add_bus = self
+                    .ws
+                    .request()
+                    .body(api::AddBusRequest {
+                        name: &name,
+                        // A bus is a mix, and a mix is stereo unless there is a
+                        // reason for it not to be. Everything else about it is
+                        // set from its own strip.
+                        kind: Kind::Stereo,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
@@ -541,24 +586,24 @@ impl Component for Mix {
                             })
                         })}
 
-                        {self.add_strip(ctx, direction)}
+                        {self.add_strip(ctx, Add::Port(direction))}
                     </sliders>
                 </group>
             })
         };
 
         // A bus on a metering surface is the routes feeding it followed by its
-        // master: the signal runs left to right, so the strip everything passes
+        // own strip: the signal runs left to right, so the strip everything passes
         // through comes after the strips that pass through it.
         //
-        // Showing a bus's routes always shows its master, whatever the master
-        // toggle says: a set of sends with no fader to land in is not a bus, and
-        // the master carries the button the routes are revealed from.
+        // Showing a bus's routes always shows the bus itself, whatever the
+        // Buses toggle says: a set of sends with no fader to land in is not a bus, and
+        // the bus strip carries the button the routes are revealed from.
         let bus_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
             let bus_id = bus.id;
             let inputs_shown = self.show_bus_inputs.contains(&bus_id);
 
-            if !inputs_shown && !self.show_masters {
+            if !inputs_shown && !self.show_buses {
                 return Vec::new();
             }
 
@@ -582,11 +627,11 @@ impl Component for Mix {
             let host = ChainHost::Bus { id: bus_id };
             let enabled_plugins = self.global.plugins().borrow().enabled_count(host);
 
-            let master = {
+            let bus_strip = {
                 let base = MixPortState {
-                    gain: bus.master.gain,
-                    mute: bus.master.mute,
-                    solo: bus.master.solo,
+                    gain: bus.fader.gain,
+                    mute: bus.fader.mute,
+                    solo: bus.fader.solo,
                 };
 
                 let target = ControlTarget::Bus { id: bus_id };
@@ -618,7 +663,7 @@ impl Component for Mix {
                 let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
                 let ondragend = ctx.link().callback(|()| Msg::DragEnd);
 
-                // The master balances the finished mix across the bus's own
+                // The bus balances the finished mix across the bus's own
                 // channels, so only a stereo bus has sides to sit between.
                 let balance = bus.kind.is_stereo().then_some(bus.balance);
 
@@ -626,17 +671,17 @@ impl Component for Mix {
                     <Slider
                         key={format!("bus-{bus_id}")}
                         {ongain}
-                        gain={bus.master.gain}
+                        gain={bus.fader.gain}
                         {balance}
                         {onbalance}
                         disabled={!ctx.props().ready}
                         name={bus.name.clone()}
                         channels={bus.kind.channels()}
-                        sample_source={SampleSource::BusMaster(bus_id)}
+                        sample_source={SampleSource::Bus(bus_id)}
                         {onmute}
-                        mute={bus.master.mute}
+                        mute={bus.fader.mute}
                         {onsolo}
-                        solo={bus.master.solo}
+                        solo={bus.fader.solo}
                         {onanalyze}
                         analyze={bus.analyze}
                         {onconfig}
@@ -715,7 +760,7 @@ impl Component for Mix {
                 }
             }));
 
-            sliders.push(master);
+            sliders.push(bus_strip);
             sliders
         };
 
@@ -724,11 +769,19 @@ impl Component for Mix {
 
         let bus_group = buses.values().flat_map(bus_sliders).collect::<Vec<_>>();
 
-        if !bus_group.is_empty() {
+        // The group stands even with no bus in it, because the slot that makes
+        // the first one lives in it. Hiding the buses hides it too: a run of
+        // strips nobody asked to see should not be held open by its own slot.
+        if self.show_buses || !bus_group.is_empty() {
             inner.push(html! {
                 <group>
                     <h4 class="group-title">{"Buses"}</h4>
-                    <sliders>{for bus_group}</sliders>
+                    <sliders>
+                        {for bus_group}
+                        if self.show_buses {
+                            {self.add_strip(ctx, Add::Bus)}
+                        }
+                    </sliders>
                 </group>
             });
         }
@@ -738,22 +791,18 @@ impl Component for Mix {
         let group_toggles = [
             toggle(
                 ctx,
-                "Inputs".to_owned(),
-                "Show the input ports".to_owned(),
+                "Inputs",
+                "Show the input ports",
                 self.show_inputs,
                 || Msg::ToggleInputs,
             ),
+            toggle(ctx, "Buses", "Show buses", self.show_buses, || {
+                Msg::ToggleBuses
+            }),
             toggle(
                 ctx,
-                "Masters".to_owned(),
-                "Show every bus master".to_owned(),
-                self.show_masters,
-                || Msg::ToggleMasters,
-            ),
-            toggle(
-                ctx,
-                "Outputs".to_owned(),
-                "Show the output ports".to_owned(),
+                "Outputs",
+                "Show the output ports",
                 self.show_outputs,
                 || Msg::ToggleOutputs,
             ),
@@ -784,9 +833,31 @@ impl Component for Mix {
     }
 }
 
+/// The name a newly added port or bus takes.
+///
+/// The kind's own word and the lowest number not already spoken for, so adding
+/// one after removing another does not collide with what is left.
+fn next_name(base: &str, taken: &HashSet<String>) -> String {
+    for n in 1.. {
+        let name = format!("{base}{n}");
+
+        if !taken.contains(&name) {
+            return name;
+        }
+    }
+
+    base.to_owned()
+}
+
 /// One group-visibility button. A press is the whole of what it reports, so the
 /// message it sends is built on demand rather than held.
-fn toggle<F>(ctx: &Context<Mix>, label: String, title: String, active: bool, make: F) -> Html
+fn toggle<F>(
+    ctx: &Context<Mix>,
+    label: &'static str,
+    title: &'static str,
+    active: bool,
+    make: F,
+) -> Html
 where
     F: Fn() -> Msg + 'static,
 {
@@ -826,45 +897,29 @@ impl Mix {
         Some(target - source)
     }
 
-    /// The name a newly added port takes.
-    ///
-    /// The direction's own word and the lowest number not already spoken for, so
-    /// adding a port after removing one does not collide with what is left.
-    fn next_port_name(&self, direction: Direction) -> String {
-        let ports = self.global.ports().borrow();
-        let taken = ports
-            .values()
-            .map(|p| p.name.as_str())
-            .collect::<HashSet<_>>();
-        let base = direction.port_name();
-
-        for n in 1.. {
-            let name = format!("{base}{n}");
-
-            if !taken.contains(name.as_str()) {
-                return name;
-            }
-        }
-
-        base.to_owned()
-    }
-
-    /// The empty slot at the end of a run of ports, standing where the next one
+    /// The empty slot at the end of a run of strips, standing where the next one
     /// would, which adds one when it is pressed.
     ///
-    /// Ports are made and unmade from the surface they are used on rather than
-    /// from a page of their own, so this is the only place either happens.
-    fn add_strip(&self, ctx: &Context<Self>, direction: Direction) -> Html {
-        let onclick = ctx
-            .link()
-            .callback(move |_: MouseEvent| Msg::AddPort(direction));
+    /// Ports and buses are made and unmade from the surface they are used on
+    /// rather than from pages of their own, so this is the only place either
+    /// happens.
+    fn add_strip(&self, ctx: &Context<Self>, what: Add) -> Html {
+        let onclick = ctx.link().callback(move |_: MouseEvent| match what {
+            Add::Port(direction) => Msg::AddPort(direction),
+            Add::Bus => Msg::AddBus,
+        });
 
-        let title = format!(
-            "Add an {} port — name, layout and colour are set from its own strip",
-            direction.port_name()
-        );
+        let title = match what {
+            Add::Port(direction) => format!(
+                "Add an {} port — name, layout and colour are set from its own strip",
+                direction.port_name()
+            ),
+            Add::Bus => {
+                "Add a stereo bus — its name and layout are set from its own strip".to_owned()
+            }
+        };
 
-        // The group's heading already says which side this is, so the slot only
+        // The group's heading already says what this run holds, so the slot only
         // has to say what pressing it does.
         html! {
             <add-strip data-test="add-strip" {title} {onclick}>
