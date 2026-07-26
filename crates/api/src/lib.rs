@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
+#[cfg(feature = "yew")]
+use implicit_clone::unsync::IString;
 use musli::mode::{Binary, Text};
 use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
 use musli_web::api;
@@ -9,8 +11,6 @@ use musli_web::api;
 use yew::html::IntoPropValue;
 #[cfg(feature = "yew")]
 use yew::virtual_dom::{Key, VNode};
-#[cfg(feature = "yew")]
-use implicit_clone::unsync::IString;
 
 mod config_field;
 pub use self::config_field::{ConfigField, UnknownConfigField, as_channel, as_color, as_name};

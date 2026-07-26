@@ -1,0 +1,79 @@
+use api::Color;
+use web_sys::HtmlInputElement;
+use yew::prelude::*;
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    /// The colour as it is currently stored. [`Color::EMPTY`] means none has
+    /// been chosen.
+    pub(crate) value: Color,
+    /// Fired with the picked colour, or with [`Color::EMPTY`] when cleared.
+    pub(crate) onchange: Callback<Color>,
+    /// Tooltip on the swatch. The clear button carries its own.
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
+}
+
+/// A colour swatch with a button that puts it back to [`Color::EMPTY`].
+///
+/// The native picker has no way to say "none": it always hands back an opaque
+/// `#rrggbb`, and black is a colour someone may have chosen on purpose. So
+/// clearing is a button of its own rather than a value the picker can reach.
+#[function_component]
+pub(crate) fn ColorInput(props: &Props) -> Html {
+    let onchange = {
+        let onchange = props.onchange.clone();
+
+        Callback::from(move |e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+
+            // An unparseable value is left alone rather than written back as
+            // something else — the picker keeps showing whatever it holds.
+            if let Ok(color) = input.value().parse() {
+                onchange.emit(color);
+            }
+        })
+    };
+
+    let empty = props.value == Color::EMPTY;
+
+    let onclear = {
+        let onchange = props.onchange.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            if !empty {
+                onchange.emit(Color::EMPTY);
+            }
+        })
+    };
+
+    let (clear_class, clear_title) = if empty {
+        (classes!("btn", "disabled"), "No colour to clear")
+    } else {
+        (classes!("btn"), "Clear this colour")
+    };
+
+    // `<input type="color">` only takes `#rrggbb`. `Color::EMPTY` prints its
+    // alpha and would be rejected outright, so the alpha is dropped and the
+    // picker opens on the black it would have fallen back to anyway.
+    let value = format!(
+        "#{:02x}{:02x}{:02x}",
+        props.value.red(),
+        props.value.green(),
+        props.value.blue()
+    );
+
+    html! {
+        <div class="btn-group">
+            <input
+                class="input-color"
+                type="color"
+                {value}
+                {onchange}
+                title={props.title.clone()} />
+            <span class={clear_class} onclick={onclear} title={clear_title}>
+                <span class="icon backspace" />
+            </span>
+        </div>
+    }
+}

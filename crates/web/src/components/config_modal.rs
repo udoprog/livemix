@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ButtonLink, ChannelSelect, KindSelect, Modal};
+use crate::components::{ButtonLink, ChannelSelect, ColorInput, KindSelect, Modal};
 use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route, gain};
 
@@ -332,16 +332,10 @@ impl Component for ConfigModal {
             });
 
             // Both a port and a bus are drawn in colours of their own: one the
-            // band beside the name, one the name itself.
-            let oncolor = ctx.link().batch_callback(|e: Event| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                str::parse(&input.value()).ok().map(Msg::SetColor)
-            });
-
-            let ontextcolor = ctx.link().batch_callback(|e: Event| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                str::parse(&input.value()).ok().map(Msg::SetTextColor)
-            });
+            // band beside the name, one the name itself. Either can be cleared
+            // back to none, which is what a freshly added one starts at.
+            let oncolor = ctx.link().callback(Msg::SetColor);
+            let ontextcolor = ctx.link().callback(Msg::SetTextColor);
 
             let noun = if is_port { "port" } else { "bus" };
 
@@ -349,17 +343,23 @@ impl Component for ConfigModal {
                 <>
                     <div class="form-field">
                         <label class="form-label">{"Colour"}</label>
-                        <input class="input-color" type="color" value={picker_value(id.color)} onchange={oncolor} />
+                        <ColorInput
+                            value={id.color}
+                            onchange={oncolor}
+                            title={format!("The band this {noun} is drawn with")} />
                         <span class="form-hint">
-                            {format!("How this {noun} is banded wherever it is drawn.")}
+                            {format!("How this {noun} is banded wherever it is drawn. Cleared, it is drawn without a band.")}
                         </span>
                     </div>
 
                     <div class="form-field">
                         <label class="form-label">{"Text colour"}</label>
-                        <input class="input-color" type="color" value={picker_value(id.text_color)} onchange={ontextcolor} />
+                        <ColorInput
+                            value={id.text_color}
+                            onchange={ontextcolor}
+                            title={format!("The colour this {noun}'s name is written in")} />
                         <span class="form-hint">
-                            {format!("What colour this {noun}'s name is written in.")}
+                            {format!("What colour this {noun}'s name is written in. Cleared, it keeps the colour it would otherwise have had.")}
                         </span>
                     </div>
                 </>
@@ -422,19 +422,6 @@ impl Component for ConfigModal {
             </Modal>
         }
     }
-}
-
-/// `<input type="color">` only accepts `#rrggbb`. An unset colour is
-/// [`Color::EMPTY`], which prints its alpha and would be rejected outright, so
-/// the alpha is dropped and the picker opens on the plain black it would have
-/// fallen back to.
-fn picker_value(color: Color) -> String {
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        color.red(),
-        color.green(),
-        color.blue()
-    )
 }
 
 /// What a target *is*, as opposed to how it is metered: the fields the ports and

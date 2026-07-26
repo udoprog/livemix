@@ -55,3 +55,6 @@ pub(crate) use self::kind_select::KindSelect;
 
 mod channel_select;
 pub(crate) use self::channel_select::ChannelSelect;
+
+mod color_input;
+pub(crate) use self::color_input::ColorInput;
