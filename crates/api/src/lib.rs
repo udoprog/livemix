@@ -110,27 +110,33 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type SetLinkBalance;
-    impl Endpoint for SetLinkBalance {
-        impl Request for SetLinkBalanceRequest;
+    pub type SetBusInputBalance;
+    impl Endpoint for SetBusInputBalance {
+        impl Request for SetBusInputBalanceRequest;
         type Response<'de> = Empty;
     }
 
-    pub type SetLinkMeter;
-    impl Endpoint for SetLinkMeter {
-        impl Request for SetLinkMeterRequest;
+    pub type SetBusInputMeter;
+    impl Endpoint for SetBusInputMeter {
+        impl Request for SetBusInputMeterRequest;
         type Response<'de> = Empty;
     }
 
-    pub type SetLinkInsertion;
-    impl Endpoint for SetLinkInsertion {
-        impl Request for SetLinkInsertionRequest;
+    pub type SetBusInputInsertion;
+    impl Endpoint for SetBusInputInsertion {
+        impl Request for SetBusInputInsertionRequest;
         type Response<'de> = Empty;
     }
 
-    pub type SetLinkChannels;
-    impl Endpoint for SetLinkChannels {
-        impl Request for SetLinkChannelsRequest;
+    pub type SetBusInputChannels;
+    impl Endpoint for SetBusInputChannels {
+        impl Request for SetBusInputChannelsRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetBusOutputChannels;
+    impl Endpoint for SetBusOutputChannels {
+        impl Request for SetBusOutputChannelsRequest;
         type Response<'de> = Empty;
     }
 
@@ -392,8 +398,11 @@ id! {
 pub enum ControlTarget {
     #[musli(Text, name = "port")]
     Port { id: PortId },
-    #[musli(Text, name = "bus-link")]
-    BusLink { id: BusId, link: Link },
+    /// One source feeding a bus. A bus's output side carries no fader of its
+    /// own — it is the master that everything through the bus passes — so only
+    /// the input side is a control target.
+    #[musli(Text, name = "bus-input")]
+    BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
 }
@@ -404,8 +413,10 @@ pub enum ControlTarget {
 pub enum SampleTarget {
     #[musli(Text, name = "port")]
     Port { id: PortId },
-    #[musli(Text, name = "bus-link")]
-    BusLink { id: BusId, link: Link },
+    /// One source feeding a bus, metered where its fader taps it. See
+    /// [`ControlTarget::BusInput`].
+    #[musli(Text, name = "bus-input")]
+    BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
 }
@@ -614,24 +625,6 @@ impl ::sqll::BindValue for PluginValue {
     }
 }
 
-/// A link.
-#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[musli(Binary, packed)]
-pub struct Link {
-    /// The input port the link is from.
-    pub from: PortId,
-    /// The output port the link is to.
-    pub to: PortId,
-}
-
-impl Link {
-    /// Construct a new link.
-    #[inline]
-    pub fn new(from: PortId, to: PortId) -> Self {
-        Self { from, to }
-    }
-}
-
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
     /// The port is in the input direction.
@@ -693,6 +686,38 @@ impl FromStr for Direction {
             "out" => Ok(Direction::Output),
             _ => Err(()),
         }
+    }
+}
+
+/// Stored as an integer, like [`Kind`] and [`Insertion`]: `Input` as `1` and
+/// `Output` as `2`. Zero is left unused as the same "never written" sentinel
+/// those two reserve, and decodes to `Input` — the direction a row falls back to
+/// rather than failing the whole load.
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for Direction {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+
+        Ok(match value {
+            2 => Direction::Output,
+            _ => Direction::Input,
+        })
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for Direction {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        let value: i64 = match self {
+            Direction::Input => 1,
+            Direction::Output => 2,
+        };
+
+        value.bind_value(stmt, index)
     }
 }
 
@@ -989,22 +1014,22 @@ pub const MAX_CHANNELS: usize = 2;
 /// assignments at all reads as silence rather than as [`ChannelMap::AUTO`].
 const CHANNEL_MAP_EXPLICIT: u16 = 1 << 15;
 
-/// Which channels of a route's source feed which channels of the bus it runs
-/// through.
+/// Which channels of one side of a route feed which channels of the other.
 ///
-/// A route is a small matrix: every source channel can contribute to every bus
-/// channel, and a bus channel sums whatever is mapped onto it. That covers the
-/// obvious cases and some useful ones besides — a diagonal keeps a stereo source
-/// intact, a filled row duplicates a mono source across the bus, a filled column
-/// sums a stereo source down to mono, and a single cell hard-pans a source to one
-/// side.
+/// A bus is routed a side at a time: an input link maps a source port's channels
+/// onto the bus's, and an output link maps the bus's onto a destination port's.
+/// Either way it is a small matrix — every channel on the near side can
+/// contribute to every channel on the far side, and a far-side channel sums
+/// whatever is mapped onto it. That covers the obvious cases and some useful ones
+/// besides — a diagonal keeps a stereo signal intact, a filled row duplicates a
+/// mono signal across both sides, a filled column sums a stereo signal down to
+/// mono, and a single cell hard-pans a signal to one side.
 ///
 /// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
 /// [`ChannelMap::AUTO`]: the map is unset and the natural fold for whatever
-/// layouts are in play applies (see [`ChannelMap::fold`]), which is what every
-/// route created before stereo support gets. Any other value carries
-/// [`CHANNEL_MAP_EXPLICIT`] alongside its assignment bits, so unticking every
-/// cell is a choice the route keeps rather than a silent return to `AUTO`.
+/// layouts are in play applies (see [`ChannelMap::fold`]). Any other value
+/// carries [`CHANNEL_MAP_EXPLICIT`] alongside its assignment bits, so unticking
+/// every cell is a choice the route keeps rather than a silent return to `AUTO`.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 #[musli(transparent)]
 pub struct ChannelMap(u16);
@@ -1078,8 +1103,7 @@ impl ChannelMap {
     /// A mono source is duplicated across every destination channel, a wider
     /// source is summed into a narrower destination, and equal widths map
     /// channel for channel. This is the whole of the routing behaviour before a
-    /// map is set on a route, and it stays the behaviour of the bus's own output
-    /// onto a destination port.
+    /// map is set on a link, on either side of a bus.
     pub const fn fold(from: usize, to: usize) -> Self {
         let mut bits = 0u16;
         let mut f = 0;
@@ -1106,22 +1130,6 @@ impl ChannelMap {
         Self(bits)
     }
 
-    /// The source-to-destination routing a route actually applies, given the
-    /// layouts of its two endpoints and of the bus it runs through.
-    ///
-    /// An unset map is the route's two hops composed — the source folded onto
-    /// the bus, the bus folded onto the destination — so a route nobody has
-    /// touched behaves exactly as its layouts imply. Once a map is set it says
-    /// where each source channel goes outright, and the bus no longer has a say.
-    #[inline]
-    pub const fn delivery(self, from: usize, through: usize, to: usize) -> Self {
-        if self.is_auto() {
-            Self::fold(from, through).then(Self::fold(through, to), through)
-        } else {
-            self
-        }
-    }
-
     /// Whether the map assigns nothing at all within the given layouts, so that
     /// a route carrying it is silent.
     pub const fn is_empty(self, from: usize, to: usize) -> bool {
@@ -1142,42 +1150,6 @@ impl ChannelMap {
         }
 
         true
-    }
-
-    /// This map followed by `other`, which maps the `mid` channels this one
-    /// lands on onto some further layout.
-    ///
-    /// Used to collapse a route's two hops — source onto the bus, bus onto the
-    /// destination — into the single source-to-destination map the mix actually
-    /// applies.
-    pub const fn then(self, other: Self, mid: usize) -> Self {
-        let mut bits = 0u16;
-        let mut f = 0;
-
-        while f < MAX_CHANNELS {
-            let mut t = 0;
-
-            while t < MAX_CHANNELS {
-                let mut m = 0;
-
-                while m < mid && m < MAX_CHANNELS {
-                    if self.get(f, m)
-                        && other.get(m, t)
-                        && let Some(bit) = Self::bit(f, t)
-                    {
-                        bits |= bit;
-                    }
-
-                    m += 1;
-                }
-
-                t += 1;
-            }
-
-            f += 1;
-        }
-
-        Self(bits)
     }
 
     /// The bit holding the `from` -> `to` assignment, if both are channels a
@@ -1939,19 +1911,19 @@ pub struct PortUpdatedEvent {
     pub meter: Insertion,
 }
 
-/// Bus port state update.
+/// One source feeding a bus has changed.
 #[derive(Debug, Encode, Decode)]
-pub struct LinkUpdatedEvent {
-    /// The bus the port is associated with.
+pub struct BusInputUpdatedEvent {
+    /// The bus the source feeds.
     pub bus_id: BusId,
-    /// The link that is being modified.
-    pub link: Link,
+    /// The input port the signal is taken from.
+    pub from_port: PortId,
     /// Whether the link is enabled in the browser.
     pub enabled: bool,
     /// The gain to set.
     pub gain: f32,
-    /// How the route sits between the channels it is delivered into, from -1
-    /// (fully left) through 0 (centred) to +1 (fully right).
+    /// How the source sits between the bus channels it is delivered into, from
+    /// -1 (fully left) through 0 (centred) to +1 (fully right).
     pub balance: f32,
     /// Whether the port is muted.
     pub mute: bool,
@@ -1962,6 +1934,23 @@ pub struct LinkUpdatedEvent {
     /// Where this route injects the source signal, relative to the source fader.
     pub insertion: Insertion,
     /// Which source channels feed which channels of the bus.
+    pub channels: ChannelMap,
+}
+
+/// One destination the bus mix is delivered to has changed.
+///
+/// The output side carries no fader: what leaves the bus has already passed the
+/// master and its chains, so a destination is nothing but a channel assignment.
+/// Whether it delivers anything is that assignment resolved against the two
+/// layouts in play, so it is not carried separately and cannot go stale when one
+/// of them changes.
+#[derive(Debug, Encode, Decode)]
+pub struct BusOutputUpdatedEvent {
+    /// The bus the mix comes from.
+    pub bus_id: BusId,
+    /// The output port the mix is delivered to.
+    pub to_port: PortId,
+    /// Which bus channels feed which channels of the destination.
     pub channels: ChannelMap,
 }
 
@@ -1981,8 +1970,8 @@ pub struct BusUpdatedEvent {
     pub order: u32,
     /// The name of the updated bus.
     pub name: String,
-    /// The channel layout of the bus, which is the default routing its links
-    /// take.
+    /// The channel layout of the bus: how wide its mix is, and the default
+    /// routing the links on either side of it take.
     pub kind: Kind,
     /// The master gain of the bus.
     pub gain: f32,
@@ -2256,55 +2245,59 @@ pub struct SetPortBalanceRequest {
     pub balance: f32,
 }
 
-/// Set the balance of a bus route.
+/// Set the balance of one source feeding a bus.
 #[derive(Debug, Encode, Decode)]
-pub struct SetLinkBalanceRequest {
+pub struct SetBusInputBalanceRequest {
     /// The bus the link belongs to.
     pub bus_id: BusId,
-    /// The link to update.
-    pub link: Link,
+    /// The input port the link is from.
+    pub from_port: PortId,
     /// The balance to apply, in [`MIN_BALANCE`]..=[`MAX_BALANCE`].
     pub balance: f32,
 }
 
-/// Set the pre/post-fader tap point for a bus link's meter (and its analyzer).
+/// Set the pre/post-fader tap point for a bus input's meter (and its analyzer).
 #[derive(Debug, Encode, Decode)]
-pub struct SetLinkMeterRequest {
+pub struct SetBusInputMeterRequest {
     /// The bus the link belongs to.
     pub bus_id: BusId,
-    /// The link to update.
-    pub link: Link,
+    /// The input port the link is from.
+    pub from_port: PortId,
     /// Where the link meter (and spectrum) taps its signal.
     pub meter: Insertion,
 }
 
-/// Set which source channels of a bus route feed which channels of the bus.
+/// Set which source channels feed which channels of the bus.
 #[derive(Debug, Encode, Decode)]
-pub struct SetLinkChannelsRequest {
+pub struct SetBusInputChannelsRequest {
     /// The bus the link belongs to.
     pub bus_id: BusId,
-    /// The link to update.
-    pub link: Link,
+    /// The input port the link is from.
+    pub from_port: PortId,
     /// The channel assignment to set.
     pub channels: ChannelMap,
 }
 
-/// Set the pre/post-fader injection point for a bus route.
+/// Set which bus channels feed which channels of a destination port.
 #[derive(Debug, Encode, Decode)]
-pub struct SetLinkInsertionRequest {
+pub struct SetBusOutputChannelsRequest {
     /// The bus the link belongs to.
     pub bus_id: BusId,
-    /// The link to update.
-    pub link: Link,
-    /// Where the route injects its signal into the destination.
-    pub insertion: Insertion,
+    /// The output port the link is to.
+    pub to_port: PortId,
+    /// The channel assignment to set.
+    pub channels: ChannelMap,
 }
 
-/// A link has been removed.
+/// Set the pre/post-fader point a bus input reads its source at.
 #[derive(Debug, Encode, Decode)]
-pub struct LinkRemovedEvent {
+pub struct SetBusInputInsertionRequest {
+    /// The bus the link belongs to.
     pub bus_id: BusId,
-    pub link: Link,
+    /// The input port the link is from.
+    pub from_port: PortId,
+    /// Where the route reads the source, relative to the source's fader.
+    pub insertion: Insertion,
 }
 
 /// Instantiate a plugin at the end of one of a host's two chains.
@@ -2635,8 +2628,10 @@ pub enum StateEvent {
     BusUpdated(BusUpdatedEvent),
     /// A bus has been removed.
     BusRemoved(BusRemovedEvent),
-    /// A streamed bus port state update.
-    LinkUpdated(LinkUpdatedEvent),
+    /// A source feeding a bus has been updated.
+    BusInputUpdated(BusInputUpdatedEvent),
+    /// A destination the bus mix is delivered to has been updated.
+    BusOutputUpdated(BusOutputUpdatedEvent),
     /// Update ports order.
     PortsOrdered(PortsOrderedEvent),
     /// Update buses order.
@@ -2676,7 +2671,8 @@ impl StateEvent {
             StateEvent::PortRemoved(_) => "port-removed",
             StateEvent::BusUpdated(_) => "bus-updated",
             StateEvent::BusRemoved(_) => "bus-removed",
-            StateEvent::LinkUpdated(_) => "link-updated",
+            StateEvent::BusInputUpdated(_) => "bus-input-updated",
+            StateEvent::BusOutputUpdated(_) => "bus-output-updated",
             StateEvent::PortsOrdered(_) => "ports-ordered",
             StateEvent::BusesOrdered(_) => "buses-ordered",
             StateEvent::ControlGroupCreated(_) => "control-group-created",
@@ -2936,18 +2932,6 @@ mod tests {
         // Clearing one assignment leaves the other alone.
         let map = map.with(1, 0, false);
         assert_eq!(routing(map, 2, 2), vec![Vec::new(), vec![0]]);
-    }
-
-    #[test]
-    fn then_composes_the_two_hops_of_a_route() {
-        // Stereo source onto a mono bus onto a stereo destination: both source
-        // channels are summed, and the sum reaches both destination channels.
-        let composed = ChannelMap::fold(2, 1).then(ChannelMap::fold(1, 2), 1);
-        assert_eq!(routing(composed, 2, 2), vec![vec![0, 1], vec![0, 1]]);
-
-        // Stereo throughout is channel-for-channel end to end.
-        let composed = ChannelMap::fold(2, 2).then(ChannelMap::fold(2, 2), 2);
-        assert_eq!(routing(composed, 2, 2), vec![vec![0], vec![1]]);
     }
 
     #[test]

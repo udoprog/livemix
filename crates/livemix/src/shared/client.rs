@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{
-    BusId, ChainHost, ControlGroupId, ControlTarget, GraphLinkId, Link, MeterLevels, PluginId,
-    PortId, SampleTarget,
+    BusId, ChainHost, ControlGroupId, ControlTarget, GraphLinkId, MeterLevels, PluginId, PortId,
+    SampleTarget,
 };
 use parking_lot::Mutex;
 use system::EventFd;
@@ -53,8 +53,10 @@ pub enum ClientEvent {
     BusRemoved(BusId),
     /// Buses have been reordered.
     BusesReordered,
-    /// A link was added.
-    LinkUpdated(BusId, Link),
+    /// A source feeding a bus was added or changed.
+    BusInputUpdated(BusId, PortId),
+    /// A destination the bus mix is delivered to was added or changed.
+    BusOutputUpdated(BusId, PortId),
     /// A control target was assigned to a group.
     ControlTargetAssigned(ControlGroupId, ControlTarget),
     /// A control target was unassigned from a group.
@@ -269,8 +271,12 @@ impl SharedClient {
         for bus in shared.buses().lock().values() {
             queue.push_back(ClientEvent::BusUpdated(bus.id));
 
-            for &link in bus.links.keys() {
-                queue.push_back(ClientEvent::LinkUpdated(bus.id, link));
+            for &port in bus.inputs.keys() {
+                queue.push_back(ClientEvent::BusInputUpdated(bus.id, port));
+            }
+
+            for &port in bus.outputs.keys() {
+                queue.push_back(ClientEvent::BusOutputUpdated(bus.id, port));
             }
         }
 

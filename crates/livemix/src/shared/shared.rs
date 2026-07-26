@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, Link, MeterLevels, PluginId, PluginKind, PluginValue, PortId,
+    GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind, PluginValue, PortId,
     SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
@@ -171,8 +171,12 @@ impl Shared {
                 b.analyze,
             );
 
-            for (&link, data) in &b.links {
-                bus.links.insert(link, data.to_shared());
+            for (&port, data) in &b.inputs {
+                bus.inputs.insert(port, data.to_shared());
+            }
+
+            for (&port, data) in &b.outputs {
+                bus.outputs.insert(port, data.to_shared());
             }
 
             buses.insert(bus.id, bus);
@@ -433,11 +437,11 @@ impl<'a> SharedState<'a> {
                             changed = true;
                         }
                     }
-                    ControlTarget::BusLink { id, link } => {
+                    ControlTarget::BusInput { bus: id, port } => {
                         if let Some(bus) = buses.get_mut(&id) {
-                            if let Some(bus_link) = bus.links.get_mut(&link) {
-                                f(&mut bus_link.state);
-                                bus_link.control.store(bus_link.state);
+                            if let Some(input) = bus.inputs.get_mut(&port) {
+                                f(&mut input.state);
+                                input.control.store(input.state);
                                 changed = true;
                             }
                         }
@@ -518,6 +522,18 @@ impl<'a> SharedState<'a> {
 
             for id in removed {
                 self.inner.notify(ClientEvent::GraphLinkRemoved(id));
+            }
+
+            // Cascade into every bus that routed the port, mirroring the
+            // database's foreign keys. Observers learn of it from the port's own
+            // removal, which is what they key these links on.
+            {
+                let mut buses = self.inner.buses.lock();
+
+                for bus in buses.values_mut() {
+                    bus.inputs.remove(&port_id);
+                    bus.outputs.remove(&port_id);
+                }
             }
 
             self.drop_chain(ChainHost::Port { id: port_id });
@@ -685,28 +701,28 @@ impl<'a> SharedState<'a> {
         self.inner.mark_observers_state_dirty();
     }
 
-    /// Set the balance of a bus route.
+    /// Set the balance of one source feeding a bus.
     ///
     /// Takes the same coalescing path as [`Self::set_port_balance`]. Whether a
-    /// route has sides to sit between is decided by what it is delivered into,
-    /// which the mix already resolves per destination channel, so no layout is
+    /// source has sides to sit between is decided by the bus it is delivered
+    /// into, which the mix already resolves per bus channel, so no layout is
     /// checked here.
-    pub(crate) fn set_link_balance(&self, bus_id: BusId, link: Link, balance: f32) {
+    pub(crate) fn set_bus_input_balance(&self, bus_id: BusId, port: PortId, balance: f32) {
         let balance = api::clamp_balance(balance);
 
         {
             let mut buses = self.inner.buses.lock();
 
-            let Some(bus_link) = buses.get_mut(&bus_id).and_then(|b| b.links.get_mut(&link)) else {
+            let Some(input) = buses.get_mut(&bus_id).and_then(|b| b.inputs.get_mut(&port)) else {
                 return;
             };
 
-            if bus_link.balance == balance {
+            if input.balance == balance {
                 return;
             }
 
-            bus_link.balance = balance;
-            bus_link.balance_control.store(balance);
+            input.balance = balance;
+            input.balance_control.store(balance);
         }
 
         self.inner.mark_observers_state_dirty();
@@ -849,16 +865,22 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Set the volume for a port.
-    pub(crate) fn update_link(&self, bus_id: BusId, link: Link, f: impl FnOnce(&mut BusLink)) {
+    /// Edit one source feeding a bus, creating it if this is the first thing
+    /// said about it.
+    pub(crate) fn update_bus_input(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        f: impl FnOnce(&mut BusInput),
+    ) {
         let mut buses = self.buses().lock();
 
         let Some(entry) = buses.get_mut(&bus_id) else {
             return;
         };
 
-        let data = match entry.links.entry(link) {
-            Entry::Vacant(e) => e.insert(BusLink::default()),
+        let data = match entry.inputs.entry(port) {
+            Entry::Vacant(e) => e.insert(BusInput::default()),
             Entry::Occupied(e) => e.into_mut(),
         };
 
@@ -868,50 +890,88 @@ impl<'a> SharedState<'a> {
         // needs the event — a full notify.
         data.control.store(data.state);
 
-        self.inner.notify(ClientEvent::LinkUpdated(bus_id, link));
+        self.inner.notify(ClientEvent::BusInputUpdated(bus_id, port));
     }
 
-    /// Set where a bus link's meter (and analyzer) taps its signal.
-    pub(crate) fn set_link_meter_insertion(&self, bus_id: BusId, link: Link, meter: Insertion) {
-        self.update_link(bus_id, link, |l| l.meter_insertion = meter);
+    /// Set where a bus input's meter (and analyzer) taps its signal.
+    pub(crate) fn set_bus_input_meter_insertion(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        meter: Insertion,
+    ) {
+        self.update_bus_input(bus_id, port, |l| l.meter_insertion = meter);
     }
 
-    /// Set where a bus route injects the source signal, relative to the source
+    /// Set where a bus input reads the source signal, relative to the source
     /// fader.
-    pub(crate) fn set_link_insertion(&self, bus_id: BusId, link: Link, insertion: Insertion) {
-        self.update_link(bus_id, link, |l| l.insertion = insertion);
+    pub(crate) fn set_bus_input_insertion(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        insertion: Insertion,
+    ) {
+        self.update_bus_input(bus_id, port, |l| l.insertion = insertion);
     }
 
-    /// Set which source channels of a bus route feed which channels of the bus.
+    /// Set which source channels feed which channels of the bus.
     ///
     /// The route is enabled exactly while the map assigns something: ticking the
     /// first channel of an unused route brings it into the mix, and unticking
     /// its last one takes it back out. That keeps a mono route — a single cell —
     /// behaving as the plain on/off toggle it has always been.
-    pub(crate) fn set_link_channels(&self, bus_id: BusId, link: Link, channels: ChannelMap) {
-        // The map runs from the source port's channels to the destination
-        // port's, which is exactly the grid the routing matrix presents.
-        let (from, to) = {
-            let ports = self.inner.ports.lock();
+    pub(crate) fn set_bus_input_channels(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        channels: ChannelMap,
+    ) {
+        // The map runs from the source port's channels to the bus's, which is
+        // exactly the grid the input routing matrix presents.
+        let from = self
+            .inner
+            .ports
+            .lock()
+            .get(&port)
+            .map_or(1, |p| p.kind.channels());
 
-            (
-                ports.get(&link.from).map_or(1, |p| p.kind.channels()),
-                ports.get(&link.to).map_or(1, |p| p.kind.channels()),
-            )
-        };
-
-        let through = self
+        let to = self
             .inner
             .buses
             .lock()
             .get(&bus_id)
             .map_or(1, |b| b.kind.channels());
 
-        self.update_link(bus_id, link, |l| {
+        self.update_bus_input(bus_id, port, |l| {
             l.channels = channels;
             // An unset map always routes something, so resolve it first.
-            l.enabled = !channels.delivery(from, through, to).is_empty(from, to);
+            l.enabled = !channels.resolve(from, to).is_empty(from, to);
         });
+    }
+
+    /// Set which bus channels feed which channels of a destination port.
+    ///
+    /// The output side of a bus carries no fader, so unlike an input this is the
+    /// whole of what a destination is: a row that assigns nothing delivers
+    /// nothing, exactly as unticking the last cell of an input route does.
+    pub(crate) fn set_bus_output_channels(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        channels: ChannelMap,
+    ) {
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            bus.outputs.insert(port, BusOutput { channels });
+        }
+
+        self.inner
+            .notify(ClientEvent::BusOutputUpdated(bus_id, port));
     }
 
     /// Set where a bus master's meter (and analyzer) taps its signal.
@@ -1432,21 +1492,21 @@ impl SharedBuses<'_> {
     }
 }
 
-/// The settings for a bus port.
+/// One source feeding a bus.
 #[derive(Debug, Clone)]
-pub struct BusLink {
+pub struct BusInput {
     /// If the link is enabled.
     pub(crate) enabled: bool,
-    /// The state of the bus link.
+    /// The state of the link's own fader.
     pub(crate) state: State,
-    /// How this route sits between the channels it is delivered into, from -1
-    /// (fully left) through 0 (centred) to +1 (fully right). Balance lives on
-    /// the route rather than the bus: a bus is a set of routes with faders of
-    /// their own, and balance belongs beside a fader.
+    /// How this source sits between the bus channels it is delivered into, from
+    /// -1 (fully left) through 0 (centred) to +1 (fully right). Balance lives on
+    /// the link rather than the bus: a bus sums sources that each have a fader
+    /// of their own, and balance belongs beside a fader.
     pub(crate) balance: f32,
     /// Where this link's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
-    /// Where this route injects the source signal, relative to the source fader.
+    /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
     /// Which source channels feed which channels of the bus.
     pub(crate) channels: ChannelMap,
@@ -1461,8 +1521,8 @@ pub struct BusLink {
     pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
-impl BusLink {
-    /// Construct a bus link from its enabled flag and state, seeding the
+impl BusInput {
+    /// Construct a bus input from its enabled flag and state, seeding the
     /// lock-free control mirror.
     #[inline]
     pub(crate) fn new(
@@ -1488,7 +1548,7 @@ impl BusLink {
     }
 }
 
-impl Default for BusLink {
+impl Default for BusInput {
     #[inline]
     fn default() -> Self {
         Self::new(
@@ -1506,7 +1566,19 @@ impl Default for BusLink {
     }
 }
 
-/// A bus that can group a set of outputs.
+/// One destination the bus mix is delivered to.
+///
+/// The mix has already passed the master fader and both of its chains by the
+/// time it reaches here, so a destination is nothing but a channel assignment —
+/// no fader, no meter, no analyzer of its own.
+#[derive(Debug, Clone, Default)]
+pub struct BusOutput {
+    /// Which bus channels feed which channels of the destination.
+    pub(crate) channels: ChannelMap,
+}
+
+/// A bus: a mix of the sources routed into it, delivered to the ports routed out
+/// of it.
 pub struct Bus {
     /// The identifier of the bus.
     pub(crate) id: BusId,
@@ -1514,8 +1586,9 @@ pub struct Bus {
     pub(crate) order: u32,
     /// The name of the bus.
     pub(crate) name: String,
-    /// The channel layout of the bus, which is the default routing its links
-    /// take. A link with an explicit channel map overrides it.
+    /// The channel layout of the bus: how wide its mix is, and the default
+    /// routing the links on either side of it take. A link with an explicit
+    /// channel map overrides it.
     pub(crate) kind: Kind,
     /// The master state of the bus: the gain applied to every route through it,
     /// plus its mute and solo. A bus master is a fader like any other, so it
@@ -1525,8 +1598,10 @@ pub struct Bus {
     pub(crate) meter_insertion: Insertion,
     /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
-    /// Bus port settings.
-    pub(crate) links: HashMap<Link, BusLink>,
+    /// The sources feeding the bus, keyed by input port.
+    pub(crate) inputs: HashMap<PortId, BusInput>,
+    /// The destinations the mix is delivered to, keyed by output port.
+    pub(crate) outputs: HashMap<PortId, BusOutput>,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free meter level written by the audio backend.
@@ -1572,7 +1647,8 @@ impl Bus {
             state,
             meter_insertion,
             analyze,
-            links: HashMap::new(),
+            inputs: HashMap::new(),
+            outputs: HashMap::new(),
             control: AtomicState::shared(state),
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
@@ -1687,7 +1763,7 @@ impl Plugin {
     }
 }
 
-/// The state of a target, such as a [`Port`] or a [`BusLink`].
+/// The state of a target, such as a [`Port`] or a [`BusInput`].
 #[derive(Debug, Clone, Copy)]
 pub struct State {
     /// The gain for the target.

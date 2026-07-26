@@ -1,4 +1,4 @@
-use api::{BusId, ChannelMap, Direction, Link, PortId, SampleTarget};
+use api::{BusId, ChannelMap, Direction, PortId, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -11,7 +11,10 @@ pub(crate) enum Msg {
     SetWs(ws::Handle),
     SetGlobal(Global),
     OnResponse(Result<ws::RawPacket, ws::Error>),
-    SetLinkChannels(BusId, Link, ChannelMap),
+    /// Reassign which source channels feed which bus channels.
+    SetInputChannels(BusId, PortId, ChannelMap),
+    /// Reassign which bus channels feed which destination channels.
+    SetOutputChannels(BusId, PortId, ChannelMap),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -33,7 +36,7 @@ pub(crate) struct Routing {
     _global_handle: ContextHandle<Global>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
-    set_link_channels: ws::Request,
+    set_channels: ws::Request,
 }
 
 impl Component for Routing {
@@ -63,7 +66,7 @@ impl Component for Routing {
             _global_handle,
             errors,
             _errors_handle,
-            set_link_channels: ws::Request::default(),
+            set_channels: ws::Request::default(),
         }
     }
 
@@ -93,13 +96,27 @@ impl Component for Routing {
                     false
                 }
             },
-            Msg::SetLinkChannels(bus_id, link, channels) => {
-                self.set_link_channels = self
+            Msg::SetInputChannels(bus_id, from_port, channels) => {
+                self.set_channels = self
                     .ws
                     .request()
-                    .body(api::SetLinkChannelsRequest {
+                    .body(api::SetBusInputChannelsRequest {
                         bus_id,
-                        link,
+                        from_port,
+                        channels,
+                    })
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                true
+            }
+            Msg::SetOutputChannels(bus_id, to_port, channels) => {
+                self.set_channels = self
+                    .ws
+                    .request()
+                    .body(api::SetBusOutputChannelsRequest {
+                        bus_id,
+                        to_port,
                         channels,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
@@ -149,102 +166,149 @@ impl Component for Routing {
             }
 
             let bus_id = bus.id;
-            let bus_channels = bus.kind.channels();
+
+            // A bus is routed a side at a time, so it gets a matrix per side:
+            // sources onto its channels, then its channels onto destinations.
+            // The two are independent — nothing about a source reaches a
+            // destination except through the bus mix.
+            let input_matrix = html! {
+                <section class="table table-routing">
+                    <section class="table-row">
+                        <section class="table-cell">
+                            <span class="btn btn-input disabled">{"in"}</span>
+                        </section>
+
+                        {for bus.channels().map(|bus_channel| html! {
+                            <section class="table-cell column-header">
+                                <section class="rows">
+                                    <span class="bus-channel">{bus.channel_label(bus_channel)}</span>
+
+                                    <LineLevels
+                                        class="vertical-adjust"
+                                        target={SampleTarget::Bus { id: bus_id }}
+                                        channel={bus_channel} />
+                                </section>
+                            </section>
+                        })}
+                    </section>
+
+                    {for inputs.iter().map(|&(from, from_channel)| {
+                        let from_id = from.id;
+                        let shown = bus.input_delivery(from);
+
+                        html! {
+                            <section class="table-row">
+                                <section class="table-cell row-header">
+                                    <section class="rows">
+                                        <TextLink
+                                            to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
+                                            class="port-color"
+                                            style={from.color.border_style()}
+                                            title={format!("Only show all routes related to `{}`", from.name)}>
+                                            {from.channel_label(from_channel)}
+                                        </TextLink>
+
+                                        <LineLevels
+                                            target={SampleTarget::Port { id: from_id }}
+                                            channel={from_channel} />
+                                    </section>
+                                </section>
+
+                                {for bus.channels().map(|bus_channel| {
+                                    let checked = shown.get(from_channel, bus_channel);
+
+                                    // Ticking the first cell of an unused route
+                                    // brings it into the mix; unticking its last
+                                    // one takes it back out.
+                                    let channels = shown.with(from_channel, bus_channel, !checked);
+
+                                    let onclick = ctx.link().callback(move |()| {
+                                        Msg::SetInputChannels(bus_id, from_id, channels)
+                                    });
+
+                                    html! {
+                                        <section class="table-cell middle route">
+                                            <Toggle {checked} {onclick} />
+                                        </section>
+                                    }
+                                })}
+                            </section>
+                        }
+                    })}
+                </section>
+            };
+
+            let output_matrix = html! {
+                <section class="table table-routing">
+                    <section class="table-row">
+                        <section class="table-cell">
+                            <span class="btn btn-input disabled">{"out"}</span>
+                        </section>
+
+                        {for outputs.iter().map(|&(to, to_channel)| html! {
+                            <section class="table-cell column-header">
+                                <section class="rows">
+                                    <TextLink
+                                        to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                        class="port-color"
+                                        style={to.color.border_style()}
+                                        title={format!("Only show all routes related to `{}`", to.name)}>
+                                        {to.channel_label(to_channel)}
+                                    </TextLink>
+
+                                    <LineLevels
+                                        class="vertical-adjust"
+                                        target={SampleTarget::Port { id: to.id }}
+                                        channel={to_channel} />
+                                </section>
+                            </section>
+                        })}
+                    </section>
+
+                    {for bus.channels().map(|bus_channel| html! {
+                        <section class="table-row">
+                            <section class="table-cell row-header">
+                                <section class="rows">
+                                    <span class="bus-channel">{bus.channel_label(bus_channel)}</span>
+
+                                    <LineLevels
+                                        target={SampleTarget::Bus { id: bus_id }}
+                                        channel={bus_channel} />
+                                </section>
+                            </section>
+
+                            {for outputs.iter().map(|&(to, to_channel)| {
+                                let to_id = to.id;
+                                let shown = bus.output_delivery(to);
+                                let checked = shown.get(bus_channel, to_channel);
+                                let channels = shown.with(bus_channel, to_channel, !checked);
+
+                                let onclick = ctx.link().callback(move |()| {
+                                    Msg::SetOutputChannels(bus_id, to_id, channels)
+                                });
+
+                                html! {
+                                    <section class="table-cell middle route">
+                                        <Toggle {checked} {onclick} />
+                                    </section>
+                                }
+                            })}
+                        </section>
+                    })}
+                </section>
+            };
 
             let content = html! {
                 <div class="rows">
                     <h4>
                         <TextLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</TextLink>
                         {bus.kind.is_stereo().then(|| html! {
-                            <span class="btn btn-input disabled" title="Routes through this bus carry two channels">{"stereo"}</span>
+                            <span class="btn btn-input disabled" title="This bus mixes two channels">{"stereo"}</span>
                         })}
                     </h4>
 
-                    <section class="table table-routing">
-                        <section class="table-row">
-                            <section class="table-cell"></section>
-
-                            {for outputs.iter().map(|&(to, to_channel)| {
-                                html! {
-                                    <section class="table-cell column-header">
-                                        <section class="rows">
-                                            <TextLink
-                                                to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
-                                                class="port-color"
-                                                style={to.color.border_style()}
-                                                title={format!("Only show all routes related to `{}`", to.name)}>
-                                                {to.channel_label(to_channel)}
-                                            </TextLink>
-
-                                            <LineLevels
-                                                class="vertical-adjust"
-                                                target={SampleTarget::Port { id: to.id }}
-                                                channel={to_channel} />
-                                        </section>
-                                    </section>
-                                }
-                            })}
-                        </section>
-
-                        {for inputs.iter().map(|&(from, from_channel)| {
-                            let from_id = from.id;
-
-                            html! {
-                                <section class="table-row">
-                                    <section class="table-cell row-header">
-                                        <section class="rows">
-                                            <TextLink
-                                                to={Route::PortRouting { direction: Direction::Input, port_id: from.id }}
-                                                class="port-color"
-                                                style={from.color.border_style()}
-                                                title={format!("Only show all routes related to `{}`", from.name)}>
-                                                {from.channel_label(from_channel)}
-                                            </TextLink>
-
-                                            <LineLevels
-                                                target={SampleTarget::Port { id: from_id }}
-                                                channel={from_channel} />
-                                        </section>
-                                    </section>
-
-                                    {for outputs.iter().map(|&(to, to_channel)| {
-                                        let link = Link::new(from_id, to.id);
-                                        let state = bus.links.get(&link);
-
-                                        // The assignments as the grid shows them: a
-                                        // route nobody has touched shows the natural
-                                        // fold through the bus, and one that is off
-                                        // shows nothing at all.
-                                        let shown = match state {
-                                            Some(l) if l.enabled => l.channels.delivery(
-                                                from.kind.channels(),
-                                                bus_channels,
-                                                to.kind.channels(),
-                                            ),
-                                            _ => ChannelMap::NONE,
-                                        };
-
-                                        let checked = shown.get(from_channel, to_channel);
-
-                                        // Ticking the first cell of an unused route
-                                        // brings it into the mix; unticking its last
-                                        // one takes it back out.
-                                        let channels = shown.with(from_channel, to_channel, !checked);
-
-                                        let onclick = ctx.link().callback(move |()| {
-                                            Msg::SetLinkChannels(bus_id, link, channels)
-                                        });
-
-                                        html! {
-                                            <section class="table-cell middle route">
-                                                <Toggle {checked} {onclick} />
-                                            </section>
-                                        }
-                                    })}
-                                </section>
-                            }
-                        })}
-                    </section>
+                    {input_matrix}
+                    {output_matrix}
                 </div>
             };
 

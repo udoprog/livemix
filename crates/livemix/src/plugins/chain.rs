@@ -71,27 +71,12 @@ impl Slot {
 }
 
 /// An ordered run of plugins at one insertion point.
+#[derive(Default)]
 pub(crate) struct Chain {
     slots: Vec<Slot>,
     /// Whether any slot is enabled, kept alongside so a host can skip
     /// materializing a signal it would only hand straight back.
     active: bool,
-    /// Whether this chain's operating points reach the UI.
-    ///
-    /// A bus runs one copy of its chain per destination, all sharing the same
-    /// cells; only one of them may publish, or the transfer curve would flicker
-    /// between destinations and settle on neither.
-    publish: bool,
-}
-
-impl Default for Chain {
-    fn default() -> Self {
-        Self {
-            slots: Vec::new(),
-            active: false,
-            publish: true,
-        }
-    }
 }
 
 impl Chain {
@@ -121,9 +106,7 @@ impl Chain {
             let mut levels = Levels::default();
             slot.plugin.process(audio, aux, ctx, &mut levels);
 
-            if self.publish
-                && let Some((input, output)) = levels.get()
-            {
+            if let Some((input, output)) = levels.get() {
                 slot.levels.store(input, output);
             }
         }
@@ -212,14 +195,6 @@ impl Inserts {
     pub(crate) fn advance(&mut self, ctx: &Ctx) {
         self.pre.advance(ctx);
         self.post.advance(ctx);
-    }
-
-    /// Whether these chains' operating points reach the UI. See
-    /// [`Chain::publish`].
-    #[inline]
-    pub(crate) fn set_publish(&mut self, publish: bool) {
-        self.pre.publish = publish;
-        self.post.publish = publish;
     }
 
     /// Apply one setting delta to whichever insertion contains the plugin.

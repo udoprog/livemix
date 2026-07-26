@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use api::{BusId, ChainHost, Color, ControlTarget, Direction, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -31,7 +29,7 @@ pub(crate) enum Msg {
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
     SetPortBalance(PortId, f32),
-    SetLinkBalance(BusId, api::Link, f32),
+    SetBusInputBalance(BusId, PortId, f32),
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
     OpenConfig(ConfigTarget),
@@ -188,10 +186,10 @@ impl Component for Mix {
 
                 true
             }
-            Msg::SetLinkBalance(bus_id, link, balance) => {
-                let req = api::SetLinkBalanceRequest {
+            Msg::SetBusInputBalance(bus_id, from_port, balance) => {
+                let req = api::SetBusInputBalanceRequest {
                     bus_id,
-                    link,
+                    from_port,
                     balance,
                 };
 
@@ -250,21 +248,18 @@ impl Component for Mix {
 
         let bus = ctx.props().bus.and_then(|id| buses.get(&id));
 
-        let inputs = bus
-            .into_iter()
-            .flat_map(|b| {
-                b.links
-                    .iter()
-                    .flat_map(|(k, d)| d.enabled.then_some(k.from))
-            })
-            .collect::<HashSet<PortId>>();
+        // With a bus selected, only the ports it actually routes are shown: the
+        // sources feeding it on the input side, the destinations it delivers to
+        // on the output side.
+        let shows = |p: &crate::Port| match (bus, p.direction) {
+            (None, _) => true,
+            (Some(b), Direction::Input) => {
+                b.inputs.get(&p.id).is_some_and(|input| input.enabled)
+            }
+            (Some(b), Direction::Output) => b.delivers_to(p),
+        };
 
-        let outputs = bus
-            .into_iter()
-            .flat_map(|b| b.links.iter().flat_map(|(k, d)| d.enabled.then_some(k.to)))
-            .collect::<HashSet<PortId>>();
-
-        let direction_sliders = |direction: Direction, filters: &HashSet<PortId>| {
+        let direction_sliders = |direction: Direction| {
             let ports = self.global.ports().borrow();
 
             Some(html! {
@@ -273,20 +268,16 @@ impl Component for Mix {
 
                     <sliders>
                         {for ports.values().flat_map(|p| {
-                            if p.direction != direction {
-                                return None;
-                            }
-
-                            if bus.is_some() && !filters.contains(&p.id) {
+                            if p.direction != direction || !shows(p) {
                                 return None;
                             }
 
                             let port_id = p.id;
 
                             let base = MixPortState {
-                                gain: p.slider.gain,
-                                mute: p.slider.mute,
-                                solo: p.slider.solo,
+                                gain: p.fader.gain,
+                                mute: p.fader.mute,
+                                solo: p.fader.solo,
                             };
 
                             let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { gain, ..base }));
@@ -333,7 +324,7 @@ impl Component for Mix {
                             Some(html! {
                                 <Slider
                                     {ongain}
-                                    gain={p.slider.gain}
+                                    gain={p.fader.gain}
                                     {trim}
                                     {ontrim}
                                     {balance}
@@ -347,9 +338,9 @@ impl Component for Mix {
                                     channels={p.kind.channels()}
                                     sample_source={SampleSource::Port(port_id)}
                                     {onmute}
-                                    mute={p.slider.mute}
+                                    mute={p.fader.mute}
                                     {onsolo}
-                                    solo={p.slider.solo}
+                                    solo={p.fader.solo}
                                     {onanalyze}
                                     analyze={p.analyze}
                                     {onconfig}
@@ -380,24 +371,24 @@ impl Component for Mix {
         };
 
         let mut inner = VList::default();
-        inner.extend(direction_sliders(Direction::Input, &inputs));
+        inner.extend(direction_sliders(Direction::Input));
 
         if let Some(bus) = bus {
             let ports = self.global.ports().borrow();
 
             let mut links = Vec::new();
 
-            for (link, data) in bus.links.iter() {
+            for (port_id, data) in bus.inputs.iter() {
                 if !data.enabled {
                     continue;
                 }
 
-                if let (Some(from), Some(to)) = (ports.get(&link.from), ports.get(&link.to)) {
-                    links.push((*link, from, to));
+                if let Some(from) = ports.get(port_id) {
+                    links.push((from, data));
                 }
             }
 
-            links.sort_by_key(|(_, from, to)| (from.order, from.id, to.order, to.id));
+            links.sort_by_key(|(from, _)| (from.order, from.id));
 
             let bus_id = bus.id;
             let host = ChainHost::Bus { id: bus_id };
@@ -460,59 +451,56 @@ impl Component for Mix {
 
                     <sliders>
                         {master}
-                        {for links.into_iter().flat_map(|(link, from, to)| {
-                            let state = bus.links.get(&link)?;
+                        {for links.into_iter().map(|(from, state)| {
+                            let port = from.id;
+                            let target = ControlTarget::BusInput { bus: bus_id, port };
 
                             let base = MixPortState {
-                                gain: state.gain,
-                                mute: state.mute,
-                                solo: state.solo,
+                                gain: state.fader.gain,
+                                mute: state.fader.mute,
+                                solo: state.fader.solo,
                             };
 
-                            let ongain = ctx.link().callback(move |gain| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { gain, ..base }));
-                            let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { mute, ..base }));
-                            let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::BusLink { id: bus_id, link }, MixPortState { solo, ..base }));
-                            let onbalance = ctx.link().callback(move |balance| Msg::SetLinkBalance(bus_id, link, balance));
+                            let ongain = ctx.link().callback(move |gain| Msg::UpdateState(target, MixPortState { gain, ..base }));
+                            let onmute = ctx.link().callback(move |mute| Msg::UpdateState(target, MixPortState { mute, ..base }));
+                            let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(target, MixPortState { solo, ..base }));
+                            let onbalance = ctx.link().callback(move |balance| Msg::SetBusInputBalance(bus_id, port, balance));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
-                            let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::BusLink(bus_id, link)));
-
-                            let control_target = Some(ControlTarget::BusLink { id: bus_id, link });
+                            let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
 
                             // A route is balanced between the channels it is
-                            // delivered into, so it is the destination that has
-                            // to have two sides.
-                            let balance = to.kind.is_stereo().then_some(state.balance);
+                            // delivered into, which is now the bus itself, so it
+                            // is the bus that has to have two sides.
+                            let balance = bus.kind.is_stereo().then_some(state.balance);
 
-                            Some(html! {
+                            html! {
                                 <Slider
                                     {ongain}
-                                    gain={state.gain}
+                                    gain={state.fader.gain}
                                     {balance}
                                     {onbalance}
                                     disabled={!ctx.props().ready}
                                     from={from.name.clone()}
                                     from_color={from.color}
-                                    to={to.name.clone()}
-                                    to_color={to.color}
-                                    channel={to.channel}
+                                    to={bus.name.clone()}
                                     channels={from.kind.channels()}
-                                    sample_source={SampleSource::Bus(bus_id, link)}
+                                    sample_source={SampleSource::BusInput(bus_id, port)}
                                     {onmute}
-                                    mute={state.mute}
+                                    mute={state.fader.mute}
                                     {onsolo}
-                                    solo={state.solo}
+                                    solo={state.fader.solo}
                                     {onanalyze}
                                     analyze={bus.analyze}
                                     {onconfig}
-                                    {control_target} />
-                            })
+                                    control_target={target} />
+                            }
                         })}
                     </sliders>
                 </group>
             });
         }
 
-        inner.extend(direction_sliders(Direction::Output, &outputs));
+        inner.extend(direction_sliders(Direction::Output));
 
         let buses = buses.values().into_iter().map(|bus| {
             let bus_id = bus.id;

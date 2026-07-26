@@ -23,7 +23,7 @@ use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{Buses, GraphLinks, Mix, NavExtra, NavLink, Ports, Routing};
-pub(crate) use self::state::{BusLink, Global, GlobalSamples, Port};
+pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
 pub(crate) enum Route {
@@ -228,6 +228,15 @@ impl Component for App {
                     }
                     api::StateEvent::PortRemoved(api::PortRemovedEvent { port_id }) => {
                         self.global.ports().borrow_mut().remove(&port_id);
+
+                        // The server cascades a removed port out of every bus it
+                        // was routed through and sends no event per link, so the
+                        // same cascade happens here.
+                        for bus in self.global.buses().borrow_mut().values_mut() {
+                            bus.inputs.remove(&port_id);
+                            bus.outputs.remove(&port_id);
+                        }
+
                         let host = api::ChainHost::Port { id: port_id };
                         self.global.plugins().borrow_mut().remove_host(host);
                         self.close_plugin_window(host);
@@ -260,9 +269,7 @@ impl Component for App {
                             port.meter = meter;
                             port.trim = trim;
                             port.balance = balance;
-                            port.slider.gain = gain;
-                            port.slider.mute = mute;
-                            port.slider.solo = solo;
+                            port.fader = Fader { gain, mute, solo };
                         }
                         Entry::Vacant(e) => {
                             e.insert(Port {
@@ -277,13 +284,7 @@ impl Component for App {
                                 meter,
                                 trim,
                                 balance,
-                                slider: BusLink {
-                                    enabled: true,
-                                    gain,
-                                    mute,
-                                    solo,
-                                    ..BusLink::default()
-                                },
+                                fader: Fader { gain, mute, solo },
                             });
                         }
                     },
@@ -301,9 +302,7 @@ impl Component for App {
                         Entry::Occupied(e) => {
                             let b = e.into_mut();
 
-                            if b.master.gain == gain
-                                && b.master.mute == mute
-                                && b.master.solo == solo
+                            if b.master == (Fader { gain, mute, solo })
                                 && b.name == name
                                 && b.order == order
                                 && b.kind == kind
@@ -318,9 +317,7 @@ impl Component for App {
                             b.order = order;
                             b.meter = meter;
                             b.analyze = analyze;
-                            b.master.gain = gain;
-                            b.master.mute = mute;
-                            b.master.solo = solo;
+                            b.master = Fader { gain, mute, solo };
                         }
                         Entry::Vacant(e) => {
                             e.insert(state::Bus {
@@ -330,14 +327,9 @@ impl Component for App {
                                 kind,
                                 meter,
                                 analyze,
-                                master: BusLink {
-                                    enabled: true,
-                                    gain,
-                                    mute,
-                                    solo,
-                                    ..BusLink::default()
-                                },
-                                links: HashMap::new(),
+                                master: Fader { gain, mute, solo },
+                                inputs: HashMap::new(),
+                                outputs: HashMap::new(),
                             });
                         }
                     },
@@ -374,9 +366,9 @@ impl Component for App {
                     api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent { key, payload }) => {
                         self.global.configs().borrow_mut().insert(key, payload);
                     }
-                    api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
+                    api::StateEvent::BusInputUpdated(api::BusInputUpdatedEvent {
                         bus_id,
-                        link,
+                        from_port,
                         enabled,
                         gain,
                         balance,
@@ -389,16 +381,28 @@ impl Component for App {
                         let mut buses = self.global.buses().borrow_mut();
 
                         if let Some(bus) = buses.get_mut(&bus_id) {
-                            let link = bus.links.entry(link).or_insert_with(BusLink::default);
+                            bus.inputs.insert(
+                                from_port,
+                                state::BusInput {
+                                    enabled,
+                                    fader: Fader { gain, mute, solo },
+                                    balance,
+                                    meter,
+                                    insertion,
+                                    channels,
+                                },
+                            );
+                        }
+                    }
+                    api::StateEvent::BusOutputUpdated(api::BusOutputUpdatedEvent {
+                        bus_id,
+                        to_port,
+                        channels,
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
 
-                            link.enabled = enabled;
-                            link.gain = gain;
-                            link.balance = balance;
-                            link.mute = mute;
-                            link.solo = solo;
-                            link.meter = meter;
-                            link.insertion = insertion;
-                            link.channels = channels;
+                        if let Some(bus) = buses.get_mut(&bus_id) {
+                            bus.outputs.insert(to_port, state::BusOutput { channels });
                         }
                     }
                     api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {

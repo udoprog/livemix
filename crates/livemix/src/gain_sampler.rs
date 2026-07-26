@@ -63,13 +63,18 @@ impl GainSampler {
                 self.samples
                     .push((SampleTarget::Bus { id: b.id }, b.meter.load()));
 
-                for (&link, bl) in b.links.iter() {
-                    if !bl.enabled {
+                for (&port, bi) in b.inputs.iter() {
+                    if !bi.enabled {
                         continue;
                     }
 
-                    self.samples
-                        .push((SampleTarget::BusLink { id: b.id, link }, bl.meter.load()));
+                    self.samples.push((
+                        SampleTarget::BusInput {
+                            bus: b.id,
+                            port,
+                        },
+                        bi.meter.load(),
+                    ));
                 }
             }
         }

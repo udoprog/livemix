@@ -523,33 +523,25 @@ impl Component for Rta {
                 ));
 
                 // Sort links for a stable trace order across frames.
-                let mut links: Vec<_> = b.links.iter().filter(|(_, l)| l.enabled).collect();
-                links.sort_by_key(|(link, _)| (link.from, link.to));
+                let mut links: Vec<_> = b
+                    .inputs
+                    .iter()
+                    .filter(|(_, l)| l.enabled)
+                    .map(|(&port, _)| port)
+                    .collect();
 
-                let multi = links.len() > 1;
+                links.sort();
 
-                for (link, _) in links {
-                    let name = if multi {
-                        if let Some(to) = ports.get(&link.to) {
-                            format!("{} · {}", b.name, to.name)
-                        } else {
-                            b.name.clone()
-                        }
-                    } else {
-                        b.name.clone()
+                for port in links {
+                    let name = match ports.get(&port) {
+                        Some(from) => format!("{} · {}", b.name, from.name),
+                        None => b.name.clone(),
                     };
 
-                    // A route is a signal on its way through the bus, not a chain
+                    // A route is a signal on its way into the bus, not a chain
                     // host of its own: what shapes it is the source's chain and the
                     // bus's, which are already drawn against their own traces.
-                    targets.push((
-                        SampleTarget::BusLink {
-                            id: b.id,
-                            link: *link,
-                        },
-                        name,
-                        None,
-                    ));
+                    targets.push((SampleTarget::BusInput { bus: b.id, port }, name, None));
                 }
             }
         }
@@ -988,17 +980,17 @@ fn target_name(global: &Global, target: SampleTarget) -> String {
             .get(&id)
             .map(|bus| format!("{} master", bus.name))
             .unwrap_or_else(|| "Bus master".to_owned()),
-        SampleTarget::BusLink { id, link } => {
+        SampleTarget::BusInput { bus, port } => {
             let bus = global
                 .buses()
                 .borrow()
-                .get(&id)
+                .get(&bus)
                 .map(|bus| bus.name.clone())
                 .unwrap_or_else(|| "Bus".to_owned());
             let port = global
                 .ports()
                 .borrow()
-                .get(&link.to)
+                .get(&port)
                 .map(|port| port.name.clone());
 
             port.map(|port| format!("{bus} · {port}")).unwrap_or(bus)

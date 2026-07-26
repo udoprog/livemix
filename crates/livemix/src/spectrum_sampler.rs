@@ -86,14 +86,14 @@ impl SpectrumSampler {
                     self.frame.push_cell(target, &b.spectrum);
                 }
 
-                for (&link, bl) in b.links.iter() {
-                    let target = SampleTarget::BusLink { id: b.id, link };
+                for (&port, bi) in b.inputs.iter() {
+                    let target = SampleTarget::BusInput { bus: b.id, port };
 
-                    if !bl.enabled || (!b.analyze && !requested.contains(&target)) {
+                    if !bi.enabled || (!b.analyze && !requested.contains(&target)) {
                         continue;
                     }
 
-                    self.frame.push_cell(target, &bl.spectrum);
+                    self.frame.push_cell(target, &bi.spectrum);
                 }
             }
         }

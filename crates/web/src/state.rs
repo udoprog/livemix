@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, Link, MeterLevels, PluginId, PluginKind, PluginLevels,
-    PluginValue, PortId, SampleTarget,
+    GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind, PluginLevels, PluginValue,
+    PortId, SampleTarget,
 };
 
 #[derive(Debug)]
@@ -14,16 +14,72 @@ pub(crate) struct Bus {
     pub(crate) id: BusId,
     pub(crate) order: u32,
     pub(crate) name: String,
-    /// The channel layout of the bus, which is the default routing its links
-    /// take. A link with an explicit channel map overrides it.
+    /// The channel layout of the bus: how wide its mix is, and the default
+    /// routing the links on either side of it take. A link with an explicit
+    /// channel map overrides it.
     pub(crate) kind: Kind,
     /// Whether spectrum analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
     /// Where the bus master's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
     /// The bus master fader, carrying the same state as any other fader.
-    pub(crate) master: BusLink,
-    pub(crate) links: HashMap<Link, BusLink>,
+    pub(crate) master: Fader,
+    /// The sources feeding the bus, keyed by input port.
+    pub(crate) inputs: HashMap<PortId, BusInput>,
+    /// The destinations the mix is delivered to, keyed by output port.
+    pub(crate) outputs: HashMap<PortId, BusOutput>,
+}
+
+impl Bus {
+    /// The bus channels, as indices.
+    #[inline]
+    pub(crate) fn channels(&self) -> std::ops::Range<usize> {
+        0..self.kind.channels()
+    }
+
+    /// The label for one channel of this bus.
+    ///
+    /// A mono bus is just its name; a stereo one names its sides, the same way a
+    /// stereo port does.
+    pub(crate) fn channel_label(&self, channel: usize) -> String {
+        if !self.kind.is_stereo() {
+            return self.name.clone();
+        }
+
+        let side = if channel == 0 { "L" } else { "R" };
+        format!("{} {side}", self.name)
+    }
+
+    /// The assignments an input link shows in the routing matrix: what it
+    /// actually delivers, or nothing at all when it is disabled.
+    pub(crate) fn input_delivery(&self, from: &Port) -> ChannelMap {
+        match self.inputs.get(&from.id) {
+            Some(input) if input.enabled => input
+                .channels
+                .resolve(from.kind.channels(), self.kind.channels()),
+            _ => ChannelMap::NONE,
+        }
+    }
+
+    /// The assignments an output link shows in the routing matrix. A
+    /// destination that was never routed has no row, which is the same as one
+    /// that assigns nothing.
+    pub(crate) fn output_delivery(&self, to: &Port) -> ChannelMap {
+        match self.outputs.get(&to.id) {
+            Some(output) => output
+                .channels
+                .resolve(self.kind.channels(), to.kind.channels()),
+            None => ChannelMap::NONE,
+        }
+    }
+
+    /// Whether the mix reaches `to` at all.
+    #[inline]
+    pub(crate) fn delivers_to(&self, to: &Port) -> bool {
+        !self
+            .output_delivery(to)
+            .is_empty(self.kind.channels(), to.kind.channels())
+    }
 }
 
 #[derive(Debug)]
@@ -52,7 +108,7 @@ pub(crate) struct Port {
     /// applies it.
     pub(crate) balance: f32,
     /// The knob associated with the port.
-    pub(crate) slider: BusLink,
+    pub(crate) fader: Fader,
 }
 
 impl Port {
@@ -76,20 +132,37 @@ impl Port {
     }
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct BusLink {
-    pub(crate) enabled: bool,
+/// The state every fader carries, whatever it sits on.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Fader {
     pub(crate) gain: f32,
-    /// How the route sits between the channels it is delivered into, from -1
-    /// (fully left) through 0 (centred) to +1 (fully right).
-    pub(crate) balance: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
+}
+
+/// One source feeding a bus.
+#[derive(Debug, Default)]
+pub(crate) struct BusInput {
+    pub(crate) enabled: bool,
+    /// The link's own fader, ahead of the bus master.
+    pub(crate) fader: Fader,
+    /// How the source sits between the bus channels it is delivered into, from
+    /// -1 (fully left) through 0 (centred) to +1 (fully right).
+    pub(crate) balance: f32,
     /// Where the link's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
-    /// Where this route injects the source signal, relative to the source fader.
+    /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
-    /// Which source channels feed which destination channels.
+    /// Which source channels feed which channels of the bus.
+    pub(crate) channels: ChannelMap,
+}
+
+/// One destination the bus mix is delivered to.
+///
+/// The mix has already passed the master fader and its chains by the time it
+/// gets here, so a destination is nothing but a channel assignment.
+#[derive(Debug, Default)]
+pub(crate) struct BusOutput {
     pub(crate) channels: ChannelMap,
 }
 
@@ -591,6 +664,13 @@ impl<I, T> ById<I, T> {
     #[inline]
     pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
         self.data.iter()
+    }
+
+    /// Iterate mutably over the collection. Order is fixed by [`Self::sort`], so
+    /// this must not touch anything the ordering is derived from.
+    #[inline]
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.data.iter_mut()
     }
 }
 

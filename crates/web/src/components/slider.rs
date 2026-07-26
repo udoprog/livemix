@@ -292,7 +292,7 @@ impl Component for Slider {
         // Generate data-test attributes for slider root based on control target
         let data_target_type = match ctx.props().control_target {
             Some(ControlTarget::Port { .. }) => "port",
-            Some(ControlTarget::BusLink { .. }) => "bus-link",
+            Some(ControlTarget::BusInput { .. }) => "bus-input",
             Some(ControlTarget::Bus { .. }) => "bus",
             _ => "unknown",
         };

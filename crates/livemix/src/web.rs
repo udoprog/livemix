@@ -111,25 +111,23 @@ async fn handler(
                     server
                         .broadcast(api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }))?;
                 }
-                ClientEvent::LinkUpdated(bus_id, link) => {
-                    let ports = shared.shared_buses();
+                ClientEvent::BusInputUpdated(bus_id, from_port) => {
+                    let buses = shared.shared_buses();
 
-                    let Some(p) = ports.get(&bus_id).and_then(|b| b.links.get(&link)) else {
+                    let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&from_port)) else {
                         continue;
                     };
 
-                    server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
-                        bus_id,
-                        link,
-                        enabled: p.enabled,
-                        gain: p.state.gain,
-                        balance: p.balance,
-                        mute: p.state.mute,
-                        solo: p.state.solo,
-                        meter: p.meter_insertion,
-                        insertion: p.insertion,
-                        channels: p.channels,
-                    }))?;
+                    server.broadcast(bus_input_event(bus_id, from_port, bi))?;
+                }
+                ClientEvent::BusOutputUpdated(bus_id, to_port) => {
+                    let buses = shared.shared_buses();
+
+                    let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&to_port)) else {
+                        continue;
+                    };
+
+                    server.broadcast(bus_output_event(bus_id, to_port, bo))?;
                 }
                 ClientEvent::PortsReordered => {
                     let ports = shared.ports().lock();
@@ -300,19 +298,12 @@ async fn handler(
             for b in buses.values() {
                 server.broadcast(bus_event(b.id, b))?;
 
-                for (link, bl) in b.links.iter() {
-                    server.broadcast(api::StateEvent::LinkUpdated(api::LinkUpdatedEvent {
-                        bus_id: b.id,
-                        link: *link,
-                        enabled: bl.enabled,
-                        gain: bl.state.gain,
-                        balance: bl.balance,
-                        mute: bl.state.mute,
-                        solo: bl.state.solo,
-                        meter: bl.meter_insertion,
-                        insertion: bl.insertion,
-                        channels: bl.channels,
-                    }))?;
+                for (&port, bi) in b.inputs.iter() {
+                    server.broadcast(bus_input_event(b.id, port, bi))?;
+                }
+
+                for (&port, bo) in b.outputs.iter() {
+                    server.broadcast(bus_output_event(b.id, port, bo))?;
                 }
             }
 
@@ -343,6 +334,39 @@ async fn handler(
             solo: bus.state.solo,
             meter: bus.meter_insertion,
             analyze: bus.analyze,
+        })
+    }
+
+    /// The wire form of one source feeding a bus.
+    fn bus_input_event(
+        bus_id: api::BusId,
+        from_port: api::PortId,
+        bi: &shared::BusInput,
+    ) -> api::StateEvent {
+        api::StateEvent::BusInputUpdated(api::BusInputUpdatedEvent {
+            bus_id,
+            from_port,
+            enabled: bi.enabled,
+            gain: bi.state.gain,
+            balance: bi.balance,
+            mute: bi.state.mute,
+            solo: bi.state.solo,
+            meter: bi.meter_insertion,
+            insertion: bi.insertion,
+            channels: bi.channels,
+        })
+    }
+
+    /// The wire form of one destination the bus mix is delivered to.
+    fn bus_output_event(
+        bus_id: api::BusId,
+        to_port: api::PortId,
+        bo: &shared::BusOutput,
+    ) -> api::StateEvent {
+        api::StateEvent::BusOutputUpdated(api::BusOutputUpdatedEvent {
+            bus_id,
+            to_port,
+            channels: bo.channels,
         })
     }
 
@@ -685,56 +709,69 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetLinkBalance => {
-                let Some(request) = incoming.read::<api::SetLinkBalanceRequest>() else {
+            api::Request::SetBusInputBalance => {
+                let Some(request) = incoming.read::<api::SetBusInputBalanceRequest>() else {
                     return Ok(());
                 };
 
-                self.client.shared().set_link_balance(
+                self.client.shared().set_bus_input_balance(
                     request.bus_id,
-                    request.link,
+                    request.from_port,
                     request.balance,
                 );
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetLinkMeter => {
-                let Some(request) = incoming.read::<api::SetLinkMeterRequest>() else {
+            api::Request::SetBusInputMeter => {
+                let Some(request) = incoming.read::<api::SetBusInputMeterRequest>() else {
                     return Ok(());
                 };
 
                 // A route has no chain of its own for a tap to sit after, so its
                 // meter only has the two fader-relative points; anything else is
                 // narrowed to the side of the fader it named.
-                self.client.shared().set_link_meter_insertion(
+                self.client.shared().set_bus_input_meter_insertion(
                     request.bus_id,
-                    request.link,
+                    request.from_port,
                     request.meter.to_chain(),
                 );
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetLinkInsertion => {
-                let Some(request) = incoming.read::<api::SetLinkInsertionRequest>() else {
+            api::Request::SetBusInputInsertion => {
+                let Some(request) = incoming.read::<api::SetBusInputInsertionRequest>() else {
                     return Ok(());
                 };
 
-                self.client.shared().set_link_insertion(
+                self.client.shared().set_bus_input_insertion(
                     request.bus_id,
-                    request.link,
+                    request.from_port,
                     request.insertion,
                 );
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetLinkChannels => {
-                let Some(request) = incoming.read::<api::SetLinkChannelsRequest>() else {
+            api::Request::SetBusInputChannels => {
+                let Some(request) = incoming.read::<api::SetBusInputChannelsRequest>() else {
                     return Ok(());
                 };
 
-                self.client.shared().set_link_channels(
+                self.client.shared().set_bus_input_channels(
                     request.bus_id,
-                    request.link,
+                    request.from_port,
+                    request.channels,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusOutputChannels => {
+                let Some(request) = incoming.read::<api::SetBusOutputChannelsRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_bus_output_channels(
+                    request.bus_id,
+                    request.to_port,
                     request.channels,
                 );
 

@@ -104,6 +104,13 @@ td, .table-cell {
             user-select: none;
             white-space: nowrap;
         }
+
+        // A bus channel labels one side of the bus itself rather than a port, so
+        // it is not a link to anywhere and carries no port colour — but it sits
+        // in the same headers and has to line up with them.
+        .bus-channel {
+            padding: 0.125em;
+        }
     }
 }
 

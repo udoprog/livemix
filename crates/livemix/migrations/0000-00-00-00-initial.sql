@@ -8,7 +8,7 @@ VALUES ('layout', '{"version":1,"windows":[]}');
 
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY,
-    direction TEXT NOT NULL,
+    direction INTEGER NOT NULL,
     ord INTEGER NOT NULL DEFAULT 0,
     channel TEXT NOT NULL DEFAULT 'UNKNOWN',
     color TEXT NOT NULL DEFAULT '#000000',
@@ -35,10 +35,9 @@ CREATE TABLE buses (
     kind INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
-CREATE TABLE bus_links (
+CREATE TABLE bus_input_links (
     bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
     from_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     enabled INTEGER NOT NULL DEFAULT 0,
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
@@ -47,7 +46,14 @@ CREATE TABLE bus_links (
     meter INTEGER NOT NULL DEFAULT 0,
     insertion INTEGER NOT NULL DEFAULT 0,
     channels INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (bus_id, from_port, to_port)
+    PRIMARY KEY (bus_id, from_port)
+) STRICT;
+
+CREATE TABLE bus_output_links (
+    bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
+    to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (bus_id, to_port)
 ) STRICT;
 
 CREATE TABLE control_groups (
@@ -66,7 +72,7 @@ CREATE TABLE control_targets (
 CREATE TABLE graph_links (
     id INTEGER PRIMARY KEY,
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
-    direction TEXT NOT NULL,
+    direction INTEGER NOT NULL,
     node_name TEXT NOT NULL,
     port_name TEXT NOT NULL,
     object_path TEXT,

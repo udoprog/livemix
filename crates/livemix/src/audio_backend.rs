@@ -9,10 +9,9 @@ use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, Link as ApiLink,
-    MAX_CHANNELS, MeterLevels, PluginId, PluginValue, PortId as ApiPortId, SampleTarget,
+    BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS,
+    MeterLevels, PluginId, PluginValue, PortId as ApiPortId, SampleTarget,
 };
-use bittle::{Bits, BitsMut};
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{
     ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Port, PortId,
@@ -452,15 +451,10 @@ impl Analysis {
         self.idling = true;
     }
 
-    /// Fold `block` into the channel's meter only, leaving the analysis window
-    /// alone.
+    /// Fold `block` into the channel's meter, leaving the analysis window alone.
     ///
-    /// Used where one target is metered from several signals in turn — a bus's
-    /// contribution to each of its destinations. The meter is a peak, so feeding
-    /// it repeatedly shows the loudest of them, which is what a bus master meter
-    /// should read. A spectrum window has no such reading: pushing several
-    /// signals into it would interleave them into a spectrum of nothing, so only
-    /// the leading signal goes through [`Analysis::feed`].
+    /// The meter half of [`Analysis::feed`], which is all a target that has
+    /// analysis disabled pays for.
     fn feed_meter(&mut self, channel: usize, block: &[f32], scale: f32) {
         let Some(meter) = self.meters.get_mut(channel) else {
             return;
@@ -821,23 +815,39 @@ impl OutputPort {
     }
 }
 
-/// The processing state of one route through a bus, from an input port to an
-/// output port.
+/// The processing state of one source feeding a bus.
 #[derive(Default, Clone)]
-struct BusMix {
-    from: ApiPortId,
-    to: ApiPortId,
-    /// Where this route injects the source signal, relative to the source
-    /// fader.
+struct BusInputMix {
+    /// The api-level identifier of the source port.
+    port: ApiPortId,
+    /// Whether this source is routed into the bus at all.
+    enabled: bool,
+    /// Where this route reads the source signal, relative to the source fader.
     insertion: Insertion,
-    /// Which source channels feed which destination channels. Unset means the
-    /// natural fold through the bus applies.
+    /// Which source channels feed which bus channels. Unset means the natural
+    /// fold between the two layouts applies.
     channels: ChannelMap,
     dynamics: Dynamics,
-    /// How this route sits between the channels it is delivered into, applied
-    /// alongside its own fader.
+    /// How this source sits between the bus channels it is delivered into,
+    /// applied alongside its own fader.
     balance: Balance,
     analysis: Analysis,
+}
+
+/// The processing state of one destination the bus mix is delivered to.
+///
+/// The mix has already passed the master fader and both of its chains, so a
+/// destination is nothing but a channel assignment.
+#[derive(Default, Clone)]
+struct BusOutputMix {
+    /// The api-level identifier of the destination port.
+    port: ApiPortId,
+    /// Whether this slot is a destination of the bus at all, as opposed to a
+    /// port that merely shares its index.
+    routed: bool,
+    /// Which bus channels feed which destination channels. A map that assigns
+    /// nothing delivers nothing, which the mix resolves rather than this flag.
+    channels: ChannelMap,
 }
 
 pub struct AudioBackend<'a, P> {
@@ -1202,229 +1212,85 @@ impl BusId {
     }
 }
 
-struct Matrix<T> {
-    data: Vec<Vec<T>>,
-}
-
-impl<T> Matrix<T> {
-    fn new() -> Self {
-        let mut data = Vec::with_capacity(64);
-
-        // Pre-size buffers to avoid future allocations.
-        for _ in 0..64 {
-            data.push(Vec::with_capacity(64));
-        }
-
-        Self { data }
-    }
-
-    #[inline]
-    fn reserve(&mut self, x: usize, y: usize, default: T)
-    where
-        T: Clone,
-    {
-        let needed_x = x.saturating_add(1);
-
-        if needed_x >= self.data.len() {
-            self.data.resize(needed_x, Vec::new());
-        }
-
-        let Some(line) = self.data.get_mut(x) else {
-            return;
-        };
-
-        let needed_y = y.saturating_add(1);
-
-        if needed_y >= line.len() {
-            line.resize(needed_y, default);
-        }
-    }
-
-    #[inline]
-    fn get_mut(&mut self, x: usize, y: usize) -> Option<&mut T> {
-        self.data.get_mut(x)?.get_mut(y)
-    }
-
-    #[inline]
-    fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.data.iter_mut().flat_map(|row| row.iter_mut())
-    }
-
-    #[inline]
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        self.data.iter().flat_map(|row| row.iter())
-    }
-
-    /// Every row, so a column-wise summary can be built from them.
-    #[inline]
-    fn iter_rows(&self) -> impl Iterator<Item = &[T]> {
-        self.data.iter().map(Vec::as_slice)
-    }
-}
-
-impl<T> Matrix<T>
-where
-    [T]: BitsMut,
-{
-    #[inline]
-    fn set_bit(&mut self, x: u32, y: u32)
-    where
-        T: Default + Copy,
-    {
-        let needed_x = (x as usize).saturating_add(1);
-
-        if needed_x >= self.data.len() {
-            self.data.resize(needed_x, Vec::new());
-        }
-
-        let Some(line) = self.data.get_mut(x as usize) else {
-            return;
-        };
-
-        let needed_y = ((y as usize) / (mem::size_of::<T>() * 8)).saturating_add(1);
-
-        if needed_y >= line.len() {
-            line.resize(needed_y, T::default());
-        }
-
-        line.set_bit(y);
-    }
-
-    #[inline]
-    fn clear_bit(&mut self, x: u32, y: u32) {
-        if let Some(line) = self.data.get_mut(x as usize) {
-            if line.is_empty() {
-                return;
-            }
-
-            line.clear_bit(y);
-        }
-    }
-
-    #[inline]
-    fn clear_row_bit(&mut self, index: u32) {
-        if let Some(line) = self.data.get_mut(index as usize) {
-            line.clear_bits();
-        }
-    }
-
-    #[inline]
-    fn clear_column_bit(&mut self, index: u32) {
-        for line in &mut self.data[..] {
-            if !line.is_empty() {
-                line.clear_bit(index);
-            }
-        }
-    }
-}
-
-/// A bus's processing state for one destination output port.
+/// A bus: one mix, as wide as its own channel layout, summed from the sources
+/// routed into it and delivered to the ports routed out of it.
 ///
-/// A bus is a matrix of crosspoints, not a summing bus, so the only signal it
-/// has that a plugin could act on is its contribution to a particular
-/// destination. That is what this holds — which means a bus feeding several
-/// destinations runs its chain once per destination, with shared parameters and
-/// independent state. For the single-destination bus that is exactly what one
-/// would expect; for several, each destination gets its own compressor
-/// responding to what actually reaches it.
-#[derive(Default)]
-struct BusDest {
-    /// The chains around the bus master fader.
-    inserts: Inserts,
-    /// Enabled input slots for each destination, rebuilt with `dests` so a
-    /// sparse destination does not scan every graph input in the callback.
-    sources: Vec<usize>,
-}
-
+/// Both sides are indexed by port slot, so a route is found without a search and
+/// survives a port changing its layout. The two `..._slots` lists are the sparse
+/// set of enabled entries, rebuilt on the control plane so the callback never
+/// scans a slot that routes nothing.
 struct BusData {
     /// The associated bus identifier.
     id: ApiBusId,
-    // Which (input, output) pairs are enabled.
-    routes: Matrix<u64>,
-    // The state of every route in the bus, indexed by (input, output).
-    links: Matrix<BusMix>,
-    // The output slots this bus feeds: the union of every enabled row of
-    // `routes`, recomputed on the control plane so the mix can walk
-    // destinations without scanning the whole matrix.
-    dests: Vec<u64>,
-    // Per-destination processing state, indexed by output slot.
-    dest_state: Vec<BusDest>,
-    // The bus's contribution to the destination currently being mixed. One
-    // buffer set is enough: destinations are processed one after another.
+    // Every source ever routed into this bus, indexed by input slot.
+    inputs: Vec<BusInputMix>,
+    // The input slots that are actually enabled.
+    input_slots: Vec<usize>,
+    // Every destination ever routed out of this bus, indexed by output slot.
+    outputs: Vec<BusOutputMix>,
+    // The output slots that are actually enabled.
+    output_slots: Vec<usize>,
+    // The bus mix for this cycle, `kind.channels()` wide.
     scratch: Scratch,
-    // Master state of the bus: the gain applied to every route through it, plus
-    // its mute and solo. Polled from its own lock-free cell exactly like a port
+    // The chains around the bus master fader. A bus sums its sources into one
+    // signal, so there is one chain to run over it however many destinations it
+    // is then delivered to.
+    inserts: Inserts,
+    // Master state of the bus: the gain applied to the summed signal, plus its
+    // mute and solo. Polled from its own lock-free cell exactly like a port
     // fader.
     dynamics: Dynamics,
     // Peak metering and analysis of the bus master signal.
     analysis: Analysis,
-    // The channel layout of the bus. It decides how a route with no channel
-    // map of its own reaches its destination: a mono bus sums a stereo source
-    // on the way through, a stereo bus keeps both channels apart. A route that
-    // carries an explicit map ignores it.
+    // The channel layout of the bus, and so the width of its mix. It decides
+    // what a link with no channel map of its own folds through: a mono bus sums
+    // a stereo source on the way in, a stereo bus keeps both channels apart.
     kind: Kind,
     // Whether frequency-domain analysis is enabled for this bus's routes.
     analyze: bool,
 }
 
 impl BusData {
-    /// Recompute the set of output slots this bus feeds.
+    /// Recompute the sparse lists of enabled slots on either side of the bus.
     ///
-    /// Runs on the control plane whenever a route is enabled or disabled, so the
-    /// mix can walk destinations directly instead of scanning every crosspoint.
-    fn rebuild_dests(&mut self) {
-        let BusData {
-            routes,
-            dests,
-            dest_state,
-            ..
-        } = self;
+    /// Runs on the control plane whenever a link is enabled or disabled, so the
+    /// mix walks only the routes that carry something.
+    fn rebuild_routes(&mut self) {
+        self.input_slots.clear();
+        self.input_slots.extend(
+            self.inputs
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| i.enabled)
+                .map(|(slot, _)| slot),
+        );
 
-        dests.clear();
-
-        for dest in dest_state.iter_mut() {
-            dest.sources.clear();
-        }
-
-        for (input_id, row) in routes.iter_rows().enumerate() {
-            if dests.len() < row.len() {
-                dests.resize(row.len(), 0);
-            }
-
-            for (acc, word) in dests.iter_mut().zip(row) {
-                *acc |= *word;
-            }
-
-            for output_id in row.iter_ones() {
-                let output_id = output_id as usize;
-
-                if dest_state.len() <= output_id {
-                    dest_state.resize_with(output_id + 1, BusDest::default);
-                }
-
-                dest_state[output_id].sources.push(input_id);
-            }
-        }
+        self.output_slots.clear();
+        self.output_slots.extend(
+            self.outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| o.routed)
+                .map(|(slot, _)| slot),
+        );
     }
 
-    /// Mix this bus's contribution to one destination, run the chains around its
-    /// master fader, and add the result into the destination's accumulator.
-    ///
-    /// Returns whether a signal was actually produced, which is what decides
-    /// which destination counts as the leading one for analysis.
-    fn mix_destination(
+    /// Sum every enabled source into the bus mix, run the chains around the
+    /// master fader, and deliver the result to every enabled destination.
+    fn mix(
         &mut self,
-        output_id: usize,
         inputs: &[InputPort],
         outputs: &mut [OutputPort],
         duration: usize,
         spectrum: &SpectrumConfig,
-        leading: bool,
-    ) -> bool {
+    ) {
         let BusData {
-            links,
-            dest_state,
+            inputs: links,
+            input_slots,
+            outputs: dests,
+            output_slots,
             scratch,
+            inserts,
             dynamics,
             analysis,
             kind,
@@ -1433,28 +1299,27 @@ impl BusData {
 
         let bus_channels = kind.channels();
 
-        let Some(dest) = dest_state.get_mut(output_id) else {
-            return false;
-        };
+        // The mix is materialized at the bus's own width, which is what makes
+        // the bus a signal in its own right: one chain runs over it, one fader
+        // moves it, and every destination is handed the same finished thing.
+        scratch.begin(bus_channels, duration);
 
-        // Every route into this destination is metered first, whether or not the
-        // destination takes part this cycle: the signal is real either way, and
-        // a meter that went dark because a sink was busy would be lying.
-        for &input_id in &dest.sources {
-            let Some(input) = inputs.get(input_id) else {
+        for &input_id in input_slots.iter() {
+            let (Some(input), Some(link)) = (inputs.get(input_id), links.get_mut(input_id)) else {
                 continue;
             };
 
+            // A muted source contributes nothing anywhere, including through
+            // its pre-fader routes. One that is still fading into a mute is not
+            // muted yet and keeps being mixed, so what the bus hears is the fade
+            // rather than a cut.
             if !input.active || input.dynamics.is_muted() {
                 continue;
             }
 
-            let Some(link) = links.get_mut(input_id, output_id) else {
-                continue;
-            };
-
-            let (_, source_end) = input.source_ramp(link.insertion);
-            let (_, link_end) = link.dynamics.ramp();
+            let source_channels = input.channels.len();
+            let (source_start, source_end) = input.source_ramp(link.insertion);
+            let (link_start, link_end) = link.dynamics.ramp();
 
             // This route's meter and analyzer see the source at the route's
             // insertion point, a level per source channel, with the route's own
@@ -1464,52 +1329,13 @@ impl BusData {
             // does with those channels afterwards.
             let scale = source_end.abs() * link.analysis.tap(link_end);
 
-            for s in 0..input.channels.len() {
+            for s in 0..source_channels {
                 let Some(block) = input.source_block(link.insertion, s) else {
                     continue;
                 };
 
                 link.analysis.feed(s, block, scale, spectrum);
             }
-        }
-
-        let Some(output) = outputs.get_mut(output_id) else {
-            return false;
-        };
-
-        if !output.ready {
-            return false;
-        }
-
-        let output_channels = output.channels.len();
-
-        // The bus's contribution is materialized at the *destination's* width,
-        // so the channel map and the per-route balance are resolved exactly as
-        // they were before any of this existed. The bus's own layout still
-        // decides what a route folds through on the way, which is all it ever
-        // did.
-        scratch.begin(output_channels, duration);
-
-        for &input_id in &dest.sources {
-            let Some(input) = inputs.get(input_id) else {
-                continue;
-            };
-
-            // A muted source contributes nothing anywhere, including through
-            // its pre-fader routes. One that is still fading into a mute is not
-            // muted yet and keeps being mixed, so what its destinations hear is
-            // the fade rather than a cut.
-            if !input.active || input.dynamics.is_muted() {
-                continue;
-            }
-
-            let Some(link) = links.get_mut(input_id, output_id) else {
-                continue;
-            };
-
-            let source_channels = input.channels.len();
-            let (source_start, source_end) = input.source_ramp(link.insertion);
-            let (link_start, link_end) = link.dynamics.ramp();
 
             // Premultiply the source and route gains at the block's start and
             // end; the per-sample value is interpolated between them. The bus
@@ -1518,27 +1344,23 @@ impl BusData {
             let gain_start = source_start * link_start;
             let gain_end = source_end * link_end;
 
-            // Delivery goes from a source channel straight to a destination
-            // channel, through the bus only while the route's map is unset.
-            let delivery = link
-                .channels
-                .delivery(source_channels, bus_channels, output_channels);
+            let delivery = link.channels.resolve(source_channels, bus_channels);
 
-            for d in 0..output_channels {
+            for d in 0..bus_channels {
                 let Some(out) = scratch.channels.get_mut(d) else {
                     continue;
                 };
 
                 // The route's balance sets how much of it lands on each side of
-                // what it feeds, so it is applied per destination channel — the
-                // channels it actually sits between. A mono destination has no
-                // sides, so it is left alone.
-                let (balance_start, balance_end) = link.balance.ramp(d, output_channels);
+                // what it feeds, so it is applied per bus channel — the channels
+                // it actually sits between. A mono bus has no sides, so it is
+                // left alone.
+                let (balance_start, balance_end) = link.balance.ramp(d, bus_channels);
 
                 let start = gain_start * balance_start;
                 let end = gain_end * balance_end;
 
-                // Every source channel mapped onto this destination channel is
+                // Every source channel mapped onto this bus channel is
                 // accumulated in turn, each carrying the same ramp.
                 for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
                     let Some(block) = input.source_block(link.insertion, s) else {
@@ -1563,11 +1385,6 @@ impl BusData {
         // the master strip is walked and reads the one it sits at in place — no
         // copy of any stage is needed. A stereo bus is metered a channel at a
         // time, like every other target.
-        //
-        // Only the leading destination feeds the analyzer: a bus is one target
-        // with as many signals as it has destinations, and a filter bank fed
-        // from several at once would be a spectrum of none of them. The peak
-        // meter takes all of them, so it reads the loudest.
         let tap = |analysis: &mut Analysis, scratch: &Scratch, at| {
             if !analysis.taps(at) {
                 return;
@@ -1578,21 +1395,13 @@ impl BusData {
                     continue;
                 };
 
-                if leading {
-                    analysis.feed(channel, block, 1.0, spectrum);
-                } else {
-                    analysis.feed_meter(channel, block, 1.0);
-                }
+                analysis.feed(channel, block, 1.0, spectrum);
             }
         };
 
         tap(analysis, scratch, Insertion::PreFader);
 
-        // Only the leading destination publishes what its plugins are doing:
-        // every destination runs its own copy of the chain, and a transfer
-        // curve flickering between two of them would show neither.
-        dest.inserts.set_publish(leading);
-        dest.inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
+        inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
 
@@ -1607,7 +1416,7 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PostFader);
 
-        dest.inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
+        inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
 
         tap(analysis, scratch, Insertion::PostFaderEffects);
 
@@ -1621,24 +1430,45 @@ impl BusData {
                 c.fill(0.0);
             }
 
-            // The taps above have already seen their selected stage. Silence
-            // has no contribution to accumulate into the destination.
-            return true;
+            // Silence has no contribution to accumulate into any destination.
+            return;
         }
 
-        for d in 0..output_channels {
-            let (Some(out), Some(block)) = (output.channels.get_mut(d), scratch.get(d)) else {
+        for &output_id in output_slots.iter() {
+            let (Some(output), Some(dest)) =
+                (outputs.get_mut(output_id), dests.get(output_id))
+            else {
                 continue;
             };
 
-            if !out.active {
+            // An output that was not instantly ready takes no part in the cycle;
+            // the bus has still been mixed and metered, which is what keeps its
+            // meter honest when a sink is busy.
+            if !output.ready {
                 continue;
             }
 
-            math::add(&mut out.buffer, block);
-        }
+            let output_channels = output.channels.len();
+            let delivery = dest.channels.resolve(bus_channels, output_channels);
 
-        true
+            for d in 0..output_channels {
+                let Some(out) = output.channels.get_mut(d) else {
+                    continue;
+                };
+
+                if !out.active {
+                    continue;
+                }
+
+                for b in (0..bus_channels).filter(|&b| delivery.get(b, d)) {
+                    let Some(block) = scratch.get(b) else {
+                        continue;
+                    };
+
+                    math::add(&mut out.buffer, block);
+                }
+            }
+        }
     }
 }
 
@@ -1943,28 +1773,21 @@ impl Processor {
         for bus in self.buses.iter_mut() {
             bus.dynamics.advance(cycle_nanos, smoothing_alpha);
             bus.analysis.decay(meter_decay);
+            bus.inserts.advance(&ctx);
 
-            // Every destination runs its own copy of the bus's chain, so every
-            // copy has to be brought up to date.
-            for dest in bus.dest_state.iter_mut() {
-                dest.inserts.advance(&ctx);
-            }
-
-            // Padding and disabled route cells need only let any visible meter
-            // settle. Poll controls exclusively for the sparse active routes.
-            for link in bus.links.iter_mut() {
+            // A disabled route needs only let any visible meter settle. Poll
+            // controls exclusively for the sparse enabled ones.
+            for link in bus.inputs.iter_mut() {
                 link.analysis.decay(meter_decay);
             }
 
-            for (output_id, dest) in bus.dest_state.iter().enumerate() {
-                for &input_id in &dest.sources {
-                    let Some(link) = bus.links.get_mut(input_id, output_id) else {
-                        continue;
-                    };
+            for &input_id in bus.input_slots.iter() {
+                let Some(link) = bus.inputs.get_mut(input_id) else {
+                    continue;
+                };
 
-                    link.dynamics.advance(cycle_nanos, smoothing_alpha);
-                    link.balance.advance(cycle_nanos, smoothing_alpha);
-                }
+                link.dynamics.advance(cycle_nanos, smoothing_alpha);
+                link.balance.advance(cycle_nanos, smoothing_alpha);
             }
         }
     }
@@ -2363,9 +2186,10 @@ impl Processor {
     /// this is a pure in-memory mix: no route can arrive too late for the buffer
     /// it feeds, and no output can be finalized before a route reaches it.
     ///
-    /// Walks destinations rather than sources, because a bus's master fader,
-    /// its chains and its meter all act on what the bus delivers to one
-    /// destination — the only signal a bus of crosspoints actually has.
+    /// A bus is mixed once — its sources summed into one signal at its own
+    /// width, run through the master strip, and then handed to each of its
+    /// destinations — so its fader, its chains and its meter all act on the one
+    /// signal the bus actually has.
     fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
         let duration = self.duration;
 
@@ -2377,31 +2201,7 @@ impl Processor {
         } = self;
 
         for bus in buses.iter_mut() {
-            // The bus master is one target with as many signals as it has
-            // destinations. Its peak meter takes the loudest of them (every
-            // destination attacks it in turn), while its analyzer and its
-            // plugins' operating points come from the lowest-numbered
-            // destination alone — a spectrum window fed from several signals at
-            // once would not be a spectrum of anything.
-            let mut leading = true;
-
-            // `dests` is already the sparse union of this bus's enabled route
-            // columns. Walk its set bits directly instead of testing every
-            // output slot in the graph.
-            for word_index in 0..bus.dests.len() {
-                let mut destinations = bus.dests[word_index];
-
-                while destinations != 0 {
-                    let bit = destinations.trailing_zeros() as usize;
-                    let output_id = word_index * u64::BITS as usize + bit;
-                    destinations &= destinations - 1;
-
-                    if bus.mix_destination(output_id, inputs, outputs, duration, spectrum, leading)
-                    {
-                        leading = false;
-                    }
-                }
-            }
+            bus.mix(inputs, outputs, duration, spectrum);
         }
     }
 
@@ -2569,7 +2369,7 @@ impl Processor {
         for bus in &self.buses {
             bus.analysis.publish();
 
-            for link in bus.links.iter() {
+            for link in bus.inputs.iter() {
                 link.analysis.publish();
             }
         }
@@ -2614,7 +2414,7 @@ impl Processor {
             bus.analysis.idle(duration, config);
             bus.analysis.compute(spectrum);
 
-            for link in bus.links.iter_mut() {
+            for link in bus.inputs.iter_mut() {
                 link.analysis.idle(duration, config);
                 link.analysis.compute(spectrum);
             }
@@ -2646,11 +2446,11 @@ impl Processor {
             bus.analysis
                 .set_requested(spectrum.requests(SampleTarget::Bus { id: bus.id }));
 
-            for link in bus.links.iter_mut() {
+            for link in bus.inputs.iter_mut() {
                 link.analysis
-                    .set_requested(spectrum.requests(SampleTarget::BusLink {
-                        id: bus.id,
-                        link: ApiLink::new(link.from, link.to),
+                    .set_requested(spectrum.requests(SampleTarget::BusInput {
+                        bus: bus.id,
+                        port: link.port,
                     }));
             }
         }
@@ -2826,23 +2626,15 @@ impl Processor {
                     return;
                 };
 
-                for output_id in bus.dests.as_slice().iter_ones() {
-                    let Some(dest) = bus.dest_state.get_mut(output_id as usize) else {
-                        continue;
-                    };
-
-                    dest.inserts.attach(chain);
-                }
+                bus.inserts.attach(chain);
             }
         }
     }
 
     /// Apply one plugin setting without rebuilding the host's chains.
     ///
-    /// A port owns one runtime chain. A bus owns one independent runtime chain
-    /// per destination, so the same delta is forwarded to every active copy.
-    /// Each matching slot keeps its DSP history and is reconfigured before the
-    /// next block is processed.
+    /// A port and a bus each own exactly one runtime chain, which keeps its DSP
+    /// history and is reconfigured before the next block is processed.
     fn set_plugin_setting(
         &mut self,
         host: ChainHost,
@@ -2878,13 +2670,7 @@ impl Processor {
                     return;
                 };
 
-                for output_id in bus.dests.as_slice().iter_ones() {
-                    let Some(dest) = bus.dest_state.get_mut(output_id as usize) else {
-                        continue;
-                    };
-
-                    dest.inserts.set_setting(plugin_id, key, value);
-                }
+                bus.inserts.set_setting(plugin_id, key, value);
             }
         }
     }
@@ -3111,17 +2897,24 @@ impl Processor {
                         }
                     }
 
+                    // A port that is gone routes nothing, on whichever side of
+                    // the bus it sat. The slot itself is kept: a later port can
+                    // reuse it, and its own event is what enables it again.
                     for bus in &mut self.buses {
                         match direction {
                             Direction::Input => {
-                                bus.routes.clear_row_bit(slot as u32);
+                                if let Some(link) = bus.inputs.get_mut(slot) {
+                                    *link = BusInputMix::default();
+                                }
                             }
                             Direction::Output => {
-                                bus.routes.clear_column_bit(slot as u32);
+                                if let Some(dest) = bus.outputs.get_mut(slot) {
+                                    *dest = BusOutputMix::default();
+                                }
                             }
                         }
 
-                        bus.rebuild_dests();
+                        bus.rebuild_routes();
                     }
                 }
                 ClientEvent::BusUpdated(bus_id) => {
@@ -3141,11 +2934,12 @@ impl Processor {
 
                             self.buses.push(BusData {
                                 id: bus_id,
-                                routes: Matrix::new(),
-                                links: Matrix::new(),
-                                dests: Vec::new(),
-                                dest_state: Vec::new(),
+                                inputs: Vec::new(),
+                                input_slots: Vec::new(),
+                                outputs: Vec::new(),
+                                output_slots: Vec::new(),
                                 scratch: Scratch::preallocated(),
+                                inserts: Inserts::default(),
                                 dynamics: Dynamics::default(),
                                 analysis: Analysis::default(),
                                 kind: bus.kind,
@@ -3181,7 +2975,7 @@ impl Processor {
                     d.analyze = analyze;
                     d.kind = bus.kind;
 
-                    for link in d.links.iter_mut() {
+                    for link in d.inputs.iter_mut() {
                         link.analysis.configured = analyze;
 
                         if analyze && link.analysis.meter_cell.is_some() {
@@ -3208,26 +3002,17 @@ impl Processor {
                         self.to_bus.insert(bus.id, bus_id);
                     }
                 }
-                ClientEvent::LinkUpdated(bus_id, link) => {
+                ClientEvent::BusInputUpdated(bus_id, port) => {
                     let shared = client.shared();
                     let buses = shared.shared_buses();
 
-                    // A route is keyed on the slot of each endpoint, which is the
-                    // local port of its first channel and stays put across
+                    // A route is keyed on the slot of its port, which is the
+                    // local port of the first channel and stays put across
                     // layout changes.
-                    let Some(from) = self
+                    let Some(slot) = self
                         .to_port
-                        .get(&link.from)
+                        .get(&port)
                         .filter(|m| m.direction == Direction::Input)
-                        .and_then(PortMapping::slot)
-                    else {
-                        continue;
-                    };
-
-                    let Some(to) = self
-                        .to_port
-                        .get(&link.to)
-                        .filter(|m| m.direction == Direction::Output)
                         .and_then(PortMapping::slot)
                     else {
                         continue;
@@ -3237,7 +3022,7 @@ impl Processor {
                         continue;
                     };
 
-                    let Some(bus) = buses.get(&bus_id) else {
+                    let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) else {
                         continue;
                     };
 
@@ -3248,54 +3033,72 @@ impl Processor {
                     // Analysis is a bus-wide setting, so every route in the bus
                     // follows the bus it belongs to.
                     let analyze = bus_data.analyze;
+                    let data = entry(&mut bus_data.inputs, slot);
 
-                    bus_data.links.reserve(from, to, BusMix::default());
+                    data.port = port;
+                    data.enabled = bi.enabled;
+                    data.insertion = bi.insertion;
+                    data.channels = bi.channels;
 
-                    let enabled = if let (Some(data), Some(d)) =
-                        (bus_data.links.get_mut(from, to), bus.links.get(&link))
-                    {
-                        data.from = link.from;
-                        data.to = link.to;
-                        data.insertion = d.insertion;
-                        data.channels = d.channels;
+                    // Attach the lock-free control handle; gain/mute/solo are
+                    // polled from it each process cycle. Snap on first attach,
+                    // ramp on subsequent updates.
+                    let is_new = data.dynamics.control.is_none();
 
-                        // Attach the lock-free control handle; gain/mute/solo are
-                        // polled from it each process cycle. Snap on first
-                        // attach, ramp on subsequent updates.
-                        let is_new = data.dynamics.control.is_none();
+                    data.dynamics.attach(
+                        &bi.control,
+                        bi.state.gain,
+                        bi.state.mute,
+                        bi.state.solo,
+                        is_new,
+                    );
 
-                        data.dynamics.attach(
-                            &d.control,
-                            d.state.gain,
-                            d.state.mute,
-                            d.state.solo,
-                            is_new,
-                        );
+                    data.balance.attach(&bi.balance_control, bi.balance, is_new);
 
-                        data.balance.attach(&d.balance_control, d.balance, is_new);
+                    data.analysis
+                        .attach(&bi.meter, &bi.spectrum, bi.meter_insertion, analyze);
 
-                        data.analysis
-                            .attach(&d.meter, &d.spectrum, d.meter_insertion, analyze);
+                    // The enabled slots are what the mix walks, so they are
+                    // recomputed here rather than derived every cycle.
+                    bus_data.rebuild_routes();
+                }
+                ClientEvent::BusOutputUpdated(bus_id, port) => {
+                    let shared = client.shared();
+                    let buses = shared.shared_buses();
 
-                        d.enabled
-                    } else {
-                        false
+                    let Some(slot) = self
+                        .to_port
+                        .get(&port)
+                        .filter(|m| m.direction == Direction::Output)
+                        .and_then(PortMapping::slot)
+                    else {
+                        continue;
                     };
 
-                    if enabled {
-                        bus_data.routes.set_bit(from as u32, to as u32);
-                    } else {
-                        bus_data.routes.clear_bit(from as u32, to as u32);
-                    }
+                    let Some(bus_local_id) = self.to_bus.get(&bus_id) else {
+                        continue;
+                    };
 
-                    // The set of destinations is what the mix walks, so it is
-                    // recomputed here rather than derived from the matrix every
-                    // cycle.
-                    bus_data.rebuild_dests();
+                    let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) else {
+                        continue;
+                    };
 
-                    // A destination that has just appeared needs its own copy of
-                    // the bus's chain.
-                    attach.push(ChainHost::Bus { id: bus_id });
+                    let channels = bo.channels;
+
+                    let Some(bus_data) = self.buses.get_mut(bus_local_id.index()) else {
+                        continue;
+                    };
+
+                    let data = entry(&mut bus_data.outputs, slot);
+                    data.port = port;
+                    // A destination is "routed" as soon as it has a row. Whether
+                    // that row delivers anything is its map against the widths in
+                    // play, which the mix resolves per cycle — precomputing it
+                    // here would go stale the moment either width changed.
+                    data.routed = true;
+                    data.channels = channels;
+
+                    bus_data.rebuild_routes();
                 }
                 ClientEvent::PluginsChanged(host) => attach.push(host),
                 ClientEvent::PluginSettingChanged {

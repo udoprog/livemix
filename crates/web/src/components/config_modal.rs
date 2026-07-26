@@ -1,4 +1,4 @@
-use api::{BusId, Direction, Insertion, Link, PortId};
+use api::{BusId, Direction, Insertion, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -14,8 +14,8 @@ use crate::{Global, gain};
 pub(crate) enum ConfigTarget {
     /// An input or output port.
     Port(PortId),
-    /// A bus route from one port to another.
-    BusLink(BusId, Link),
+    /// One source feeding a bus.
+    BusInput(BusId, PortId),
     /// A bus configuration.
     Bus(BusId),
 }
@@ -100,12 +100,12 @@ impl Component for ConfigModal {
                         .body(api::SetPortMeterRequest { port_id, meter })
                         .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                         .send(),
-                    ConfigTarget::BusLink(bus_id, link) => self
+                    ConfigTarget::BusInput(bus_id, from_port) => self
                         .ws
                         .request()
-                        .body(api::SetLinkMeterRequest {
+                        .body(api::SetBusInputMeterRequest {
                             bus_id,
-                            link,
+                            from_port,
                             meter,
                         })
                         .on_raw_packet(ctx.link().callback(Msg::OnResponse))
@@ -136,13 +136,13 @@ impl Component for ConfigModal {
                 false
             }
             Msg::SetInsertion(insertion) => {
-                if let ConfigTarget::BusLink(bus_id, link) = ctx.props().target {
+                if let ConfigTarget::BusInput(bus_id, from_port) = ctx.props().target {
                     self.request = self
                         .ws
                         .request()
-                        .body(api::SetLinkInsertionRequest {
+                        .body(api::SetBusInputInsertionRequest {
                             bus_id,
-                            link,
+                            from_port,
                             insertion,
                         })
                         .on_raw_packet(ctx.link().callback(Msg::OnResponse))
@@ -248,7 +248,7 @@ struct Current {
     /// only do on a target that has chains — a port or a bus master, not a
     /// single route through one.
     meter_effects: bool,
-    /// `None` for a port: routing insertion is a bus-link setting.
+    /// `None` for a port: routing insertion is a bus-input setting.
     insertion: Option<Insertion>,
     /// `None` unless the target is an input port, the only thing with a trim.
     trim: Option<f32>,
@@ -279,23 +279,26 @@ impl ConfigModal {
                     trim: matches!(p.direction, Direction::Input).then_some(p.trim),
                 }
             }
-            ConfigTarget::BusLink(bus_id, link) => {
+            ConfigTarget::BusInput(bus_id, from_port) => {
                 let buses = self.global.buses().borrow();
                 let ports = self.global.ports().borrow();
 
-                let bl = buses.get(&bus_id).and_then(|b| b.links.get(&link));
+                let bus = buses.get(&bus_id);
+                let bi = bus.and_then(|b| b.inputs.get(&from_port));
 
-                let name = |id: PortId| ports.get(&id).map(|p| p.name.clone());
-                let title = match (name(link.from), name(link.to)) {
+                let title = match (
+                    ports.get(&from_port).map(|p| p.name.clone()),
+                    bus.map(|b| b.name.clone()),
+                ) {
                     (Some(from), Some(to)) => AttrValue::from(format!("{from} to {to}")),
                     _ => AttrValue::from("Route"),
                 };
 
                 Current {
                     title,
-                    meter: bl.map(|l| l.meter).unwrap_or_default(),
+                    meter: bi.map(|l| l.meter).unwrap_or_default(),
                     meter_effects: false,
-                    insertion: Some(bl.map(|l| l.insertion).unwrap_or_default()),
+                    insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
                     trim: None,
                 }
             }

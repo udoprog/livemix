@@ -1,4 +1,4 @@
-use api::{BusId, Link, PortId, SampleTarget};
+use api::{BusId, PortId, SampleTarget};
 use yew::prelude::*;
 
 use crate::{GlobalSamples, gain};
@@ -42,7 +42,8 @@ pub(crate) enum SampleSource {
     #[default]
     None,
     Port(PortId),
-    Bus(BusId, Link),
+    /// One source feeding a bus, as its own fader sees it.
+    BusInput(BusId, PortId),
     /// A bus master: everything the bus delivers, after its own fader.
     BusMaster(BusId),
 }
@@ -54,7 +55,7 @@ impl SampleSource {
         match self {
             SampleSource::None => None,
             SampleSource::Port(id) => Some(SampleTarget::Port { id }),
-            SampleSource::Bus(id, link) => Some(SampleTarget::BusLink { id, link }),
+            SampleSource::BusInput(bus, port) => Some(SampleTarget::BusInput { bus, port }),
             SampleSource::BusMaster(id) => Some(SampleTarget::Bus { id }),
         }
     }

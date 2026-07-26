@@ -15,14 +15,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, Link, PluginId, PluginKind, PluginValue, PortId,
+    GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginValue, PortId,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
-use crate::config::{Bus, BusLink, Config, ControlGroup, GraphLink, Plugin, Port};
+use crate::config::{Bus, BusInput, BusOutput, Config, ControlGroup, GraphLink, Plugin, Port};
 use crate::plugins::ConfigKey;
 use crate::shared::ClientEvent;
 
@@ -45,9 +45,11 @@ struct Migrations;
 
 /// Kind discriminant for a [`ControlTarget`] stored in `control_targets.kind`.
 const TARGET_PORT: i64 = 0;
-const TARGET_BUS_LINK: i64 = 1;
-/// A bus master. Uses the same `bus_id` column as a bus link, with the two port
-/// columns left null — the master is the bus itself, not a route through it.
+/// One source feeding a bus. Uses `bus_id` and `from_port`; `to_port` is left
+/// null, as an input link names no destination.
+const TARGET_BUS_INPUT: i64 = 1;
+/// A bus master. Uses the same `bus_id` column as a bus input, with both port
+/// columns left null — the master is the bus itself, not a route into it.
 const TARGET_BUS: i64 = 2;
 
 /// Read-only prepared statements.
@@ -61,7 +63,7 @@ struct Read {
         (),
         (
             PortId,
-            String,
+            Direction,
             i64,
             String,
             Kind,
@@ -78,12 +80,11 @@ struct Read {
     >,
     #[sql = "SELECT id, name, ord, kind, gain, mute, solo, meter, analyze FROM buses"]
     select_buses: TypedStatement<(), (BusId, String, i64, Kind, f64, i64, i64, Insertion, i64)>,
-    #[sql = "SELECT bus_id, from_port, to_port, enabled, gain, balance, mute, solo, meter, insertion, channels FROM bus_links"]
-    select_bus_links: TypedStatement<
+    #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, meter, insertion, channels FROM bus_input_links"]
+    select_bus_input_links: TypedStatement<
         (),
         (
             BusId,
-            PortId,
             PortId,
             i64,
             f64,
@@ -95,6 +96,8 @@ struct Read {
             ChannelMap,
         ),
     >,
+    #[sql = "SELECT bus_id, to_port, channels FROM bus_output_links"]
+    select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
     #[sql = "SELECT id FROM control_groups"]
     select_groups: TypedStatement<(), (ControlGroupId,)>,
     #[sql = "SELECT group_id, kind, port_id, bus_id, from_port, to_port FROM control_targets"]
@@ -116,7 +119,7 @@ struct Read {
             GraphLinkId,
             PortId,
             i64,
-            String,
+            Direction,
             String,
             String,
             Option<String>,
@@ -161,7 +164,7 @@ struct Write {
     upsert_port: TypedStatement<
         (
             PortId,
-            String,
+            Direction,
             i64,
             String,
             Kind,
@@ -190,21 +193,22 @@ struct Write {
     upsert_bus: TypedStatement<(BusId, String, i64, Kind, f64, bool, bool, Insertion, bool), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
-    #[sql = "DELETE FROM bus_links WHERE bus_id = ?"]
-    delete_bus_links_for_bus: TypedStatement<(BusId,), ()>,
+    #[sql = "DELETE FROM bus_input_links WHERE bus_id = ?"]
+    delete_bus_input_links_for_bus: TypedStatement<(BusId,), ()>,
+    #[sql = "DELETE FROM bus_output_links WHERE bus_id = ?"]
+    delete_bus_output_links_for_bus: TypedStatement<(BusId,), ()>,
     #[sql = "UPDATE buses SET ord = ? WHERE id = ?"]
     update_bus_order: TypedStatement<(i64, BusId), ()>,
 
-    #[sql = "INSERT INTO bus_links (bus_id, from_port, to_port, enabled, gain, balance, mute, solo, meter, insertion, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(bus_id, from_port, to_port) DO UPDATE SET"]
+    #[sql = "INSERT INTO bus_input_links (bus_id, from_port, enabled, gain, balance, mute, solo, meter, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, from_port) DO UPDATE SET"]
     #[sql = "enabled = excluded.enabled, gain = excluded.gain, balance = excluded.balance,"]
     #[sql = "mute = excluded.mute, solo = excluded.solo, meter = excluded.meter,"]
     #[sql = "insertion = excluded.insertion, channels = excluded.channels"]
-    upsert_bus_link: TypedStatement<
+    upsert_bus_input_link: TypedStatement<
         (
             BusId,
-            PortId,
             PortId,
             bool,
             f64,
@@ -217,6 +221,10 @@ struct Write {
         ),
         (),
     >,
+
+    #[sql = "INSERT INTO bus_output_links (bus_id, to_port, channels) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, to_port) DO UPDATE SET channels = excluded.channels"]
+    upsert_bus_output_link: TypedStatement<(BusId, PortId, ChannelMap), ()>,
 
     #[sql = "INSERT INTO control_groups (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     insert_control_group: TypedStatement<(ControlGroupId,), ()>,
@@ -236,12 +244,12 @@ struct Write {
     #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 0 AND port_id = ?"]
     delete_port_target: TypedStatement<(ControlGroupId, PortId), ()>,
     #[sql = "DELETE FROM control_targets"]
-    #[sql = "WHERE group_id = ? AND kind = 1 AND bus_id = ? AND from_port = ? AND to_port = ?"]
-    delete_bus_link_target: TypedStatement<(ControlGroupId, BusId, PortId, PortId), ()>,
+    #[sql = "WHERE group_id = ? AND kind = 1 AND bus_id = ? AND from_port = ?"]
+    delete_bus_input_target: TypedStatement<(ControlGroupId, BusId, PortId), ()>,
     #[sql = "DELETE FROM control_targets WHERE kind = 0 AND port_id = ?"]
     delete_port_target_all: TypedStatement<(PortId,), ()>,
-    #[sql = "DELETE FROM control_targets WHERE kind = 1 AND bus_id = ? AND from_port = ? AND to_port = ?"]
-    delete_bus_link_target_all: TypedStatement<(BusId, PortId, PortId), ()>,
+    #[sql = "DELETE FROM control_targets WHERE kind = 1 AND bus_id = ? AND from_port = ?"]
+    delete_bus_input_target_all: TypedStatement<(BusId, PortId), ()>,
     #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 2 AND bus_id = ?"]
     delete_bus_target: TypedStatement<(ControlGroupId, BusId), ()>,
     #[sql = "DELETE FROM control_targets WHERE kind = 2 AND bus_id = ?"]
@@ -261,7 +269,7 @@ struct Write {
             GraphLinkId,
             PortId,
             i64,
-            String,
+            Direction,
             String,
             String,
             Option<String>,
@@ -309,7 +317,7 @@ enum Op {
     },
     UpsertPort {
         id: PortId,
-        direction: String,
+        direction: Direction,
         ord: i64,
         channel: String,
         kind: Kind,
@@ -338,10 +346,9 @@ enum Op {
     },
     RemoveBus(BusId),
     SetBusOrder(BusId, i64),
-    UpsertLink {
+    UpsertBusInput {
         bus_id: BusId,
         from: PortId,
-        to: PortId,
         enabled: bool,
         gain: f64,
         balance: f64,
@@ -351,6 +358,11 @@ enum Op {
         insertion: Insertion,
         channels: ChannelMap,
     },
+    UpsertBusOutput {
+        bus_id: BusId,
+        to: PortId,
+        channels: ChannelMap,
+    },
     AssignTarget(ControlGroupId, ControlTarget),
     UnassignTarget(ControlGroupId, ControlTarget),
     RemoveTargetEverywhere(ControlTarget),
@@ -358,7 +370,7 @@ enum Op {
         id: GraphLinkId,
         port: PortId,
         channel: i64,
-        direction: String,
+        direction: Direction,
         node_name: String,
         port_name: String,
         object_path: Option<String>,
@@ -488,7 +500,7 @@ impl Db {
                     if let Some(p) = ports.get(id) {
                         ops.push(Op::UpsertPort {
                             id,
-                            direction: p.direction.short().to_owned(),
+                            direction: p.direction,
                             ord: p.order as i64,
                             channel: p.channel.as_prop_value().into_owned(),
                             kind: p.kind,
@@ -523,22 +535,21 @@ impl Db {
                     }
                 }
                 ClientEvent::BusRemoved(id) => ops.push(Op::RemoveBus(id)),
-                ClientEvent::LinkUpdated(bus_id, link) => {
+                ClientEvent::BusInputUpdated(bus_id, port) => {
                     let buses = state.shared_buses();
 
-                    if let Some(bl) = buses.get(&bus_id).and_then(|b| b.links.get(&link)) {
-                        ops.push(Op::UpsertLink {
+                    if let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) {
+                        ops.push(bus_input_op(bus_id, port, bi));
+                    }
+                }
+                ClientEvent::BusOutputUpdated(bus_id, port) => {
+                    let buses = state.shared_buses();
+
+                    if let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) {
+                        ops.push(Op::UpsertBusOutput {
                             bus_id,
-                            from: link.from,
-                            to: link.to,
-                            enabled: bl.enabled,
-                            gain: bl.state.gain as f64,
-                            balance: bl.balance as f64,
-                            mute: bl.state.mute,
-                            solo: bl.state.solo,
-                            meter: bl.meter_insertion,
-                            insertion: bl.insertion,
-                            channels: bl.channels,
+                            to: port,
+                            channels: bo.channels,
                         });
                     }
                 }
@@ -573,7 +584,7 @@ impl Db {
                             id,
                             port: gl.port,
                             channel: i64::from(gl.channel),
-                            direction: gl.direction.short().to_owned(),
+                            direction: gl.direction,
                             node_name: gl.node_name.clone(),
                             port_name: gl.port_name.clone(),
                             object_path: gl.object_path.clone(),
@@ -641,7 +652,7 @@ impl Db {
             for p in ports.values() {
                 ops.push(Op::UpsertPort {
                     id: p.id,
-                    direction: p.direction.short().to_owned(),
+                    direction: p.direction,
                     ord: p.order as i64,
                     channel: p.channel.as_prop_value().into_owned(),
                     kind: p.kind,
@@ -674,19 +685,18 @@ impl Db {
                     analyze: b.analyze,
                 });
 
-                for (link, bl) in b.links.iter() {
-                    ops.push(Op::UpsertLink {
+                for (&port, bi) in b.inputs.iter() {
+                    ops.push(bus_input_op(b.id, port, bi));
+                }
+
+                // A destination carries no state that a knob drag can move, but
+                // it is re-stated with the rest of the bus so one pass writes
+                // everything the bus is.
+                for (&port, bo) in b.outputs.iter() {
+                    ops.push(Op::UpsertBusOutput {
                         bus_id: b.id,
-                        from: link.from,
-                        to: link.to,
-                        enabled: bl.enabled,
-                        gain: bl.state.gain as f64,
-                        balance: bl.balance as f64,
-                        mute: bl.state.mute,
-                        solo: bl.state.solo,
-                        meter: bl.meter_insertion,
-                        insertion: bl.insertion,
-                        channels: bl.channels,
+                        to: port,
+                        channels: bo.channels,
                     });
                 }
             }
@@ -847,15 +857,15 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
-                w.delete_bus_links_for_bus.execute((id,))?;
+                w.delete_bus_input_links_for_bus.execute((id,))?;
+                w.delete_bus_output_links_for_bus.execute((id,))?;
             }
             Op::SetBusOrder(id, ord) => {
                 w.update_bus_order.execute((ord, id))?;
             }
-            Op::UpsertLink {
+            Op::UpsertBusInput {
                 bus_id,
                 from,
-                to,
                 enabled,
                 gain,
                 balance,
@@ -865,10 +875,16 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 insertion,
                 channels,
             } => {
-                w.upsert_bus_link.execute((
-                    bus_id, from, to, enabled, gain, balance, mute, solo, meter, insertion,
-                    channels,
+                w.upsert_bus_input_link.execute((
+                    bus_id, from, enabled, gain, balance, mute, solo, meter, insertion, channels,
                 ))?;
+            }
+            Op::UpsertBusOutput {
+                bus_id,
+                to,
+                channels,
+            } => {
+                w.upsert_bus_output_link.execute((bus_id, to, channels))?;
             }
             Op::AssignTarget(group_id, target) => {
                 w.insert_control_group.execute((group_id,))?;
@@ -887,14 +903,14 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                             None::<PortId>,
                         ))?;
                     }
-                    ControlTarget::BusLink { id, link } => {
+                    ControlTarget::BusInput { bus, port } => {
                         w.insert_control_target.execute((
                             group_id,
-                            TARGET_BUS_LINK,
+                            TARGET_BUS_INPUT,
                             None::<PortId>,
-                            Some(id),
-                            Some(link.from),
-                            Some(link.to),
+                            Some(bus),
+                            Some(port),
+                            None::<PortId>,
                         ))?;
                     }
                     ControlTarget::Bus { id } => {
@@ -918,9 +934,8 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                     ControlTarget::Port { id } => {
                         w.delete_port_target_all.execute((id,))?;
                     }
-                    ControlTarget::BusLink { id, link } => {
-                        w.delete_bus_link_target_all
-                            .execute((id, link.from, link.to))?;
+                    ControlTarget::BusInput { bus, port } => {
+                        w.delete_bus_input_target_all.execute((bus, port))?;
                     }
                     ControlTarget::Bus { id } => {
                         w.delete_bus_target_all.execute((id,))?;
@@ -996,6 +1011,23 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     Ok(())
 }
 
+/// The row for one source feeding a bus, as both the event path and the bulk
+/// re-sync write it.
+fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op {
+    Op::UpsertBusInput {
+        bus_id,
+        from,
+        enabled: bi.enabled,
+        gain: bi.state.gain as f64,
+        balance: bi.balance as f64,
+        mute: bi.state.mute,
+        solo: bi.state.solo,
+        meter: bi.meter_insertion,
+        insertion: bi.insertion,
+        channels: bi.channels,
+    }
+}
+
 /// Queue the row for a plugin and a row for each of its settings.
 fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin) {
     ops.push(Op::UpsertPlugin {
@@ -1027,9 +1059,9 @@ fn delete_target_in_group(
         ControlTarget::Port { id } => {
             w.delete_port_target.execute((group_id, id))?;
         }
-        ControlTarget::BusLink { id, link } => {
-            w.delete_bus_link_target
-                .execute((group_id, id, link.from, link.to))?;
+        ControlTarget::BusInput { bus, port } => {
+            w.delete_bus_input_target
+                .execute((group_id, bus, port))?;
         }
         ControlTarget::Bus { id } => {
             w.delete_bus_target.execute((group_id, id))?;
@@ -1069,7 +1101,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     )) = q.next()?
     {
         ports.push(Port {
-            direction: Direction::from_str(&direction).unwrap_or(Direction::Input),
+            direction,
             id,
             order: ord as u32,
             channel: Channel::from_str(&channel).unwrap_or_default(),
@@ -1102,31 +1134,21 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 solo: solo != 0,
                 meter,
                 analyze: analyze != 0,
-                links: BTreeMap::new(),
+                inputs: BTreeMap::new(),
+                outputs: BTreeMap::new(),
             },
         );
     }
 
-    let mut q = r.select_bus_links.query()?;
+    let mut q = r.select_bus_input_links.query()?;
 
-    while let Some((
-        bus_id,
-        from,
-        to,
-        enabled,
-        gain,
-        balance,
-        mute,
-        solo,
-        meter,
-        insertion,
-        channels,
-    )) = q.next()?
+    while let Some((bus_id, from, enabled, gain, balance, mute, solo, meter, insertion, channels)) =
+        q.next()?
     {
         if let Some(bus) = buses.get_mut(&bus_id) {
-            bus.links.insert(
-                Link::new(from, to),
-                BusLink {
+            bus.inputs.insert(
+                from,
+                BusInput {
                     enabled: enabled != 0,
                     gain: gain as f32,
                     balance: api::clamp_balance(balance as f32),
@@ -1137,6 +1159,14 @@ fn load_all(r: &mut Read) -> Result<Config> {
                     channels,
                 },
             );
+        }
+    }
+
+    let mut q = r.select_bus_output_links.query()?;
+
+    while let Some((bus_id, to, channels)) = q.next()? {
+        if let Some(bus) = buses.get_mut(&bus_id) {
+            bus.outputs.insert(to, BusOutput { channels });
         }
     }
 
@@ -1155,7 +1185,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_targets.query()?;
 
-    while let Some((group_id, kind, port_id, bus_id, from, to)) = q.next()? {
+    // `to_port` is only ever written by a target kind that names a destination;
+    // none does today, so it is read past.
+    while let Some((group_id, kind, port_id, bus_id, from, _)) = q.next()? {
         let target = match kind {
             TARGET_PORT => {
                 let Some(id) = port_id else {
@@ -1163,14 +1195,11 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 };
                 ControlTarget::Port { id }
             }
-            TARGET_BUS_LINK => {
-                let (Some(id), Some(from), Some(to)) = (bus_id, from, to) else {
+            TARGET_BUS_INPUT => {
+                let (Some(bus), Some(port)) = (bus_id, from) else {
                     continue;
                 };
-                ControlTarget::BusLink {
-                    id,
-                    link: Link::new(from, to),
-                }
+                ControlTarget::BusInput { bus, port }
             }
             TARGET_BUS => {
                 let Some(id) = bus_id else {
@@ -1201,7 +1230,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             id,
             port,
             channel: channel.try_into().unwrap_or(0),
-            direction: Direction::from_str(&direction).unwrap_or(Direction::Input),
+            direction,
             node_name,
             port_name,
             object_path,
@@ -1385,10 +1414,11 @@ mod tests {
         // column DEFAULT is what ends up stored.
         {
             let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
-            c.execute("INSERT INTO ports (id, direction) VALUES (1, 'in')")?;
-            c.execute("INSERT INTO ports (id, direction) VALUES (2, 'out')")?;
+            c.execute("INSERT INTO ports (id, direction) VALUES (1, 1)")?;
+            c.execute("INSERT INTO ports (id, direction) VALUES (2, 2)")?;
             c.execute("INSERT INTO buses (id) VALUES (1)")?;
-            c.execute("INSERT INTO bus_links (bus_id, from_port, to_port) VALUES (1, 1, 2)")?;
+            c.execute("INSERT INTO bus_input_links (bus_id, from_port) VALUES (1, 1)")?;
+            c.execute("INSERT INTO bus_output_links (bus_id, to_port) VALUES (1, 2)")?;
         }
 
         let config = db.load().await?;
@@ -1406,16 +1436,24 @@ mod tests {
 
         assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Unknown);
 
-        let bl = config.buses[&BusId::new(1)]
-            .links
+        let bi = config.buses[&BusId::new(1)]
+            .inputs
             .values()
             .next()
-            .expect("link persisted");
+            .expect("input link persisted");
 
-        assert_eq!(bl.meter, Insertion::Unknown);
-        assert_eq!(bl.insertion, Insertion::Unknown);
-        assert_eq!(bl.channels, ChannelMap::AUTO);
-        assert_eq!(bl.balance, 0.0);
+        assert_eq!(bi.meter, Insertion::Unknown);
+        assert_eq!(bi.insertion, Insertion::Unknown);
+        assert_eq!(bi.channels, ChannelMap::AUTO);
+        assert_eq!(bi.balance, 0.0);
+
+        let bo = config.buses[&BusId::new(1)]
+            .outputs
+            .values()
+            .next()
+            .expect("output link persisted");
+
+        assert_eq!(bo.channels, ChannelMap::AUTO);
         Ok(())
     }
 
@@ -1430,7 +1468,7 @@ mod tests {
                 &mut w,
                 vec![Op::UpsertPort {
                     id: PortId::new(42),
-                    direction: "in".to_owned(),
+                    direction: Direction::Input,
                     ord: 3,
                     channel: "FL".to_owned(),
                     kind: Kind::Stereo,
@@ -1487,7 +1525,7 @@ mod tests {
                 &mut w,
                 vec![Op::UpsertPort {
                     id: PortId::new(99),
-                    direction: "in".to_owned(),
+                    direction: Direction::Input,
                     ord: 0,
                     channel: "FL".to_owned(),
                     kind: Kind::Mono,
@@ -1531,7 +1569,7 @@ mod tests {
     fn test_port(id: u64) -> Op {
         Op::UpsertPort {
             id: PortId::new(id),
-            direction: "in".to_owned(),
+            direction: Direction::Input,
             ord: 0,
             channel: "FL".to_owned(),
             kind: Kind::Mono,
@@ -1799,7 +1837,7 @@ mod tests {
 
         let port = |id: u64| Op::UpsertPort {
             id: PortId::new(id),
-            direction: "in".to_owned(),
+            direction: Direction::Input,
             ord: 0,
             channel: "FL".to_owned(),
             kind: Kind::Mono,
@@ -1832,10 +1870,9 @@ mod tests {
                     },
                     port(10),
                     port(20),
-                    Op::UpsertLink {
+                    Op::UpsertBusInput {
                         bus_id: BusId::new(1),
                         from: PortId::new(10),
-                        to: PortId::new(20),
                         enabled: true,
                         gain: 1.0,
                         balance: 0.0,
@@ -1843,6 +1880,11 @@ mod tests {
                         solo: false,
                         meter: Insertion::PostFader,
                         insertion: Insertion::PostFader,
+                        channels: ChannelMap::AUTO,
+                    },
+                    Op::UpsertBusOutput {
+                        bus_id: BusId::new(1),
+                        to: PortId::new(20),
                         channels: ChannelMap::AUTO,
                     },
                     Op::AssignTarget(
@@ -1855,7 +1897,7 @@ mod tests {
                         id: GraphLinkId::new(1),
                         port: PortId::new(10),
                         channel: 0,
-                        direction: "in".to_owned(),
+                        direction: Direction::Input,
                         node_name: "node".to_owned(),
                         port_name: "port".to_owned(),
                         object_path: None,
@@ -1866,13 +1908,14 @@ mod tests {
         }
 
         let config = db.load().await?;
-        assert_eq!(config.buses[&BusId::new(1)].links.len(), 1);
+        assert_eq!(config.buses[&BusId::new(1)].inputs.len(), 1);
+        assert_eq!(config.buses[&BusId::new(1)].outputs.len(), 1);
         assert_eq!(config.control_groups.len(), 1);
         assert_eq!(config.graph_links.len(), 1);
 
-        // Removing port 10 cascades through the foreign keys to the bus link,
-        // control target and graph link that reference it. The bus link and
-        // control target have no manual cleanup on `RemovePort`, so their
+        // Removing port 10 cascades through the foreign keys to the bus input
+        // link, control target and graph link that reference it. The bus link
+        // and control target have no manual cleanup on `RemovePort`, so their
         // removal is the cascade at work.
         {
             let mut w = db.pool.clone().exclusive().await?;
@@ -1881,8 +1924,13 @@ mod tests {
 
         let config = db.load().await?;
         assert!(
-            config.buses[&BusId::new(1)].links.is_empty(),
-            "bus link cascaded"
+            config.buses[&BusId::new(1)].inputs.is_empty(),
+            "bus input link cascaded"
+        );
+        assert_eq!(
+            config.buses[&BusId::new(1)].outputs.len(),
+            1,
+            "the unrelated destination remains"
         );
         assert!(config.control_groups.is_empty(), "control target cascaded");
         assert!(config.graph_links.is_empty(), "graph link cascaded");

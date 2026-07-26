@@ -430,16 +430,15 @@ fn render_member_tokens(global: &Global, members: &BTreeSet<ControlTarget>) -> H
                     </span>
                 }
             }
-            ControlTarget::BusLink { id, link } => {
-                let name = buses.get(id).map(|b| b.name.as_str()).unwrap_or("?");
-                let from_port = ports.get(&link.from).map(|p| p.name.as_str()).unwrap_or("?");
-                let to_port = ports.get(&link.to).map(|p| p.name.as_str()).unwrap_or("?");
+            ControlTarget::BusInput { bus, port } => {
+                let name = buses.get(bus).map(|b| b.name.as_str()).unwrap_or("?");
+                let from_port = ports.get(port).map(|p| p.name.as_str()).unwrap_or("?");
 
                 html! {
-                    <span class="member-token bus-token" title={format!("Bus '{}': {} to {}", name, from_port, to_port)}>
+                    <span class="member-token bus-token" title={format!("Bus '{name}': fed by {from_port}")}>
                         {summarize(from_port)}
                         <span class="icon arrow-right" />
-                        {summarize(to_port)}
+                        {summarize(name)}
                     </span>
                 }
             }

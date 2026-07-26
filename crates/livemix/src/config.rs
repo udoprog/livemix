@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, Link, PluginId, PluginKind, PluginValue, PortId,
+    GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginValue, PortId,
 };
 
 use crate::plugins::ConfigKey;
@@ -61,7 +61,8 @@ impl Config {
                 solo: false,
                 meter: Insertion::PostFaderEffects,
                 analyze: false,
-                links: BTreeMap::new(),
+                inputs: BTreeMap::new(),
+                outputs: BTreeMap::new(),
             },
         );
 
@@ -129,15 +130,16 @@ impl Port {
     }
 }
 
+/// One source feeding a bus: a fader with a channel assignment onto the bus.
 #[derive(Default, Clone, Debug)]
-pub(crate) struct BusLink {
+pub(crate) struct BusInput {
     /// Whether the link is enabled or not. Enabled is whether or not it's
     /// checked in the matrix and determines whether the link is in use.
     pub(crate) enabled: bool,
     /// The volume of the port.
     pub(crate) gain: f32,
-    /// How the route sits between the channels it is delivered into, from -1
-    /// (fully left) through 0 (centred) to +1 (fully right).
+    /// How the source sits between the bus channels it is delivered into, from
+    /// -1 (fully left) through 0 (centred) to +1 (fully right).
     pub(crate) balance: f32,
     /// If the port is muted.
     pub(crate) mute: bool,
@@ -145,16 +147,16 @@ pub(crate) struct BusLink {
     pub(crate) solo: bool,
     /// Where the link's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
-    /// Where this route injects the source signal, relative to the source fader.
+    /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
     /// Which source channels feed which channels of the bus.
     pub(crate) channels: ChannelMap,
 }
 
-impl BusLink {
+impl BusInput {
     #[inline]
-    pub(crate) fn to_shared(&self) -> shared::BusLink {
-        shared::BusLink::new(
+    pub(crate) fn to_shared(&self) -> shared::BusInput {
+        shared::BusInput::new(
             self.enabled,
             shared::State {
                 gain: self.gain,
@@ -169,6 +171,25 @@ impl BusLink {
     }
 }
 
+/// One destination the bus mix is delivered to.
+///
+/// Everything a bus does to its signal has already happened by the time it gets
+/// here, so a destination is nothing but a channel assignment.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct BusOutput {
+    /// Which bus channels feed which channels of the destination.
+    pub(crate) channels: ChannelMap,
+}
+
+impl BusOutput {
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::BusOutput {
+        shared::BusOutput {
+            channels: self.channels,
+        }
+    }
+}
+
 #[derive(Default, Clone, Debug)]
 pub(crate) struct Bus {
     /// The unique id of the bus.
@@ -177,8 +198,9 @@ pub(crate) struct Bus {
     pub(crate) name: String,
     /// Explicit ordering of the bus.
     pub(crate) order: u32,
-    /// The channel layout of the bus, which is the default routing its links
-    /// take. A link with an explicit channel map overrides it.
+    /// The channel layout of the bus: how wide its mix is, and the default
+    /// routing the links on either side of it take. A link with an explicit
+    /// channel map overrides it.
     pub(crate) kind: Kind,
     /// Master gain on the bus.
     pub(crate) gain: f32,
@@ -190,8 +212,10 @@ pub(crate) struct Bus {
     pub(crate) meter: Insertion,
     /// Whether frequency-domain analysis is enabled for the bus's links.
     pub(crate) analyze: bool,
-    /// Links.
-    pub(crate) links: BTreeMap<Link, BusLink>,
+    /// The sources feeding the bus, keyed by input port.
+    pub(crate) inputs: BTreeMap<PortId, BusInput>,
+    /// The destinations the bus mix is delivered to, keyed by output port.
+    pub(crate) outputs: BTreeMap<PortId, BusOutput>,
 }
 
 /// One instantiated plugin as it was stored.
