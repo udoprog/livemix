@@ -14,7 +14,7 @@ port {
     justify-content: center;
     height: $input-height;
 
-    background-color: var(--port-color, #00000000);
+    background-color: var(--port-color, transparent);
     color: var(--port-text-color, inherit);
 
     &[draggable="true"] {
@@ -277,7 +277,7 @@ add-strip {
     display: block;
     position: relative;
     width: 4px;
-    background-color: #00000000;
+    background-color: transparent;
     background: url('/assets/levels.svg') no-repeat center center;
     background-size: auto 100%;
     overflow: hidden;
@@ -324,7 +324,7 @@ add-strip {
     position: relative;
     width: $levels-size;
     height: 4px;
-    background-color: #00000000;
+    background-color: transparent;
     background: url('/assets/line-levels.svg') no-repeat center center;
     background-size: 100% auto;
     overflow: hidden;

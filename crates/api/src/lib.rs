@@ -9,6 +9,8 @@ use musli_web::api;
 use yew::html::IntoPropValue;
 #[cfg(feature = "yew")]
 use yew::virtual_dom::{Key, VNode};
+#[cfg(feature = "yew")]
+use implicit_clone::unsync::IString;
 
 mod config_field;
 pub use self::config_field::{ConfigField, UnknownConfigField, as_channel, as_color, as_name};
@@ -1640,12 +1642,61 @@ impl fmt::Display for ParseColorError {
 
 impl core::error::Error for ParseColorError {}
 
+/// A color for a port or bus.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PortColor {
+    color: Color,
+}
+
+/// A port style which communicates color.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PortStyle {
+    color: Color,
+    text_color: Color,
+}
+
+#[cfg(feature = "yew")]
+impl IntoPropValue<Option<IString>> for PortStyle {
+    #[inline]
+    fn into_prop_value(self) -> Option<IString> {
+        Some(self.into_prop_value())
+    }
+}
+
+#[cfg(feature = "yew")]
+impl IntoPropValue<IString> for PortStyle {
+    fn into_prop_value(self) -> IString {
+        use core::fmt::Write;
+
+        let mut s = String::with_capacity(64);
+
+        if self.color != Color::EMPTY {
+            _ = write!(s, "--port-color: {};", self.color);
+        } else {
+            _ = write!(s, "--port-color: transparent;");
+        }
+
+        if self.text_color != Color::EMPTY {
+            _ = write!(s, " --port-text-color: {};", self.text_color);
+            _ = write!(s, " --icon-color: {};", self.text_color);
+        } else {
+            _ = write!(s, " --port-text-color: inherit;");
+            _ = write!(s, " --icon-color: currentColor;");
+        }
+
+        s.into()
+    }
+}
+
 /// A RGBA color.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Color(u32);
 
 impl Color {
-    const EMPTY: Color = Color::new(0, 0, 0, 0);
+    /// The colour of something that has never been given one. Distinct from an
+    /// opaque black a user might pick, so a port that has been deliberately
+    /// coloured black still renders as such.
+    pub const EMPTY: Color = Color::new(0, 0, 0, 0);
 
     #[inline]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
@@ -1653,32 +1704,27 @@ impl Color {
     }
 
     /// Returns the red component of the color.
+    #[inline]
     pub fn red(&self) -> u8 {
         (self.0 >> 0) as u8
     }
 
     /// Returns the green component of the color.
+    #[inline]
     pub fn green(&self) -> u8 {
         (self.0 >> 8) as u8
     }
 
     /// Returns the blue component of the color.
+    #[inline]
     pub fn blue(&self) -> u8 {
         (self.0 >> 16) as u8
     }
 
     /// Returns the alpha component of the color.
+    #[inline]
     pub fn alpha(&self) -> u8 {
         (self.0 >> 24) as u8
-    }
-
-    /// Coerce into a border style.
-    pub fn port_color(&self) -> String {
-        if *self != Self::EMPTY {
-            format!("--port-color: {};", self)
-        } else {
-            format!("--port-color: #00000000;")
-        }
     }
 
     /// The custom properties a port or a bus is drawn with: the band behind its
@@ -1688,16 +1734,13 @@ impl Color {
     /// caller that sets one and forgets the other leaves a name in the inherited
     /// colour on a band chosen to contrast with something else.
     ///
-    /// Black means "not chosen" for either: the band goes transparent and the
-    /// name keeps whatever colour it would have had.
-    pub fn port_style(self, text: Color) -> String {
-        let text = if text != Self::EMPTY {
-            text.to_string()
-        } else {
-            "inherit".to_owned()
-        };
-
-        format!("{} --port-text-color: {text};", self.port_color())
+    /// [`Color::EMPTY`] means "not chosen" for either: the band goes
+    /// transparent and the name keeps whatever colour it would have had.
+    pub fn port_style(self, text: Color) -> PortStyle {
+        PortStyle {
+            color: self,
+            text_color: text,
+        }
     }
 
     /// Get the luminance of the color.
@@ -1722,7 +1765,7 @@ impl Color {
 impl Default for Color {
     #[inline]
     fn default() -> Self {
-        Self((0xff as u32) << 24)
+        Self::EMPTY
     }
 }
 

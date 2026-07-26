@@ -349,7 +349,7 @@ impl Component for ConfigModal {
                 <>
                     <div class="form-field">
                         <label class="form-label">{"Colour"}</label>
-                        <input class="input-color" type="color" value={id.color.to_string()} onchange={oncolor} />
+                        <input class="input-color" type="color" value={picker_value(id.color)} onchange={oncolor} />
                         <span class="form-hint">
                             {format!("How this {noun} is banded wherever it is drawn.")}
                         </span>
@@ -357,7 +357,7 @@ impl Component for ConfigModal {
 
                     <div class="form-field">
                         <label class="form-label">{"Text colour"}</label>
-                        <input class="input-color" type="color" value={id.text_color.to_string()} onchange={ontextcolor} />
+                        <input class="input-color" type="color" value={picker_value(id.text_color)} onchange={ontextcolor} />
                         <span class="form-hint">
                             {format!("What colour this {noun}'s name is written in.")}
                         </span>
@@ -422,6 +422,19 @@ impl Component for ConfigModal {
             </Modal>
         }
     }
+}
+
+/// `<input type="color">` only accepts `#rrggbb`. An unset colour is
+/// [`Color::EMPTY`], which prints its alpha and would be rejected outright, so
+/// the alpha is dropped and the picker opens on the plain black it would have
+/// fallen back to.
+fn picker_value(color: Color) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        color.red(),
+        color.green(),
+        color.blue()
+    )
 }
 
 /// What a target *is*, as opposed to how it is metered: the fields the ports and
