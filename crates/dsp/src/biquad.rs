@@ -318,6 +318,29 @@ impl Biquad {
     }
 
     /// Filter a block in place.
+    /// Run two channels of the same section over their blocks together.
+    ///
+    /// A biquad is serial in time: `z1` feeds the output which feeds `z1` again,
+    /// so a block of one channel runs at the latency of that chain rather than
+    /// at the machine's throughput. Two channels share coefficients but not
+    /// state, so they are independent, and interleaving them in a single loop
+    /// lets the two chains overlap. No intrinsics are involved — the scheduler
+    /// does the overlapping once the independence is visible.
+    #[inline]
+    pub fn process_block_pair(
+        filters: &mut [Biquad; 2],
+        coeffs: &Coeffs,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
+        let [l, r] = filters;
+
+        for (a, b) in left.iter_mut().zip(right) {
+            *a = l.process(coeffs, *a);
+            *b = r.process(coeffs, *b);
+        }
+    }
+
     #[inline]
     pub fn process_block(&mut self, coeffs: &Coeffs, block: &mut [f32]) {
         for s in block {

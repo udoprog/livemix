@@ -105,6 +105,11 @@ enum SpectrumKernel {
     Sse2,
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Avx2,
+    /// AVX2 with contracted multiply-adds. Separate from [`SpectrumKernel::Avx2`]
+    /// because FMA is its own CPUID bit, and because contraction changes the
+    /// results — see [`FilterState::process_rest_avx2_fma`].
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx2Fma,
     #[cfg(target_arch = "aarch64")]
     Neon,
 }
@@ -114,6 +119,10 @@ impl SpectrumKernel {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
             if std::arch::is_x86_feature_detected!("avx2") {
+                if std::arch::is_x86_feature_detected!("fma") {
+                    return Self::Avx2Fma;
+                }
+
                 return Self::Avx2;
             }
 
@@ -438,6 +447,61 @@ impl FilterState {
         self.process_rest_scalar(coeffs, sample, index, end);
     }
 
+    /// As [`FilterState::process_rest_avx2`], with the multiply-adds contracted.
+    ///
+    /// Thirteen floating-point operations per band group become eight. The loop
+    /// walks independent bands rather than successive samples, so it is bound by
+    /// throughput rather than by the recurrence — which is exactly the case where
+    /// removing operations pays.
+    ///
+    /// Contraction drops an intermediate rounding, so this does *not* agree
+    /// bit-for-bit with the other kernels. That is acceptable here because the
+    /// bank drives a display rather than the audio; the tests compare it within
+    /// a tolerance rather than exactly.
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn process_rest_avx2_fma(&mut self, coeffs: &CoeffBank, sample: f32, end: usize) {
+        #[cfg(target_arch = "x86")]
+        use core::arch::x86 as simd;
+        #[cfg(target_arch = "x86_64")]
+        use core::arch::x86_64 as simd;
+
+        let sample8 = simd::_mm256_set1_ps(sample);
+        let mut index = 1;
+
+        while index + 8 <= end {
+            // SAFETY: `index..index + 8` is within every `BINS`-element array.
+            unsafe {
+                let b0 = simd::_mm256_loadu_ps(coeffs.b0.as_ptr().add(index));
+                let b1 = simd::_mm256_loadu_ps(coeffs.b1.as_ptr().add(index));
+                let b2 = simd::_mm256_loadu_ps(coeffs.b2.as_ptr().add(index));
+                let a1 = simd::_mm256_loadu_ps(coeffs.a1.as_ptr().add(index));
+                let a2 = simd::_mm256_loadu_ps(coeffs.a2.as_ptr().add(index));
+                let envelope = simd::_mm256_loadu_ps(coeffs.envelope.as_ptr().add(index));
+                let z1 = simd::_mm256_loadu_ps(self.z1.as_ptr().add(index));
+                let z2 = simd::_mm256_loadu_ps(self.z2.as_ptr().add(index));
+                let power = simd::_mm256_loadu_ps(self.power.as_ptr().add(index));
+
+                let output = simd::_mm256_fmadd_ps(b0, sample8, z1);
+                let next_z1 =
+                    simd::_mm256_fnmadd_ps(a1, output, simd::_mm256_fmadd_ps(b1, sample8, z2));
+                let next_z2 = simd::_mm256_fnmadd_ps(a2, output, simd::_mm256_mul_ps(b2, sample8));
+                let square = simd::_mm256_mul_ps(output, output);
+                let next_power =
+                    simd::_mm256_fmadd_ps(envelope, simd::_mm256_sub_ps(square, power), power);
+
+                simd::_mm256_storeu_ps(self.z1.as_mut_ptr().add(index), next_z1);
+                simd::_mm256_storeu_ps(self.z2.as_mut_ptr().add(index), next_z2);
+                simd::_mm256_storeu_ps(self.power.as_mut_ptr().add(index), next_power);
+            }
+
+            index += 8;
+        }
+
+        self.process_rest_scalar(coeffs, sample, index, end);
+    }
+
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[inline]
     #[target_feature(enable = "sse2")]
@@ -601,6 +665,10 @@ impl SpectrumRing {
 
         match config.kernel {
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            SpectrumKernel::Avx2Fma => unsafe {
+                self.process_scaled_avx2_fma(samples, gain, &config.coeffs);
+            },
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             SpectrumKernel::Avx2 => unsafe {
                 self.process_scaled_avx2(samples, gain, &config.coeffs);
             },
@@ -634,6 +702,27 @@ impl SpectrumRing {
             let sample = sample * gain;
             filters.process_first(coeffs, self.dc.process(sample));
             filters.process_rest_scalar(coeffs, sample, 1, self.bands);
+        }
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn process_scaled_avx2_fma(&mut self, samples: &[f32], gain: f32, coeffs: &CoeffBank) {
+        if self.bands == 0 {
+            return;
+        }
+
+        let Some(filters) = self.filters.as_mut() else {
+            return;
+        };
+
+        for &sample in samples {
+            let sample = sample * gain;
+            filters.process_first(coeffs, self.dc.process(sample));
+            unsafe {
+                filters.process_rest_avx2_fma(coeffs, sample, self.bands);
+            }
         }
     }
 
@@ -711,6 +800,10 @@ impl SpectrumRing {
 
         match config.kernel {
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            SpectrumKernel::Avx2Fma => unsafe {
+                self.process_silence_avx2_fma(len, &config.coeffs);
+            },
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             SpectrumKernel::Avx2 => unsafe {
                 self.process_silence_avx2(len, &config.coeffs);
             },
@@ -743,6 +836,26 @@ impl SpectrumRing {
         for _ in 0..len {
             filters.process_first(coeffs, self.dc.process(0.0));
             filters.process_rest_scalar(coeffs, 0.0, 1, self.bands);
+        }
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn process_silence_avx2_fma(&mut self, len: usize, coeffs: &CoeffBank) {
+        if self.bands == 0 {
+            return;
+        }
+
+        let Some(filters) = self.filters.as_mut() else {
+            return;
+        };
+
+        for _ in 0..len {
+            filters.process_first(coeffs, self.dc.process(0.0));
+            unsafe {
+                filters.process_rest_avx2_fma(coeffs, 0.0, self.bands);
+            }
         }
     }
 
@@ -1057,6 +1170,44 @@ mod tests {
             assert_eq!(vector.z1[band].to_bits(), scalar.z1[band].to_bits());
             assert_eq!(vector.z2[band].to_bits(), scalar.z2[band].to_bits());
             assert_eq!(vector.power[band].to_bits(), scalar.power[band].to_bits());
+        }
+    }
+
+    /// The contracted kernel drops an intermediate rounding, so it tracks the
+    /// scalar recurrence closely rather than matching it bit for bit. Drift
+    /// beyond this would mean a genuine error rather than the missing rounding.
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[test]
+    fn the_contracted_kernel_tracks_the_scalar_recurrence() {
+        if !std::arch::is_x86_feature_detected!("avx2")
+            || !std::arch::is_x86_feature_detected!("fma")
+        {
+            return;
+        }
+
+        let mut engine = SpectrumEngine::new();
+        let config = engine.config(RATE);
+        let mut fma = FilterState::default();
+        let mut scalar = FilterState::default();
+
+        for index in 0..2_048 {
+            let sample =
+                ((index as f32 * 0.173).sin() * 0.8) + ((index as f32 * 0.071).cos() * 0.2);
+
+            unsafe {
+                fma.process_rest_avx2_fma(&config.coeffs, sample, config.bands);
+            }
+
+            scalar.process_rest_scalar(&config.coeffs, sample, 1, config.bands);
+        }
+
+        for band in 1..config.bands {
+            let (a, b) = (scalar.power[band], fma.power[band]);
+            let tolerance = a.abs().max(b.abs()) * 1e-3 + 1e-12;
+            assert!(
+                (a - b).abs() <= tolerance,
+                "band {band}: scalar {a}, contracted {b}"
+            );
         }
     }
 

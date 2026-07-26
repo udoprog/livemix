@@ -56,14 +56,25 @@ pub const SILENCE_DB: f32 = -120.0;
 /// range costs the useful region none of the resolution it had.
 pub const DEEP_CUT_DB: f32 = -30.0;
 
+/// `20 / log2(10)`, for expressing a base-10 decibel conversion in base 2.
+const DB_PER_LOG2: f32 = 6.020_6;
+/// The inverse: `log2(10) / 20`.
+const LOG2_PER_DB: f32 = 0.166_096_4;
+
 /// A linear amplitude as decibels, floored at [`SILENCE_DB`].
+///
+/// Expressed in base 2 rather than base 10. A dynamics processor converts to
+/// decibels and back for *every sample* that its curve actually acts on, and
+/// `log2`/`exp2` are what the hardware and the libm are built around —
+/// `powf` in particular has to handle arbitrary bases and their edge cases,
+/// which is work this conversion never needs.
 #[inline]
 pub fn to_db(amplitude: f32) -> f32 {
     if amplitude <= 0.0 {
         return SILENCE_DB;
     }
 
-    (20.0 * amplitude.log10()).max(SILENCE_DB)
+    (DB_PER_LOG2 * amplitude.log2()).max(SILENCE_DB)
 }
 
 /// Decibels as a linear amplitude. The inverse of [`to_db`] above the floor.
@@ -73,5 +84,74 @@ pub fn from_db(db: f32) -> f32 {
         return 0.0;
     }
 
-    10f32.powf(db / 20.0)
+    (db * LOG2_PER_DB).exp2()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SILENCE_DB, from_db, to_db};
+
+    /// The base-2 formulation has to agree with the base-10 one it replaced.
+    ///
+    /// Not bit for bit: scaling by `log2(10)/20` in single precision rounds, and
+    /// `exp2` then amplifies that by `ln 2`, so the two differ by a few parts in
+    /// ten million at the extremes of the range. That is about `1e-5` dB — five
+    /// orders of magnitude below the resolution any meter displays, and far
+    /// below the least significant bit of any sample format — so the bound here
+    /// is set to what the arithmetic actually delivers rather than pretending it
+    /// is exact.
+    #[test]
+    fn decibel_conversion_matches_the_base_ten_reference() {
+        for step in 0..2_000 {
+            // Across the whole useful range, from well below silence to above
+            // unity.
+            let db = -140.0 + step as f32 * 0.1;
+            let reference = if db <= SILENCE_DB {
+                0.0
+            } else {
+                10f32.powf(db / 20.0)
+            };
+            let actual = from_db(db);
+
+            assert!(
+                (actual - reference).abs() <= reference.abs() * 1e-5 + f32::MIN_POSITIVE,
+                "from_db({db}): {actual} vs {reference}"
+            );
+        }
+
+        for step in 1..2_000 {
+            let amplitude = step as f32 * 0.001;
+            let reference = (20.0 * amplitude.log10()).max(SILENCE_DB);
+            let actual = to_db(amplitude);
+
+            assert!(
+                (actual - reference).abs() <= 1e-3,
+                "to_db({amplitude}): {actual} vs {reference}"
+            );
+        }
+    }
+
+    /// Round-tripping must land back where it started, which is what a fader
+    /// that is dragged and released depends on.
+    #[test]
+    fn decibels_round_trip() {
+        for step in 0..1_000 {
+            let db = -120.0 + step as f32 * 0.12;
+            let round_tripped = to_db(from_db(db));
+
+            assert!(
+                (round_tripped - db).abs() <= 1e-2,
+                "round trip of {db} gave {round_tripped}"
+            );
+        }
+    }
+
+    #[test]
+    fn silence_is_exact_in_both_directions() {
+        assert_eq!(from_db(SILENCE_DB), 0.0);
+        assert_eq!(from_db(SILENCE_DB - 1.0), 0.0);
+        assert_eq!(to_db(0.0), SILENCE_DB);
+        assert_eq!(to_db(-1.0), SILENCE_DB);
+        assert_eq!(from_db(0.0), 1.0);
+    }
 }

@@ -10,7 +10,7 @@
 //! kernels inline together, and a bench built any other way measures a
 //! different program.
 
-use api::{Insertion, Kind};
+use api::{Insertion, Kind, PluginKind};
 use livemix::bench::{Rig, Target};
 
 fn main() {
@@ -147,6 +147,151 @@ fn inputs(bencher: divan::Bencher, inputs: usize) {
 fn buses(bencher: divan::Bencher, buses: usize) {
     bencher
         .with_inputs(|| warm(rig(8, buses, 4, 128)))
+        .bench_local_refs(|rig| rig.cycle().expect("cycle"));
+}
+
+/// A wide but sparsely routed rig: many sources, each feeding one bus rather
+/// than all of them.
+///
+/// This is the shape a real desk tends to have, and the one that exposes work
+/// proportional to the *size* of the routing matrix rather than to the number of
+/// routes actually carrying signal.
+#[divan::bench(args = [8, 16, 32, 64])]
+fn sparse(bencher: divan::Bencher, inputs: usize) {
+    bencher
+        .with_inputs(|| {
+            let mut builder = Rig::builder().duration(128);
+
+            for _ in 0..inputs {
+                builder = builder.input(Kind::Stereo);
+            }
+
+            for _ in 0..4 {
+                builder = builder.bus(Kind::Stereo);
+            }
+
+            for _ in 0..4 {
+                builder = builder.output(Kind::Stereo);
+            }
+
+            for input in 0..inputs {
+                builder = builder.route(input, input % 4);
+            }
+
+            for bus in 0..4 {
+                builder = builder.send(bus, bus);
+            }
+
+            let mut rig = builder.build();
+            let block: Vec<f32> = (0..128).map(|i| (i as f32 / 128.0) - 0.5).collect();
+
+            for input in 0..inputs {
+                rig.feed(input, &block);
+            }
+
+            warm(rig)
+        })
+        .bench_local_refs(|rig| rig.cycle().expect("cycle"));
+}
+
+/// What a channel strip costs once its equalizer is actually filtering.
+///
+/// The `plugins` case above measures the chain machinery with a transparent
+/// plugin; this measures the biquad cascade itself, which is what a loaded desk
+/// really pays. The argument is engaged bands per equalizer.
+#[divan::bench(args = [1, 2, 4, 8])]
+fn eq(bencher: divan::Bencher, bands: usize) {
+    bencher
+        .with_inputs(|| {
+            let mut builder = Rig::builder().duration(128);
+
+            for _ in 0..8 {
+                builder = builder.input(Kind::Stereo);
+            }
+
+            for _ in 0..4 {
+                builder = builder.bus(Kind::Stereo);
+            }
+
+            for _ in 0..4 {
+                builder = builder.output(Kind::Stereo);
+            }
+
+            for input in 0..8 {
+                for bus in 0..4 {
+                    builder = builder.route(input, bus);
+                }
+
+                builder = builder.active_eq(Target::Input(input), Insertion::PostFader, bands);
+            }
+
+            for bus in 0..4 {
+                for output in 0..4 {
+                    builder = builder.send(bus, output);
+                }
+            }
+
+            let mut rig = builder.build();
+            let block: Vec<f32> = (0..128).map(|i| (i as f32 / 128.0) - 0.5).collect();
+
+            for input in 0..8 {
+                rig.feed(input, &block);
+            }
+
+            warm(rig)
+        })
+        .bench_local_refs(|rig| rig.cycle().expect("cycle"));
+}
+
+/// What a builtin plugin costs on every one of eight inputs.
+///
+/// Their defaults all engage on the benchmark signal, so this measures each
+/// plugin's real work rather than a bypassed slot.
+#[divan::bench(args = [
+    PluginKind::Compressor,
+    PluginKind::Expander,
+    PluginKind::Reverb,
+])]
+fn builtin(bencher: divan::Bencher, kind: PluginKind) {
+    bencher
+        .with_inputs(|| {
+            let mut builder = Rig::builder().duration(128);
+
+            for _ in 0..8 {
+                builder = builder.input(Kind::Stereo);
+            }
+
+            for _ in 0..4 {
+                builder = builder.bus(Kind::Stereo);
+            }
+
+            for _ in 0..4 {
+                builder = builder.output(Kind::Stereo);
+            }
+
+            for input in 0..8 {
+                for bus in 0..4 {
+                    builder = builder.route(input, bus);
+                }
+
+                builder = builder.builtin(Target::Input(input), Insertion::PostFader, kind);
+            }
+
+            for bus in 0..4 {
+                for output in 0..4 {
+                    builder = builder.send(bus, output);
+                }
+            }
+
+            let mut rig = builder.build();
+            let block: Vec<f32> = (0..128).map(|i| (i as f32 / 128.0) - 0.5).collect();
+
+            for input in 0..8 {
+                rig.feed(input, &block);
+            }
+
+            warm(rig)
+        })
         .bench_local_refs(|rig| rig.cycle().expect("cycle"));
 }
 

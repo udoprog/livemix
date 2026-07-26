@@ -328,7 +328,10 @@ impl Processor {
                 return;
             }
 
-            d.begin(duration);
+            // The first delivery writes the whole block, so it is not cleared
+            // first; whatever no source reached is zeroed below instead. A port
+            // that is fed nothing still ends the cycle silent rather than stale.
+            d.begin_overwrite(duration);
             d.active = true;
 
             // Per-port diagnostics for the ~1s line below.
@@ -365,9 +368,16 @@ impl Processor {
                 if mixes == 1 {
                     let len = d.buffer.len().min(input.len());
                     d.buffer[..len].copy_from_slice(&input[..len]);
+                    // Established as this cycle's block; anything the source did
+                    // not cover has to be silence rather than the last cycle's.
+                    d.silence_from(len);
                 } else {
                     math::add(&mut d.buffer, input);
                 }
+            }
+
+            if mixes == 0 {
+                d.silence_from(0);
             }
 
             // Paced to ~1/s. One line per fed port exposes whether a source

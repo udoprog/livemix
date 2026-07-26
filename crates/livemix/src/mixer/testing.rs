@@ -11,11 +11,14 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use std::collections::BTreeMap;
+
 use api::{
-    BusId as ApiBusId, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    BusId as ApiBusId, ChannelMap, ConfigValue, Insertion, Kind, MeterLevels, PluginId, PluginKind,
     PortId as ApiPortId,
 };
 
+use crate::plugins::ConfigKey;
 use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, Plugin, State};
 
 use super::{
@@ -262,6 +265,8 @@ impl Rig {
             sends: Vec::new(),
             analyzed: Vec::new(),
             plugins: Vec::new(),
+            active: Vec::new(),
+            builtins: Vec::new(),
         }
     }
 
@@ -353,6 +358,8 @@ pub struct Builder {
     sends: Vec<(usize, usize, ChannelMap)>,
     analyzed: Vec<Target>,
     plugins: Vec<(Target, Insertion)>,
+    active: Vec<(Target, Insertion, usize)>,
+    builtins: Vec<(Target, Insertion, PluginKind)>,
 }
 
 impl Builder {
@@ -416,6 +423,28 @@ impl Builder {
     /// Turn on this target's filter bank, as its persistent RTA toggle would.
     pub fn analyze(mut self, target: Target) -> Self {
         self.analyzed.push(target);
+        self
+    }
+
+    /// Put an equalizer with `bands` engaged bands in a target's chain.
+    ///
+    /// The default equalizer is transparent — every band off — which is what
+    /// makes it useful as a control, but it also means no biquad ever runs. This
+    /// engages bands so the cascade is actually walked, which is what a loaded
+    /// channel strip really costs.
+    pub fn active_eq(mut self, target: Target, insertion: Insertion, bands: usize) -> Self {
+        self.active.push((target, insertion, bands));
+        self
+    }
+
+    /// Put a builtin plugin in a target's chain, at its defaults.
+    ///
+    /// Unlike the equalizer, whose defaults are deliberately transparent, the
+    /// dynamics and reverb defaults all engage on an ordinary signal — a
+    /// compressor threshold of -18 dB at 3:1, for instance — so these are doing
+    /// real work from the first cycle.
+    pub fn builtin(mut self, target: Target, insertion: Insertion, kind: PluginKind) -> Self {
+        self.builtins.push((target, insertion, kind));
         self
     }
 
@@ -510,6 +539,23 @@ impl Builder {
             attach_send(&mut mixer, bus, slot, port, map);
         }
 
+        for (index, (target, insertion, kind)) in self.builtins.iter().enumerate() {
+            let chain = [Plugin::new(
+                PluginId::new(2_000 + index as u64),
+                *kind,
+                *insertion,
+                0,
+            )];
+
+            let inserts = match target {
+                Target::Input(i) => &mut mixer.inputs[inputs[*i].slot].inserts,
+                Target::Bus(i) => &mut mixer.buses[*i].inserts,
+                Target::Output(i) => &mut mixer.outputs[outputs[*i].slot].inserts,
+            };
+
+            inserts.attach(&chain);
+        }
+
         for bus in mixer.buses.iter_mut() {
             bus.rebuild_routes();
         }
@@ -543,6 +589,38 @@ impl Builder {
                 PluginKind::Eq,
                 *insertion,
                 0,
+            )];
+
+            let inserts = match target {
+                Target::Input(i) => &mut mixer.inputs[inputs[*i].slot].inserts,
+                Target::Bus(i) => &mut mixer.buses[*i].inserts,
+                Target::Output(i) => &mut mixer.outputs[outputs[*i].slot].inserts,
+            };
+
+            inserts.attach(&chain);
+        }
+
+        for (index, (target, insertion, bands)) in self.active.iter().enumerate() {
+            let mut settings = BTreeMap::new();
+
+            for band in 0..*bands {
+                let key = |name: &str| {
+                    format!("band[{band}].{name}")
+                        .parse::<ConfigKey>()
+                        .expect("descriptor key")
+                };
+
+                settings.insert(key("enabled"), ConfigValue::Int(1));
+                settings.insert(key("gain"), ConfigValue::Float(3.0));
+            }
+
+            let chain = [Plugin::from_state(
+                PluginId::new(1_000 + index as u64),
+                PluginKind::Eq,
+                *insertion,
+                0,
+                true,
+                settings,
             )];
 
             let inserts = match target {

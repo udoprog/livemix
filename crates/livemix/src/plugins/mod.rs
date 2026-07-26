@@ -90,6 +90,16 @@ impl<'a> Blocks<'a> {
     }
 
     /// One channel, for writing.
+    /// Both channels at once, when there are two.
+    ///
+    /// Lets a stereo plugin present its two channels to a kernel that can
+    /// overlap them, rather than walking one and then the other.
+    #[inline]
+    pub(crate) fn pair_mut(&mut self) -> Option<(&mut [f32], &mut [f32])> {
+        let [left, right] = &mut self.channels;
+        Some((left.as_deref_mut()?, right.as_deref_mut()?))
+    }
+
     #[inline]
     pub(crate) fn get_mut(&mut self, channel: usize) -> Option<&mut [f32]> {
         Some(self.channels.get_mut(channel)?.as_deref_mut()?)

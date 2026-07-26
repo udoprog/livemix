@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use api::{Insertion, MAX_CHANNELS, MeterLevels};
 
+use crate::audio_math as math;
 use crate::gain_smoother::GainSmoother;
 use crate::meter::PeakMeter;
 use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue};
@@ -386,7 +387,7 @@ impl Analysis {
             return;
         };
 
-        let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        let peak = math::peak_abs(block);
         meter.attack(peak * scale);
 
         self.channels = self.channels.max(channel + 1);

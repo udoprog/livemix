@@ -141,6 +141,11 @@ impl Delay {
     }
 
     /// The sample written `delay` steps ago.
+    ///
+    /// The clamp is deliberately kept here rather than hoisted to the caller.
+    /// It is the second line of defence behind [`delay_samples`], and dropping
+    /// it turns a total function into one whose misuse panics on the audio
+    /// thread — worth more than the few percent it costs the feedback network.
     #[inline]
     fn peek(&self, delay: usize) -> f32 {
         let len = self.buffer.len();
@@ -371,8 +376,10 @@ impl Plugin for Reverb {
         let size = MIN_SIZE + (1.0 - MIN_SIZE) * (get(param::SIZE) * 0.01);
         let decay = get(param::DECAY) * 0.001;
 
+        // At least one step: a line that recirculates instantly is not a delay
+        // line, and [`Delay::peek`] takes the floor as a precondition.
         let line: [usize; LINES] = std::array::from_fn(|index| {
-            delay_samples(LINE_MS[index] * size, rate, self.lines[index].longest())
+            delay_samples(LINE_MS[index] * size, rate, self.lines[index].longest()).max(1)
         });
 
         // A line's share of the decay is how many times it goes round in the
@@ -397,6 +404,8 @@ impl Plugin for Reverb {
         self.config = Config {
             predelay: delay_samples(get(param::PREDELAY), rate, self.predelay[0].longest()),
             line,
+            // As with the lines above, an allpass stage peeks directly and so
+            // takes the same floor.
             diffuser: std::array::from_fn(|channel| {
                 std::array::from_fn(|stage| {
                     delay_samples(
@@ -404,6 +413,7 @@ impl Plugin for Reverb {
                         rate,
                         self.diffusers[channel][stage].longest(),
                     )
+                    .max(1)
                 })
             }),
             diffusion: get(param::DIFFUSION) * 0.01 * MAX_DIFFUSION,

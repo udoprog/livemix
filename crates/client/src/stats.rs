@@ -16,20 +16,36 @@ pub struct Stats {
     pub wrong_format: usize,
     pub timing_sum: u64,
     pub timing_count: usize,
+    /// Whether to record *which* peers were involved, rather than only how
+    /// many.
+    ///
+    /// Recording them hashes on the realtime path, once per peer per cycle, so
+    /// it is opt-in: a caller that never calls [`Stats::report`] would be paying
+    /// for sets nothing ever reads.
+    pub track_peers: bool,
 }
 
 impl Stats {
-    /// Construct statistics storage with room for the expected peer set.
+    /// Construct statistics storage that records which peers were involved.
     ///
-    /// Realtime clients use this before activation so observing a peer for the
-    /// first time does not allocate from inside `end_process`.
+    /// Room for the expected peer set is reserved up front so observing a peer
+    /// for the first time does not allocate from inside `end_process`.
     pub fn with_capacity(peers: usize) -> Self {
         Self {
             non_ready_set: HashSet::with_capacity(peers),
             signal_error_set: HashSet::with_capacity(peers),
             signal_ok_set: HashSet::with_capacity(peers),
+            track_peers: true,
             ..Self::default()
         }
+    }
+
+    /// Construct statistics that count events without identifying the peers.
+    ///
+    /// For clients that never call [`Stats::report`]: the counts still drive
+    /// their health reporting, and nothing hashes on the realtime path.
+    pub fn counters_only() -> Self {
+        Self::default()
     }
 
     /// Merge this statistics with another.

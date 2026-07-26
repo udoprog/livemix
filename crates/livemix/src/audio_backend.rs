@@ -165,10 +165,10 @@ where
             bridge: Bridge {
                 to_port: HashMap::new(),
                 graph: GraphLinkReconciler::default(),
-                // A PipeWire buffer tracks at most 128 distinct mixes. Reserve
-                // the same order of peer ids before processing begins so the
-                // first successful handover cannot allocate in the callback.
-                stats: Stats::with_capacity(128),
+                // Counts only: livemix reports health through its own window
+                // counters and never calls `Stats::report`, so identifying each
+                // peer would hash on the audio thread for nobody to read.
+                stats: Stats::counters_only(),
             },
             inner: Processor::new(),
             shutdown_token,

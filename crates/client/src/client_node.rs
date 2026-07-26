@@ -320,10 +320,14 @@ impl ClientNode {
 
                         if signaled {
                             stats.signal_ok += 1;
-                            stats.signal_ok_set.insert(a.peer_id);
+                            if stats.track_peers {
+                                stats.signal_ok_set.insert(a.peer_id);
+                            }
                         } else {
                             stats.signal_error += 1;
-                            stats.signal_error_set.insert(a.peer_id);
+                            if stats.track_peers {
+                                stats.signal_error_set.insert(a.peer_id);
+                            }
                         }
                     }
                 }

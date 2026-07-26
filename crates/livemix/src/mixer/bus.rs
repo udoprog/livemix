@@ -248,7 +248,9 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PreFader);
 
-        inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
+        if inserts.pre.is_active() {
+            inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
+        }
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
 
@@ -270,7 +272,9 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PostFader);
 
-        inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
+        if inserts.post.is_active() {
+            inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
+        }
 
         tap(analysis, scratch, Insertion::PostFaderEffects);
 

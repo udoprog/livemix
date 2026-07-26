@@ -227,6 +227,58 @@ pub(crate) fn add_ramp(output: &mut [f32], input: &[f32], start: f32, end: f32) 
     }
 }
 
+/// The largest absolute sample in `block`.
+///
+/// Every meter in the mix folds a block through this: once per input channel,
+/// once per bus channel, once per output channel, and once per source channel of
+/// every enabled route — so on a wide matrix it is the most-executed loop in the
+/// cycle that is not a plugin.
+///
+/// Written by hand because the obvious `fold(f32::max)` cannot be vectorized by
+/// the compiler. `f32::max` has to propagate a non-NaN operand, which is not
+/// reassociable, so it lowers to one serial `maxss` per sample and the whole
+/// scan runs at the latency of that chain. Independent accumulators break it,
+/// and the sign bit is cleared with a mask rather than a separate `abs`.
+///
+/// Agrees exactly with the scalar fold for any block free of NaN, which is the
+/// only case a meter is defined on: max is associative over ordinary floats, so
+/// reassociating it cannot change the answer. A NaN in the signal is already a
+/// fault, and the two disagree on which operand survives one.
+#[inline(always)]
+pub(crate) fn peak_abs(block: &[f32]) -> f32 {
+    let (processed, mut peak) = peak_abs_simd(block);
+
+    for sample in &block[processed..] {
+        peak = peak.max(sample.abs());
+    }
+
+    peak
+}
+
+#[inline]
+fn peak_abs_simd(block: &[f32]) -> (usize, f32) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return unsafe { x86_kernels::peak_abs_avx2(block) };
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        return unsafe { x86_kernels::peak_abs_sse(block) };
+
+        #[cfg(target_arch = "x86")]
+        if std::arch::is_x86_feature_detected!("sse2") {
+            return unsafe { x86_kernels::peak_abs_sse(block) };
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    return unsafe { neon_kernels::peak_abs(block) };
+
+    #[allow(unreachable_code)]
+    (0, 0.0)
+}
+
 #[inline]
 fn add_simd(output: &mut [f32], input: &[f32]) -> usize {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -353,6 +405,99 @@ mod x86_kernels {
     use core::arch::x86 as simd;
     #[cfg(target_arch = "x86_64")]
     use core::arch::x86_64 as simd;
+
+    /// Four accumulators, so four independent `maxps` chains overlap instead of
+    /// one serial one. `ABS` clears the sign bit in place of a separate `abs`.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn peak_abs_avx2(block: &[f32]) -> (usize, f32) {
+        const ABS: i32 = 0x7FFF_FFFF;
+
+        let len = block.len();
+        let mut index = 0;
+
+        unsafe {
+            let mask = simd::_mm256_castsi256_ps(simd::_mm256_set1_epi32(ABS));
+            let mut a0 = simd::_mm256_setzero_ps();
+            let mut a1 = simd::_mm256_setzero_ps();
+            let mut a2 = simd::_mm256_setzero_ps();
+            let mut a3 = simd::_mm256_setzero_ps();
+
+            while index + 32 <= len {
+                let p = block.as_ptr().add(index);
+                a0 = simd::_mm256_max_ps(a0, simd::_mm256_and_ps(simd::_mm256_loadu_ps(p), mask));
+                a1 = simd::_mm256_max_ps(
+                    a1,
+                    simd::_mm256_and_ps(simd::_mm256_loadu_ps(p.add(8)), mask),
+                );
+                a2 = simd::_mm256_max_ps(
+                    a2,
+                    simd::_mm256_and_ps(simd::_mm256_loadu_ps(p.add(16)), mask),
+                );
+                a3 = simd::_mm256_max_ps(
+                    a3,
+                    simd::_mm256_and_ps(simd::_mm256_loadu_ps(p.add(24)), mask),
+                );
+                index += 32;
+            }
+
+            while index + 8 <= len {
+                let v = simd::_mm256_loadu_ps(block.as_ptr().add(index));
+                a0 = simd::_mm256_max_ps(a0, simd::_mm256_and_ps(v, mask));
+                index += 8;
+            }
+
+            let wide =
+                simd::_mm256_max_ps(simd::_mm256_max_ps(a0, a1), simd::_mm256_max_ps(a2, a3));
+
+            // Fold eight lanes down to one.
+            let mut half = simd::_mm_max_ps(
+                simd::_mm256_castps256_ps128(wide),
+                simd::_mm256_extractf128_ps(wide, 1),
+            );
+            half = simd::_mm_max_ps(half, simd::_mm_movehl_ps(half, half));
+            half = simd::_mm_max_ss(half, simd::_mm_shuffle_ps(half, half, 0x55));
+
+            (index, simd::_mm_cvtss_f32(half))
+        }
+    }
+
+    /// See [`peak_abs_avx2`].
+    #[target_feature(enable = "sse2")]
+    pub(super) unsafe fn peak_abs_sse(block: &[f32]) -> (usize, f32) {
+        const ABS: i32 = 0x7FFF_FFFF;
+
+        let len = block.len();
+        let mut index = 0;
+
+        unsafe {
+            let mask = simd::_mm_castsi128_ps(simd::_mm_set1_epi32(ABS));
+            let mut a0 = simd::_mm_setzero_ps();
+            let mut a1 = simd::_mm_setzero_ps();
+            let mut a2 = simd::_mm_setzero_ps();
+            let mut a3 = simd::_mm_setzero_ps();
+
+            while index + 16 <= len {
+                let p = block.as_ptr().add(index);
+                a0 = simd::_mm_max_ps(a0, simd::_mm_and_ps(simd::_mm_loadu_ps(p), mask));
+                a1 = simd::_mm_max_ps(a1, simd::_mm_and_ps(simd::_mm_loadu_ps(p.add(4)), mask));
+                a2 = simd::_mm_max_ps(a2, simd::_mm_and_ps(simd::_mm_loadu_ps(p.add(8)), mask));
+                a3 = simd::_mm_max_ps(a3, simd::_mm_and_ps(simd::_mm_loadu_ps(p.add(12)), mask));
+                index += 16;
+            }
+
+            while index + 4 <= len {
+                let v = simd::_mm_loadu_ps(block.as_ptr().add(index));
+                a0 = simd::_mm_max_ps(a0, simd::_mm_and_ps(v, mask));
+                index += 4;
+            }
+
+            let mut wide = simd::_mm_max_ps(simd::_mm_max_ps(a0, a1), simd::_mm_max_ps(a2, a3));
+            wide = simd::_mm_max_ps(wide, simd::_mm_movehl_ps(wide, wide));
+            wide = simd::_mm_max_ss(wide, simd::_mm_shuffle_ps(wide, wide, 0x55));
+
+            (index, simd::_mm_cvtss_f32(wide))
+        }
+    }
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn add_avx2(output: &mut [f32], input: &[f32]) -> usize {
@@ -607,6 +752,38 @@ mod x86_kernels {
 mod neon_kernels {
     use core::arch::aarch64 as simd;
 
+    /// See [`super::x86_kernels::peak_abs_avx2`]; `vabsq_f32` stands in for the
+    /// sign mask, and `vmaxvq_f32` for the horizontal fold.
+    pub(super) unsafe fn peak_abs(block: &[f32]) -> (usize, f32) {
+        let len = block.len();
+        let mut index = 0;
+
+        unsafe {
+            let mut a0 = simd::vdupq_n_f32(0.0);
+            let mut a1 = simd::vdupq_n_f32(0.0);
+            let mut a2 = simd::vdupq_n_f32(0.0);
+            let mut a3 = simd::vdupq_n_f32(0.0);
+
+            while index + 16 <= len {
+                let p = block.as_ptr().add(index);
+                a0 = simd::vmaxq_f32(a0, simd::vabsq_f32(simd::vld1q_f32(p)));
+                a1 = simd::vmaxq_f32(a1, simd::vabsq_f32(simd::vld1q_f32(p.add(4))));
+                a2 = simd::vmaxq_f32(a2, simd::vabsq_f32(simd::vld1q_f32(p.add(8))));
+                a3 = simd::vmaxq_f32(a3, simd::vabsq_f32(simd::vld1q_f32(p.add(12))));
+                index += 16;
+            }
+
+            while index + 4 <= len {
+                let v = simd::vld1q_f32(block.as_ptr().add(index));
+                a0 = simd::vmaxq_f32(a0, simd::vabsq_f32(v));
+                index += 4;
+            }
+
+            let wide = simd::vmaxq_f32(simd::vmaxq_f32(a0, a1), simd::vmaxq_f32(a2, a3));
+            (index, simd::vmaxvq_f32(wide))
+        }
+    }
+
     pub(super) unsafe fn add(output: &mut [f32], input: &[f32]) -> usize {
         let len = output.len().min(input.len());
         let mut index = 0;
@@ -732,6 +909,38 @@ mod neon_kernels {
 
 #[cfg(test)]
 mod tests {
+    /// The hand-written kernel must agree with the obvious fold exactly. Max is
+    /// associative over non-NaN floats, so reassociating it across independent
+    /// accumulators cannot change the answer.
+    #[test]
+    fn peak_abs_matches_the_scalar_fold() {
+        fn reference(block: &[f32]) -> f32 {
+            block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))
+        }
+
+        // Lengths spanning every vector width and every tail remainder.
+        for len in 0..96 {
+            let block: Vec<f32> = (0..len)
+                .map(|i| ((i as f32 * 0.37).sin() * 0.9) - 0.15)
+                .collect();
+
+            assert_eq!(
+                super::peak_abs(&block).to_bits(),
+                reference(&block).to_bits(),
+                "len {len}"
+            );
+        }
+
+        // A lone spike past the vectorized body, alongside a denormal.
+        let mut block = vec![0.0f32; 131];
+        block[130] = -0.75;
+        block[7] = f32::MIN_POSITIVE / 4.0;
+        assert_eq!(super::peak_abs(&block), 0.75);
+
+        assert_eq!(super::peak_abs(&[]), 0.0);
+        assert_eq!(super::peak_abs(&[-0.0]), 0.0);
+    }
+
     use super::{add, add_ramp, copy_ramp, scale, scale_ramp};
 
     fn close(actual: &[f32], expected: &[f32]) {

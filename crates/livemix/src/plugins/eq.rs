@@ -137,6 +137,33 @@ impl Plugin for Eq {
         let channels = audio.channels().min(MAX_CHANNELS);
         let output_gain = self.output_gain;
 
+        // A stereo signal walks the cascade section by section rather than
+        // channel by channel, so both channels of a section run together. They
+        // share coefficients but not state, so the two recurrences are
+        // independent and overlap — a biquad is otherwise latency-bound, and one
+        // channel at a time leaves that latency exposed.
+        if channels == 2
+            && let Some((left, right)) = audio.pair_mut()
+        {
+            for &section in &self.active_sections[..self.active_len] {
+                Biquad::process_block_pair(
+                    &mut self.filters[section],
+                    &self.coeffs[section],
+                    left,
+                    right,
+                );
+            }
+
+            if output_gain != 1.0 {
+                for (a, b) in left.iter_mut().zip(right) {
+                    *a *= output_gain;
+                    *b *= output_gain;
+                }
+            }
+
+            return;
+        }
+
         for channel in 0..channels {
             let Some(block) = audio.get_mut(channel) else {
                 continue;
