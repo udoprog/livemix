@@ -1,0 +1,143 @@
+//! Per-channel sample storage reused across cycles.
+//!
+//! Every buffer here is provisioned to the advertised quantum limit on the
+//! control plane, so resizing one for the current cycle cannot allocate from
+//! the process callback.
+
+use api::MAX_CHANNELS;
+
+use crate::plugins::Blocks;
+
+use super::Format;
+
+/// One channel of a livemix port, backed by a single transport port.
+///
+/// A mono port has one of these; a stereo port has two, sharing the fader,
+/// mute/solo and analysis of the port they belong to.
+pub(crate) struct PortChannel {
+    /// The format negotiated for the transport port backing this channel.
+    /// `None` until one has been, which is what keeps the channel out of the
+    /// cycle.
+    pub(crate) format: Option<Format>,
+    /// This cycle's block of exactly `duration` samples: for an input, summed
+    /// from every mix that delivered; for an output, the mix accumulator.
+    pub(crate) buffer: Vec<f32>,
+    /// Whether this channel takes part in the cycle: for an input, that the
+    /// block above is usable; for an output, that a PipeWire buffer was
+    /// acquired for it.
+    pub(crate) active: bool,
+}
+
+impl Default for PortChannel {
+    fn default() -> Self {
+        Self {
+            format: None,
+            // Port layout changes happen on the control plane, so provisioning
+            // the advertised maximum here keeps first use and quantum growth
+            // out of the realtime allocator.
+            buffer: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
+            active: false,
+        }
+    }
+}
+
+impl PortChannel {
+    /// Start a fresh cycle: an inactive channel contributes silence rather than
+    /// stale audio.
+    #[inline]
+    pub(crate) fn begin(&mut self, duration: usize) {
+        self.buffer.resize(duration, 0.0);
+        self.buffer.fill(0.0);
+        self.active = false;
+    }
+}
+
+/// A `duration`-long scratch buffer per channel, reused across cycles.
+///
+/// Used where a signal has to be materialized to be processed: the post-fader
+/// tap of an input port, and a bus's contribution to one destination.
+pub(crate) struct Scratch {
+    pub(crate) channels: [Vec<f32>; MAX_CHANNELS],
+    /// How many leading channels are live this cycle.
+    pub(crate) len: usize,
+}
+
+impl Default for Scratch {
+    fn default() -> Self {
+        Self {
+            channels: std::array::from_fn(|_| Vec::new()),
+            len: 0,
+        }
+    }
+}
+
+impl Scratch {
+    /// Provision every channel on the control plane before this scratch can be
+    /// reached by the process callback.
+    pub(crate) fn reserve_limit(&mut self) {
+        for channel in &mut self.channels {
+            if channel.capacity() < crate::MAX_BLOCK_FRAMES {
+                channel.reserve_exact(crate::MAX_BLOCK_FRAMES.saturating_sub(channel.len()));
+            }
+        }
+    }
+
+    pub(crate) fn preallocated() -> Self {
+        let mut scratch = Self::default();
+        scratch.reserve_limit();
+        scratch
+    }
+
+    /// Size the scratch for `channels` channels of `duration` samples, zeroed.
+    ///
+    /// Storage is provisioned to the advertised quantum limit when the scratch
+    /// is created on the control plane, so normal resizing cannot allocate.
+    #[inline]
+    pub(crate) fn begin(&mut self, channels: usize, duration: usize) {
+        self.prepare(channels, duration, true);
+    }
+
+    /// Size scratch that is about to be completely overwritten.
+    ///
+    /// Growing still initializes new `Vec` elements as Rust requires, but the
+    /// common steady-state path avoids clearing a block only to copy over every
+    /// sample immediately afterwards.
+    #[inline]
+    pub(crate) fn begin_overwrite(&mut self, channels: usize, duration: usize) {
+        self.prepare(channels, duration, false);
+    }
+
+    #[inline]
+    pub(crate) fn prepare(&mut self, channels: usize, duration: usize, zero: bool) {
+        self.len = channels.min(MAX_CHANNELS);
+
+        for c in self.channels.iter_mut().take(self.len) {
+            c.resize(duration, 0.0);
+
+            if zero {
+                c.fill(0.0);
+            }
+        }
+    }
+
+    /// The live channels, for processing in place.
+    #[inline]
+    pub(crate) fn blocks(&mut self) -> Blocks<'_> {
+        Blocks::new(
+            self.channels
+                .iter_mut()
+                .take(self.len)
+                .map(Vec::as_mut_slice),
+        )
+    }
+
+    /// One channel, for reading.
+    #[inline]
+    pub(crate) fn get(&self, channel: usize) -> Option<&[f32]> {
+        if channel >= self.len {
+            return None;
+        }
+
+        self.channels.get(channel).map(Vec::as_slice)
+    }
+}

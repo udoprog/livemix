@@ -6,6 +6,17 @@ pub(crate) use audio_backend::AudioBackend;
 
 mod audio_math;
 
+mod mixer;
+
+/// The synthetic transport, for benchmarks that link this crate externally.
+///
+/// Not part of the public API; gated behind the `bench` feature.
+#[cfg(feature = "bench")]
+#[doc(hidden)]
+pub mod bench {
+    pub use crate::mixer::testing::{Availability, Builder, Rig, Target};
+}
+
 mod plugins;
 
 /// Largest graph quantum for which realtime buffers are provisioned ahead of

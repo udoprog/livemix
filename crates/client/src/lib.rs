@@ -31,7 +31,10 @@ mod graph;
 pub use self::graph::{GraphLinkObjectId, GraphNode, GraphPort};
 
 mod ports;
-pub use self::ports::{Handover, MixId, Port, PortId, PortOutputBuffer, PortParam, Ports};
+pub use self::ports::{
+    Handover, MixId, Mixes, Port, PortId, PortInputBuffer, PortMix, PortOutputBuffer, PortParam,
+    Ports,
+};
 
 mod activation;
 pub use self::activation::PeerActivation;

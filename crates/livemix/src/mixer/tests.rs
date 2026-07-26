@@ -1,0 +1,627 @@
+//! Cycle-level tests: a whole `process` call driven over a synthetic transport,
+//! asserting on the samples that actually come out.
+//!
+//! These exist because nothing else covers the mix as a whole. The kernel tests
+//! in `audio_math` and the plugin tests check their own arithmetic, but until
+//! there was a [`Transport`](super::Transport) there was no way to assert that a
+//! fader ramp, a mute fade, a channel map and an insertion point compose into
+//! the right block. That composition is exactly what optimization work
+//! disturbs.
+
+use api::{ChannelMap, Insertion, Kind};
+
+use super::testing::{Availability, Rig, Target};
+
+/// Cycles to run for a meter to release all the way to its silence floor.
+///
+/// The release is exponential with a 300 ms time constant and a floor at
+/// -120 dB, so falling from half scale needs `ln(0.5 / 1e-6) ~= 13.1` time
+/// constants. At the 64-frame quantum these tests use, one cycle is 1.33 ms, so
+/// that is ~2950 cycles — far more than a gain smoother needs, which is why it
+/// has its own count rather than reusing `SETTLE`.
+const RELEASE: usize = 4000;
+
+/// Cycles to run for a gain change to settle.
+///
+/// The smoother closes on its target with a 15 ms time constant and snaps home
+/// once within `EPSILON`, so this is comfortably enough for `current` to equal
+/// the target *exactly* — which is what lets the assertions below be exact
+/// rather than approximate.
+const SETTLE: usize = 200;
+
+fn ramp_block(len: usize) -> Vec<f32> {
+    (0..len).map(|i| (i as f32 + 1.0) / len as f32).collect()
+}
+
+fn settle(rig: &mut Rig) {
+    for _ in 0..SETTLE {
+        rig.cycle().expect("cycle");
+    }
+}
+
+/// The simplest whole path: one mono input, through one mono bus, to one mono
+/// output, every gain at unity. Nothing should touch the samples at all.
+#[test]
+fn unity_passthrough_is_bit_exact() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let block = ramp_block(128);
+    rig.feed(0, &block);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+}
+
+/// A bus is a mix: two sources land on the same bus channel and are summed.
+#[test]
+fn bus_sums_its_sources() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    let a = vec![0.25f32; 64];
+    let b = vec![0.5f32; 64];
+    rig.feed(0, &a);
+    rig.feed(1, &b);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+}
+
+/// With no explicit channel map, a mono source folds onto both sides of a
+/// stereo bus rather than only the first.
+#[test]
+fn mono_source_feeds_both_bus_channels() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Stereo)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let block = ramp_block(64);
+    rig.feed(0, &block);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+    assert_eq!(rig.published(0, 1), &block[..]);
+}
+
+/// The other direction: a stereo source summed down to a mono bus is the sum of
+/// its sides, not just the left one.
+#[test]
+fn stereo_source_folds_into_a_mono_bus() {
+    let mut rig = Rig::builder()
+        .duration(32)
+        .input(Kind::Stereo)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let left = vec![0.25f32; 32];
+    let right = vec![0.5f32; 32];
+    let (l, r) = (rig.input_port(0, 0), rig.input_port(0, 1));
+    rig.transport.feed(l, 0, &left);
+    rig.transport.feed(r, 0, &right);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 32][..]);
+}
+
+/// A settled fader is an exact scale — no residual ramp, no drift.
+#[test]
+fn a_settled_fader_scales_exactly() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Input(0), 0.5);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// The endpoint convention: `end` belongs to the *next* block, so the first
+/// sample of a ramping block carries exactly the previous block's gain. This is
+/// what keeps consecutive blocks continuous across the boundary.
+#[test]
+fn a_fader_ramp_starts_at_the_previous_blocks_gain() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("settled at unity");
+    assert_eq!(rig.published(0, 0)[0], 1.0);
+
+    // One cycle into a move towards silence: the block opens exactly where the
+    // last one closed, and is on its way down by the end.
+    rig.set_gain(Target::Input(0), 0.0);
+    rig.cycle().expect("cycle");
+
+    let out = rig.published(0, 0);
+    assert_eq!(out[0], 1.0, "the ramp must open at the previous gain");
+    assert!(out[63] < 1.0, "and be on its way down by the end");
+    assert!(out[63] > 0.0, "without having stepped to silence");
+}
+
+/// Mute is the fader's target rather than a branch over it, so it fades — and
+/// then, once the fade has actually landed, it is exactly silent.
+#[test]
+fn mute_fades_and_then_reaches_exact_silence() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+
+    rig.set_mute(Target::Input(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    let out = rig.published(0, 0);
+    assert_eq!(out[0], 1.0, "a mute fades rather than stepping");
+    assert!(out[63] < 1.0);
+
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+}
+
+/// A pre-fader route takes the signal from ahead of the source fader, so moving
+/// that fader does not change what the bus hears.
+#[test]
+fn a_pre_fader_route_ignores_the_source_fader() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PreFader)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Input(0), 0.25);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![1.0f32; 64][..]);
+}
+
+/// The same topology tapped after the fader does follow it, which is what makes
+/// the two insertion points distinguishable at all.
+#[test]
+fn a_post_fader_route_follows_the_source_fader() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PostFader)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Input(0), 0.25);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+}
+
+/// Trim sits at the head of the strip, ahead of the fader and of every route,
+/// so even a pre-fader route sees it.
+#[test]
+fn trim_is_applied_ahead_of_every_route() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PreFader)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_trim(Target::Input(0), 0.5);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// An explicit channel map overrides the natural fold: assigning only the left
+/// source channel to the bus leaves the right one out entirely.
+#[test]
+fn an_explicit_channel_map_overrides_the_natural_fold() {
+    let map = ChannelMap::default().with(0, 0, true);
+
+    let mut rig = Rig::builder()
+        .duration(32)
+        .input(Kind::Stereo)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_map(0, 0, map)
+        .send(0, 0)
+        .build();
+
+    let (l, r) = (rig.input_port(0, 0), rig.input_port(0, 1));
+    rig.transport.feed(l, 0, &[0.25; 32]);
+    rig.transport.feed(r, 0, &[0.5; 32]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 32][..]);
+}
+
+/// A source that misses its handover cannot be waited for: the block is due
+/// now, so it contributes silence and the cycle is counted as an xrun.
+#[test]
+fn a_missed_delivery_contributes_silence_and_counts_an_xrun() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.mixer.window.input_xruns, 0);
+
+    let port = rig.input_port(0, 0);
+    rig.transport.miss(port, 0);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.mixer.window.input_xruns, 1);
+}
+
+/// A source that delivers less than a whole cycle leaves the rest of the block
+/// silent rather than stale, and says so.
+#[test]
+fn a_short_block_leaves_a_silent_tail() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let port = rig.input_port(0, 0);
+    rig.transport.feed(port, 0, &[1.0; 16]);
+    rig.cycle().expect("cycle");
+
+    let out = rig.published(0, 0);
+    assert_eq!(&out[..16], &[1.0f32; 16][..]);
+    assert_eq!(&out[16..], &vec![0.0f32; 48][..]);
+    assert_eq!(rig.mixer.window.input_size_mismatch, 1);
+}
+
+/// An output with no free buffer takes no part in the cycle: nothing is
+/// published, and it is counted as an xrun rather than passing silently.
+#[test]
+fn a_busy_output_publishes_nothing_and_counts_an_xrun() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let out = rig.output_port(0, 0);
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+    let published = rig.transport.publishes(out);
+
+    rig.transport.set_availability(out, Availability::Busy);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.publishes(out),
+        published,
+        "a busy output must not be published to"
+    );
+    assert_eq!(rig.mixer.window.output_xruns, 1);
+}
+
+/// An unnegotiated output is a setup state, not a missed cycle, so it must not
+/// be reported as an xrun.
+#[test]
+fn an_unnegotiated_output_is_not_an_xrun() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let out = rig.output_port(0, 0);
+    rig.transport
+        .set_availability(out, Availability::Unnegotiated);
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.mixer.window.output_xruns, 0);
+    assert_eq!(rig.mixer.window.output_inactive, 1);
+}
+
+/// A cycle the node was not triggered for is not ours to run: nothing is read,
+/// nothing is acquired, nothing is published.
+#[test]
+fn an_untriggered_cycle_does_nothing() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.transport.set_triggered(false);
+    rig.cycle().expect("cycle");
+
+    let out = rig.output_port(0, 0);
+    assert_eq!(rig.transport.publishes(out), 0);
+}
+
+/// The meter follows the signal it is pointed at, and releases when the signal
+/// stops rather than holding its last peak.
+#[test]
+fn the_meter_attacks_and_then_releases() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.meter(Target::Input(0)).left, 0.5);
+
+    rig.feed(0, &vec![0.0f32; 64]);
+
+    for _ in 0..RELEASE {
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(
+        rig.meter(Target::Input(0)).left,
+        0.0,
+        "a meter with nothing feeding it must fall to silence"
+    );
+}
+
+/// One bus, two destinations: both are handed the same finished mix.
+#[test]
+fn a_bus_delivers_the_same_mix_to_every_destination() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    let block = ramp_block(64);
+    rig.feed(0, &block);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+    assert_eq!(rig.published(1, 0), &block[..]);
+}
+
+/// An analyzer is a tap, not a stage: turning it on must not alter a single
+/// sample of what the mix produces.
+#[test]
+fn analysis_does_not_change_the_audio() {
+    let block = ramp_block(128);
+
+    let mut plain = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let mut analyzed = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .analyze(Target::Input(0))
+        .analyze(Target::Bus(0))
+        .analyze(Target::Output(0))
+        .build();
+
+    plain.feed(0, &block);
+    analyzed.feed(0, &block);
+
+    for _ in 0..16 {
+        plain.cycle().expect("cycle");
+        analyzed.cycle().expect("cycle");
+    }
+
+    assert_eq!(analyzed.published(0, 0), plain.published(0, 0));
+}
+
+/// The filter bank publishes once it has advanced by a whole hop, so a target
+/// being fed real audio ends up with a spectrum rather than an empty cell.
+#[test]
+fn an_analyzed_target_publishes_a_spectrum() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .analyze(Target::Input(0))
+        .build();
+
+    // A tone rather than a ramp, so the bank has something with energy in it.
+    let block: Vec<f32> = (0..128)
+        .map(|i| (i as f32 * core::f32::consts::TAU / 48.0).sin() * 0.5)
+        .collect();
+
+    rig.feed(0, &block);
+
+    // The hop is 1024 samples; run comfortably past it.
+    for _ in 0..32 {
+        rig.cycle().expect("cycle");
+    }
+
+    let (mags, channels, bands) = rig.spectrum(Target::Input(0));
+
+    assert!(channels >= 1, "the analyzed channel must be published");
+    assert!(bands > 0, "with a band count");
+    assert!(
+        mags.iter().take(bands).any(|m| *m > 0.0),
+        "and some energy in them"
+    );
+}
+
+/// A target with no analyzer publishes nothing, which is what keeps an
+/// un-analyzed mix free of the filter bank entirely.
+#[test]
+fn an_unanalyzed_target_publishes_no_spectrum() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![0.5f32; 128]);
+
+    for _ in 0..32 {
+        rig.cycle().expect("cycle");
+    }
+
+    let (_, channels, _) = rig.spectrum(Target::Input(0));
+    assert_eq!(channels, 0);
+}
+
+/// A chain that is present but transparent must leave the signal alone. This is
+/// the control for the two tests below: whatever they show is about where the
+/// signal is taken from, not about what the plugin did to it.
+#[test]
+fn a_transparent_chain_does_not_change_the_signal() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .plugin(Target::Input(0), Insertion::PreFader)
+        .plugin(Target::Input(0), Insertion::PostFader)
+        .build();
+
+    let block = ramp_block(64);
+    rig.feed(0, &block);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+}
+
+/// A pre-fader chain processes in place, so the signal ahead of it would
+/// otherwise be lost. It is kept, and a route that taps ahead of the chain
+/// reads it rather than whatever the chain produced.
+#[test]
+fn a_pre_fader_chain_keeps_the_dry_signal_for_pre_fader_routes() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PreFader)
+        .send(0, 0)
+        .plugin(Target::Input(0), Insertion::PreFader)
+        .build();
+
+    let block = ramp_block(64);
+    rig.feed(0, &block);
+    rig.set_gain(Target::Input(0), 0.25);
+    settle(&mut rig);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &block[..],
+        "a pre-fader route reads the signal as it arrived"
+    );
+}
+
+/// The fader is normally folded into each route's gain, because it is never
+/// written into a block. A post-fader chain changes that: the faded signal has
+/// been materialized for the chain to run over, so a route reading it must not
+/// apply the fader a second time.
+#[test]
+fn a_post_fader_chain_does_not_double_apply_the_fader() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PostFaderEffects)
+        .send(0, 0)
+        .plugin(Target::Input(0), Insertion::PostFader)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Input(0), 0.5);
+    settle(&mut rig);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.5f32; 64][..],
+        "the fader must be applied exactly once"
+    );
+}

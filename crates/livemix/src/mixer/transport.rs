@@ -1,0 +1,164 @@
+//! The seam between the mixer and whatever delivers audio to it.
+//!
+//! The mixer core knows nothing about PipeWire. It asks a [`Transport`] for the
+//! driver clock, for the blocks each input port was handed this cycle, and for
+//! somewhere to put each finished output channel. [`crate::audio_backend`]
+//! implements this over a PipeWire client node; [`super::testing`] implements
+//! it over plain vectors, which is what lets a whole cycle be driven from a
+//! test or a benchmark.
+//!
+//! Nothing here is on a per-sample path. The transport is called a handful of
+//! times per cycle plus once per port, and hands audio over a block at a time,
+//! so dynamic dispatch costs nothing measurable against a cycle that is doing
+//! millisecond-scale work. That is why this is `&mut dyn Transport` rather than
+//! a type parameter threaded through every phase.
+
+use anyhow::Result;
+
+/// A transport-local port index.
+///
+/// The mixer only ever uses this to resolve a port through
+/// [`super::ChannelIndex`], so it is deliberately an opaque dense index rather
+/// than anything the transport gives further meaning to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct PortIndex(u32);
+
+impl PortIndex {
+    #[inline]
+    pub(crate) fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    #[inline]
+    pub(crate) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// The driver clock as of the current cycle.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clock {
+    /// The graph's negotiated sample rate, in Hz.
+    pub(crate) rate: u32,
+    /// How many samples this cycle covers. Every buffer in the cycle is exactly
+    /// this long.
+    pub(crate) duration: usize,
+    /// The graph cycle counter, which selects the reader slot of an async input
+    /// area.
+    pub(crate) cycle: u32,
+    /// The wall-clock time this cycle represents, which is what advances the
+    /// gain smoothers and releases the meters by exactly one cycle. `None` when
+    /// the driver clock rate is not known yet; the mixer substitutes its own
+    /// fallback so gains still converge instead of stalling.
+    pub(crate) nanos: Option<u64>,
+}
+
+/// The audio format the control plane negotiated for one channel.
+///
+/// A channel either has one of these or is not processed at all, so its mere
+/// presence already means "one channel of f32" — the only thing that can still
+/// disagree at cycle time is the rate, which is why that is all this carries.
+/// See [`super::Processor::set_format`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Format {
+    /// Sample rate in Hz. Never zero; a format that had no rate never became
+    /// one of these.
+    pub(crate) rate: u32,
+}
+
+/// Why a cycle could not obtain a buffer for an output channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Acquire {
+    /// No free buffer was available: the peers reading this port are not
+    /// keeping pace with the graph. A missed cycle, counted as an xrun.
+    Busy,
+    /// Buffers have not been negotiated for this port yet. A setup state rather
+    /// than a missed cycle, so it must not be reported as an xrun.
+    Unnegotiated,
+}
+
+/// A buffer the transport acquired for this cycle and still owns.
+///
+/// Opaque to the mixer, which only hands it back to [`Transport::publish`]. The
+/// transport keeps the buffer itself, so whatever ownership and recycling rules
+/// it has stay where they already work.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Acquired(u32);
+
+impl Acquired {
+    #[inline]
+    pub(crate) fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    #[inline]
+    pub(crate) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// One source's contribution to an input port for this cycle.
+pub(crate) enum Delivery<'a> {
+    /// A source handed over this block.
+    Block(&'a [f32]),
+    /// A source had not handed its buffer over by the time this cycle ran. It
+    /// cannot be waited for — the block is due now — so its contribution is
+    /// silence, which is an xrun.
+    Missed,
+}
+
+/// The sources feeding one input port this cycle.
+///
+/// Pulled one at a time rather than collected, so the transport can hand out
+/// borrows of its own buffers and reclaim each one as soon as the mixer has
+/// summed it.
+pub(crate) trait Deliveries {
+    /// The next source's contribution, or `None` once every source feeding this
+    /// port has been offered.
+    fn next(&mut self) -> Option<Delivery<'_>>;
+}
+
+/// Whatever moves audio in and out of the mixer for one graph cycle.
+pub(crate) trait Transport {
+    /// The driver clock, or `None` if it is not configured yet.
+    fn clock(&self) -> Option<Clock>;
+
+    /// Open the cycle. `false` means this cycle is not ours to run and nothing
+    /// should be acquired for it.
+    fn start_cycle(&mut self) -> Result<bool>;
+
+    /// Close the cycle, returning how long it took, if that is observable.
+    fn end_cycle(&mut self) -> Result<Option<u64>>;
+
+    /// Visit every input port in turn with the sources feeding it.
+    ///
+    /// The transport owns the buffer lifecycle, so the mixer never sees a raw
+    /// region or has to mark a buffer consumed.
+    fn inputs(
+        &mut self,
+        cycle: u32,
+        visit: &mut dyn FnMut(PortIndex, &mut dyn Deliveries),
+    ) -> Result<()>;
+
+    /// Visit every output port in turn.
+    fn output_ports(&self, visit: &mut dyn FnMut(PortIndex));
+
+    /// Whether anything is reading this port.
+    ///
+    /// A port with no peer that sits out a cycle is idle rather than unhealthy:
+    /// there is nobody to re-read the block it already has, so it must not be
+    /// counted against the graph.
+    fn has_peers(&self, port: PortIndex) -> bool;
+
+    /// Take a buffer for `port` for this cycle, along with how many samples it
+    /// can hold. A capacity below the cycle's duration would silently truncate
+    /// the tail of the block, which the mixer counts.
+    fn acquire(&mut self, port: PortIndex, cycle: u32) -> Result<(Acquired, usize), Acquire>;
+
+    /// Hand a finished block back and publish it.
+    ///
+    /// Returns how many peers were still holding the previous block unread — a
+    /// consumer that cannot keep pace shows up here and in no other counter,
+    /// since a buffer was free and the publish itself succeeded.
+    fn publish(&mut self, acquired: Acquired, samples: &[f32]) -> u32;
+}

@@ -1,0 +1,1049 @@
+//! The realtime processing state and the four phases of a cycle.
+
+use std::collections::{HashMap, VecDeque};
+
+use anyhow::{Result, bail};
+use api::{BusId as ApiBusId, Direction, Insertion, SampleTarget};
+
+use crate::audio_math::{self as math, FlushDenormals};
+use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
+use crate::meter::PeakMeter;
+use crate::plugins::{Aux, Blocks, Ctx};
+use crate::shared::Health;
+use crate::spectrum::{SpectrumConfig, SpectrumEngine};
+
+use super::{
+    Acquire, Acquired, Analysis, BusData, BusId, ChannelIndex, Delivery, Format, InputPort,
+    OutputPort, PortChannel, PortIndex, Transport,
+};
+
+pub(crate) const TIMING_SAMPLES: usize = 128;
+// Fallback wall-clock time of a process cycle, used when the driver clock rate
+// is not yet available so gains still converge instead of stalling.
+const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
+
+cfg_select! {
+    feature = "timings" => {
+        macro_rules! time_it {
+            ($label:ident, $expr:expr) => {{
+                let start = ::std::time::Instant::now();
+                let result = $expr;
+
+                tracing::info! {
+                    target: "timings",
+                    elapsed = ?start.elapsed(),
+                    label = stringify!($label),
+                };
+
+                result
+            }};
+        }
+    }
+    _ => {
+        macro_rules! time_it {
+            ($_:ident, $expr:expr) => {{
+                $expr
+            }};
+        }
+    }
+}
+
+/// A buffer the transport acquired for the current cycle, paired with the
+/// channel whose mix accumulator is published into it.
+pub(crate) struct Output {
+    /// The slot of the livemix port in [`Processor::outputs`].
+    pub(crate) slot: usize,
+    /// Which channel of that port this buffer belongs to.
+    pub(crate) channel: usize,
+    /// The transport's handle on the buffer, handed back to publish it.
+    pub(crate) acquired: Acquired,
+}
+
+pub(crate) struct Processor {
+    /// The number of samples in the current process cycle, taken from the
+    /// driver clock. Every buffer in the cycle is exactly this long.
+    pub(crate) duration: usize,
+    /// Graph cycle counter for the current process call; selects the async
+    /// input IO reader slot.
+    pub(crate) cycle: u32,
+    pub(crate) inputs: Vec<InputPort>,
+    pub(crate) outputs: Vec<OutputPort>,
+    pub(crate) buses: Vec<BusData>,
+    /// Reverse index from a transport input port to the (slot, channel) it
+    /// backs.
+    pub(crate) input_channels: ChannelIndex,
+    /// Reverse index from a transport output port to the (slot, channel) it
+    /// backs.
+    pub(crate) output_channels: ChannelIndex,
+    pub(crate) to_bus: HashMap<ApiBusId, BusId>,
+    // Collected timings.
+    pub(crate) timings: VecDeque<u64>,
+    // Shared analyzer configuration and output staging.
+    pub(crate) spectrum: SpectrumEngine,
+    // The graph's negotiated sample rate (Hz) as of the last processed cycle,
+    // published to shared state so the UI can label spectrum frequencies.
+    pub(crate) graph_rate: u32,
+    // Derived coefficients shared by every target in a process cycle. Graph
+    // quantum/rate is normally stable, so keying these by elapsed block time
+    // removes even the once-per-cycle exponential calculations.
+    pub(crate) coefficient_nanos: u64,
+    pub(crate) meter_decay: f32,
+    pub(crate) smoothing_alpha: f32,
+    // Wall-clock nanoseconds accumulated since the last diagnostics emission.
+    // Rolls over roughly every second to pace the once-per-second logging below
+    // independently of the clock rate/quantum.
+    pub(crate) report_accum_nanos: u64,
+    // Set on cycles where the ~1s diagnostics window has elapsed, so the input
+    // pass can emit a per-port line on the same cycle. Only ever acted on when
+    // the `livemix::audio_backend` debug level is enabled.
+    pub(crate) report_diag: bool,
+    // Set when the roughly one-second diagnostics window closes. Timing
+    // aggregation and its shared-state write happen only then, not per block.
+    pub(crate) publish_timings: bool,
+    // Health counters for the ~1s window in progress. Accumulated across every
+    // cycle of the window (rather than sampled on the report cycle) so
+    // intermittent glitches are not missed.
+    pub(crate) window: Health,
+    // Monotonic cumulative health counters, published to shared state alongside
+    // the timings so the UI can show them regardless of the tracing log level.
+    pub(crate) health: Health,
+}
+
+/// Whether the negotiated `format` on a channel is one we can process this
+/// cycle, given the driver clock's sample rate.
+///
+/// Everything else about the format was settled when it was accepted on the
+/// control plane — a [`Format`] only exists for one channel of f32 — so the
+/// rate is the only thing that can still disagree once a cycle is running.
+///
+/// It must equal the graph rate: the whole graph runs on a single negotiated
+/// clock, and rate conversion is the job of dedicated adapter nodes at the graph
+/// boundary, not a DSP node like this one. A disagreement means formats are
+/// mid-renegotiation (or a bug), so the port is skipped until they reconcile
+/// rather than played back at the wrong pitch. Deliberately silent: this is
+/// checked per port per cycle, and the control plane already warns once when it
+/// accepts a format that disagrees. See [`Processor::set_format`].
+#[inline]
+pub(crate) fn format_matches(format: Option<Format>, graph_rate: u32) -> bool {
+    let Some(f) = format else {
+        return false;
+    };
+
+    graph_rate == 0 || f.rate == graph_rate
+}
+
+impl Processor {
+    /// An empty mixer: no ports, no buses, nothing routed.
+    ///
+    /// Everything below is filled in from the control plane before the first
+    /// cycle runs.
+    pub(crate) fn new() -> Self {
+        Self {
+            duration: 0,
+            cycle: 0,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            buses: Vec::new(),
+            input_channels: ChannelIndex::default(),
+            output_channels: ChannelIndex::default(),
+            to_bus: HashMap::new(),
+            timings: VecDeque::with_capacity(TIMING_SAMPLES),
+            spectrum: SpectrumEngine::new(),
+            graph_rate: 0,
+            // No cycle has been seen, so no coefficient can match yet.
+            coefficient_nanos: u64::MAX,
+            meter_decay: 1.0,
+            smoothing_alpha: 0.0,
+            report_accum_nanos: 0,
+            report_diag: false,
+            publish_timings: false,
+            window: Health::default(),
+            health: Health::default(),
+        }
+    }
+
+    /// Record the format negotiated for one transport port.
+    ///
+    /// Runs on the control plane. A format that disagrees with the graph clock
+    /// is still stored — renegotiation may well settle it — but is warned about
+    /// once here rather than from the cycle, which would otherwise reformat the
+    /// same record at quantum rate for as long as the disagreement lasted.
+    pub(crate) fn set_format(
+        &mut self,
+        direction: Direction,
+        port: PortIndex,
+        format: Option<Format>,
+    ) {
+        if let Some(f) = format
+            && self.graph_rate != 0
+            && f.rate != self.graph_rate
+        {
+            tracing::warn!(
+                port = port.index(),
+                port_rate = f.rate,
+                graph_rate = self.graph_rate,
+                "Port format rate disagrees with graph clock rate, skipping port"
+            );
+        }
+
+        // The format is negotiated per transport port, so it belongs to a single
+        // channel of the livemix port that owns it.
+        match direction {
+            Direction::Input => {
+                let Some((slot, channel)) = self.input_channels.get(port) else {
+                    return;
+                };
+
+                if let Some(c) = self
+                    .inputs
+                    .get_mut(slot)
+                    .and_then(|d| d.channels.get_mut(channel))
+                {
+                    c.format = format;
+                }
+            }
+            Direction::Output => {
+                let Some((slot, channel)) = self.output_channels.get(port) else {
+                    return;
+                };
+
+                if let Some(c) = self
+                    .outputs
+                    .get_mut(slot)
+                    .and_then(|d| d.channels.get_mut(channel))
+                {
+                    c.format = format;
+                }
+            }
+        }
+    }
+
+    /// Poll every target's control state, advance its gain smoother and release
+    /// its meter by the wall-clock time of a single process cycle.
+    ///
+    /// Called exactly once per cycle, before any audio is touched, so every gain
+    /// used below is the one belonging to this block.
+    pub(crate) fn advance_dynamics(&mut self, cycle_nanos: u64) {
+        // Plugin parameters are polled in the same pass as every fader, so all
+        // of a block's configuration is settled before any of it is processed.
+        let ctx = Ctx {
+            rate: self.graph_rate as f32,
+            frames: self.duration,
+        };
+        if self.coefficient_nanos != cycle_nanos {
+            self.coefficient_nanos = cycle_nanos;
+            self.meter_decay = PeakMeter::decay_multiplier(cycle_nanos);
+            self.smoothing_alpha = GainSmoother::default_alpha(cycle_nanos);
+        }
+
+        let meter_decay = self.meter_decay;
+        let smoothing_alpha = self.smoothing_alpha;
+
+        for d in self.inputs.iter_mut() {
+            d.dynamics.advance(cycle_nanos, smoothing_alpha);
+            d.trim.advance(cycle_nanos, smoothing_alpha);
+            d.balance.advance(cycle_nanos, smoothing_alpha);
+            d.analysis.decay(meter_decay);
+            d.inserts.advance(&ctx);
+        }
+
+        for d in self.outputs.iter_mut() {
+            d.dynamics.advance(cycle_nanos, smoothing_alpha);
+            d.balance.advance(cycle_nanos, smoothing_alpha);
+            d.analysis.decay(meter_decay);
+            d.inserts.advance(&ctx);
+        }
+
+        for bus in self.buses.iter_mut() {
+            bus.dynamics.advance(cycle_nanos, smoothing_alpha);
+            bus.balance.advance(cycle_nanos, smoothing_alpha);
+            bus.analysis.decay(meter_decay);
+            bus.inserts.advance(&ctx);
+
+            // A disabled route needs only let any visible meter settle. Poll
+            // controls exclusively for the sparse enabled ones.
+            for link in bus.inputs.iter_mut() {
+                link.analysis.decay(meter_decay);
+            }
+
+            for &input_id in bus.input_slots.iter() {
+                let Some(link) = bus.inputs.get_mut(input_id) else {
+                    continue;
+                };
+
+                link.dynamics.advance(cycle_nanos, smoothing_alpha);
+                link.balance.advance(cycle_nanos, smoothing_alpha);
+            }
+        }
+    }
+
+    /// Phase 1: give every input port exactly one `duration`-long block of
+    /// audio.
+    ///
+    /// The buffer is zeroed first, so a port whose sources all missed this cycle
+    /// contributes silence rather than stale audio, and every consumer
+    /// downstream sees the same fixed-length block regardless of what the
+    /// sources did.
+    pub(crate) fn read_inputs(
+        &mut self,
+        transport: &mut dyn Transport,
+        spectrum: &SpectrumConfig,
+    ) -> Result<()> {
+        let cycle = self.cycle;
+        let duration = self.duration;
+        let graph_rate = self.graph_rate;
+        let report_diag = self.report_diag;
+
+        let Processor {
+            inputs,
+            input_channels,
+            window,
+            ..
+        } = self;
+
+        // A data model whose port is gone must not keep routing the last block
+        // it read, so nothing is active until this cycle says so.
+        for d in inputs.iter_mut() {
+            d.active = false;
+
+            for c in d.channels.iter_mut() {
+                c.active = false;
+            }
+        }
+
+        transport.inputs(cycle, &mut |port, deliveries| {
+            let Some((slot, channel)) = input_channels.get(port) else {
+                return;
+            };
+
+            let Some(d) = inputs
+                .get_mut(slot)
+                .and_then(|d| d.channels.get_mut(channel))
+            else {
+                return;
+            };
+
+            if !format_matches(d.format, graph_rate) {
+                // Not processed this cycle; the port's meter simply releases.
+                return;
+            }
+
+            d.begin(duration);
+            d.active = true;
+
+            // Per-port diagnostics for the ~1s line below.
+            let mut mixes = 0usize;
+            let mut delivered = 0usize;
+
+            while let Some(delivery) = deliveries.next() {
+                let input = match delivery {
+                    Delivery::Block(input) => input,
+                    Delivery::Missed => {
+                        window.input_xruns += 1;
+                        continue;
+                    }
+                };
+
+                mixes += 1;
+
+                // Each connected source is handed exactly one cycle per tick, so
+                // anything else means livemix and the source disagree about the
+                // block size: the surplus is dropped and any shortfall stays
+                // silent, either of which is audible.
+                //
+                // TODO: If input length is longer than duration, we have a
+                // surplus that can be buffered and used in the next cycle. The
+                // transport would have to be told to leave the buffer
+                // outstanding rather than reclaiming it, and we would need to
+                // keep track of where our read cursor is.
+                if input.len() < duration {
+                    window.input_size_mismatch += 1;
+                }
+
+                delivered = delivered.max(input.len());
+
+                if mixes == 1 {
+                    let len = d.buffer.len().min(input.len());
+                    d.buffer[..len].copy_from_slice(&input[..len]);
+                } else {
+                    math::add(&mut d.buffer, input);
+                }
+            }
+
+            // Paced to ~1/s. One line per fed port exposes whether a source
+            // delivers fewer than `duration` samples per cycle (a rate deficit)
+            // and how many of its mixes are actually delivering, so a single
+            // starving source can be told apart from healthy ones.
+            if report_diag && mixes > 0 {
+                tracing::debug!(
+                    port = port.index(),
+                    channel,
+                    mixes,
+                    delivered,
+                    duration,
+                    fmt_rate = d.format.map(|f| f.rate).unwrap_or(0),
+                    "input port cycle"
+                );
+            }
+        })?;
+
+        // Every channel has its block by now, so the port can be metered as a
+        // whole, at whichever of the four points around its chains and its fader
+        // the tap is set to.
+        let ctx = Ctx {
+            rate: graph_rate as f32,
+            frames: duration,
+        };
+
+        let aux = Aux::default();
+
+        for d in inputs.iter_mut() {
+            let InputPort {
+                channels,
+                active,
+                dynamics,
+                trim,
+                balance,
+                analysis,
+                inserts,
+                dry,
+                dry_ready,
+                post,
+                post_ready,
+                ..
+            } = d;
+
+            *dry_ready = false;
+            *post_ready = false;
+            *active = channels.iter().any(|c| c.active);
+
+            if !*active {
+                continue;
+            }
+
+            // A partially active stereo port still presents both channels to
+            // plugins and routing. Clear only its missing side; ports with no
+            // active channel were skipped without touching their buffers.
+            for c in channels.iter_mut().filter(|c| !c.active) {
+                c.begin(duration);
+            }
+
+            // Trim and balance both sit at the head of the channel strip, so
+            // they are applied to the block itself: this port's meter and
+            // analyzer, its fader, and every route it feeds all see the
+            // corrected signal. Like every other gain they ramp across the block
+            // rather than stepping at the boundary. Both are neutral in the
+            // overwhelmingly common case, which costs nothing to skip.
+            let (trim_start, trim_end) = trim.ramp();
+            let count = channels.len();
+
+            for (channel, c) in channels.iter_mut().enumerate() {
+                let (balance_start, balance_end) = balance.ramp(channel, count);
+
+                let start = trim_start * balance_start;
+                let end = trim_end * balance_end;
+
+                if start == 1.0 && end == 1.0 {
+                    continue;
+                }
+
+                math::scale_ramp(&mut c.buffer, start, end);
+            }
+
+            // The pre-fader chain sits where trim and balance leave off, so a
+            // tap that sits after it — and every route that injects after it —
+            // sees what it does. That is what "pre-fader insert" means. It
+            // processes in place, so the signal ahead of it is kept: it is the
+            // only point in the strip that would otherwise be lost, and the copy
+            // is negligible beside the chain about to run over the same samples.
+            if inserts.pre.is_active() {
+                dry.begin_overwrite(count, duration);
+
+                for (channel, c) in channels.iter().enumerate() {
+                    let Some(out) = dry.channels.get_mut(channel) else {
+                        continue;
+                    };
+
+                    out.copy_from_slice(&c.buffer);
+                }
+
+                *dry_ready = true;
+
+                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+                inserts.pre.process(&mut blocks, &aux, &ctx);
+            }
+
+            // The input fader is otherwise never written into a block — it is
+            // folded into each route's gain when the mix runs — so a post-fader
+            // insert has nothing to process until the faded signal is
+            // materialized. That only happens when there is a chain to run over
+            // it; without one, nothing here costs anything and every route reads
+            // the block exactly as it always did.
+            if inserts.post.is_active() {
+                post.begin_overwrite(count, duration);
+
+                let (fader_start, fader_end) = dynamics.ramp();
+
+                for (channel, c) in channels.iter().enumerate() {
+                    let Some(out) = post.channels.get_mut(channel) else {
+                        continue;
+                    };
+
+                    math::copy_ramp(out, &c.buffer, fader_start, fader_end);
+                }
+
+                inserts.post.process(&mut post.blocks(), &aux, &ctx);
+                *post_ready = true;
+            }
+
+            // The port's own tap resolves exactly as a route's does — see
+            // [`InputPort::source_block`] — with the one point that is never
+            // written anywhere, between the fader and the post-fader chain,
+            // reading the block and folding the fader in as the tap
+            // accumulates. Mute rides in the fader, so a pre-fader tap keeps
+            // reading a muted channel and a post-fader one follows it down.
+            let insertion = analysis.insertion;
+            let (_, fader) = dynamics.ramp();
+
+            let (source, scale) = if insertion.taps_dry() && *dry_ready {
+                (Some(&*dry), 1.0)
+            } else if insertion.has_effects() && insertion.is_post_fader() && *post_ready {
+                (Some(&*post), 1.0)
+            } else {
+                (None, analysis.tap(fader))
+            };
+
+            for channel in 0..count {
+                let block = match source {
+                    Some(scratch) => scratch.get(channel),
+                    None => channels.get(channel).map(|c| c.buffer.as_slice()),
+                };
+
+                let Some(block) = block else {
+                    continue;
+                };
+
+                analysis.feed(channel, block, scale, spectrum);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Phase 2: acquire a PipeWire buffer for every output port that is
+    /// instantly ready, and zero its mix accumulator.
+    ///
+    /// An output with no free buffer right now takes no part in this cycle.
+    /// There is nothing to wait for inside a realtime cycle, so it is counted as
+    /// an xrun and skipped; the routing phase leaves it alone.
+    pub(crate) fn acquire_outputs(
+        &mut self,
+        alloc: &bumpalo::Bump,
+        transport: &mut dyn Transport,
+        acquired: &mut bumpalo::collections::Vec<'_, Output>,
+    ) -> Result<()> {
+        let duration = self.duration;
+        let graph_rate = self.graph_rate;
+        let cycle = self.cycle;
+
+        let Processor {
+            outputs,
+            output_channels,
+            window,
+            ..
+        } = self;
+
+        // Nothing is mixed into an output until this cycle has acquired a
+        // buffer for it, so a port that is gone cannot be written to.
+        for d in outputs.iter_mut() {
+            d.ready = false;
+
+            for c in d.channels.iter_mut() {
+                c.active = false;
+            }
+        }
+
+        // Enumerated first because acquiring borrows the transport mutably.
+        // Bounded by the channels this mixer actually has, so the arena never
+        // grows a second chunk from the callback.
+        let mut ports = bumpalo::collections::Vec::with_capacity_in(
+            outputs.iter().map(|d| d.channels.len()).sum(),
+            alloc,
+        );
+
+        transport.output_ports(&mut |port| ports.push(port));
+
+        for port in ports.drain(..) {
+            let Some((slot, channel)) = output_channels.get(port) else {
+                continue;
+            };
+
+            let Some(d) = outputs
+                .get_mut(slot)
+                .and_then(|d| d.channels.get_mut(channel))
+            else {
+                continue;
+            };
+
+            // Sitting out a cycle only costs something when somebody is
+            // listening: a port with no links has no peer to re-read a stale
+            // block, so it is idle rather than unhealthy and must not be
+            // counted. Otherwise every unlinked port would tick the counter
+            // 48000/quantum times a second and bury the real signal.
+            let has_peers = transport.has_peers(port);
+
+            // Counted rather than skipped in silence: the port has peers, and
+            // every cycle it sits out is a cycle in which they re-read the block
+            // they already have. Brief during link setup, but sustained counts
+            // mean a port that never finished negotiating -- which is otherwise
+            // inaudible in every other counter.
+            if !format_matches(d.format, graph_rate) {
+                if has_peers {
+                    window.output_inactive += 1;
+                }
+
+                continue;
+            }
+
+            let (handle, capacity) = match transport.acquire(port, cycle) {
+                Ok(acquired) => acquired,
+                Err(Acquire::Busy) => {
+                    window.output_xruns += 1;
+                    continue;
+                }
+                // A port whose buffers have not been negotiated yet cannot
+                // produce anything, but that is a setup state rather than a
+                // missed cycle and must not be reported as an xrun.
+                Err(Acquire::Unnegotiated) => {
+                    if has_peers {
+                        window.output_inactive += 1;
+                    }
+
+                    continue;
+                }
+            };
+
+            // The region is a capacity rather than a length, so it may be larger
+            // than the quantum; only a region too small to hold a whole cycle is
+            // a fault, and it would silently truncate the tail of the block.
+            if capacity < duration {
+                window.output_size_mismatch += 1;
+            }
+
+            d.begin(duration);
+            d.active = true;
+
+            acquired.push(Output {
+                slot,
+                channel,
+                acquired: handle,
+            });
+        }
+
+        // A port takes part in the cycle as soon as any of its channels
+        // acquired a buffer; routing then skips the channels that did not.
+        for d in outputs.iter_mut() {
+            d.ready = d.channels.iter().any(|c| c.active);
+
+            if d.ready {
+                // Plugins process the port as a whole, so a missing side of a
+                // partially ready stereo output must still be presented as
+                // silence. Fully inactive ports avoid the clear altogether.
+                for c in d.channels.iter_mut().filter(|c| !c.active) {
+                    c.begin(duration);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Phase 3: sum every enabled route into the accumulator of the output port
+    /// it feeds.
+    ///
+    /// Because the inputs are already read and the outputs already acquired,
+    /// this is a pure in-memory mix: no route can arrive too late for the buffer
+    /// it feeds, and no output can be finalized before a route reaches it.
+    ///
+    /// A bus is mixed once — its sources summed into one signal at its own
+    /// width, run through the bus strip, and then handed to each of its
+    /// destinations — so its fader, its chains and its meter all act on the one
+    /// signal the bus actually has.
+    pub(crate) fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
+        let duration = self.duration;
+
+        let Processor {
+            inputs,
+            outputs,
+            buses,
+            ..
+        } = self;
+
+        for bus in buses.iter_mut() {
+            bus.mix(inputs, outputs, duration, spectrum);
+        }
+    }
+
+    /// Phase 4: run the output chains, apply the fader, meter, mute, and hand
+    /// each acquired buffer back to PipeWire.
+    ///
+    /// Runs in two passes. The first finishes each port as a whole, because a
+    /// stereo plugin needs both of its channels at once and the acquired buffers
+    /// arrive one channel at a time; the second is nothing but the handover.
+    pub(crate) fn write_outputs(
+        &mut self,
+        transport: &mut dyn Transport,
+        acquired: &mut bumpalo::collections::Vec<'_, Output>,
+        spectrum: &SpectrumConfig,
+    ) -> Result<()> {
+        let duration = self.duration;
+        let graph_rate = self.graph_rate;
+
+        let Processor {
+            outputs, window, ..
+        } = self;
+
+        let ctx = Ctx {
+            rate: graph_rate as f32,
+            frames: duration,
+        };
+
+        let aux = Aux::default();
+
+        for d in outputs.iter_mut() {
+            let OutputPort {
+                channels,
+                ready,
+                dynamics,
+                balance,
+                analysis,
+                inserts,
+                ..
+            } = d;
+
+            if !*ready {
+                continue;
+            }
+
+            let count = channels.len();
+
+            // An output port's only consumer of the signal ahead of its
+            // pre-fader chain is its own tap, so unlike an input port it never
+            // has to keep a copy: the tap is offered each point in turn as the
+            // strip is walked, and reads the one it sits at in place.
+            //
+            // Two points either side of a chain that is empty are the same
+            // block, so a tap at either sees the same signal — an output with no
+            // plugins behaves exactly as it did before there were any.
+            let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
+                if !analysis.taps(at) {
+                    return;
+                }
+
+                for (channel, c) in channels.iter().enumerate() {
+                    analysis.feed(channel, &c.buffer, 1.0, spectrum);
+                }
+            };
+
+            tap(analysis, channels, Insertion::PreFader);
+
+            // The pre-fader chain runs over the finished mix.
+            if inserts.pre.is_active() {
+                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+                inserts.pre.process(&mut blocks, &aux, &ctx);
+            }
+
+            tap(analysis, channels, Insertion::PreFaderEffects);
+
+            let (fader_start, fader_end) = dynamics.ramp();
+
+            for (channel, c) in channels.iter_mut().enumerate() {
+                // Balance rides along with the fader: it is a per-channel trim
+                // of the same finished mix, so folding it in costs nothing over
+                // applying the fader alone, and a post-fader tap sees it for
+                // the same reason it sees the fader.
+                let (balance_start, balance_end) = balance.ramp(channel, count);
+                let gain_start = fader_start * balance_start;
+                let gain_end = fader_end * balance_end;
+
+                // The output fader ramps across the finished mix — and carries
+                // mute with it, so muting fades out over the smoother's time
+                // constant instead of stepping to zero at this block's edge.
+                math::scale_ramp(&mut c.buffer, gain_start, gain_end);
+            }
+
+            tap(analysis, channels, Insertion::PostFader);
+
+            // The post-fader chain is the last thing to touch the signal, so a
+            // limiter placed here governs what actually leaves.
+            if inserts.post.is_active() {
+                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+                inserts.post.process(&mut blocks, &aux, &ctx);
+            }
+
+            tap(analysis, channels, Insertion::PostFaderEffects);
+
+            // Mute has to be exactly silent, and a chain that was handed silence
+            // is not obliged to hand silence back — an equalizer rings on past
+            // its input for as long as its filters take to settle. Once the fade
+            // has actually reached zero the block is replaced outright, which
+            // costs a memset on a port that is already delivering nothing and
+            // never truncates the fade itself.
+            if dynamics.is_muted() {
+                for c in channels.iter_mut() {
+                    c.buffer.fill(0.0);
+                }
+            }
+        }
+
+        for Output {
+            slot,
+            channel,
+            acquired,
+        } in acquired.drain(..)
+        {
+            let Some(d) = outputs.get_mut(slot) else {
+                continue;
+            };
+
+            let Some(c) = d.channels.get_mut(channel) else {
+                continue;
+            };
+
+            // The transport reports peers that had not read the block they were
+            // given before this one replaced it. Nothing else observes that: a
+            // buffer was free, the publish succeeded, and the pool never ran
+            // dry, so every other counter stays at zero while whole cycles are
+            // dropped unread by a sink that cannot keep pace.
+            let stalled = transport.publish(acquired, &c.buffer);
+            window.output_stalled += u64::from(stalled);
+        }
+
+        Ok(())
+    }
+
+    /// Publish each target's current meter level to its shared cell for the UI.
+    pub(crate) fn publish_meters(&self) {
+        for d in &self.inputs {
+            d.analysis.publish();
+        }
+
+        for d in &self.outputs {
+            d.analysis.publish();
+        }
+
+        for bus in &self.buses {
+            bus.analysis.publish();
+
+            for link in bus.inputs.iter() {
+                link.analysis.publish();
+            }
+        }
+    }
+
+    /// Publish any analyzed target whose filter bank has advanced by a hop.
+    ///
+    /// The comparatively expensive transform is confined to this once-per-cycle
+    /// pass (the hot path only accumulates samples), and it runs only for
+    /// targets that opted in, so a mix with no analyzers enabled pays nothing
+    /// beyond the branch. The engine's scratch buffers are reused across every
+    /// target, so no allocation happens here.
+    ///
+    /// A target that was fed nothing this cycle is advanced over the same length
+    /// of silence first, so a signal that stops decays away instead of leaving
+    /// its last frame in the shared cell for the UI to keep drawing. See
+    /// [`Analysis::idle`].
+    pub(crate) fn compute_spectra(&mut self, config: &SpectrumConfig) {
+        let duration = self.duration;
+
+        // Destructure so the engine and the per-target data can be borrowed
+        // disjointly and mutably at the same time.
+        let Processor {
+            spectrum,
+            inputs,
+            outputs,
+            buses,
+            ..
+        } = self;
+
+        for d in inputs.iter_mut() {
+            d.analysis.idle(duration, config);
+            d.analysis.compute(spectrum);
+        }
+
+        for d in outputs.iter_mut() {
+            d.analysis.idle(duration, config);
+            d.analysis.compute(spectrum);
+        }
+
+        for bus in buses.iter_mut() {
+            bus.analysis.idle(duration, config);
+            bus.analysis.compute(spectrum);
+
+            for link in bus.inputs.iter_mut() {
+                link.analysis.idle(duration, config);
+                link.analysis.compute(spectrum);
+            }
+        }
+    }
+
+    /// Apply transient single-view analyzer requirements without changing the
+    /// persistent RTA toggles carried by ports and buses.
+    pub(crate) fn sync_analyzer_requests(&mut self) {
+        let Processor {
+            spectrum,
+            inputs,
+            outputs,
+            buses,
+            ..
+        } = self;
+
+        for port in inputs {
+            port.analysis
+                .set_requested(spectrum.requests(SampleTarget::Port { id: port.id }));
+        }
+
+        for port in outputs {
+            port.analysis
+                .set_requested(spectrum.requests(SampleTarget::Port { id: port.id }));
+        }
+
+        for bus in buses {
+            bus.analysis
+                .set_requested(spectrum.requests(SampleTarget::Bus { id: bus.id }));
+
+            for link in bus.inputs.iter_mut() {
+                link.analysis
+                    .set_requested(spectrum.requests(SampleTarget::BusInput {
+                        bus: bus.id,
+                        port: link.port,
+                    }));
+            }
+        }
+    }
+
+    /// Process one graph cycle.
+    ///
+    /// The cycle is strictly linear: read every input, acquire the outputs that
+    /// are ready, mix, then write. Every buffer involved is exactly
+    /// `node.duration` samples long, so the phases can be reasoned about — and
+    /// metered — independently of each other.
+    #[cfg_attr(feature = "timings", tracing::instrument(skip(self, alloc, node)))]
+    pub(crate) fn process(
+        &mut self,
+        alloc: &bumpalo::Bump,
+        transport: &mut dyn Transport,
+    ) -> Result<()> {
+        // A cycle we were not triggered for is not ours to run: the previous
+        // cycle's output buffers have not been recycled, and ending the cycle
+        // will decline to signal any peer, so anything acquired here would be
+        // stranded. Settle the cycle and wait for the next wakeup.
+        if !transport.start_cycle()? {
+            transport.end_cycle()?;
+            return Ok(());
+        }
+
+        let _flush_denormals = FlushDenormals::new();
+
+        let Some(clock) = transport.clock() else {
+            bail!("Clock is not configured")
+        };
+
+        let duration = clock.duration;
+
+        if duration > crate::MAX_BLOCK_FRAMES {
+            // Buffers are advertised against this same limit. Refuse a broken
+            // negotiation instead of growing every accumulator from the
+            // realtime callback.
+            transport.end_cycle()?;
+            bail!(
+                "Graph quantum {duration} exceeds livemix limit {}",
+                crate::MAX_BLOCK_FRAMES
+            );
+        }
+
+        self.duration = duration;
+        // The graph cycle counter, whose low bit selects the reader slot of an
+        // async input IO area.
+        self.cycle = clock.cycle;
+        self.graph_rate = clock.rate;
+
+        // The wall-clock time this cycle represents. Advances the gain
+        // smoothers and releases the meters by exactly one cycle.
+        let cycle_nanos = clock.nanos.unwrap_or(FALLBACK_CYCLE_NANOS);
+        let spectrum_config = self.spectrum.config(self.graph_rate);
+
+        self.advance_dynamics(cycle_nanos);
+
+        // Pace the input diagnostics to roughly one emission per second so a
+        // troubleshooting session (`RUST_LOG=livemix::mixer=debug`) gets a
+        // readable per-port picture instead of one line per cycle.
+        self.report_accum_nanos = self.report_accum_nanos.saturating_add(cycle_nanos);
+        self.report_diag = self.report_accum_nanos >= 1_000_000_000;
+
+        let mut acquired = bumpalo::collections::Vec::with_capacity_in(
+            self.outputs.iter().map(|d| d.channels.len()).sum(),
+            alloc,
+        );
+
+        time_it!(read_inputs, self.read_inputs(transport, &spectrum_config))?;
+        time_it!(
+            acquire_outputs,
+            self.acquire_outputs(alloc, transport, &mut acquired)
+        )?;
+        time_it!(mix_buses, self.mix_buses(&spectrum_config));
+        time_it!(
+            write_outputs,
+            self.write_outputs(transport, &mut acquired, &spectrum_config)
+        )?;
+
+        // Publish the meter envelopes (decayed this cycle, attacked during
+        // processing) to their shared cells for the UI to read.
+        time_it!(publish_meters, self.publish_meters());
+
+        // Publish any due analyzer frames. Skipped entirely for targets without
+        // analysis enabled.
+        time_it!(compute_spectra, self.compute_spectra(&spectrum_config));
+
+        // Roughly once per second, fold the window's health into the monotonic
+        // cumulative counters published to the web UI (via the timings channel)
+        // independently of whether debug logging is enabled. The UI subtracts a
+        // baseline to implement "reset", so the backend never needs to be told
+        // to zero these.
+        if self.report_diag {
+            self.report_accum_nanos = 0;
+            self.report_diag = false;
+            self.publish_timings = true;
+
+            self.health.accumulate(&self.window);
+
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                tracing::debug!(
+                    duration = self.duration,
+                    graph_rate = self.graph_rate,
+                    input_xruns = self.window.input_xruns,
+                    output_xruns = self.window.output_xruns,
+                    input_size_mismatch = self.window.input_size_mismatch,
+                    output_size_mismatch = self.window.output_size_mismatch,
+                    output_stalled = self.window.output_stalled,
+                    output_inactive = self.window.output_inactive,
+                    "dsp health (last ~1s)"
+                );
+            }
+
+            self.window = Health::default();
+        }
+
+        if let Some(timing) = transport.end_cycle()? {
+            // Pop before pushing so a full VecDeque never transiently grows to
+            // 129 elements and reallocates inside the callback.
+            if self.timings.len() == TIMING_SAMPLES {
+                self.timings.pop_front();
+            }
+
+            self.timings.push_back(timing);
+        }
+
+        Ok(())
+    }
+}

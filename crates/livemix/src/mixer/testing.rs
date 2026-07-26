@@ -1,0 +1,753 @@
+//! A vector-backed [`Transport`], and a rig that assembles the mixer state to
+//! drive through it.
+//!
+//! This is the other half of the point of [`Transport`]: a whole cycle —
+//! reading inputs, mixing buses, running strips, publishing outputs — can be
+//! run with no PipeWire graph, no realtime thread, and no control plane. Tests
+//! assert on exact output samples; benchmarks measure `process` itself.
+//!
+//! Nothing here needs to be allocation-free: it is not the realtime path.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use api::{
+    BusId as ApiBusId, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PortId as ApiPortId,
+};
+
+use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, Plugin, State};
+
+use super::{
+    Acquire, Acquired, Analysis, Balance, BusData, BusId, Clock, Deliveries, Delivery, Dynamics,
+    Format, PortChannel, PortIndex, Processor, Scratch, Transport, entry,
+};
+
+/// What one source hands an input port for a cycle.
+enum Feed {
+    /// A block of samples.
+    Block(Vec<f32>),
+    /// A source that did not hand over in time.
+    Missed,
+}
+
+/// Whether an output port can give up a buffer this cycle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    /// A buffer is free.
+    Ready,
+    /// Peers are not keeping up.
+    Busy,
+    /// Buffers have not been negotiated.
+    Unnegotiated,
+}
+
+struct FakeOutput {
+    capacity: usize,
+    has_peers: bool,
+    availability: Availability,
+    /// How many peers to report as having missed the previous block.
+    stalled: u32,
+    /// The block most recently published here.
+    published: Vec<f32>,
+    /// How many times this port has been published to across all cycles.
+    publishes: usize,
+}
+
+/// A [`Transport`] backed by plain vectors.
+pub struct Fake {
+    rate: u32,
+    duration: usize,
+    cycle: u32,
+    /// Whether the node owns the coming cycle at all.
+    triggered: bool,
+    /// Per input transport-port, the sources feeding it this cycle.
+    inputs: Vec<Vec<Feed>>,
+    outputs: Vec<FakeOutput>,
+    /// Maps an [`Acquired`] handle back to the output port it came from.
+    acquired: Vec<usize>,
+}
+
+impl Fake {
+    /// Replace what one source hands an input port next cycle.
+    ///
+    /// `source` lets a port be fed by more than one, which is what exercises
+    /// the summing path.
+    pub fn feed(&mut self, port: usize, source: usize, samples: &[f32]) {
+        let feeds = entry(&mut self.inputs, port);
+        let feed = entry(feeds, source);
+        *feed = Feed::Block(samples.to_vec());
+    }
+
+    /// Have one source miss its handover next cycle.
+    pub fn miss(&mut self, port: usize, source: usize) {
+        let feeds = entry(&mut self.inputs, port);
+        *entry(feeds, source) = Feed::Missed;
+    }
+
+    /// The block most recently published to an output port.
+    pub fn published(&self, port: usize) -> &[f32] {
+        self.outputs
+            .get(port)
+            .map(|o| o.published.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// How many times an output port has been published to.
+    pub fn publishes(&self, port: usize) -> usize {
+        self.outputs.get(port).map(|o| o.publishes).unwrap_or(0)
+    }
+
+    pub fn set_availability(&mut self, port: usize, availability: Availability) {
+        if let Some(o) = self.outputs.get_mut(port) {
+            o.availability = availability;
+        }
+    }
+
+    pub fn set_stalled(&mut self, port: usize, stalled: u32) {
+        if let Some(o) = self.outputs.get_mut(port) {
+            o.stalled = stalled;
+        }
+    }
+
+    /// Whether the node is handed the coming cycle at all.
+    pub fn set_triggered(&mut self, triggered: bool) {
+        self.triggered = triggered;
+    }
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Feed::Missed
+    }
+}
+
+impl Transport for Fake {
+    fn clock(&self) -> Option<Clock> {
+        Some(Clock {
+            rate: self.rate,
+            duration: self.duration,
+            cycle: self.cycle,
+            nanos: Some(
+                (self.duration as u64)
+                    .saturating_mul(1_000_000_000)
+                    .checked_div(u64::from(self.rate))
+                    .unwrap_or(0),
+            ),
+        })
+    }
+
+    fn start_cycle(&mut self) -> Result<bool> {
+        Ok(self.triggered)
+    }
+
+    fn end_cycle(&mut self) -> Result<Option<u64>> {
+        self.acquired.clear();
+        self.cycle = self.cycle.wrapping_add(1);
+        Ok(Some(0))
+    }
+
+    fn inputs(
+        &mut self,
+        _: u32,
+        visit: &mut dyn FnMut(PortIndex, &mut dyn Deliveries),
+    ) -> Result<()> {
+        for (index, feeds) in self.inputs.iter().enumerate() {
+            let mut deliveries = FakeDeliveries {
+                feeds: feeds.iter(),
+            };
+
+            visit(PortIndex::new(index as u32), &mut deliveries);
+        }
+
+        Ok(())
+    }
+
+    fn output_ports(&self, visit: &mut dyn FnMut(PortIndex)) {
+        for index in 0..self.outputs.len() {
+            visit(PortIndex::new(index as u32));
+        }
+    }
+
+    fn has_peers(&self, port: PortIndex) -> bool {
+        self.outputs.get(port.index()).is_some_and(|o| o.has_peers)
+    }
+
+    fn acquire(&mut self, port: PortIndex, _: u32) -> Result<(Acquired, usize), Acquire> {
+        let Some(out) = self.outputs.get(port.index()) else {
+            return Err(Acquire::Unnegotiated);
+        };
+
+        match out.availability {
+            Availability::Ready => {}
+            Availability::Busy => return Err(Acquire::Busy),
+            Availability::Unnegotiated => return Err(Acquire::Unnegotiated),
+        }
+
+        let handle = Acquired::new(self.acquired.len() as u32);
+        let capacity = out.capacity;
+        self.acquired.push(port.index());
+        Ok((handle, capacity))
+    }
+
+    fn publish(&mut self, acquired: Acquired, samples: &[f32]) -> u32 {
+        let Some(&index) = self.acquired.get(acquired.index()) else {
+            return 0;
+        };
+
+        let Some(out) = self.outputs.get_mut(index) else {
+            return 0;
+        };
+
+        let len = out.capacity.min(samples.len());
+        out.published.clear();
+        out.published.extend_from_slice(&samples[..len]);
+        out.publishes += 1;
+        out.stalled
+    }
+}
+
+struct FakeDeliveries<'a> {
+    feeds: std::slice::Iter<'a, Feed>,
+}
+
+impl Deliveries for FakeDeliveries<'_> {
+    fn next(&mut self) -> Option<Delivery<'_>> {
+        Some(match self.feeds.next()? {
+            Feed::Block(samples) => Delivery::Block(samples),
+            Feed::Missed => Delivery::Missed,
+        })
+    }
+}
+
+/// Which target a control call refers to.
+#[derive(Clone, Copy)]
+pub enum Target {
+    Input(usize),
+    Bus(usize),
+    Output(usize),
+}
+
+/// The shared cells a target was attached to, so a test can move its controls
+/// and read its meter the same way the UI does.
+struct Controls {
+    slot: usize,
+    channels: usize,
+    state: Arc<AtomicState>,
+    trim: Arc<AtomicValue>,
+    balance: Arc<AtomicValue>,
+    meter: Arc<AtomicMeter>,
+    spectrum: Arc<AtomicSpectrum>,
+}
+
+/// A mixer wired up against a [`Fake`] transport.
+pub struct Rig {
+    pub(crate) mixer: Processor,
+    pub(crate) transport: Fake,
+    alloc: bumpalo::Bump,
+    inputs: Vec<Controls>,
+    buses: Vec<Controls>,
+    outputs: Vec<Controls>,
+}
+
+impl Rig {
+    pub fn builder() -> Builder {
+        Builder {
+            rate: 48_000,
+            duration: 128,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            buses: Vec::new(),
+            routes: Vec::new(),
+            sends: Vec::new(),
+            analyzed: Vec::new(),
+            plugins: Vec::new(),
+        }
+    }
+
+    /// Run one cycle.
+    pub fn cycle(&mut self) -> Result<()> {
+        self.alloc.reset();
+        self.mixer.process(&self.alloc, &mut self.transport)
+    }
+
+    fn controls(&self, target: Target) -> &Controls {
+        match target {
+            Target::Input(i) => &self.inputs[i],
+            Target::Bus(i) => &self.buses[i],
+            Target::Output(i) => &self.outputs[i],
+        }
+    }
+
+    pub fn set_gain(&mut self, target: Target, gain: f32) {
+        let c = self.controls(target);
+        c.state.store(State {
+            gain,
+            mute: false,
+            solo: false,
+        });
+    }
+
+    pub fn set_mute(&mut self, target: Target, gain: f32, mute: bool) {
+        let c = self.controls(target);
+        c.state.store(State {
+            gain,
+            mute,
+            solo: false,
+        });
+    }
+
+    pub fn set_trim(&mut self, target: Target, trim: f32) {
+        self.controls(target).trim.store(trim);
+    }
+
+    pub fn set_balance(&mut self, target: Target, balance: f32) {
+        self.controls(target).balance.store(balance);
+    }
+
+    pub fn meter(&self, target: Target) -> MeterLevels {
+        self.controls(target).meter.load()
+    }
+
+    /// The spectrum this target last published, as magnitudes per band, along
+    /// with how many channels and bands it covers.
+    pub fn spectrum(&self, target: Target) -> (Vec<f32>, usize, usize) {
+        let mut out = Vec::new();
+        let (channels, bands, _) = self.controls(target).spectrum.extend_into(&mut out);
+        (out, channels, bands)
+    }
+
+    /// The transport port index an input port's channel sits at, which is what
+    /// [`Fake::feed`] is keyed on.
+    pub fn input_port(&self, index: usize, channel: usize) -> usize {
+        self.inputs[index].slot + channel.min(self.inputs[index].channels - 1)
+    }
+
+    /// The transport port index an output port's channel sits at.
+    pub fn output_port(&self, index: usize, channel: usize) -> usize {
+        self.outputs[index].slot + channel.min(self.outputs[index].channels - 1)
+    }
+
+    /// Feed every channel of an input port the same block.
+    pub fn feed(&mut self, index: usize, samples: &[f32]) {
+        for channel in 0..self.inputs[index].channels {
+            let port = self.input_port(index, channel);
+            self.transport.feed(port, 0, samples);
+        }
+    }
+
+    /// The block last published for one channel of an output port.
+    pub fn published(&self, index: usize, channel: usize) -> &[f32] {
+        self.transport.published(self.output_port(index, channel))
+    }
+}
+
+/// Describes a topology to build a [`Rig`] from.
+pub struct Builder {
+    rate: u32,
+    duration: usize,
+    inputs: Vec<Kind>,
+    outputs: Vec<Kind>,
+    buses: Vec<Kind>,
+    routes: Vec<(usize, usize, ChannelMap, Insertion)>,
+    sends: Vec<(usize, usize, ChannelMap)>,
+    analyzed: Vec<Target>,
+    plugins: Vec<(Target, Insertion)>,
+}
+
+impl Builder {
+    pub fn rate(mut self, rate: u32) -> Self {
+        self.rate = rate;
+        self
+    }
+
+    pub fn duration(mut self, duration: usize) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    pub fn input(mut self, kind: Kind) -> Self {
+        self.inputs.push(kind);
+        self
+    }
+
+    pub fn output(mut self, kind: Kind) -> Self {
+        self.outputs.push(kind);
+        self
+    }
+
+    pub fn bus(mut self, kind: Kind) -> Self {
+        self.buses.push(kind);
+        self
+    }
+
+    /// Route an input port into a bus.
+    pub fn route(mut self, input: usize, bus: usize) -> Self {
+        self.routes
+            .push((input, bus, ChannelMap::default(), Insertion::PostFader));
+        self
+    }
+
+    /// Route an input port into a bus, tapping it at `insertion`.
+    pub fn route_at(mut self, input: usize, bus: usize, insertion: Insertion) -> Self {
+        self.routes
+            .push((input, bus, ChannelMap::default(), insertion));
+        self
+    }
+
+    /// Route an input port into a bus with an explicit channel assignment.
+    pub fn route_map(mut self, input: usize, bus: usize, map: ChannelMap) -> Self {
+        self.routes.push((input, bus, map, Insertion::PostFader));
+        self
+    }
+
+    /// Deliver a bus to an output port.
+    pub fn send(mut self, bus: usize, output: usize) -> Self {
+        self.sends.push((bus, output, ChannelMap::default()));
+        self
+    }
+
+    /// Deliver a bus to an output port with an explicit channel assignment.
+    pub fn send_map(mut self, bus: usize, output: usize, map: ChannelMap) -> Self {
+        self.sends.push((bus, output, map));
+        self
+    }
+
+    /// Turn on this target's filter bank, as its persistent RTA toggle would.
+    pub fn analyze(mut self, target: Target) -> Self {
+        self.analyzed.push(target);
+        self
+    }
+
+    /// Put one plugin in the given chain of a target.
+    ///
+    /// A default equalizer, which is exactly transparent — every band and both
+    /// shelves are off and its output gain is unity — so a chain can be present,
+    /// active, and materializing the signals around it without changing a
+    /// sample. That is what lets the tests around it assert exact values.
+    pub fn plugin(mut self, target: Target, insertion: Insertion) -> Self {
+        self.plugins.push((target, insertion));
+        self
+    }
+
+    pub fn build(self) -> Rig {
+        let mut mixer = Processor::new();
+        let format = Some(Format { rate: self.rate });
+
+        let mut transport = Fake {
+            rate: self.rate,
+            duration: self.duration,
+            cycle: 1,
+            triggered: true,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            acquired: Vec::new(),
+        };
+
+        // Transport port indices are handed out densely per direction, so a
+        // port's slot is the index of its first channel — exactly as PipeWire
+        // ends up assigning them.
+        let mut inputs = Vec::new();
+        let mut next = 0usize;
+
+        for (index, &kind) in self.inputs.iter().enumerate() {
+            let channels = kind.channels();
+            let slot = next;
+            let controls = attach_input(&mut mixer, slot, channels, index, format);
+
+            for channel in 0..channels {
+                mixer
+                    .input_channels
+                    .insert(PortIndex::new((slot + channel) as u32), slot, channel);
+                entry(&mut transport.inputs, slot + channel)
+                    .push(Feed::Block(vec![0.0; self.duration]));
+            }
+
+            inputs.push(controls);
+            next += channels;
+        }
+
+        let mut outputs = Vec::new();
+        let mut next = 0usize;
+
+        for (index, &kind) in self.outputs.iter().enumerate() {
+            let channels = kind.channels();
+            let slot = next;
+            let controls = attach_output(&mut mixer, slot, channels, index, format);
+
+            for channel in 0..channels {
+                mixer.output_channels.insert(
+                    PortIndex::new((slot + channel) as u32),
+                    slot,
+                    channel,
+                );
+
+                entry(&mut transport.outputs, slot + channel);
+            }
+
+            outputs.push(controls);
+            next += channels;
+        }
+
+        let mut buses = Vec::new();
+
+        for (index, &kind) in self.buses.iter().enumerate() {
+            let id = ApiBusId::new(index as u64 + 1);
+            let controls = attach_bus(&mut mixer, index, id, kind);
+            mixer.to_bus.insert(id, BusId(index));
+            buses.push(controls);
+        }
+
+        for (input, bus, map, insertion) in self.routes {
+            let slot = inputs[input].slot;
+            let port = ApiPortId::new(input as u64 + 1);
+            attach_route(&mut mixer, bus, slot, port, map, insertion);
+        }
+
+        for (bus, output, map) in self.sends {
+            let slot = outputs[output].slot;
+            let port = ApiPortId::new(output as u64 + 1);
+            attach_send(&mut mixer, bus, slot, port, map);
+        }
+
+        for bus in mixer.buses.iter_mut() {
+            bus.rebuild_routes();
+        }
+
+        // Analyzers and plugins are applied last, so they can name any target
+        // the topology declared regardless of the order it was declared in.
+        for target in &self.analyzed {
+            let controls = match target {
+                Target::Input(i) => &inputs[*i],
+                Target::Bus(i) => &buses[*i],
+                Target::Output(i) => &outputs[*i],
+            };
+
+            let analysis = match target {
+                Target::Input(i) => &mut mixer.inputs[inputs[*i].slot].analysis,
+                Target::Bus(i) => &mut mixer.buses[*i].analysis,
+                Target::Output(i) => &mut mixer.outputs[outputs[*i].slot].analysis,
+            };
+
+            analysis.attach(
+                &controls.meter,
+                &controls.spectrum,
+                Insertion::PostFaderEffects,
+                true,
+            );
+        }
+
+        for (index, (target, insertion)) in self.plugins.iter().enumerate() {
+            let chain = [Plugin::new(
+                PluginId::new(index as u64 + 1),
+                PluginKind::Eq,
+                *insertion,
+                0,
+            )];
+
+            let inserts = match target {
+                Target::Input(i) => &mut mixer.inputs[inputs[*i].slot].inserts,
+                Target::Bus(i) => &mut mixer.buses[*i].inserts,
+                Target::Output(i) => &mut mixer.outputs[outputs[*i].slot].inserts,
+            };
+
+            inserts.attach(&chain);
+        }
+
+        Rig {
+            mixer,
+            transport,
+            alloc: bumpalo::Bump::with_capacity(super::PROCESS_ARENA_BYTES),
+            inputs,
+            buses,
+            outputs,
+        }
+    }
+}
+
+impl Default for FakeOutput {
+    fn default() -> Self {
+        Self {
+            capacity: crate::MAX_BLOCK_FRAMES,
+            has_peers: true,
+            availability: Availability::Ready,
+            stalled: 0,
+            published: Vec::new(),
+            publishes: 0,
+        }
+    }
+}
+
+/// The shared cells one target is attached to.
+type Cells = (
+    Arc<AtomicState>,
+    Arc<AtomicValue>,
+    Arc<AtomicValue>,
+    Arc<AtomicMeter>,
+    Arc<AtomicSpectrum>,
+);
+
+fn cells() -> Cells {
+    (
+        AtomicState::shared(State {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        }),
+        AtomicValue::shared(1.0),
+        AtomicValue::shared(0.0),
+        AtomicMeter::shared(MeterLevels::default()),
+        AtomicSpectrum::shared(),
+    )
+}
+
+fn attach_input(
+    mixer: &mut Processor,
+    slot: usize,
+    channels: usize,
+    index: usize,
+    format: Option<Format>,
+) -> Controls {
+    let (state, trim, balance, meter, spectrum) = cells();
+    let d = entry(&mut mixer.inputs, slot);
+
+    d.id = ApiPortId::new(index as u64 + 1);
+    d.channels.clear();
+
+    for _ in 0..channels {
+        let mut c = PortChannel::default();
+        c.format = format;
+        d.channels.push(c);
+    }
+
+    d.dynamics.attach(&state, 1.0, false, false, true);
+    d.trim.attach(&trim, 1.0, true);
+    d.balance.attach(&balance, 0.0, true);
+    d.analysis
+        .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
+    d.dry.reserve_limit();
+    d.post.reserve_limit();
+
+    Controls {
+        slot,
+        channels,
+        state,
+        trim,
+        balance,
+        meter,
+        spectrum,
+    }
+}
+
+fn attach_output(
+    mixer: &mut Processor,
+    slot: usize,
+    channels: usize,
+    index: usize,
+    format: Option<Format>,
+) -> Controls {
+    let (state, trim, balance, meter, spectrum) = cells();
+    let d = entry(&mut mixer.outputs, slot);
+
+    d.id = ApiPortId::new(index as u64 + 1);
+    d.channels.clear();
+
+    for _ in 0..channels {
+        let mut c = PortChannel::default();
+        c.format = format;
+        d.channels.push(c);
+    }
+
+    d.dynamics.attach(&state, 1.0, false, false, true);
+    d.balance.attach(&balance, 0.0, true);
+    d.analysis
+        .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
+
+    Controls {
+        slot,
+        channels,
+        state,
+        trim,
+        balance,
+        meter,
+        spectrum,
+    }
+}
+
+fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> Controls {
+    let (state, trim, balance, meter, spectrum) = cells();
+
+    while mixer.buses.len() <= index {
+        mixer.buses.push(BusData {
+            id,
+            inputs: Vec::new(),
+            input_slots: Vec::new(),
+            outputs: Vec::new(),
+            output_slots: Vec::new(),
+            scratch: Scratch::preallocated(),
+            inserts: Default::default(),
+            dynamics: Dynamics::default(),
+            balance: Balance::default(),
+            analysis: Analysis::default(),
+            kind,
+        });
+    }
+
+    let bus = &mut mixer.buses[index];
+    bus.id = id;
+    bus.kind = kind;
+    bus.dynamics.attach(&state, 1.0, false, false, true);
+    bus.balance.attach(&balance, 0.0, true);
+    bus.analysis
+        .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
+
+    Controls {
+        slot: index,
+        channels: kind.channels(),
+        state,
+        trim,
+        balance,
+        meter,
+        spectrum,
+    }
+}
+
+fn attach_route(
+    mixer: &mut Processor,
+    bus: usize,
+    slot: usize,
+    port: ApiPortId,
+    channels: ChannelMap,
+    insertion: Insertion,
+) {
+    let (state, _, balance, meter, spectrum) = cells();
+    let Some(bus) = mixer.buses.get_mut(bus) else {
+        return;
+    };
+
+    let link = entry(&mut bus.inputs, slot);
+    link.port = port;
+    link.enabled = true;
+    link.insertion = insertion;
+    link.channels = channels;
+    link.dynamics.attach(&state, 1.0, false, false, true);
+    link.balance.attach(&balance, 0.0, true);
+    link.analysis.attach(&meter, &spectrum, insertion, false);
+}
+
+fn attach_send(
+    mixer: &mut Processor,
+    bus: usize,
+    slot: usize,
+    port: ApiPortId,
+    channels: ChannelMap,
+) {
+    let Some(bus) = mixer.buses.get_mut(bus) else {
+        return;
+    };
+
+    let dest = entry(&mut bus.outputs, slot);
+    dest.port = port;
+    dest.routed = true;
+    dest.channels = channels;
+}

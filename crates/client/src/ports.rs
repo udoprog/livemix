@@ -339,9 +339,12 @@ pub struct PortInputBuffer<'a> {
     buffer: &'a Buffer,
 }
 
-impl PortInputBuffer<'_> {
+impl<'a> PortInputBuffer<'a> {
     /// Access the associated incoming buffer.
-    pub fn buffer(&self) -> &Buffer {
+    ///
+    /// Borrows the port rather than this handle, so the region it yields stays
+    /// valid for the cycle rather than only for as long as this handle is held.
+    pub fn buffer(&self) -> &'a Buffer {
         self.buffer
     }
 
@@ -603,7 +606,7 @@ pub struct PortMix<'a> {
     buffers: &'a [Buffers],
 }
 
-impl PortMix<'_> {
+impl<'a> PortMix<'a> {
     /// Access the associated mix id.
     #[inline]
     pub fn id(&self) -> MixId {
@@ -623,7 +626,11 @@ impl PortMix<'_> {
     ///
     /// The caller should check that the mix has data with
     /// [`PortMix::have_data`] before calling this function to avoid errors.
-    pub fn next_input(&self, cycle: u32) -> Result<PortInputBuffer<'_>, NextBufferError> {
+    ///
+    /// The buffer borrows the port rather than this handle, so a caller may
+    /// hold it while walking on to the next mix — which is what lets an input
+    /// block be lent out and only reclaimed once the reader is done with it.
+    pub fn next_input(&self, cycle: u32) -> Result<PortInputBuffer<'a>, NextBufferError> {
         use NextBufferErrorKind::*;
 
         let slot = self.mix.slot(cycle);
