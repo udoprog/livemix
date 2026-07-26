@@ -565,7 +565,7 @@ impl Component for Slider {
 
             // The fader is drawn where it sits in the signal, so a chain reads
             // top to bottom as the audio runs through it. A route has no chain
-            // to sit in the middle of, and the rail is then just the marker —
+            // to sit in the middle of, and the rail is then just the marker,
             // which is still true, and still leaves every strip on the surface
             // with its fader at the same height.
             let fader = html! {

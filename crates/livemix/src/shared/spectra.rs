@@ -1,7 +1,7 @@
 //! Allocation-free exchange of spectrum frames from the sampler to each client.
 //!
-//! A [`SpectraFrame`] is shaped like the wire payload — a list of `(target,
-//! magnitudes)` — but is always filled by *reusing* its existing allocations, so
+//! A [`SpectraFrame`] is shaped like the wire payload, a list of `(target,
+//! magnitudes)`, but is always filled by *reusing* its existing allocations, so
 //! steady-state publishing never touches the allocator even as the set of
 //! analyzed targets changes.
 //!
@@ -39,8 +39,8 @@ pub(crate) struct SpectraHeader {
 /// arrays rather than a nested list: a `headers` list of [`SpectraHeader`] and a
 /// single contiguous `data` buffer that each header indexes into.
 ///
-/// This layout makes publishing a pair of linear copies — one over `headers`,
-/// one over `data` — with no nested allocations to chase. Clearing keeps both
+/// This layout makes publishing a pair of linear copies, one over `headers` and
+/// one over `data`, with no nested allocations to chase. Clearing keeps both
 /// buffers' capacity, so once a frame has reached its high-water size, steady
 /// state neither allocates nor frees.
 #[derive(Default)]
@@ -108,7 +108,7 @@ impl SpectraFrame {
 ///
 /// The producer (the spectrum sampler) fills its private `back` buffer without
 /// touching the slot the consumer reads, then publishes by swapping `back` with
-/// the `front` slot under a lock held only for the O(1) pointer swap — never for
+/// the `front` slot under a lock held only for the O(1) pointer swap, never for
 /// the copy. The consumer likewise swaps `front` into its own buffer under the
 /// same lock and reads outside it. Both buffers are pre-allocated and reused, so
 /// after warmup neither side allocates.

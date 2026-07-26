@@ -84,7 +84,7 @@ impl GainSmoother {
     }
 
     /// The current, smoothed gain (the value at the *end* of the most recent
-    /// [`advance`](Self::advance) — i.e. the end of the current block).
+    /// [`advance`](Self::advance), i.e. the end of the current block).
     #[inline]
     pub(crate) fn current(&self) -> f32 {
         self.current
@@ -117,7 +117,7 @@ impl GainSmoother {
     ///
     /// The step uses an exponential curve: over a time constant `tau` the gain
     /// closes `1 - 1/e` of the remaining distance. This is frame-rate
-    /// independent — advancing once by `2 * dt` yields the same result as
+    /// independent: advancing once by `2 * dt` yields the same result as
     /// advancing twice by `dt`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn advance(&mut self, nanos: u64) -> f32 {

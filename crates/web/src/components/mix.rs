@@ -1090,7 +1090,7 @@ impl Mix {
     /// nothing at all when the group fits on one page.
     ///
     /// Which page of how many is on the arrows' own titles rather than between
-    /// them. It is worth having, but not worth a heading's width — and a
+    /// them. It is worth having, but not worth a heading's width, and a
     /// surface is read by the names of the strips on it, not by a page count.
     fn pager(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> (Html, Html) {
         let pages = self.view.config().pages(total);

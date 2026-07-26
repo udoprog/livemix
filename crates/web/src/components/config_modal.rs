@@ -518,8 +518,8 @@ impl ConfigModal {
     }
 
     /// The two actions that end the dialog: following the target to its routes,
-    /// and deleting it. They lead the form rather than trail it — they are what
-    /// the dialog is for when you are not here to adjust something.
+    /// and deleting it. They lead the form rather than trail it, since they are
+    /// what the dialog is for when you are not here to adjust something.
     fn actions(&self, ctx: &Context<Self>, id: &Identity) -> Html {
         let (noun_key, routes) = match (ctx.props().target, id.port) {
             (ConfigTarget::Port(port_id), Some(port)) => (
@@ -688,7 +688,7 @@ impl ConfigModal {
 
         // Since this dialog took over what the ports and buses pages used to
         // do, a request it sends against one of those is a change to the thing
-        // itself — its name, its layout, its colour — and says so when it fails.
+        // itself, its name, its layout or its colour, and says so when it fails.
         // A route through a bus is the only target that is purely configuration.
         let message = match ctx.props().target {
             ConfigTarget::Port(..) => Message::UpdatingPort,
@@ -710,8 +710,8 @@ struct Current {
     title: AttrValue,
     meter: Insertion,
     /// Whether the meter tap can sit either side of a plugin chain, which it can
-    /// only do on a target that has chains — a port or a bus, not a
-    /// single route through one.
+    /// only do on a target that has chains: a port or a bus, not a single route
+    /// through one.
     meter_effects: bool,
     /// `None` for a port: routing insertion is a bus-input setting.
     insertion: Option<Insertion>,

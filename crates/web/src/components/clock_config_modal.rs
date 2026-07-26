@@ -1,12 +1,13 @@
-//! The dialog behind the graph clock: what it is running, and what livemix wants
-//! of it.
+//! The dialog behind the graph clock: what it is running, and what livemix
+//! wants of it.
 //!
 //! The quantum is the one setting here that is not livemix's to keep to itself.
-//! It belongs to the whole PipeWire graph — every node in it runs the same number
-//! of frames per cycle — so the dialog reads as two halves: what the graph is
-//! doing, which is reported, and what livemix asks of it, which is stored and
-//! then imposed. Keeping the two visibly apart is the point: a wanted quantum
-//! that has not been applied should never look like the one in force.
+//! It belongs to the whole PipeWire graph, every node in it runs the same
+//! number of frames per cycle, so the dialog reads as two halves: what the
+//! graph is doing, which is reported, and what livemix asks of it, which is
+//! stored and then imposed. Keeping the two visibly apart is the point: a
+//! wanted quantum that has not been applied should never look like the one in
+//! force.
 
 use std::mem;
 
@@ -39,8 +40,8 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     /// What livemix wants of the clock, as stored. The dialog is controlled: it
-    /// sends a change and redraws when it comes back, so what is shown is always
-    /// what is stored.
+    /// sends a change and redraws when it comes back, so what is shown is
+    /// always what is stored.
     pub(crate) config: GraphConfig,
     pub(crate) on_close: Callback<()>,
 }
@@ -55,7 +56,7 @@ pub(crate) struct ClockConfigModal {
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     /// Kept apart so a stored setting and an applied quantum are never each
-    /// other's cancelled request — a client may well do both in one gesture.
+    /// other's cancelled request, a client may well do both in one gesture.
     set_config: ws::Request,
     force: ws::Request,
     /// Whether the buffer size menu is open, and the button it hangs off.
@@ -107,7 +108,7 @@ impl Component for ClockConfigModal {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         let config = ctx.props().config;
 
-        // A change to the stored settings is not redrawn here — it comes back
+        // A change to the stored settings is not redrawn here, it comes back
         // from the server and arrives as a prop. Opening or closing the menu is
         // ours alone, so that is the only thing that redraws on its own.
         let mut redraw = false;
@@ -153,7 +154,7 @@ impl Component for ClockConfigModal {
             }
             Msg::SetQuantum(quantum) => {
                 // Picking closes the menu, including the picking of what was
-                // already chosen — which is how a menu is dismissed by agreeing
+                // already chosen, which is how a menu is dismissed by agreeing
                 // with it.
                 redraw = mem::take(&mut self.sizes_open);
                 GraphConfig { quantum, ..config }
@@ -166,8 +167,8 @@ impl Component for ClockConfigModal {
         }
 
         // A payload that will not serialize is a bug rather than a user error,
-        // and sending nothing is better than sending something unreadable back to
-        // every client.
+        // and sending nothing is better than sending something unreadable back
+        // to every client.
         let Ok(payload) = next.encode() else {
             return false;
         };
@@ -212,9 +213,9 @@ impl Component for ClockConfigModal {
         };
 
         // Ten sizes will not fit across a dialog as a row of buttons, and a row
-        // that has to shrink to fit is a row of numbers too small to aim at. The
-        // current one is shown and the rest are a click away — where there is
-        // room to say what each of them costs in latency.
+        // that has to shrink to fit is a row of numbers too small to aim at.
+        // The current one is shown and the rest are a click away, where there
+        // is room to say what each of them costs in latency.
         let sizes = (self.sizes_open).then(|| {
             let auto = self.size_option(
                 self.l10n.text("clock-auto"),
@@ -315,7 +316,7 @@ impl Component for ClockConfigModal {
 
                     <div class="form-field">
                         // One action, whose meaning is always "make the graph
-                        // match what is selected" — including handing it back
+                        // match what is selected", including handing it back
                         // when what is selected is `Auto`. A separate release
                         // would be the same button for `Auto`, and with
                         // enforcement on it would lose a fight with the setting
@@ -372,7 +373,7 @@ impl ClockConfigModal {
         }
     }
 
-    /// A quantum, with the latency it amounts to at `rate` — which is the number
+    /// A quantum, with the latency it amounts to at `rate`, which is the number
     /// the quantum is actually chosen for.
     fn frames(&self, quantum: Option<u32>, rate: Option<u32>) -> String {
         let Some(quantum) = quantum else {
@@ -441,8 +442,8 @@ impl ClockConfigModal {
     /// One row of the buffer size menu: the size, what it costs in latency, and
     /// a mark if it is the one wanted.
     ///
-    /// The latency is the reason a size is picked at all, so it is set beside each
-    /// one rather than left to be worked out from the size after the fact.
+    /// The latency is the reason a size is picked at all, so it is set beside
+    /// each one rather than left to be worked out from the size after the fact.
     fn size_option(
         &self,
         label: String,
@@ -488,10 +489,11 @@ impl ClockConfigModal {
     }
 }
 
-/// The latency a quantum amounts to at a rate, to two decimals of a millisecond.
+/// The latency a quantum amounts to at a rate, to two decimals of a
+/// millisecond.
 ///
-/// `None` before the graph has told us its rate, because a quantum without one is
-/// a number of frames and not an amount of time.
+/// `None` before the graph has told us its rate, because a quantum without one
+/// is a number of frames and not an amount of time.
 fn latency_ms(quantum: u32, rate: Option<u32>) -> Option<String> {
     let rate = rate.filter(|&rate| rate != 0)?;
     let ms = f64::from(quantum) * 1000.0 / f64::from(rate);

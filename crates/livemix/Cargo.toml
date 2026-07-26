@@ -9,8 +9,8 @@ test-pipewire-sys = []
 spawn-blocking = []
 timings = []
 bundle = ["dep:mime_guess"]
-# Exposes the synthetic transport so `benches/` — which links this crate
-# externally — can drive a whole process cycle without a PipeWire graph.
+# Exposes the synthetic transport so `benches/`, which links this crate
+# externally, can drive a whole process cycle without a PipeWire graph.
 bench = []
 
 [dependencies]

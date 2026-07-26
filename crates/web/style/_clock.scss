@@ -5,7 +5,7 @@
 // controls below them because the difference matters: a wanted quantum that has
 // not been applied must not read as the one in force.
 //
-// It spans both of the form's columns — the readings name themselves, so they
+// It spans both of the form's columns: the readings name themselves, so they
 // have no business in its label column.
 .clock-readings {
     grid-column: 1 / -1;

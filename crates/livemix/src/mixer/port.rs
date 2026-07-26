@@ -42,8 +42,8 @@ pub(crate) struct InputPort {
     /// The post-fader signal, materialized only when there is a post-fader chain
     /// to run over it.
     ///
-    /// The input fader is otherwise never written into a block — it is folded
-    /// into each route's gain in [`Processor::mix_buses`] — so a post-fader
+    /// The input fader is otherwise never written into a block. It is folded
+    /// into each route's gain in [`Processor::mix_buses`], so a post-fader
     /// insert has nothing to process until one exists. Pre-fader routes keep
     /// reading the untouched block either way.
     pub(crate) post: Scratch,
@@ -57,11 +57,11 @@ impl InputPort {
     /// A post-fader route normally folds the fader into its own gain, because
     /// the faded signal is never written anywhere. When a post-fader chain has
     /// materialized it, the fader is already in the block and there is nothing
-    /// left to fold — but only for a tap that sits after that chain; one that
+    /// left to fold, but only for a tap that sits after that chain; one that
     /// sits between the fader and the chain still reads the unfaded block.
     ///
     /// The fader carries mute, so a post-fader route fades out with one and a
-    /// pre-fader route is untouched by it — which is what taking the signal
+    /// pre-fader route is untouched by it, which is what taking the signal
     /// from ahead of the fader means.
     #[inline]
     pub(crate) fn source_ramp(&self, insertion: Insertion) -> (f32, f32) {
@@ -76,8 +76,8 @@ impl InputPort {
     ///
     /// Three of the four points are already materialized: `dry` ahead of the
     /// pre-fader chain, the port's own block between the chains, and `post`
-    /// after the post-fader chain. The fourth — after the fader but ahead of the
-    /// post-fader chain — is the port's block with the fader still to be folded
+    /// after the post-fader chain. The fourth, after the fader but ahead of the
+    /// post-fader chain, is the port's block with the fader still to be folded
     /// in, which [`InputPort::source_ramp`] hands back for the caller to ramp.
     #[inline]
     pub(crate) fn source_block(&self, insertion: Insertion, channel: usize) -> Option<&[f32]> {
@@ -140,8 +140,8 @@ impl OutputPort {
 /// Resolve a transport port back to the livemix port channel it backs.
 ///
 /// A flat table indexed by the transport's own port index, so the process path
-/// does no hashing. The forward mapping — which transport ports back a livemix
-/// port — is control-plane data and lives with the transport that assigns it.
+/// does no hashing. The forward mapping, which transport ports back a livemix
+/// port, is control-plane data and lives with the transport that assigns it.
 #[derive(Default)]
 pub(crate) struct ChannelIndex {
     pub(crate) slots: Vec<Option<(usize, usize)>>,

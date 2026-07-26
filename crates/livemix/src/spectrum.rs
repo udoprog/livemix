@@ -13,7 +13,7 @@
 //! needs its own DC blocker, since a low-pass passes a constant offset where a
 //! band-pass has an exact zero at DC. And its skirt falls at 12 dB/octave,
 //! where a narrow band-pass's is effectively far steeper, so it reports some of
-//! the bass above it — 80 Hz is only 24 dB down. It is also about 20 Hz wide
+//! the bass above it: 80 Hz is only 24 dB down. It is also about 20 Hz wide
 //! where the band above it is under 2 Hz wide, so on any broadband signal it
 //! collects roughly ten times the energy of its neighbour. That last part is
 //! inherent to bucketing everything below hearing together, not a defect: it
@@ -53,8 +53,8 @@ const SILENCE_POWER: f32 = SILENCE * SILENCE * 0.5;
 /// Corner frequency of the DC blocker ahead of the first band, in hertz.
 ///
 /// Well below the 20 Hz the band covers, so genuine content in it passes
-/// essentially untouched (about -0.2 dB at 10 Hz), while a constant offset — not
-/// audio at any level — is removed outright.
+/// essentially untouched (about -0.2 dB at 10 Hz), while a constant offset,
+/// which is not audio at any level, is removed outright.
 const DC_CORNER_HZ: f32 = 2.0;
 
 /// A one-pole DC blocker: a zero at DC and a pole just inside it.
@@ -62,7 +62,7 @@ const DC_CORNER_HZ: f32 = 2.0;
 /// Only the first band needs one, and it needs it badly. Every other band is a
 /// band-pass with an exact transmission zero at DC; the first is a low-pass, so
 /// it passes a constant offset at full amplitude. A capture device with even a
-/// small offset would light the 0-20 Hz bucket permanently — and it would never
+/// small offset would light the 0-20 Hz bucket permanently, and it would never
 /// decay, because a constant never does. It would also read about 3 dB high on
 /// top of that, since [`magnitude`] converts mean-square to peak
 /// assuming a sinusoid, which a DC component is not.
@@ -107,7 +107,7 @@ enum SpectrumKernel {
     Avx2,
     /// AVX2 with contracted multiply-adds. Separate from [`SpectrumKernel::Avx2`]
     /// because FMA is its own CPUID bit, and because contraction changes the
-    /// results — see [`FilterState::process_rest_avx2_fma`].
+    /// results. See [`FilterState::process_rest_avx2_fma`].
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Avx2Fma,
     #[cfg(target_arch = "aarch64")]
@@ -451,8 +451,8 @@ impl FilterState {
     ///
     /// Thirteen floating-point operations per band group become eight. The loop
     /// walks independent bands rather than successive samples, so it is bound by
-    /// throughput rather than by the recurrence — which is exactly the case where
-    /// removing operations pays.
+    /// throughput rather than by the recurrence, which is exactly the case
+    /// where removing operations pays.
     ///
     /// Contraction drops an intermediate rounding, so this does *not* agree
     /// bit-for-bit with the other kernels. That is acceptable here because the

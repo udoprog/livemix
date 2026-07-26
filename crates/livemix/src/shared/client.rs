@@ -45,7 +45,7 @@ pub enum ClientEvent {
     ///
     /// The one command among these events: everything else says what changed and
     /// leaves each observer to decide what that means, while this asks the audio
-    /// backend — the only client holding a PipeWire connection — to do something
+    /// backend, the only client holding a PipeWire connection, to do something
     /// once. Nothing about it is persisted.
     ForceQuantum(Option<u32>),
     /// A port has been added.
@@ -85,7 +85,7 @@ pub enum ClientEvent {
     ExternalPortRemoved(ExternalPort),
     /// The set of live links the backend maintains has changed.
     RuntimeLinksChanged,
-    /// A host's plugin chain changed structurally — a plugin added, moved,
+    /// A host's plugin chain changed structurally: a plugin added, moved,
     /// bypassed, or shifted between the pre-fader and post-fader chains.
     ///
     PluginsChanged(ChainHost),

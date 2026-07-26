@@ -219,7 +219,7 @@ impl Client {
     ///
     /// A `None` value removes the key instead of storing something empty, which
     /// is the difference between "no opinion" and "this, specifically" for
-    /// everything reading it — so both are written as an absent pod rather than
+    /// everything reading it, so both are written as an absent pod rather than
     /// as text.
     pub fn metadata_set_property(
         &mut self,

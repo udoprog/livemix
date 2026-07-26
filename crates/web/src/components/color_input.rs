@@ -31,7 +31,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
             let input: HtmlInputElement = e.target_unchecked_into();
 
             // An unparseable value is left alone rather than written back as
-            // something else — the picker keeps showing whatever it holds.
+            // something else, so the picker keeps showing whatever it holds.
             if let Ok(color) = input.value().parse() {
                 onchange.emit(color);
             }

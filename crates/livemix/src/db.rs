@@ -48,7 +48,7 @@ const TARGET_PORT: i64 = 0;
 /// null, as an input link names no destination.
 const TARGET_BUS_INPUT: i64 = 1;
 /// A bus. Uses the same `bus_id` column as a bus input, with both port
-/// columns left null — the row is the bus itself, not a route into it.
+/// columns left null: the row is the bus itself, not a route into it.
 const TARGET_BUS: i64 = 2;
 
 /// Read-only prepared statements.
@@ -151,7 +151,7 @@ struct Read {
 /// Every configuration row a port carries, as ops.
 ///
 /// Written whole rather than a key at a time wherever there is nothing to diff
-/// against — the initial persist, and a port that has just been created.
+/// against: the initial persist, and a port that has just been created.
 fn port_config_ops(p: &Port) -> impl Iterator<Item = Op> + '_ {
     [
         (ConfigField::Name, ConfigValue::Text(p.name.clone())),
@@ -1671,7 +1671,7 @@ mod tests {
 
         {
             let mut w = db.pool.clone().exclusive().await?;
-            // The target references a port, so it must exist first — foreign
+            // The target references a port, so it must exist first; foreign
             // keys now enforce this.
             apply_ops(
                 &mut w,

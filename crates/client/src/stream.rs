@@ -710,9 +710,10 @@ impl Stream {
     /// Resolve an external endpoint by its `node.name` and `port.name` to the
     /// global ids of every matching (owning node, port) pair.
     ///
-    /// `node.name` is not guaranteed unique — several nodes may share it (e.g.
-    /// two identical devices) — so this returns *all* current matches rather than
-    /// one, letting the caller fan a single desired link out to each of them.
+    /// `node.name` is not guaranteed unique, since several nodes may share it
+    /// (e.g. two identical devices), so this returns *all* current matches
+    /// rather than one, letting the caller fan a single desired link out to
+    /// each of them.
     /// Results are ordered by port global id (`graph_ports` is a `BTreeMap`).
     pub fn resolve_external_ports(
         &self,
@@ -767,7 +768,7 @@ impl Stream {
         &self.settings
     }
 
-    /// Whether the daemon's graph settings can be written at all — that is,
+    /// Whether the daemon's graph settings can be written at all: that is,
     /// whether its `settings` object has been bound.
     #[inline]
     pub fn can_force_graph_quantum(&self) -> bool {
@@ -778,7 +779,7 @@ impl Stream {
     /// `None` to stop forcing one.
     ///
     /// This is the graph's setting, not livemix's: it moves every node in it,
-    /// which is the point — a mixer at 256 frames behind a device running 1024
+    /// which is the point: a mixer at 256 frames behind a device running 1024
     /// has the device's latency and none of the benefit. Nothing is applied
     /// locally here. The write comes back as a property event like any other, so
     /// there is one path by which the forced quantum becomes known whether it was

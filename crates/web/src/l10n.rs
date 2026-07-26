@@ -2,7 +2,7 @@
 //!
 //! The whole translation dictionary is compiled into the binary and parsed once
 //! into a [`FluentBundle`] per shipped language. Descendants reach it through
-//! context as an [`L10n`] handle — an `Rc` to the shared bundles plus the
+//! context as an [`L10n`] handle, an `Rc` to the shared bundles plus the
 //! currently selected [`Locale`]. The handle is compared by pointer and
 //! language, so handing it down only re-renders when the language changes.
 //!
@@ -148,8 +148,8 @@ impl L10n {
         self.lang
     }
 
-    /// A handle onto the same dictionary at a different language — cheap, it only
-    /// clones the `Rc`.
+    /// A handle onto the same dictionary at a different language. Cheap, it
+    /// only clones the `Rc`.
     pub(crate) fn with_lang(&self, lang: Locale) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn every_english_key_resolves() {
         // A key that renders to itself means the message is missing or the file
-        // failed to parse — `bundle` swallows parse errors, so this is the guard.
+        // failed to parse. `bundle` swallows parse errors, so this is the guard.
         let l10n = L10n::new(Locale::EN_US);
 
         for key in keys(EN) {

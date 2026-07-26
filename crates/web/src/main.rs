@@ -392,7 +392,7 @@ impl Component for App {
                         }
                     },
                     // Configuration arrives keyed, so a value added later needs
-                    // no new arm — only a `ConfigField` and somewhere to put it.
+                    // no new arm, only a `ConfigField` and somewhere to put it.
                     api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
                         port_id,
                         key,
@@ -1060,7 +1060,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // The DSP dialog's open state, and a baseline snapshot: "reset" records the
     // current cumulative totals as the baseline so the displayed counters are
     // events *since* the reset. The baseline is kept out here rather than in the
-    // dialog because closing the dialog must not undo a reset — and because the
+    // dialog because closing the dialog must not undo a reset, and because the
     // count beside the indicator is drawn from it too.
     let dsp_open = use_state(|| false);
     let health_baseline = use_state(GlobalHealth::default);
@@ -1116,7 +1116,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         });
 
         // A DSP that cannot finish inside a cycle is the worst thing this bar can
-        // report — worse than the glitches it causes, because it is the reason for
+        // report, worse than the glitches it causes, because it is the reason for
         // them and the thing that can be acted on. So it owns the colour, and the
         // tooltip says what it means rather than leaving red to be guessed at.
         let (color, title) = match (band, total) {

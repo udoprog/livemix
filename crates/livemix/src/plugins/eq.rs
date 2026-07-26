@@ -140,7 +140,7 @@ impl Plugin for Eq {
         // A stereo signal walks the cascade section by section rather than
         // channel by channel, so both channels of a section run together. They
         // share coefficients but not state, so the two recurrences are
-        // independent and overlap — a biquad is otherwise latency-bound, and one
+        // independent and overlap. A biquad is otherwise latency-bound, and one
         // channel at a time leaves that latency exposed.
         if channels == 2
             && let Some((left, right)) = audio.pair_mut()

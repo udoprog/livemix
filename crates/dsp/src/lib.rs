@@ -29,16 +29,16 @@ pub use api::MAX_CHANNELS;
 /// The most inputs any plugin declares.
 ///
 /// A plugin's main audio is input `0`; anything beyond that is a send. Today
-/// that is only the dynamics plugins' sidechain, so two is enough — raising it
+/// that is only the dynamics plugins' sidechain, so two is enough. Raising it
 /// is a matter of widening the array, not of changing any signature.
 pub const MAX_INPUTS: usize = 2;
 
 /// The most outputs any plugin declares.
 ///
-/// A plugin's main audio is output `0` — the block it was handed, processed in
-/// place; anything beyond that is a tap a host may patch elsewhere. Today that is
-/// only the reverb's dry and wet, so three is enough — raising it is a matter of
-/// widening the array, not of changing any signature.
+/// A plugin's main audio is output `0`, the block it was handed, processed in
+/// place; anything beyond that is a tap a host may patch elsewhere. Today that
+/// is only the reverb's dry and wet, so three is enough. Raising it is a matter
+/// of widening the array, not of changing any signature.
 pub const MAX_OUTPUTS: usize = 3;
 
 /// The level, in decibels, at which a signal is treated as silence.
@@ -65,9 +65,9 @@ const LOG2_PER_DB: f32 = 0.166_096_4;
 ///
 /// Expressed in base 2 rather than base 10. A dynamics processor converts to
 /// decibels and back for *every sample* that its curve actually acts on, and
-/// `log2`/`exp2` are what the hardware and the libm are built around —
-/// `powf` in particular has to handle arbitrary bases and their edge cases,
-/// which is work this conversion never needs.
+/// `log2`/`exp2` are what the hardware and the libm are built around. `powf`
+/// in particular has to handle arbitrary bases and their edge cases, which is
+/// work this conversion never needs.
 #[inline]
 pub fn to_db(amplitude: f32) -> f32 {
     if amplitude <= 0.0 {
@@ -95,9 +95,9 @@ mod tests {
     ///
     /// Not bit for bit: scaling by `log2(10)/20` in single precision rounds, and
     /// `exp2` then amplifies that by `ln 2`, so the two differ by a few parts in
-    /// ten million at the extremes of the range. That is about `1e-5` dB — five
+    /// ten million at the extremes of the range. That is about `1e-5` dB, five
     /// orders of magnitude below the resolution any meter displays, and far
-    /// below the least significant bit of any sample format — so the bound here
+    /// below the least significant bit of any sample format, so the bound here
     /// is set to what the arithmetic actually delivers rather than pretending it
     /// is exact.
     #[test]

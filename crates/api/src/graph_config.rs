@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
-/// back to the defaults rather than to a half-read setting — which for this
+/// back to the defaults rather than to a half-read setting, which for this
 /// setting means "no opinion about the quantum", not "force something we
 /// guessed".
 const VERSION: u32 = 1;
@@ -27,7 +27,7 @@ struct Stored {
 /// The quantum livemix wants the graph to run at, and whether it insists.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GraphConfig {
-    /// The wanted quantum in frames, or `None` for no opinion — which leaves the
+    /// The wanted quantum in frames, or `None` for no opinion, which leaves the
     /// graph to negotiate its own, as it does with livemix absent.
     pub quantum: Option<u32>,
     /// Whether the wanted quantum is held for as long as livemix runs: applied

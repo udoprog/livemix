@@ -53,7 +53,7 @@ impl PortChannel {
 
     /// Start a cycle for a channel whose block is about to be written outright.
     ///
-    /// The caller takes on zeroing whatever it does not write — see
+    /// The caller takes on zeroing whatever it does not write, see
     /// [`PortChannel::silence_from`]. Growing still initializes new elements as
     /// `Vec` requires; the steady state does not clear a block only to overwrite
     /// every sample of it a moment later.

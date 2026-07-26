@@ -54,7 +54,7 @@ pub(crate) struct Ctx {
 /// The main audio of a plugin, processed in place.
 ///
 /// At most [`MAX_CHANNELS`] blocks, each exactly [`Ctx::frames`] long. Built
-/// from whatever the host has, a port's channel accumulators, a bus's scratch —
+/// from whatever the host has, a port's channel accumulators, a bus's scratch,
 /// without moving any samples.
 pub(crate) struct Blocks<'a> {
     channels: [Option<&'a mut [f32]>; MAX_CHANNELS],

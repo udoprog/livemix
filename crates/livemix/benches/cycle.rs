@@ -5,7 +5,7 @@
 //! microbenchmarks explain a result; this one measures the thing the mixer
 //! actually does per quantum.
 //!
-//! Build with the same profile as the binary — the workspace sets
+//! Build with the same profile as the binary. The workspace sets
 //! `lto = "thin"` and `codegen-units = 1` precisely so the livemix/dsp/api
 //! kernels inline together, and a bench built any other way measures a
 //! different program.

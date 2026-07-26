@@ -5,7 +5,7 @@
 // The label is taken out of the cell's flow and rotated about the bottom of its
 // own column, so a name lengthens the diagonal rather than widening the column:
 // the matrix collapses to the width of the cells beneath it however long the
-// names are. It is laid out at its natural width *before* the rotation — a
+// names are. It is laid out at its natural width *before* the rotation, since a
 // label squeezed into the column first would wrap to nothing and its band would
 // have no width to paint.
 //
@@ -17,7 +17,7 @@
     white-space: nowrap;
     user-select: none;
 
-    // Whatever the header holds — the label alone is a `port`, which carries
+    // Whatever the header holds. The label alone is a `port`, which carries
     // its own level indicator.
     > * {
         position: absolute;
@@ -134,8 +134,8 @@ td, .table-cell {
     }
 }
 
-// Graph-links patchbay: a CSS grid so each external node's label can span — and
-// stay vertically centered across — all of that node's ports (which a CSS
+// Graph-links patchbay: a CSS grid so each external node's label can span, and
+// stay vertically centered across, all of that node's ports (which a CSS
 // `display: table` cannot do), while the checkbox columns still line up with the
 // diagonal port headers along the top.
 .graph-matrix {

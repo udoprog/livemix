@@ -2,8 +2,8 @@
 //!
 //! Trim and balance are both a single value either side of a detent, read at a
 //! glance far more often than they are set. A rotary says that in the space of
-//! its own diameter — the angle *is* the value, and there is nothing to lay out
-//! horizontally — which is what lets the two of them sit side by side on a strip
+//! its own diameter. The angle *is* the value, and there is nothing to lay out
+//! horizontally, which is what lets the two of them sit side by side on a strip
 //! narrow enough to fit forty of on a screen.
 //!
 //! What it does *not* do is show its value all the time. A number under every
@@ -281,7 +281,7 @@ impl Component for Rotary {
                 // The value sits over the strip rather than in it, so reading
                 // it never costs the strip a row it would have to keep forever.
                 // Always rendered, and shown by CSS whenever the knob is under
-                // the pointer or being turned — which covers the wheel, where
+                // the pointer or being turned, which covers the wheel, where
                 // there is no gesture to hang it off but the pointer is on the
                 // knob by definition.
                 <span class="rotary-bubble">{readout}</span>
@@ -331,7 +331,7 @@ fn level_of(value: i32, min: i32, max: i32, detent: i32) -> f32 {
 }
 
 /// The colour a level is reported in: the same green, amber and red a meter
-/// uses, because it is the same question — how close to the end of the range.
+/// uses, because it is the same question: how close to the end of the range.
 fn heat(level: f32) -> &'static str {
     if level >= HOT {
         "rotary-hot"

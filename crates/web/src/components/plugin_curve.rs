@@ -121,7 +121,7 @@ pub(crate) fn eq_response(plugin: &Plugin, rate: f32, view: &Viewport) -> String
 
     // The frequencies the response is evaluated at whatever the uniform grid
     // does. A narrow bell's peak is a single point on the curve, and a grid that
-    // steps over it draws a band shorter than the one being heard — so every
+    // steps over it draws a band shorter than the one being heard, so every
     // section is sampled at its own frequency as well.
     let mut corners: Vec<f64> = Vec::new();
 
@@ -445,8 +445,8 @@ fn fmt_db(db: f32) -> String {
 /// The visualization a dynamics plugin has, beyond its own controls: a level
 /// against a level, which nothing else on screen does.
 ///
-/// An equalizer's own visualization is its editor — see
-/// [`crate::components::eq`] — because its curve is a thing to be dragged rather
+/// An equalizer's own visualization is its editor (see
+/// [`crate::components::eq`]) because its curve is a thing to be dragged rather
 /// than only read.
 pub(crate) fn transfer(plugin: &Plugin, levels: api::PluginLevels) -> Html {
     html! {

@@ -12,8 +12,9 @@ input {
 // `.btn`, so a field and the buttons beside it line up as one row of controls
 // rather than as a text box with buttons glued to it.
 //
-// The sizing lives on a class rather than on `input[type=…]` because a field is
-// not always in a form: moving one between views must not silently unstyle it.
+// The sizing lives on a class rather than on `input[type=...]` because a field
+// is not always in a form: moving one between views must not silently unstyle
+// it.
 .input-text, .input-color {
     box-sizing: border-box;
     margin: 0;
@@ -82,7 +83,7 @@ input {
     align-items: center;
     // One spacing throughout. A field is told apart from the one above it by
     // the weight of its label and the dimming of its hint, not by being set
-    // further from it — a grid row cannot be given a margin without knocking
+    // further from it. A grid row cannot be given a margin without knocking
     // its own label out of line with the control beside it.
     gap: 0.55em 0.75em;
 }
@@ -143,8 +144,8 @@ input {
     }
 }
 
-// A run of option buttons too long to sit on one line — the channel picker is a
-// drill-down over a great many positions — wrapping onto as many rows as the
+// A run of option buttons too long to sit on one line (the channel picker is a
+// drill-down over a great many positions), wrapping onto as many rows as the
 // width it is given needs.
 .form-options {
     display: flex;

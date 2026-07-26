@@ -26,7 +26,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 /// is engaged, so muting and unmuting are ordinary fader moves and ramp like
 /// one. `mute` itself is kept only to tell a fader that is *at* zero from one
 /// that has been *muted* to zero, which is the difference between a level and a
-/// guarantee — see [`Dynamics::is_muted`].
+/// guarantee. See [`Dynamics::is_muted`].
 #[derive(Default, Clone)]
 pub(crate) struct Dynamics {
     pub(crate) gain: GainSmoother,
@@ -41,7 +41,7 @@ impl Dynamics {
     /// Mute is the fader's *target* rather than a branch over its output. A
     /// mute that stepped the gain to zero at a block boundary is the same
     /// discontinuity as an unsmoothed fader move, and clicks for the same
-    /// reason — so it goes through the same smoother, and every consumer that
+    /// reason, so it goes through the same smoother, and every consumer that
     /// already interpolates the fader across the block fades through a mute
     /// without knowing mute exists.
     #[inline]
@@ -78,9 +78,9 @@ impl Dynamics {
     /// zero, and what has already been produced from it can be replaced with
     /// silence outright.
     ///
-    /// A mute that is still fading deliberately does not qualify — dropping it
-    /// part-way through would reintroduce the very step the fade exists to
-    /// avoid — and neither does a fader merely resting at zero, which is a
+    /// A mute that is still fading deliberately does not qualify, because
+    /// dropping it part-way through would reintroduce the very step the fade
+    /// exists to avoid. Neither does a fader merely resting at zero, which is a
     /// level rather than a mute and leaves a pre-fader tap reading as it
     /// should.
     #[inline]
@@ -219,7 +219,7 @@ impl Balance {
 
 /// Peak metering and optional frequency-domain analysis of a single signal.
 ///
-/// A stereo target is metered and analyzed a channel at a time — that is what
+/// A stereo target is metered and analyzed a channel at a time, which is what
 /// the mixer shows as a pair of meters beside one fader, and what the RTA draws
 /// as a trace per side.
 #[derive(Default, Clone)]
@@ -241,7 +241,7 @@ pub(crate) struct Analysis {
     /// How many channels were fed this cycle.
     ///
     /// Recounted every cycle rather than configured, so a target that changes
-    /// layout — or stops being processed at all — publishes exactly the channels
+    /// layout, or stops being processed at all, publishes exactly the channels
     /// it actually produced, with no separate plumbing to keep in step.
     pub(crate) channels: usize,
     /// How many channels the analyzer last saw audio on, which is how many it
@@ -298,7 +298,7 @@ impl Analysis {
     ///
     /// A host offers each of its four points in turn and feeds the one that
     /// answers here, so a stage the tap is not at costs a comparison. Two points
-    /// that a host cannot tell apart — either side of a chain that is empty —
+    /// that a host cannot tell apart (either side of a chain that is empty)
     /// are the same block, so a tap at either reads the same signal without
     /// needing a fallback.
     #[inline]
@@ -311,7 +311,7 @@ impl Analysis {
     /// tapped: a post-fader tap includes the fader, a pre-fader tap does not.
     ///
     /// Used where the faded signal is never written anywhere and the tap has to
-    /// account for the fader itself — a peak and a filter bank are both linear
+    /// account for the fader itself: a peak and a filter bank are both linear
     /// in the signal, so scaling as they accumulate is exact.
     #[inline]
     pub(crate) fn tap(&self, gain: f32) -> f32 {
@@ -322,7 +322,7 @@ impl Analysis {
         }
     }
 
-    /// Fold `block` — channel `channel` of the signal, scaled by `scale` — into
+    /// Fold `block`, channel `channel` of the signal scaled by `scale`, into
     /// that channel's meter and, when analysis is enabled, into that channel's
     /// analysis window.
     ///
@@ -353,9 +353,9 @@ impl Analysis {
 
     /// Advance the analyzer over a cycle that fed it nothing.
     ///
-    /// A target stops being fed for all sorts of ordinary reasons — an input
+    /// A target stops being fed for all sorts of ordinary reasons: an input
     /// that lost its format, a route whose source went muted, a bus whose only
-    /// destination was busy — and its filter bank would then hold whatever was
+    /// destination was busy. Its filter bank would then hold whatever was
     /// playing at the time indefinitely, so the UI would show a spectrum frozen
     /// on a signal that stopped. Running the same number of samples of silence
     /// through it instead lets it fall to the floor exactly as it would have if

@@ -8,7 +8,7 @@ use crate::l10n::L10n;
 ///
 /// The component is purely presentational: it renders from `checked` and fires
 /// `onclick` when clicked, leaving the caller to decide what toggling means
-/// (add/remove a graph link, enable/disable a bus link, …).
+/// (add/remove a graph link, enable/disable a bus link, and so on).
 #[derive(Properties, PartialEq)]
 pub(crate) struct ToggleProps {
     /// Whether the connection currently exists.

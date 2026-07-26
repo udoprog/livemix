@@ -10,11 +10,12 @@
             font-variant-numeric: tabular-nums;
             font-weight: 600;
         }
-
-        .health-hint {
-            opacity: 0.7;
-        }
     }
+}
+
+.hint {
+    font-size: 0.85em;
+    color: $hint-color;
 }
 
 // The reading the dialog exists for, so it leads and is ruled off from the rest.
@@ -74,11 +75,6 @@
     &.over {
         background: $danger-color;
     }
-}
-
-.dsp-hint {
-    font-size: 0.8em;
-    color: color.scale($text-color, $lightness: -25%);
 }
 
 // The cycle times, ruled off from the counters below them: they say how hard the

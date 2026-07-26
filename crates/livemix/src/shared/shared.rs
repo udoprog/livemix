@@ -357,8 +357,8 @@ impl<'a> SharedState<'a> {
             }
 
             // The one key the server acts on rather than merely stores is
-            // decoded here, where it is written, so that everything downstream —
-            // including the audio backend's control plane — reads a typed value.
+            // decoded here, where it is written, so that everything downstream,
+            // including the audio backend's control plane, reads a typed value.
             // A payload this build cannot read falls back to wanting nothing,
             // which leaves the graph alone.
             if key == GraphConfig::KEY {
@@ -486,7 +486,7 @@ impl<'a> SharedState<'a> {
     /// Ask the audio backend to write the graph's forced quantum once, now.
     ///
     /// A command rather than a setting: nothing about it is stored, and it is
-    /// answered even when enforcement is off — which is the whole point of the
+    /// answered even when enforcement is off, which is the whole point of the
     /// button behind it. `None` releases the graph.
     #[inline]
     pub(crate) fn force_quantum(&self, quantum: Option<u32>) {
@@ -583,7 +583,7 @@ impl<'a> SharedState<'a> {
         self.inner.notify(ClientEvent::PortUpdated(port_id));
 
         // The name, channel and colours are configuration rather than columns,
-        // so they are stated as such — the same way a later edit to any of them
+        // so they are stated as such, the same way a later edit to any of them
         // will be.
         for field in ConfigField::PORT {
             self.inner
@@ -744,7 +744,7 @@ impl<'a> SharedState<'a> {
     /// Enable or disable spectrum analysis for one source feeding a bus.
     ///
     /// Reuses the `BusInputUpdated` event so the change reaches the audio
-    /// backend, the web observers and persistence alike — the same way a port's
+    /// backend, the web observers and persistence alike, the same way a port's
     /// own toggle rides `PortUpdated`.
     pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, port: PortId, analyze: bool) {
         let changed = {
@@ -1090,7 +1090,7 @@ impl<'a> SharedState<'a> {
         f(data);
         // Keep the lock-free mirror consistent. This path also toggles `enabled`
         // (a routing change), so unlike `update_state` the audio backend still
-        // needs the event — a full notify.
+        // needs the event: a full notify.
         data.control.store(data.state);
 
         self.inner
@@ -1122,7 +1122,7 @@ impl<'a> SharedState<'a> {
     ///
     /// The route is enabled exactly while the map assigns something: ticking the
     /// first channel of an unused route brings it into the mix, and unticking
-    /// its last one takes it back out. That keeps a mono route — a single cell —
+    /// its last one takes it back out. That keeps a mono route (a single cell)
     /// behaving as the plain on/off toggle it has always been.
     pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
         // The map runs from the source port's channels to the bus's, which is
@@ -1655,8 +1655,8 @@ impl Inner {
     ///
     /// The audio backend reads control state straight from the [`AtomicState`]
     /// mirror each process cycle, so it needs no notification at all. Observers
-    /// only need to know *that* something changed — a single coalescing flag
-    /// rather than a queued event per change — and then re-sync current state.
+    /// only need to know *that* something changed (a single coalescing flag
+    /// rather than a queued event per change) and then re-sync current state.
     pub(super) fn mark_observers_state_dirty(&self) {
         for (_, client) in self.clients.lock().iter() {
             let Some(inner) = client.upgrade() else {
@@ -1780,7 +1780,7 @@ impl Default for BusInput {
             Insertion::PostFaderEffects,
             // A route takes the source as it finally leaves the strip: past the
             // fader and past everything shaping it. Anything earlier is a
-            // deliberate choice — a pre-fader send — rather than what routing a
+            // deliberate choice (a pre-fader send) rather than what routing a
             // channel somewhere ordinarily means.
             Insertion::PostFaderEffects,
             ChannelMap::AUTO,
@@ -1791,7 +1791,7 @@ impl Default for BusInput {
 /// One destination the bus mix is delivered to.
 ///
 /// The mix has already passed the bus fader and both of its chains by the
-/// time it reaches here, so a destination is nothing but a channel assignment —
+/// time it reaches here, so a destination is nothing but a channel assignment:
 /// no fader, no meter, no analyzer of its own.
 #[derive(Debug, Clone, Default)]
 pub struct BusOutput {
@@ -1820,7 +1820,7 @@ pub struct Bus {
     pub(crate) state: State,
     /// How the finished mix sits between the bus's channels, from -1 (fully
     /// left) through 0 (centred) to +1 (fully right). Applied with the bus
-    /// fader, over the summed signal — the same place an output port applies
+    /// fader, over the summed signal, the same place an output port applies
     /// its own. Only a stereo bus has sides to balance.
     pub(crate) balance: f32,
     /// Where the bus's meter (and analyzer) taps its signal.
@@ -1866,7 +1866,7 @@ impl Bus {
     /// Store one configuration value, reporting whether it changed anything.
     ///
     /// A key this build has no field for, or a value of the wrong shape for the
-    /// field it names, leaves the bus as it was — the stored row is still kept,
+    /// field it names, leaves the bus as it was. The stored row is still kept,
     /// so nothing is lost by a build that does not understand it.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
@@ -1971,8 +1971,8 @@ impl Plugin {
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
-            // A key that was never stored — a plugin from before the parameter
-            // existed, or one just created — takes the default and is recorded,
+            // A key that was never stored (a plugin from before the parameter
+            // existed, or one just created) takes the default and is recorded,
             // so what is stored always describes the whole instance.
             let key = param
                 .key
@@ -2057,7 +2057,7 @@ const SOLO_BIT: u64 = 1 << 33;
 /// authoritative [`State`]. The audio backend holds an `Arc` to this cell and
 /// reads the latest value once per process cycle, so rapid updates (e.g.
 /// dragging a gain knob) never contend on the `ports`/`buses` mutex or wake the
-/// audio backend — only the latest value matters, and the smoother interpolates
+/// audio backend: only the latest value matters, and the smoother interpolates
 /// towards it. The whole state is packed into a single atomic so gain, mute and
 /// solo are always read as a consistent snapshot.
 #[derive(Debug)]
@@ -2148,7 +2148,7 @@ impl AtomicValue {
 /// Only the detector's input and output levels are stored: the gain reduction
 /// the UI shows is their difference, so it cannot disagree with the two levels
 /// it is drawn between. Both are packed into one atomic for the same reason
-/// [`AtomicMeter`] packs its pair — a curve drawn from a level and a gain that
+/// [`AtomicMeter`] packs its pair: a curve drawn from a level and a gain that
 /// came from different cycles would jitter.
 #[derive(Debug)]
 pub struct AtomicPluginLevels {
@@ -2197,7 +2197,7 @@ impl AtomicPluginLevels {
 /// The audio backend advances a logarithmic filter bank inline while processing
 /// and stores its per-band magnitudes here; the spectrum broadcaster reads them
 /// at UI frame rate. Unlike a meter level, a spectrum is a small array rather
-/// than a scalar, so it is guarded by a mutex — but the audio thread only ever
+/// than a scalar, so it is guarded by a mutex, but the audio thread only ever
 /// `try_lock`s and skips the (rare) frame where the reader holds the lock, so it
 /// never blocks.
 pub struct AtomicSpectrum {
@@ -2426,7 +2426,7 @@ impl Port {
     /// Store one configuration value, reporting whether it changed anything.
     ///
     /// A key this build has no field for, or a value of the wrong shape for the
-    /// field it names, leaves the port as it was — the stored row is still kept,
+    /// field it names, leaves the port as it was. The stored row is still kept,
     /// so nothing is lost by a build that does not understand it.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
@@ -2530,7 +2530,7 @@ pub(crate) struct ExternalPort {
 pub(crate) struct GraphClock {
     /// The daemon's own clock settings, as last reported.
     pub(crate) settings: GraphSettings,
-    /// Whether those settings can be written — that is, whether a quantum can be
+    /// Whether those settings can be written: that is, whether a quantum can be
     /// enforced at all. False until the daemon's `settings` object is bound.
     pub(crate) writable: bool,
     /// The sample format livemix's ports negotiated, once one has.

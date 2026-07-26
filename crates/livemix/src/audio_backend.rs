@@ -42,16 +42,16 @@ const WANTED_DEFAULT_RATE: u32 = 48000;
 const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
 /// The processing latency livemix adds, in quanta.
 ///
-/// The node is async, so a block read in one cycle is handed to consumers in the
-/// next: exactly one quantum, independent of rate or buffer size.
+/// The node is async, so a block read in one cycle is handed to consumers in
+/// the next: exactly one quantum, independent of rate or buffer size.
 const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 
 /// The PipeWire-side state of the backend.
 ///
-/// Everything here is about the graph rather than the mix: how livemix ports map
-/// onto local node ports, which persistent links are being reconciled, and the
-/// per-cycle handover bookkeeping. Kept apart from [`Processor`] so the mixer
-/// core stays free of PipeWire entirely — see [`crate::mixer`].
+/// Everything here is about the graph rather than the mix: how livemix ports
+/// map onto local node ports, which persistent links are being reconciled, and
+/// the per-cycle handover bookkeeping. Kept apart from [`Processor`] so the
+/// mixer core stays free of PipeWire entirely, see [`crate::mixer`].
 struct Bridge {
     to_port: HashMap<ApiPortId, PortMapping>,
     /// Reconciles persistent graph links against the live PipeWire graph.
@@ -81,8 +81,9 @@ impl PortMapping {
 /// The name a negotiated sample format is reported under, or `None` for one
 /// livemix would not have accepted anyway.
 ///
-/// Named rather than formatted so the value can be published without allocating.
-/// Only the two the mixer accepts are spelled out; see [`audio_format`].
+/// Named rather than formatted so the value can be published without
+/// allocating. Only the two the mixer accepts are spelled out; see
+/// [`audio_format`].
 fn format_name(format: id::AudioFormat) -> Option<&'static str> {
     match format {
         id::AudioFormat::F32P => Some("F32P"),
@@ -123,8 +124,8 @@ fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
 /// Bring the graph to the quantum livemix wants, if it is set to insist on it.
 ///
 /// Wanting no particular quantum is an opinion too: what it asks for is a graph
-/// that is not forced at all, so enforcing it releases a force somebody else has
-/// put on rather than leaving it standing.
+/// that is not forced at all, so enforcing it releases a force somebody else
+/// has put on rather than leaving it standing.
 ///
 /// The comparison is against what the daemon holds rather than against what was
 /// written last, because the case worth handling is precisely the one where
@@ -273,10 +274,10 @@ where
                     properties.insert(prop::MEDIA_TYPE, "Audio");
                     properties.insert(prop::MEDIA_CATEGORY, "Duplex");
                     properties.insert(prop::MEDIA_ROLE, "DSP");
-                    // Run as an async node so PipeWire hands input buffers over a
-                    // cycle boundary (via the async buffer areas advertised on
-                    // input ports), decoupling livemix from producers that don't
-                    // complete within its cycle.
+                    // Run as an async node so PipeWire hands input buffers over
+                    // a cycle boundary (via the async buffer areas advertised
+                    // on input ports), decoupling livemix from producers that
+                    // don't complete within its cycle.
                     properties.insert(prop::NODE_ASYNC, "true");
 
                     self.stream.create_object("client-node", &properties)?;
@@ -310,9 +311,9 @@ where
                         .context("Processing node")?;
 
                     // Publish the negotiated sample rate so the web layer can
-                    // label spectrum frequencies, and the quantum beside it so it
-                    // can report the latency the graph is actually running at.
-                    // Cheap relaxed stores per cycle.
+                    // label spectrum frequencies, and the quantum beside it so
+                    // it can report the latency the graph is actually running
+                    // at. Cheap relaxed stores per cycle.
                     self.client.shared().set_graph_rate(self.inner.graph_rate);
                     self.client
                         .shared()
@@ -338,8 +339,9 @@ where
                         self.client.shared().update_timings(update);
                     }
 
-                    // Meter levels are computed inline in `process` and published
-                    // to per-target atomics; nothing is shipped from here.
+                    // Meter levels are computed inline in `process` and
+                    // published to per-target atomics; nothing is shipped from
+                    // here.
                 }
                 StreamEvent::SetPortParam(SetPortParamEvent {
                     node_id,
@@ -411,9 +413,9 @@ where
 
                     // The settings changing is how a graph moved off the wanted
                     // quantum becomes known, whether it was the daemon, another
-                    // client, or this one that moved it. Enforcement is therefore
-                    // driven from here rather than on a timer: it re-applies
-                    // exactly when there is something to re-apply.
+                    // client, or this one that moved it. Enforcement is
+                    // therefore driven from here rather than on a timer: it
+                    // re-applies exactly when there is something to re-apply.
                     enforce_quantum(self.client, &mut self.stream)?;
                 }
                 _ => {
@@ -570,8 +572,8 @@ struct LiveLink {
 pub(crate) struct GraphLinkReconciler {
     /// Desired links, mirrored from `ClientEvents`.
     desired: HashMap<GraphLinkId, DesiredLink>,
-    /// Live PipeWire links we have created. Because `node.name` is not unique, a
-    /// single desired link may fan out to several external ports, so each is
+    /// Live PipeWire links we have created. Because `node.name` is not unique,
+    /// a single desired link may fan out to several external ports, so each is
     /// tracked per external-port global id.
     created: HashMap<GraphLinkId, HashMap<GlobalId, LiveLink>>,
     /// Reverse index from a created link's local handle to (desired link,
@@ -590,8 +592,8 @@ pub(crate) struct GraphLinkReconciler {
 /// port.
 ///
 /// A mono port keeps its own name and channel mapping. A stereo port is two
-/// PipeWire ports, so each side is suffixed and pinned to front left/right —
-/// the convention peers use to recognize a stereo pair — regardless of the
+/// PipeWire ports, so each side is suffixed and pinned to front left/right,
+/// the convention peers use to recognize a stereo pair, regardless of the
 /// channel configured on the port itself.
 fn channel_props(
     name: &str,
@@ -613,14 +615,14 @@ fn channel_props(
 ///
 /// Everything here runs between cycles, on the notify eventfd rather than the
 /// process callback, where allocating and locking are already the norm. The
-/// realtime half — the four phases of a cycle — lives in [`crate::mixer`].
+/// realtime half, the four phases of a cycle, lives in [`crate::mixer`].
 impl Bridge {
     /// Adopt a host's plugin chain as the control plane currently describes it.
     ///
     /// A bus gets one copy of the chain per destination it feeds: the only
     /// signal a bus of crosspoints has is what it delivers to a particular
     /// destination, so that is what its plugins act on. Parameters are shared
-    /// between the copies; their state — filter memory, envelopes — is not.
+    /// between the copies; their state, filter memory, envelopes, is not.
     ///
     /// Runs on the control plane between cycles, where allocating and locking
     /// are already the norm.
@@ -728,10 +730,11 @@ impl Bridge {
 
         let mut node_changed = false;
 
-        // Chains are adopted after the event loop rather than inside it: several
-        // events imply the same host, the shared `plugins` map has to be locked
-        // to read one, and a host that has only just come into existence has no
-        // slot to attach to until its own event has been handled.
+        // Chains are adopted after the event loop rather than inside it:
+        // several events imply the same host, the shared `plugins` map has to
+        // be locked to read one, and a host that has only just come into
+        // existence has no slot to attach to until its own event has been
+        // handled.
         let mut attach: Vec<ChainHost> = Vec::new();
 
         while let Some(ev) = client.next() {
@@ -748,9 +751,10 @@ impl Bridge {
                     };
 
                     // Pin the advertised format to the current graph clock rate
-                    // so sources at other rates are resampled to it, rather than
-                    // linked through and starving livemix. Falls back to the
-                    // default until the first cycle establishes the real rate.
+                    // so sources at other rates are resampled to it, rather
+                    // than linked through and starving livemix. Falls back to
+                    // the default until the first cycle establishes the real
+                    // rate.
                     let rate = if mixer.graph_rate != 0 {
                         mixer.graph_rate
                     } else {
@@ -804,8 +808,8 @@ impl Bridge {
                     }
 
                     // Name and channel-map every backing port. A stereo port
-                    // presents itself to the graph as a front left/right pair so
-                    // peers auto-connect it as one stereo device.
+                    // presents itself to the graph as a front left/right pair
+                    // so peers auto-connect it as one stereo device.
                     for (channel, &local) in mapping.channels.iter().enumerate() {
                         let (name, audio_channel) =
                             channel_props(&p.name, p.channel, p.kind, channel);
@@ -827,8 +831,8 @@ impl Bridge {
                     let slot = match mapping.slot() {
                         Some(slot) => slot,
                         // A layout always has at least one channel, so this
-                        // cannot happen; put the mapping back rather than losing
-                        // track of the ports it owns.
+                        // cannot happen; put the mapping back rather than
+                        // losing track of the ports it owns.
                         None => {
                             self.to_port.insert(id, mapping);
                             continue;
@@ -836,10 +840,11 @@ impl Bridge {
                     };
 
                     // Attach the lock-free control handle; gain/mute/solo are
-                    // then polled from it each process cycle rather than carried
-                    // on this event. A freshly seen port snaps to its stored
-                    // gain, an existing one ramps. The meter and spectrum cells
-                    // are where the levels computed each cycle are published.
+                    // then polled from it each process cycle rather than
+                    // carried on this event. A freshly seen port snaps to its
+                    // stored gain, an existing one ramps. The meter and
+                    // spectrum cells are where the levels computed each cycle
+                    // are published.
                     let (data_channels, dynamics, analysis, balance, trim) = match p.direction {
                         api::Direction::Input => {
                             let data = entry(&mut mixer.inputs, slot);
@@ -871,8 +876,9 @@ impl Bridge {
                     analysis.attach(&p.meter, &p.spectrum, p.meter_insertion, p.analyze);
                     balance.attach(&p.balance_control, p.balance, is_new);
 
-                    // Only an input port has a trim; it is the head of a capture
-                    // channel strip, and there is nothing ahead of an output.
+                    // Only an input port has a trim; it is the head of a
+                    // capture channel strip, and there is nothing ahead of an
+                    // output.
                     if let Some(trim) = trim {
                         trim.attach(&p.trim_control, p.trim, is_new);
                     }
@@ -886,9 +892,9 @@ impl Bridge {
                     }
 
                     self.to_port.insert(id, mapping);
-                    // A port that has only just appeared has a chain waiting for
-                    // it in shared state with no event of its own, so every port
-                    // update re-adopts one. Rebuilding reuses slots by
+                    // A port that has only just appeared has a chain waiting
+                    // for it in shared state with no event of its own, so every
+                    // port update re-adopts one. Rebuilding reuses slots by
                     // identifier, so doing so repeatedly costs nothing and
                     // resets no filter.
                     attach.push(ChainHost::Port { id });
@@ -990,8 +996,9 @@ impl Bridge {
                     };
 
                     // A bus is a fader like any other: attached to its
-                    // lock-free cell once, then polled and ramped every cycle. A
-                    // freshly seen bus snaps to its gain, an existing one ramps.
+                    // lock-free cell once, then polled and ramped every cycle.
+                    // A freshly seen bus snaps to its gain, an existing one
+                    // ramps.
                     let is_new = d.dynamics.control.is_none();
                     d.dynamics.attach(
                         &bus.control,
@@ -1007,8 +1014,8 @@ impl Bridge {
                         .attach(&bus.meter, &bus.spectrum, bus.meter_insertion, analyze);
 
                     // The channel layout is the one setting that is still
-                    // bus-wide: the bus's analyzer toggle is the bus's
-                    // alone, and each route into the bus carries its own.
+                    // bus-wide: the bus's analyzer toggle is the bus's alone,
+                    // and each route into the bus carries its own.
                     d.kind = bus.kind;
 
                     attach.push(ChainHost::Bus { id: bus_id });
@@ -1118,10 +1125,11 @@ impl Bridge {
 
                     let data = entry(&mut bus_data.outputs, slot);
                     data.port = port;
-                    // A destination is "routed" as soon as it has a row. Whether
-                    // that row delivers anything is its map against the widths in
-                    // play, which the mix resolves per cycle — precomputing it
-                    // here would go stale the moment either width changed.
+                    // A destination is "routed" as soon as it has a row.
+                    // Whether that row delivers anything is its map against the
+                    // widths in play, which the mix resolves per cycle,
+                    // precomputing it here would go stale the moment either
+                    // width changed.
                     data.routed = true;
                     data.channels = channels;
 
@@ -1211,7 +1219,8 @@ impl Bridge {
                 ClientEvent::ExternalPortDiscovered(_)
                 | ClientEvent::ExternalPortRemoved(_)
                 | ClientEvent::RuntimeLinksChanged => {
-                    // Produced by this backend from the graph model; ignore the echo.
+                    // Produced by this backend from the graph model; ignore the
+                    // echo.
                 }
             }
         }
@@ -1311,8 +1320,8 @@ impl Bridge {
 
         for (&graph_link, per_port) in &self.graph.created {
             for (&ext_port_global, live) in per_port {
-                // Resolve the external node behind this port for a friendly label
-                // and a unique id; skip if it has already vanished.
+                // Resolve the external node behind this port for a friendly
+                // label and a unique id; skip if it has already vanished.
                 let (node_id, node_label) = match stream.graph_port(ext_port_global) {
                     Some(port) => {
                         let node = stream.graph_node(port.node);
@@ -1349,7 +1358,8 @@ impl Bridge {
         our_node_global: GlobalId,
         stream: &mut Stream,
     ) -> Result<()> {
-        // Snapshot desired links so `created`/`by_object` can be mutated freely.
+        // Snapshot desired links so `created`/`by_object` can be mutated
+        // freely.
         let wants = self
             .graph
             .desired
@@ -1411,8 +1421,8 @@ impl Bridge {
                         continue;
                     }
 
-                    // Orient: a livemix output feeds an external input; a livemix
-                    // input captures from an external output.
+                    // Orient: a livemix output feeds an external input; a
+                    // livemix input captures from an external output.
                     let (out_node, out_port, in_node, in_port) = match want.direction {
                         api::Direction::Output => (
                             our_node_global,
@@ -1440,7 +1450,8 @@ impl Bridge {
                 }
             }
 
-            // Drop the (now empty) map so a disabled/removed link leaves no trace.
+            // Drop the (now empty) map so a disabled/removed link leaves no
+            // trace.
             if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
                 self.graph.created.remove(&glid);
             }
@@ -1540,7 +1551,7 @@ struct PipeWire<'a, 'arena> {
     /// keeps working untouched: `bumpalo::collections::Vec` runs its elements'
     /// destructors, so one that is never published still returns its
     /// reservation through `Drop` exactly as before. (`Bump::alloc` would
-    /// *not* — that distinction is load-bearing here.)
+    /// *not*, that distinction is load-bearing here.)
     acquired: bumpalo::collections::Vec<'arena, Option<PortOutputBuffer<'a>>>,
 }
 
@@ -1716,7 +1727,7 @@ impl PipeWireDeliveries<'_> {
     /// Hand back the buffer currently lent out, if any.
     fn release(&mut self) {
         if let Some((ib, _)) = self.current.take() {
-            // SAFETY: The reader is done with this block — it has either asked
+            // SAFETY: The reader is done with this block, it has either asked
             // for the next one or finished the port.
             unsafe {
                 ib.need_data();
@@ -1798,14 +1809,15 @@ fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
                 },
             )?;
             obj.property(id::Format::AUDIO_CHANNELS).write(1)?;
-            // Advertise a *single* rate — the graph clock rate — not a range.
-            // livemix has no inline resampler and always processes at the driver
-            // clock, so it must only accept that one rate. Advertising a range
-            // that includes a source's native rate (e.g. 44100) lets PipeWire
-            // link the source without a resampler; livemix then consumes that
-            // slower-rate stream at the graph clock and starves by exactly the
-            // rate ratio (44100/48000 ≈ 8%). Pinning the rate forces PipeWire to
-            // insert the resampler on the source side instead.
+            // Advertise a *single* rate, the graph clock rate, not a range.
+            // livemix has no inline resampler and always processes at the
+            // driver clock, so it must only accept that one rate. Advertising a
+            // range that includes a source's native rate (e.g. 44100) lets
+            // PipeWire link the source without a resampler; livemix then
+            // consumes that slower-rate stream at the graph clock and starves
+            // by exactly the rate ratio (44100/48000, about 8%). Pinning the rate
+            // forces PipeWire to insert the resampler on the source side
+            // instead.
             obj.property(id::Format::AUDIO_RATE).write(rate as i32)?;
             Ok(())
         },
@@ -1829,13 +1841,14 @@ fn add_port_params(port: &mut Port, rate: u32) -> Result<()> {
     // This must not be restricted to input ports. PipeWire only sets
     // `PW_IMPL_PORT_FLAG_ASYNC` on a port that enumerates `SPA_IO_AsyncBuffers`
     // here (`check_param_io` in pipewire's `impl-port.c`), and a link is async
-    // only when *both* of its ports carry that flag (`impl-link.c`). Advertising
-    // it on inputs alone therefore leaves every livemix->sink link synchronous
-    // no matter what `node.async` says, which forces the sink to consume within
-    // the same cycle livemix produced. PipeWire's own comment on that path spells
-    // out that same-cycle handover is only safe when the peer has *reliable*
-    // scheduling; a bluetooth sink does not, and crackles. `pipewire-jack`
-    // advertises both areas on every port with no direction check.
+    // only when *both* of its ports carry that flag (`impl-link.c`).
+    // Advertising it on inputs alone therefore leaves every livemix->sink link
+    // synchronous no matter what `node.async` says, which forces the sink to
+    // consume within the same cycle livemix produced. PipeWire's own comment on
+    // that path spells out that same-cycle handover is only safe when the peer
+    // has *reliable* scheduling; a bluetooth sink does not, and crackles.
+    // `pipewire-jack` advertises both areas on every port with no direction
+    // check.
     port.params.push(pod.clear_mut().embed(param::Io {
         ty: id::IoType::ASYNC_BUFFERS,
         size: mem::size_of::<ffi::IoAsyncBuffers>(),

@@ -55,7 +55,7 @@ impl Release {
 
 /// How long a rising value takes to cross the display's full span.
 ///
-/// `Fast` is instantaneous — the raw peak reading, which is what both a
+/// `Fast` is instantaneous: the raw peak reading, which is what both a
 /// peak-reading meter and the untouched analyzer show.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -210,15 +210,15 @@ impl PeakMarker {
 pub(crate) struct FrameClock {
     performance: Option<Performance>,
     /// Whether the clock has been looked up yet. A component is constructed
-    /// before it is ever drawn — and some are constructed and dropped without
-    /// being drawn at all — so the lookup waits for the first frame that
+    /// before it is ever drawn, and some are constructed and dropped without
+    /// being drawn at all, so the lookup waits for the first frame that
     /// actually needs it, and then never happens again.
     acquired: bool,
     at_ms: Option<f64>,
 }
 
 impl FrameClock {
-    /// Seconds since the previous frame, and zero on the first — a frame with no
+    /// Seconds since the previous frame, and zero on the first: a frame with no
     /// elapsed time moves nothing, which is the right answer before there is
     /// anything to move from.
     pub(crate) fn tick(&mut self) -> f32 {
@@ -291,7 +291,7 @@ mod tests {
             Some(-10.0)
         );
 
-        // Past it, the marker falls — and stops at the level rather than below.
+        // Past it, the marker falls, and stops at the level rather than below.
         peak.advance(-60.0, 0.6, PeakHold::Short, Release::Fast, SPAN);
         assert!(peak.value < -10.0);
         assert!(peak.value >= -60.0);

@@ -231,7 +231,7 @@ pub(crate) fn add_ramp(output: &mut [f32], input: &[f32], start: f32, end: f32) 
 ///
 /// Every meter in the mix folds a block through this: once per input channel,
 /// once per bus channel, once per output channel, and once per source channel of
-/// every enabled route — so on a wide matrix it is the most-executed loop in the
+/// every enabled route, so on a wide matrix it is the most-executed loop in the
 /// cycle that is not a plugin.
 ///
 /// Written by hand because the obvious `fold(f32::max)` cannot be vectorized by

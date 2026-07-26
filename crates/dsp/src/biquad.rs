@@ -41,8 +41,8 @@ impl Coeffs {
     /// Normalize a raw cookbook design by its `a0`.
     #[inline]
     fn normalize(b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) -> Self {
-        // A degenerate design — a zero frequency, a nonsense Q — must not
-        // produce infinities that then propagate into the audio for good.
+        // A degenerate design, a zero frequency, a nonsense Q, must not produce
+        // infinities that then propagate into the audio for good.
         if a0.abs() < f32::EPSILON || !a0.is_finite() {
             return Self::BYPASS;
         }
@@ -73,8 +73,8 @@ impl Coeffs {
 
     /// The intermediate terms every cookbook design starts from.
     ///
-    /// The frequency is clamped below Nyquist: a filter tuned at or above it has
-    /// no meaning, and the tangent of the resulting angle runs away.
+    /// The frequency is clamped below Nyquist: a filter tuned at or above it
+    /// has no meaning, and the tangent of the resulting angle runs away.
     #[inline]
     fn design(rate: f32, freq: f32, q: f32) -> (f32, f32, f32) {
         let nyquist = rate * 0.5;
@@ -189,7 +189,7 @@ impl Coeffs {
     ///
     /// Evaluates the transfer function on the unit circle. This is what draws
     /// the equalizer curve, and it is deliberately the same coefficients the
-    /// audio runs through rather than an idealized restatement of them — a
+    /// audio runs through rather than an idealized restatement of them, a
     /// filter that is doing something else near Nyquist says so.
     pub fn magnitude_db(&self, freq: f32, rate: f32) -> f32 {
         let w = 2.0 * PI * freq / rate;
@@ -254,26 +254,27 @@ impl BandShape {
 /// The poles of a Butterworth are evenly spaced around a semicircle, and each
 /// second-order section carries one conjugate pair; this is that pair's angle
 /// expressed as a Q. A single section comes out at `1/sqrt(2)`, which is the
-/// textbook value and the one a 12 dB/octave filter has always been designed at.
+/// textbook value and the one a 12 dB/octave filter has always been designed
+/// at.
 fn cascade_q(stage: usize, stages: usize) -> f32 {
     let order = 2 * stages;
     let theta = PI * (2 * stage + 1) as f32 / (2 * order) as f32;
     0.5 / theta.cos()
 }
 
-/// Design a pass filter of `stages` second-order sections — that is, of order
-/// `2 * stages`, or `12 * stages` dB per octave — into `out`.
+/// Design a pass filter of `stages` second-order sections, that is, of order `2
+/// * stages`, or `12 * stages` dB per octave, into `out`.
 ///
 /// Cascading identical sections would not give a steeper version of the same
 /// filter: their corners would compound and the response would sag well before
-/// it. Each section therefore takes its own Butterworth Q, and `q` scales all of
-/// them together, which is what keeps it a resonance control that the chosen
+/// it. Each section therefore takes its own Butterworth Q, and `q` scales all
+/// of them together, which is what keeps it a resonance control that the chosen
 /// slope does not overrule. At the default `1/sqrt(2)` the cascade is exactly
 /// Butterworth, whatever its order.
 ///
-/// Sections beyond `stages` — and all of them, when `stages` is zero — are left
-/// passing their input through, so a caller may hand over a filter's whole fixed
-/// window and have the unused part of it neutralized.
+/// Sections beyond `stages`, and all of them, when `stages` is zero, are left
+/// passing their input through, so a caller may hand over a filter's whole
+/// fixed window and have the unused part of it neutralized.
 pub fn cascade(
     pass: Pass,
     rate: f32,
@@ -317,15 +318,15 @@ impl Biquad {
         y
     }
 
-    /// Filter a block in place.
-    /// Run two channels of the same section over their blocks together.
+    /// Filter a block in place. Run two channels of the same section over their
+    /// blocks together.
     ///
-    /// A biquad is serial in time: `z1` feeds the output which feeds `z1` again,
-    /// so a block of one channel runs at the latency of that chain rather than
-    /// at the machine's throughput. Two channels share coefficients but not
-    /// state, so they are independent, and interleaving them in a single loop
-    /// lets the two chains overlap. No intrinsics are involved — the scheduler
-    /// does the overlapping once the independence is visible.
+    /// A biquad is serial in time: `z1` feeds the output which feeds `z1`
+    /// again, so a block of one channel runs at the latency of that chain
+    /// rather than at the machine's throughput. Two channels share coefficients
+    /// but not state, so they are independent, and interleaving them in a
+    /// single loop lets the two chains overlap. No intrinsics are involved, the
+    /// scheduler does the overlapping once the independence is visible.
     #[inline]
     pub fn process_block_pair(
         filters: &mut [Biquad; 2],
@@ -367,18 +368,19 @@ mod tests {
 
     const RATE: f32 = 48_000.0;
 
-    /// What a whole cascade does at a frequency: its sections multiply, so their
-    /// decibels add. This is the same sum the browser draws the curve from.
+    /// What a whole cascade does at a frequency: its sections multiply, so
+    /// their decibels add. This is the same sum the browser draws the curve
+    /// from.
     fn cascade_db(sections: &[Coeffs], freq: f32) -> f32 {
         sections.iter().map(|c| c.magnitude_db(freq, RATE)).sum()
     }
 
     /// The gain this section applies to a steady sine at `freq`, measured by
-    /// running one through it — the response as heard, not as calculated.
+    /// running one through it, the response as heard, not as calculated.
     ///
-    /// The steady state is correlated against the drive rather than peak-picked:
-    /// near Nyquist a cycle is only a handful of samples, and its peak may fall
-    /// between two of them.
+    /// The steady state is correlated against the drive rather than
+    /// peak-picked: near Nyquist a cycle is only a handful of samples, and its
+    /// peak may fall between two of them.
     fn measured_db(coeffs: &Coeffs, freq: f32) -> f32 {
         use core::f64::consts::PI;
 

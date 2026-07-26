@@ -2,7 +2,7 @@
 //!
 //! None of this belongs to the model: it is how one browser is looking at the
 //! model right now. It lives above the surface all the same, because it is
-//! persisted like a setting — the surface comes back the way it was left — and
+//! persisted like a setting, so the surface comes back the way it was left, and
 //! because the mixer is not the only thing that has ever needed to read it.
 
 use serde::{Deserialize, Serialize};

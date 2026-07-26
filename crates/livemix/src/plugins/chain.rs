@@ -151,7 +151,7 @@ impl Chain {
             }
 
             // Where a slot's taps go is a property of the slot rather than of
-            // the host, so it is resolved here — the one place that knows which
+            // the host, so it is resolved here, the one place that knows which
             // plugin this is. Nothing patches one yet, so every slot currently
             // renders its main output and nothing else.
             let mut outs = Outs::default();

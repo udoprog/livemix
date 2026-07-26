@@ -26,7 +26,7 @@ pub(crate) struct Config {
     /// Persistent links to external PipeWire ports.
     pub(crate) graph_links: Vec<GraphLink>,
     /// Plugin chains, keyed by what they are attached to. Each host's plugins
-    /// are in chain order, pre-fader chain and post-fader chain interleaved —
+    /// are in chain order, pre-fader chain and post-fader chain interleaved;
     /// the insertion point on each is what separates them.
     pub(crate) plugins: BTreeMap<ChainHost, Vec<Plugin>>,
 }
@@ -112,7 +112,7 @@ impl Port {
     /// Apply one stored configuration value.
     ///
     /// A key this build has no field for, or a value of the wrong shape for the
-    /// field it names, leaves the default standing — a database written by a
+    /// field it names, leaves the default standing, so a database written by a
     /// newer build stays readable.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
         let Some(field) = ConfigField::from_key(&key) else {

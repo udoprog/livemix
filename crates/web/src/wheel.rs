@@ -4,7 +4,7 @@
 //! and it is one shared notch that makes that true: up is more, shift is the fine
 //! pass, and ctrl is left alone. A fader, the knobs beside it and a plugin's
 //! parameters otherwise each end up with their own idea of what a notch is worth
-//! and — worse — of which way shift goes, which is the one thing a modifier
+//! and, worse, of which way shift goes, which is the one thing a modifier
 //! cannot be inconsistent about. Shift already means *finer* on every drag here,
 //! so it means finer on every wheel too.
 
@@ -26,7 +26,7 @@ pub(crate) struct Notch {
 }
 
 impl Notch {
-    /// A notch of `coarse` steps, whose fine pass is a fifth of that — but never
+    /// A notch of `coarse` steps, whose fine pass is a fifth of that, but never
     /// less than the single step that is the smallest move a position can make.
     pub(crate) const fn new(coarse: i32) -> Self {
         let fine = coarse / FINE;

@@ -828,8 +828,8 @@ pub(crate) struct GlobalTimings {
 /// What the graph clock is doing, mirrored from the server.
 ///
 /// Held as the wire event rather than unpacked into a model of its own: every
-/// field is a reading with nothing derived from it, and the one thing the UI does
-/// compute — the latency a quantum amounts to — needs two of them together.
+/// field is a reading with nothing derived from it, and the one thing the UI
+/// does compute, the latency a quantum amounts to, needs two of them together.
 pub(crate) type GlobalClock = api::GraphClockEvent;
 
 /// DSP health counters, mirrored from the backend as monotonic cumulative

@@ -187,8 +187,8 @@ impl BusData {
 
             // Premultiply the source and route gains at the block's start and
             // end; the per-sample value is interpolated between them. The bus
-            // bus fader is deliberately *not* folded in here — it belongs after the
-            // pre-fader chain, on the summed signal.
+            // bus fader is deliberately *not* folded in here; it belongs after
+            // the pre-fader chain, on the summed signal.
             let gain_start = source_start * link_start;
             let gain_end = source_end * link_end;
 
@@ -200,7 +200,7 @@ impl BusData {
                 };
 
                 // The route's balance sets how much of it lands on each side of
-                // what it feeds, so it is applied per bus channel — the channels
+                // what it feeds, so it is applied per bus channel, the channels
                 // it actually sits between. A mono bus has no sides, so it is
                 // left alone.
                 let (balance_start, balance_end) = link.balance.ramp(d, bus_channels);
@@ -230,7 +230,7 @@ impl BusData {
         // The bus's own meter and analyzer see the bus signal at the
         // point they are set to tap it. Like an output port, the bus builds its
         // signal in one place, so the tap is offered each of the four points as
-        // the bus strip is walked and reads the one it sits at in place — no
+        // the bus strip is walked and reads the one it sits at in place, so no
         // copy of any stage is needed. A stereo bus is metered a channel at a
         // time, like every other target.
         let tap = |analysis: &mut Analysis, scratch: &Scratch, at| {
@@ -258,7 +258,7 @@ impl BusData {
         tap(analysis, scratch, Insertion::PreFaderEffects);
 
         // The bus fader sits between the two chains, ramped over the summed
-        // signal rather than premultiplied into each route — which is what makes
+        // signal rather than premultiplied into each route, which is what makes
         // it an insertion point at all.
         let (bus_start, bus_end) = dynamics.ramp();
 

@@ -121,7 +121,7 @@ slider {
         $thumb-height: round(calc($height * $thumb-factor));
         $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
 
-        // The fader is drawn at exactly the height its artwork was cut for —
+        // The fader is drawn at exactly the height its artwork was cut for:
         // the notches beside it and the thumb on it are images, and stretching
         // the block stretches them. What a strip has spare goes to the chain
         // above instead, which is text and scales.

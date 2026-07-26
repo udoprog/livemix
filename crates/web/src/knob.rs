@@ -11,8 +11,8 @@
 ///
 /// Positions are held in the integer units the DOM range element works in
 /// rather than as the value on the wire. Those units survive the round trip
-/// exactly — including the server clamping a value at the end of its range —
-/// so an echo of what was sent compares equal to it.
+/// exactly, including the server clamping a value at the end of its range, so
+/// an echo of what was sent compares equal to it.
 pub(crate) struct Knob<T> {
     /// What the control shows: the position sent last while the server has yet
     /// to acknowledge it, and the server's position otherwise.

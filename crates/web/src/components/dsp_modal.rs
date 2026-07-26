@@ -3,7 +3,7 @@
 //!
 //! One number here matters more than the others. The graph hands the DSP a
 //! cycle's worth of time to produce a cycle's worth of audio, and passes the
-//! result on whether or not it is finished — so a cycle that runs long is not
+//! result on whether or not it is finished, so a cycle that runs long is not
 //! merely slow, it is silence. The dialog therefore leads with the headroom left
 //! of that deadline at the *worst* of the recently measured cycles, and only then
 //! reports the times it was worked out from and the glitches that have already
@@ -77,8 +77,8 @@ impl Load {
     /// `None` until both sides of the comparison exist: the graph has to have
     /// reported a quantum *and* a rate, since a quantum is a number of frames and
     /// not an amount of time without one, and the DSP has to have measured at
-    /// least one cycle — before the first window every timing is zero, which
-    /// would otherwise read as a machine with nothing to do.
+    /// least one cycle, since before the first window every timing is zero,
+    /// which would otherwise read as a machine with nothing to do.
     pub(crate) fn new(timings: &GlobalTimings, clock: &GlobalClock) -> Option<Self> {
         if timings.count == 0 {
             return None;
@@ -155,12 +155,13 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
                     <span class="health-name fill">{l10n.text(name)}</span>
                     <span class={classes!("health-value", value_color)}>{value.to_string()}</span>
                 </div>
-                <span class="health-hint">{l10n.text(hint)}</span>
+
+                <span class="hint">{l10n.text(hint)}</span>
             </div>
         }
     };
 
-    // A measured time, and — once there is a budget to hold it against — the
+    // A measured time, and once there is a budget to hold it against, the
     // share of a cycle it is. The share is the reading that means something on
     // its own; the time is what it was worked out from, so it trails it.
     let reading = |label: &str, value: u64| {
@@ -257,7 +258,7 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
                         />
                     </div>
 
-                    <span class="dsp-hint">{hint}</span>
+                    <span class="hint">{hint}</span>
                 </div>
 
                 <div class="rows dsp-timings">
@@ -295,7 +296,7 @@ fn percent(share: f64) -> String {
 }
 
 /// A duration in nanoseconds, in whichever unit keeps it to four significant
-/// digits — cycle times span nanoseconds to milliseconds across machines.
+/// digits: cycle times span nanoseconds to milliseconds across machines.
 fn timing(nanos: u64) -> String {
     if nanos < 1_000 {
         format!("{}ns", nanos)

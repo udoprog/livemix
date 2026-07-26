@@ -10,8 +10,8 @@ use crate::components::{LineMeter, Toggle};
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::L10n;
 
-/// A row in a matrix: an external port endpoint.
-/// `(node.name identity, node display label, port.name, object.path)`.
+/// A row in a matrix: an external port endpoint. `(node.name identity, node
+/// display label, port.name, object.path)`.
 type ExternalColumn = (String, String, String, Option<String>);
 
 /// A column in a matrix: one channel of one livemix port, with its label and
@@ -44,8 +44,8 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     pub(crate) ready: bool,
     /// Which livemix ports this view manages: `Input` shows the capture matrix
-    /// (external outputs → livemix inputs), `Output` the playback matrix
-    /// (livemix outputs → external inputs).
+    /// (external outputs to livemix inputs), `Output` the playback matrix
+    /// (livemix outputs to external inputs).
     pub(crate) direction: Direction,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
@@ -210,9 +210,9 @@ impl Component for GraphLinks {
             );
         }
 
-        // Livemix ports in this view's direction become the columns — one per
-        // channel, since each channel of a stereo port is a PipeWire port of its
-        // own and is patched separately.
+        // Livemix ports in this view's direction become the columns, one per
+        // channel, since each channel of a stereo port is a PipeWire port of
+        // its own and is patched separately.
         let cols = ports
             .values()
             .filter(|p| p.direction == direction)
@@ -222,8 +222,9 @@ impl Component for GraphLinks {
             })
             .collect::<Vec<_>>();
 
-        // A livemix input captures from external outputs; a livemix output feeds
-        // external inputs. So the external rows are of the opposite direction.
+        // A livemix input captures from external outputs; a livemix output
+        // feeds external inputs. So the external rows are of the opposite
+        // direction.
         let wanted = match direction {
             Direction::Input => Direction::Output,
             Direction::Output => Direction::Input,
@@ -233,8 +234,8 @@ impl Component for GraphLinks {
             .values()
             .filter(|ep| ep.direction == wanted)
             .map(|ep| {
-                // Prefer the friendlier node.description for display; fall back to
-                // the identity node.name.
+                // Prefer the friendlier node.description for display; fall back
+                // to the identity node.name.
                 let display = ep
                     .node_label
                     .clone()
@@ -254,8 +255,9 @@ impl Component for GraphLinks {
             Direction::Output => "graph-outputs",
         };
 
-        // For outputs the signal leaves livemix towards the external node, so put
-        // the external labels on the right; for inputs they stay on the left.
+        // For outputs the signal leaves livemix towards the external node, so
+        // put the external labels on the right; for inputs they stay on the
+        // left.
         let row_header_right = direction == Direction::Output;
 
         // The live-link detail for the expanded node group, rendered inline in
@@ -368,10 +370,10 @@ impl GraphLinks {
     }
 
     /// Render one connection matrix as a CSS grid: livemix ports are the
-    /// columns across the top (diagonal headers), external ports the rows, and a
-    /// checkbox at each intersection creates or removes a link. Each external
-    /// node occupies its own column whose label spans — and is vertically
-    /// centered across — all of that node's ports, using `grid-row: … / span`.
+    /// columns across the top (diagonal headers), external ports the rows, and
+    /// a checkbox at each intersection creates or removes a link. Each external
+    /// node occupies its own column whose label spans, and is vertically
+    /// centered across, all of that node's ports, using `grid-row: N / span`.
     fn matrix(
         &self,
         ctx: &Context<Self>,
@@ -410,8 +412,9 @@ impl GraphLinks {
         };
 
         // Rows are sorted by node, so each node is a contiguous run. Walk them
-        // assigning grid rows, inserting an extra row after an expanded group for
-        // its inline live-link detail. `row_of[i]` is the grid row of port `i`.
+        // assigning grid rows, inserting an extra row after an expanded group
+        // for its inline live-link detail. `row_of[i]` is the grid row of port
+        // `i`.
         struct GroupPlacement {
             first: usize,
             start_row: usize,
@@ -560,7 +563,8 @@ impl GraphLinks {
                 let port_name = port_name.clone();
                 let object_path = object_path.clone();
 
-                // Toggle on click: an existing link is removed, otherwise added.
+                // Toggle on click: an existing link is removed, otherwise
+                // added.
                 let onclick = ctx.link().callback(move |()| {
                     if let Some(id) = existing {
                         Msg::RemoveLink(id)

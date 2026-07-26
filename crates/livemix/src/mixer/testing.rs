@@ -1,10 +1,11 @@
 //! A vector-backed [`Transport`], and a rig that assembles the mixer state to
 //! drive through it.
 //!
-//! This is the other half of the point of [`Transport`]: a whole cycle —
-//! reading inputs, mixing buses, running strips, publishing outputs — can be
-//! run with no PipeWire graph, no realtime thread, and no control plane. Tests
-//! assert on exact output samples; benchmarks measure `process` itself.
+//! This is the other half of the point of [`Transport`]: a whole cycle, from
+//! reading inputs through mixing buses and running strips to publishing
+//! outputs, can be run with no PipeWire graph, no realtime thread, and no
+//! control plane. Tests assert on exact output samples; benchmarks measure
+//! `process` itself.
 //!
 //! Nothing here needs to be allocation-free: it is not the realtime path.
 
@@ -458,7 +459,7 @@ impl Builder {
 
     /// Put an equalizer with `bands` engaged bands in a target's chain.
     ///
-    /// The default equalizer is transparent — every band off — which is what
+    /// The default equalizer is transparent, every band off, which is what
     /// makes it useful as a control, but it also means no biquad ever runs. This
     /// engages bands so the cascade is actually walked, which is what a loaded
     /// channel strip really costs.
@@ -476,8 +477,8 @@ impl Builder {
     /// Put a builtin plugin in a target's chain, at its defaults.
     ///
     /// Unlike the equalizer, whose defaults are deliberately transparent, the
-    /// dynamics and reverb defaults all engage on an ordinary signal — a
-    /// compressor threshold of -18 dB at 3:1, for instance — so these are doing
+    /// dynamics and reverb defaults all engage on an ordinary signal (a
+    /// compressor threshold of -18 dB at 3:1, for instance), so these are doing
     /// real work from the first cycle.
     pub fn builtin(self, target: Target, insertion: Insertion, kind: PluginKind) -> Self {
         self.builtin_with(target, insertion, kind, 0.0)
@@ -496,10 +497,11 @@ impl Builder {
 
     /// Put one plugin in the given chain of a target.
     ///
-    /// A default equalizer, which is exactly transparent — every band and both
-    /// shelves are off and its output gain is unity — so a chain can be present,
-    /// active, and materializing the signals around it without changing a
-    /// sample. That is what lets the tests around it assert exact values.
+    /// A default equalizer, which is exactly transparent because every band and
+    /// both shelves are off and its output gain is unity, so a chain can be
+    /// present, active, and materializing the signals around it without
+    /// changing a sample. That is what lets the tests around it assert exact
+    /// values.
     pub fn plugin(mut self, target: Target, insertion: Insertion) -> Self {
         self.plugins.push((target, insertion));
         self
@@ -520,7 +522,7 @@ impl Builder {
         };
 
         // Transport port indices are handed out densely per direction, so a
-        // port's slot is the index of its first channel — exactly as PipeWire
+        // port's slot is the index of its first channel, exactly as PipeWire
         // ends up assigning them.
         let mut inputs = Vec::new();
         let mut next = 0usize;

@@ -48,7 +48,7 @@ struct StoredMeters {
 ///
 /// Deliberately global rather than per-target: ballistics are how you *read* a
 /// meter, and a wall of meters that each moved differently could not be compared
-/// at a glance — which is the only thing a wall of meters is for.
+/// at a glance, which is the only thing a wall of meters is for.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MeterConfig {
     pub(crate) attack: Attack,

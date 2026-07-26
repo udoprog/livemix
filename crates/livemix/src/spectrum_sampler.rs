@@ -10,7 +10,7 @@ use crate::{Shared, SpectraFrame};
 /// Spectrum refresh interval (~30 fps).
 ///
 /// Spectra are much larger than the scalar meter levels, so they are sampled at
-/// half the meter rate — still smooth for a bar display, but a fraction of the
+/// half the meter rate: still smooth for a bar display, but a fraction of the
 /// bytes on the wire.
 const FRAME: Duration = Duration::from_millis(33);
 

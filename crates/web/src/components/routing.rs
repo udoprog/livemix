@@ -159,7 +159,7 @@ impl Component for Routing {
         let filter_bus = ctx.props().filter_bus;
 
         // Both axes are expanded a channel at a time, so each side of a stereo
-        // port is routed on its own — the same way the patchbay treats them.
+        // port is routed on its own, the same way the patchbay treats them.
         let inputs = ports
             .values()
             .filter(|p| p.direction == Direction::Input)
@@ -185,7 +185,7 @@ impl Component for Routing {
 
             // A bus is routed a side at a time, so it gets a matrix per side:
             // sources onto its channels, then its channels onto destinations.
-            // The two are independent — nothing about a source reaches a
+            // The two are independent: nothing about a source reaches a
             // destination except through the bus mix.
             let input_matrix = html! {
                 <section class="table table-routing">

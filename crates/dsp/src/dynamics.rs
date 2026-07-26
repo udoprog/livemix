@@ -43,8 +43,8 @@ pub struct EnvelopeFollower {
 impl EnvelopeFollower {
     /// Fold one sample in, returning the level as a linear amplitude.
     ///
-    /// A rising signal uses `attack`, a falling one `release` — that asymmetry
-    /// is the whole behaviour of a dynamics processor.
+    /// A rising signal uses `attack`, a falling one `release`, and that
+    /// asymmetry is the whole behaviour of a dynamics processor.
     #[inline]
     pub fn process(&mut self, sample: f32, detector: Detector, attack: f32, release: f32) -> f32 {
         let target = match detector {

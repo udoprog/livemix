@@ -628,7 +628,7 @@ impl<'a> PortMix<'a> {
     /// [`PortMix::have_data`] before calling this function to avoid errors.
     ///
     /// The buffer borrows the port rather than this handle, so a caller may
-    /// hold it while walking on to the next mix — which is what lets an input
+    /// hold it while walking on to the next mix, which is what lets an input
     /// block be lent out and only reclaimed once the reader is done with it.
     pub fn next_input(&self, cycle: u32) -> Result<PortInputBuffer<'a>, NextBufferError> {
         use NextBufferErrorKind::*;

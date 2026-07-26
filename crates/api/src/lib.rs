@@ -791,8 +791,8 @@ impl ::sqll::BindValue for Direction {
 /// Where a signal is tapped, by a meter and analyzer, or by a bus route reading
 /// its source, relative to the fader and the plugin chains around it.
 ///
-/// A channel strip runs `pre-fader chain → fader → post-fader chain`, which
-/// gives four distinct points a tap can sit at. The two `…Effects` variants sit
+/// A channel strip runs `pre-fader chain -> fader -> post-fader chain`, which
+/// gives four distinct points a tap can sit at. The two `Effects` variants sit
 /// after the chain on their side of the fader; the two plain ones sit ahead of
 /// it. A host with no plugins in a chain makes the two variants on that side
 /// identical, which is why the plain ones remain the defaults.
@@ -2417,8 +2417,8 @@ pub struct SetBusMeterRequest {
 /// The quietest an input trim can be set to, in decibels.
 ///
 /// Trim corrects a source that arrives too hot or too quiet before it reaches
-/// the channel strip. It is not a second fader, it never reaches for silence —
-/// so it spans a symmetric range around unity.
+/// the channel strip. It is not a second fader and it never reaches for
+/// silence, so it spans a symmetric range around unity.
 pub const MIN_TRIM_DB: f32 = -20.0;
 
 /// The loudest an input trim can be set to, in decibels. See [`MIN_TRIM_DB`].

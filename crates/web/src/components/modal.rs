@@ -4,7 +4,7 @@ use crate::l10n::L10n;
 
 /// A centered overlay dialog. Clicking the dimmed backdrop or the close button
 /// fires `on_close`; clicks inside the dialog are contained so they don't close
-/// it. Purely presentational — the caller owns whether it is mounted.
+/// it. Purely presentational: the caller owns whether it is mounted.
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     #[prop_or_default]

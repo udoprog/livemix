@@ -56,7 +56,7 @@ pub(crate) struct Clock {
 /// The audio format the control plane negotiated for one channel.
 ///
 /// A channel either has one of these or is not processed at all, so its mere
-/// presence already means "one channel of f32" — the only thing that can still
+/// presence already means "one channel of f32". The only thing that can still
 /// disagree at cycle time is the rate, which is why that is all this carries.
 /// See [`super::Processor::set_format`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,7 @@ pub(crate) enum Delivery<'a> {
     /// A source handed over this block.
     Block(&'a [f32]),
     /// A source had not handed its buffer over by the time this cycle ran. It
-    /// cannot be waited for — the block is due now — so its contribution is
+    /// cannot be waited for, since the block is due now, so its contribution is
     /// silence, which is an xrun.
     Missed,
 }
@@ -157,7 +157,7 @@ pub(crate) trait Transport {
 
     /// Hand a finished block back and publish it.
     ///
-    /// Returns how many peers were still holding the previous block unread — a
+    /// Returns how many peers were still holding the previous block unread. A
     /// consumer that cannot keep pace shows up here and in no other counter,
     /// since a buffer was free and the publish itself succeeded.
     fn publish(&mut self, acquired: Acquired, samples: &[f32]) -> u32;

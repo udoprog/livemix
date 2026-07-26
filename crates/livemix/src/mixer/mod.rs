@@ -1,6 +1,6 @@
 //! The mixer core: the realtime processing path.
 //!
-//! Everything here runs inside one graph cycle, which is strictly linear —
+//! Everything here runs inside one graph cycle, which is strictly linear:
 //! `read_inputs` -> `acquire_outputs` -> `mix_buses` -> `write_outputs`. No
 //! allocation happens on this path; every buffer is provisioned to the
 //! advertised quantum limit on the control plane, and cycle-local metadata
@@ -8,11 +8,11 @@
 //!
 //! Nothing here knows about PipeWire. Audio reaches the mixer through
 //! [`Transport`], which [`crate::audio_backend`] implements over a PipeWire
-//! client node and [`testing`] implements over plain vectors — which is what
+//! client node and [`testing`] implements over plain vectors, which is what
 //! lets a whole cycle be driven from a test or a benchmark.
 //!
-//! `Processor`'s control-plane half — the code that reconciles this state
-//! against client events and the PipeWire graph — lives in
+//! `Processor`'s control-plane half, the code that reconciles this state
+//! against client events and the PipeWire graph, lives in
 //! [`crate::audio_backend`] as a second inherent impl block, which is why the
 //! items here are `pub(crate)` rather than private.
 

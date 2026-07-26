@@ -3,7 +3,7 @@
 //!
 //! An equalizer has more parameters than fit on a panel at once, and all but a
 //! handful of them belong to one band or another. The editor therefore works on
-//! one section at a time — a pass filter or a band — and the plot is how a
+//! one section at a time, a pass filter or a band, and the plot is how a
 //! section is chosen: every one of them is a handle sitting at the frequency and
 //! gain it is set to, so what there is to edit and where it is doing something
 //! are the same picture.
@@ -23,7 +23,7 @@ use crate::state::Plugin;
 ///
 /// The two pass filters are sections like any band: they have a corner
 /// frequency, they are engaged and bypassed, and they sit somewhere on the
-/// spectrum — which is why the editor does not hold them apart from the bands.
+/// spectrum, which is why the editor does not hold them apart from the bands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
     HighPass,
@@ -94,7 +94,7 @@ impl Section {
     /// the sound is what is being edited.
     pub(crate) fn title(self, plugin: &Plugin, l10n: &L10n) -> String {
         // A band's shape is named by the descriptor, which is the same table the
-        // audio engine works from — a term of art rather than a phrase, and the
+        // audio engine works from: a term of art rather than a phrase, and the
         // one thing here that is not translated.
         let kind = match self {
             Section::HighPass => l10n.text("eq-highpass"),

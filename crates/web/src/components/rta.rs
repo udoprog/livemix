@@ -458,8 +458,8 @@ impl Component for Rta {
         let hover = self.hover;
 
         // Collect the analyzed targets, in a stable order, with a display name and
-        // the chain whose equalizers shape them — which is what the response overlay
-        // is drawn from.
+        // the chain whose equalizers shape them, which is what the response
+        // overlay is drawn from.
         let mut targets: Vec<(SampleTarget, String, Option<ChainHost>)> = Vec::new();
         if let Some(target) = ctx.props().target {
             targets.push((target, target_name(global, &self.l10n, target), None));
@@ -535,8 +535,8 @@ impl Component for Rta {
                     };
 
                     // Both sides of a stereo target share one chain, so only the
-                    // first draws its response — two identical curves on top of each
-                    // other would just look like one thicker one.
+                    // first draws its response; two identical curves on top of
+                    // each other would just look like one thicker one.
                     let host = (channel == 0).then_some(*host).flatten();
 
                     (*target, channel, name, host)
@@ -566,7 +566,7 @@ impl Component for Rta {
         // A frame's own ranges are only usable when they describe the magnitudes
         // that arrived with it. An embedded equalizer draws before its first
         // frame, when there are neither, and falls back to the resolution it
-        // asked for — otherwise it would have no axis to place anything on.
+        // asked for, since otherwise it would have no axis to place anything on.
         let ranges = if !published.is_empty() && published.len() == published_count.unwrap_or(0) {
             published.to_vec()
         } else {
@@ -803,8 +803,8 @@ impl Component for Rta {
                 };
 
                 // Measure the svg directly (client_x is viewport-relative), so the
-                // reading is correct no matter which child the event bubbled from —
-                // Yew's delegated dispatch makes `current_target` unreliable.
+                // reading is correct no matter which child the event bubbled
+                // from. Yew's delegated dispatch makes `current_target` unreliable.
                 let rect = el.get_bounding_client_rect();
                 let w = rect.width();
 

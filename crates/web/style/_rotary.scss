@@ -5,7 +5,7 @@
 //
 // The dial is drawn rather than imaged: a conic gradient fills the arc from the
 // detent to where the pointer stands, so the amount of colour on the ring is the
-// size of the correction being made — the same thing a meter's height says, and
+// size of the correction being made, the same thing a meter's height says, and
 // legible at the same glance.
 .rotary {
     position: relative;
@@ -88,7 +88,7 @@
 }
 
 // The value while the knob is being read or turned. It sits over the strip
-// rather than in it — the same trick as a context menu — so reading what you are
+// rather than in it, the same trick as a context menu, so reading what you are
 // setting never costs the strip a row it has to keep when nobody is setting
 // anything.
 //

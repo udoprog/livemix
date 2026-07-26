@@ -3,13 +3,13 @@
 //! Both are the same processor with a different static curve: follow a level,
 //! ask the curve what that level should come out as, and apply the difference.
 //! Keeping that in one place is what guarantees the two behave identically
-//! everywhere they are meant to — detector sourcing, stereo linking, the shape
+//! everywhere they are meant to: detector sourcing, stereo linking, the shape
 //! of the attack and release, what gets reported to the visualization.
 //!
 //! The gain is computed for the whole block before any of it is applied. That
 //! costs one extra pass and buys two things: the detector can read the audio
-//! input without the borrow ever overlapping the write, and a sidechain send —
-//! when one is eventually routed — slots in as just a different place to read
+//! input without the borrow ever overlapping the write, and a sidechain send,
+//! when one is eventually routed, slots in as just a different place to read
 //! from.
 
 use api::MAX_CHANNELS;

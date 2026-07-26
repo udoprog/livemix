@@ -3,10 +3,10 @@
 //! A [`PeakMeter`] models the ballistics of a typical mixer channel meter:
 //! **instant attack** (it jumps immediately to any louder peak) and **slow,
 //! exponential release** (it falls back smoothly). Because the release is
-//! advanced by the audio clock — the real wall-clock time of each process cycle
-//! — a captured peak is held long enough to be seen across UI frames, so the
-//! meter never drifts out of sync with the audio regardless of how often it is
-//! read.
+//! advanced by the audio clock, the real wall-clock time of each process
+//! cycle, a captured peak is held long enough to be seen across UI frames, so
+//! the meter never drifts out of sync with the audio regardless of how often it
+//! is read.
 //!
 //! It is decoupled from the audio backend: each cycle you [`decay`] it by the
 //! cycle's nanoseconds, [`attack`] it with the block's peak sample, and read the

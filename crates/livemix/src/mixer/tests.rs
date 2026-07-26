@@ -17,7 +17,7 @@ use super::testing::{Availability, Rig, Target};
 /// The release is exponential with a 300 ms time constant and a floor at
 /// -120 dB, so falling from half scale needs `ln(0.5 / 1e-6) ~= 13.1` time
 /// constants. At the 64-frame quantum these tests use, one cycle is 1.33 ms, so
-/// that is ~2950 cycles — far more than a gain smoother needs, which is why it
+/// that is ~2950 cycles, far more than a gain smoother needs, which is why it
 /// has its own count rather than reusing `SETTLE`.
 const RELEASE: usize = 4000;
 
@@ -25,7 +25,7 @@ const RELEASE: usize = 4000;
 ///
 /// The smoother closes on its target with a 15 ms time constant and snaps home
 /// once within `EPSILON`, so this is comfortably enough for `current` to equal
-/// the target *exactly* — which is what lets the assertions below be exact
+/// the target *exactly*, which is what lets the assertions below be exact
 /// rather than approximate.
 const SETTLE: usize = 200;
 
@@ -125,7 +125,7 @@ fn stereo_source_folds_into_a_mono_bus() {
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 32][..]);
 }
 
-/// A settled fader is an exact scale — no residual ramp, no drift.
+/// A settled fader is an exact scale: no residual ramp, no drift.
 #[test]
 fn a_settled_fader_scales_exactly() {
     let mut rig = Rig::builder()
@@ -173,7 +173,7 @@ fn a_fader_ramp_starts_at_the_previous_blocks_gain() {
     assert!(out[63] > 0.0, "without having stepped to silence");
 }
 
-/// Mute is the fader's target rather than a branch over it, so it fades — and
+/// Mute is the fader's target rather than a branch over it, so it fades, and
 /// then, once the fade has actually landed, it is exactly silent.
 #[test]
 fn mute_fades_and_then_reaches_exact_silence() {
@@ -630,7 +630,7 @@ fn a_post_fader_chain_does_not_double_apply_the_fader() {
 ///
 /// A compressor holding six decibels off a signal is six decibels away from the
 /// signal beside it. Switching between them between one sample and the next is
-/// a discontinuity, and a discontinuity is a click — which is what bypass used
+/// a discontinuity, and a discontinuity is a click, which is what bypass used
 /// to be before it became a ramp. The makeup cases matter because makeup moves
 /// how far apart the two signals are, and so how loud the click was.
 #[test]

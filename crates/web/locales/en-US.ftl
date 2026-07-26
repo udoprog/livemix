@@ -19,9 +19,9 @@ status-dsp-glitches = { $count } dropped cycles since the counters were reset. C
 status-meters = Meter settings
 status-clock = Graph clock — buffer size, sample rate and format
 
-## DSP performance (dsp_modal.rs)
+## DSP health (dsp_modal.rs)
 
-dsp-title = DSP performance
+dsp-title = DSP health
 dsp-unknown = Not known yet
 dsp-percent = { $percent }%
 dsp-headroom = Headroom

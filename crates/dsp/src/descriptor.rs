@@ -51,8 +51,8 @@ pub const INPUT_SIDECHAIN: usize = 1;
 
 /// One of a plugin's outputs.
 ///
-/// Output `0` is the main audio — the block the plugin was handed, processed in
-/// place — and every plugin has it. Anything beyond it is a *tap*: a signal the
+/// Output `0` is the main audio, the block the plugin was handed, processed in
+/// place, and every plugin has it. Anything beyond it is a *tap*: a signal the
 /// plugin can produce, which a host may or may not have somewhere to put. A
 /// plugin that declares one still has to sound right when nothing is listening,
 /// because usually nothing is.
@@ -191,9 +191,9 @@ impl ParamDesc {
 
     /// A stored value as the number the audio thread works in.
     ///
-    /// Anything unusable — missing, the wrong storage class, out of range, not a
-    /// number — becomes the default rather than reaching the DSP, so a corrupt
-    /// row degrades to a sensible plugin instead of a broken one.
+    /// Anything unusable, whether missing, the wrong storage class, out of
+    /// range or not a number, becomes the default rather than reaching the DSP,
+    /// so a corrupt row degrades to a sensible plugin instead of a broken one.
     pub fn decode(&self, value: &ConfigValue) -> f32 {
         let Some(raw) = value.as_f64() else {
             return self.default;
@@ -311,7 +311,7 @@ static MAIN_ONLY: &[OutputDesc] = &[OutputDesc { name: "out" }];
 /// Outputs for a plugin that can hand back the two halves of its mix as well.
 ///
 /// Nothing patches a plugin output anywhere yet, so `dry` and `wet` are produced
-/// only when a host has somewhere to put them — which is never, today. Declaring
+/// only when a host has somewhere to put them, which is never, today. Declaring
 /// them now is what keeps the trait from having to change when something does,
 /// and what lets the main output be described honestly as a mix *of* the two.
 static MAIN_DRY_AND_WET: &[OutputDesc] = &[
@@ -478,8 +478,8 @@ pub mod compressor {
     pub const PARAMS: usize = 8;
 }
 
-// `knee` is a width rather than a level — how many decibels the transition
-// spans, not how far down it reaches — so it keeps its own range while every
+// `knee` is a width rather than a level: how many decibels the transition
+// spans, not how far down it reaches. So it keeps its own range while every
 // gain here goes to silence.
 static COMPRESSOR_PARAMS: &[ParamDesc] = &[
     ParamDesc::db("threshold", MIN_DB, 0.0, -18.0),
@@ -567,7 +567,7 @@ pub mod reverb {
     pub const PARAMS: usize = 8;
 }
 
-// `decay` is an RT60 — how long the tail takes to fall 60 dB — so it is a
+// `decay` is an RT60, how long the tail takes to fall 60 dB, so it is a
 // duration rather than a time constant, and reaches into the seconds that a
 // filter's attack never would.
 static REVERB_PARAMS: &[ParamDesc] = &[

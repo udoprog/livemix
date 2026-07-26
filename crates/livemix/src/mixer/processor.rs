@@ -117,8 +117,8 @@ pub(crate) struct Processor {
 /// cycle, given the driver clock's sample rate.
 ///
 /// Everything else about the format was settled when it was accepted on the
-/// control plane — a [`Format`] only exists for one channel of f32 — so the
-/// rate is the only thing that can still disagree once a cycle is running.
+/// control plane (a [`Format`] only exists for one channel of f32), so the rate
+/// is the only thing that can still disagree once a cycle is running.
 ///
 /// It must equal the graph rate: the whole graph runs on a single negotiated
 /// clock, and rate conversion is the job of dedicated adapter nodes at the graph
@@ -174,9 +174,10 @@ impl Processor {
     /// Record the format negotiated for one transport port.
     ///
     /// Runs on the control plane. A format that disagrees with the graph clock
-    /// is still stored — renegotiation may well settle it — but is warned about
-    /// once here rather than from the cycle, which would otherwise reformat the
-    /// same record at quantum rate for as long as the disagreement lasted.
+    /// is still stored, since renegotiation may well settle it, but is warned
+    /// about once here rather than from the cycle, which would otherwise
+    /// reformat the same record at quantum rate for as long as the disagreement
+    /// lasted.
     pub(crate) fn set_format(
         &mut self,
         direction: Direction,
@@ -471,7 +472,7 @@ impl Processor {
             }
 
             // The pre-fader chain sits where trim and balance leave off, so a
-            // tap that sits after it — and every route that injects after it —
+            // tap that sits after it, and every route that injects after it,
             // sees what it does. That is what "pre-fader insert" means. It
             // processes in place, so the signal ahead of it is kept: it is the
             // only point in the strip that would otherwise be lost, and the copy
@@ -493,8 +494,8 @@ impl Processor {
                 inserts.pre.process(&mut blocks, &aux, &ctx, bypass);
             }
 
-            // The input fader is otherwise never written into a block — it is
-            // folded into each route's gain when the mix runs — so a post-fader
+            // The input fader is otherwise never written into a block. It is
+            // folded into each route's gain when the mix runs, so a post-fader
             // insert has nothing to process until the faded signal is
             // materialized. That only happens when there is a chain to run over
             // it; without one, nothing here costs anything and every route reads
@@ -516,8 +517,8 @@ impl Processor {
                 *post_ready = true;
             }
 
-            // The port's own tap resolves exactly as a route's does — see
-            // [`InputPort::source_block`] — with the one point that is never
+            // The port's own tap resolves exactly as a route's does (see
+            // [`InputPort::source_block`]), with the one point that is never
             // written anywhere, between the fader and the post-fader chain,
             // reading the block and folding the fader in as the tap
             // accumulates. Mute rides in the fader, so a pre-fader tap keeps
@@ -685,9 +686,9 @@ impl Processor {
     /// this is a pure in-memory mix: no route can arrive too late for the buffer
     /// it feeds, and no output can be finalized before a route reaches it.
     ///
-    /// A bus is mixed once — its sources summed into one signal at its own
+    /// A bus is mixed once: its sources summed into one signal at its own
     /// width, run through the bus strip, and then handed to each of its
-    /// destinations — so its fader, its chains and its meter all act on the one
+    /// destinations. Its fader, its chains and its meter all act on the one
     /// signal the bus actually has.
     pub(crate) fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
         let duration = self.duration;
@@ -757,7 +758,7 @@ impl Processor {
             // strip is walked, and reads the one it sits at in place.
             //
             // Two points either side of a chain that is empty are the same
-            // block, so a tap at either sees the same signal — an output with no
+            // block, so a tap at either sees the same signal. An output with no
             // plugins behaves exactly as it did before there were any.
             let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
                 if !analysis.taps(at) {
@@ -790,7 +791,7 @@ impl Processor {
                 let gain_start = fader_start * balance_start;
                 let gain_end = fader_end * balance_end;
 
-                // The output fader ramps across the finished mix — and carries
+                // The output fader ramps across the finished mix, and carries
                 // mute with it, so muting fades out over the smoother's time
                 // constant instead of stepping to zero at this block's edge.
                 math::scale_ramp(&mut c.buffer, gain_start, gain_end);
@@ -808,7 +809,7 @@ impl Processor {
             tap(analysis, channels, Insertion::PostFaderEffects);
 
             // Mute has to be exactly silent, and a chain that was handed silence
-            // is not obliged to hand silence back — an equalizer rings on past
+            // is not obliged to hand silence back: an equalizer rings on past
             // its input for as long as its filters take to settle. Once the fade
             // has actually reached zero the block is replaced outright, which
             // costs a memset on a port that is already delivering nothing and
@@ -950,8 +951,8 @@ impl Processor {
     ///
     /// The cycle is strictly linear: read every input, acquire the outputs that
     /// are ready, mix, then write. Every buffer involved is exactly
-    /// `node.duration` samples long, so the phases can be reasoned about — and
-    /// metered — independently of each other.
+    /// `node.duration` samples long, so the phases can be reasoned about, and
+    /// metered, independently of each other.
     #[cfg_attr(feature = "timings", tracing::instrument(skip(self, alloc, node)))]
     pub(crate) fn process(
         &mut self,
