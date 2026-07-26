@@ -5,3 +5,5 @@
 /Cargo.lock
 /*.db*
 TODO.md
+/.claude
+/CLAUDE.md

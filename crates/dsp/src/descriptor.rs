@@ -1,4 +1,4 @@
-//! What each builtin plugin has: its inputs, and its parameters.
+//! What each builtin plugin has: its inputs, its outputs, and its parameters.
 //!
 //! These tables are the single place a plugin's shape is written down. The
 //! server validates and decodes stored settings with them, the audio thread
@@ -49,6 +49,28 @@ pub const INPUT_AUDIO: usize = 0;
 /// The sidechain input of a dynamics plugin.
 pub const INPUT_SIDECHAIN: usize = 1;
 
+/// One of a plugin's outputs.
+///
+/// Output `0` is the main audio — the block the plugin was handed, processed in
+/// place — and every plugin has it. Anything beyond it is a *tap*: a signal the
+/// plugin can produce, which a host may or may not have somewhere to put. A
+/// plugin that declares one still has to sound right when nothing is listening,
+/// because usually nothing is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputDesc {
+    /// A stable name, used when this output is patched somewhere.
+    pub name: &'static str,
+}
+
+/// The main audio output, which every plugin has as its first output.
+pub const OUTPUT_MAIN: usize = 0;
+
+/// A reverb's unprocessed signal, exactly as it arrived.
+pub const OUTPUT_DRY: usize = 1;
+
+/// A reverb's reverberation alone, with none of the signal that caused it.
+pub const OUTPUT_WET: usize = 2;
+
 /// What a parameter means, which decides both how it is stored and what control
 /// the browser puts on screen for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,6 +85,8 @@ pub enum Unit {
     Ms,
     /// A filter Q.
     Q,
+    /// A proportion of something, as a percentage of it.
+    Percent,
     /// A toggle. Stored as an integer.
     Bool,
     /// One of a fixed set of choices. Stored as its index.
@@ -88,6 +112,7 @@ impl Unit {
             Unit::Hz => " Hz",
             Unit::Ratio => ":1",
             Unit::Ms => " ms",
+            Unit::Percent => " %",
             Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
         }
     }
@@ -157,6 +182,13 @@ impl ParamDesc {
         Self::new(key, 0.0, max as f32, default as f32, Unit::Count)
     }
 
+    /// A proportion, always over the whole of the range it is a proportion of.
+    /// Fixing the range here is what lets a control read as a percentage
+    /// without every table having to repeat where nothing and everything are.
+    const fn percent(key: &'static str, default: f32) -> Self {
+        Self::new(key, 0.0, 100.0, default, Unit::Percent)
+    }
+
     /// A stored value as the number the audio thread works in.
     ///
     /// Anything unusable — missing, the wrong storage class, out of range, not a
@@ -214,6 +246,8 @@ pub struct PluginDescriptor {
     pub kind: PluginKind,
     /// Its inputs, in index order. Index `0` is always the main audio.
     pub inputs: &'static [InputDesc],
+    /// Its outputs, in index order. Index `0` is always the main audio.
+    pub outputs: &'static [OutputDesc],
     /// Its parameters, in stable index order. The constants alongside each
     /// plugin's table below must move with it.
     pub params: &'static [ParamDesc],
@@ -245,6 +279,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Eq => &EQ,
         PluginKind::Compressor => &COMPRESSOR,
         PluginKind::Expander => &EXPANDER,
+        PluginKind::Reverb => &REVERB,
     }
 }
 
@@ -268,6 +303,21 @@ static AUDIO_AND_SIDECHAIN: &[InputDesc] = &[
         name: "sidechain",
         role: SignalRole::Control,
     },
+];
+
+/// Outputs for a plugin that hands back only what it was given.
+static MAIN_ONLY: &[OutputDesc] = &[OutputDesc { name: "out" }];
+
+/// Outputs for a plugin that can hand back the two halves of its mix as well.
+///
+/// Nothing patches a plugin output anywhere yet, so `dry` and `wet` are produced
+/// only when a host has somewhere to put them — which is never, today. Declaring
+/// them now is what keeps the trait from having to change when something does,
+/// and what lets the main output be described honestly as a mix *of* the two.
+static MAIN_DRY_AND_WET: &[OutputDesc] = &[
+    OutputDesc { name: "out" },
+    OutputDesc { name: "dry" },
+    OutputDesc { name: "wet" },
 ];
 
 /// How a detector measures its signal. Shared by both dynamics plugins.
@@ -410,6 +460,7 @@ static EQ_PARAMS: &[ParamDesc] = eq_params![
 static EQ: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Eq,
     inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
     params: EQ_PARAMS,
 };
 
@@ -444,6 +495,7 @@ static COMPRESSOR_PARAMS: &[ParamDesc] = &[
 static COMPRESSOR: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Compressor,
     inputs: AUDIO_AND_SIDECHAIN,
+    outputs: MAIN_ONLY,
     params: COMPRESSOR_PARAMS,
 };
 
@@ -481,14 +533,69 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
 static EXPANDER: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Expander,
     inputs: AUDIO_AND_SIDECHAIN,
+    outputs: MAIN_ONLY,
     params: EXPANDER_PARAMS,
+};
+
+/// Parameter indices and layout for the reverb.
+pub mod reverb {
+    /// How many delay lines the reverberator's feedback network has.
+    ///
+    /// The network's mixing matrix is a Householder reflection, which is unitary
+    /// at any size; eight lines is where the echo density stops sounding like
+    /// countable repeats and the cost is still a handful of multiplies a sample.
+    pub const LINES: usize = 8;
+
+    /// How many allpass stages diffuse the input before it reaches the network.
+    pub const DIFFUSERS: usize = 4;
+
+    /// The longest a line, or the pre-delay, may be asked to hold.
+    ///
+    /// Delay memory is provisioned once, off the audio thread, so a bound has to
+    /// exist somewhere. These are it, in milliseconds.
+    pub const MAX_PREDELAY_MS: f32 = 250.0;
+
+    pub const PREDELAY: usize = 0;
+    pub const SIZE: usize = 1;
+    pub const DECAY: usize = 2;
+    pub const DIFFUSION: usize = 3;
+    pub const DAMPING: usize = 4;
+    pub const LOW_CUT: usize = 5;
+    pub const WIDTH: usize = 6;
+    pub const MIX: usize = 7;
+
+    pub const PARAMS: usize = 8;
+}
+
+// `decay` is an RT60 — how long the tail takes to fall 60 dB — so it is a
+// duration rather than a time constant, and reaches into the seconds that a
+// filter's attack never would.
+static REVERB_PARAMS: &[ParamDesc] = &[
+    ParamDesc::ms("predelay", 0.0, reverb::MAX_PREDELAY_MS, 20.0),
+    ParamDesc::percent("size", 50.0),
+    ParamDesc::ms("decay", 100.0, 10_000.0, 1800.0),
+    ParamDesc::percent("diffusion", 70.0),
+    // Damping and low cut both sit inside the feedback loop, so they shape how
+    // the tail decays rather than how it starts: the further down damping is,
+    // the sooner the top of the tail is gone while the bottom is still ringing.
+    ParamDesc::hz("damping", 6000.0),
+    ParamDesc::hz("low_cut", 120.0),
+    ParamDesc::percent("width", 100.0),
+    ParamDesc::percent("mix", 30.0),
+];
+
+static REVERB: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Reverb,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_DRY_AND_WET,
+    params: REVERB_PARAMS,
 };
 
 #[cfg(test)]
 mod tests {
     use api::{PluginKind, PluginValue};
 
-    use super::{Unit, compressor, descriptor, eq, expander};
+    use super::{Unit, compressor, descriptor, eq, expander, reverb};
 
     #[test]
     fn every_plugin_has_the_parameters_its_indices_name() {
@@ -501,6 +608,7 @@ mod tests {
             descriptor(PluginKind::Expander).params.len(),
             expander::PARAMS
         );
+        assert_eq!(descriptor(PluginKind::Reverb).params.len(), reverb::PARAMS);
     }
 
     #[test]
@@ -510,6 +618,42 @@ mod tests {
             assert_eq!(d.inputs[super::INPUT_AUDIO].role, super::SignalRole::Audio);
             assert!(d.inputs.len() <= crate::MAX_INPUTS);
         }
+    }
+
+    #[test]
+    fn every_plugin_hands_back_audio_on_its_first_output() {
+        for &kind in PluginKind::ALL {
+            let d = descriptor(kind);
+            // The main output is the block itself, processed in place, so a
+            // plugin that declared none would have nowhere to put its work.
+            assert!(!d.outputs.is_empty(), "{kind} has no main output");
+            assert!(d.outputs.len() <= crate::MAX_OUTPUTS);
+
+            for (index, output) in d.outputs.iter().enumerate() {
+                assert_eq!(
+                    d.outputs.iter().position(|o| o.name == output.name),
+                    Some(index),
+                    "{kind} has a duplicate output {}",
+                    output.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_reverb_carries_its_two_halves_separately() {
+        // The main output is a mix of the other two, so a host that wants them
+        // apart has to be able to name them rather than infer them.
+        let d = descriptor(PluginKind::Reverb);
+        assert_eq!(d.outputs[super::OUTPUT_MAIN].name, "out");
+        assert_eq!(d.outputs[super::OUTPUT_DRY].name, "dry");
+        assert_eq!(d.outputs[super::OUTPUT_WET].name, "wet");
+
+        // And the mix is what says how much of each the main output is.
+        let mix = &d.params[reverb::MIX];
+        assert_eq!(mix.key, "mix");
+        assert_eq!(mix.unit, Unit::Percent);
+        assert_eq!((mix.min, mix.max), (0.0, 100.0));
     }
 
     #[test]

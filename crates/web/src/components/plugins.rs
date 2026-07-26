@@ -36,6 +36,7 @@ fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Eq => "adjustments-horizontal",
         PluginKind::Compressor => "arrows-pointing-in",
         PluginKind::Expander => "arrows-pointing-out",
+        PluginKind::Reverb => "cube-transparent",
     }
 }
 
@@ -655,6 +656,18 @@ impl Plugins {
                     </>
                 }
             }
+            // A reverb has no curve to draw: what it does is a tail, and a
+            // picture of one says less than the eight controls that shape it.
+            PluginKind::Reverb => {
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <div class="plugin-params">{ for controls }</div>
+                }
+            }
         };
 
         html! {
@@ -1008,6 +1021,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
         Unit::Ms if value < 10.0 => format!("{value:.1} ms"),
         Unit::Ms => format!("{value:.0} ms"),
         Unit::Q => format!("Q {value:.2}"),
+        Unit::Percent => format!("{value:.0} %"),
         // At the bottom of a gain's travel the signal is gone rather than very
         // quiet, and reading it as a number invites the question of whether a
         // little more would remove it.

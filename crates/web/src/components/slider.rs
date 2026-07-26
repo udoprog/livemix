@@ -6,6 +6,7 @@ use yew::prelude::*;
 
 use crate::components::{BalanceKnob, ControlGroups, Meter, SampleSource};
 use crate::gain;
+use crate::knob::Knob;
 
 const MAX_STRING: &str = "1000";
 const MAX: u32 = 1000;
@@ -21,14 +22,19 @@ pub(crate) struct Props {
     pub(crate) gain: f32,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// What the strip is called: the port for an input or an output, the bus
+    /// for a master, and the source for a route feeding a bus.
     #[prop_or_default]
-    pub(crate) from: Option<String>,
+    pub(crate) name: String,
+    /// The colour the name is banded with, matching the one that port is drawn
+    /// in everywhere else. A bus has none.
     #[prop_or_default]
-    pub(crate) from_color: Color,
+    pub(crate) color: Color,
+    /// The bus this strip feeds, when it is a route into one. A route is named
+    /// after its source, so it has to say so: the controls beneath the name are
+    /// the send's, not the source's.
     #[prop_or_default]
-    pub(crate) to: Option<String>,
-    #[prop_or_default]
-    pub(crate) to_color: Color,
+    pub(crate) feeds: Option<String>,
     #[prop_or_default]
     pub(crate) channel: Channel,
     #[prop_or_default]
@@ -69,6 +75,14 @@ pub(crate) struct Props {
     /// Fired when the configuration ("CFG") button is clicked.
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
+    /// Whether the sources feeding this strip are on show, when it has any to
+    /// show. Only a bus master does: it is the one strip other strips are
+    /// summed into.
+    #[prop_or_default]
+    pub(crate) sources: Option<bool>,
+    /// Fired when the sources button is clicked.
+    #[prop_or_default]
+    pub(crate) onsources: Callback<()>,
     /// The plugin chain this fader sits in the middle of, when it has one. A
     /// bus route does not: it is a signal on its way through, not a place
     /// processing can be inserted.
@@ -90,16 +104,22 @@ pub(crate) struct Props {
 pub(crate) struct Slider {
     node: NodeRef,
     trim_node: NodeRef,
+    /// The fader and trim positions under the hand. Both answer to the pointer
+    /// first and to the server second; see [`Knob`].
+    gain: Knob<u32>,
+    trim: Knob<i32>,
 }
 
 impl Component for Slider {
     type Message = Msg;
     type Properties = Props;
 
-    fn create(_: &Context<Self>) -> Self {
+    fn create(ctx: &Context<Self>) -> Self {
         Self {
             node: NodeRef::default(),
             trim_node: NodeRef::default(),
+            gain: Knob::new(gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS)),
+            trim: Knob::new(trim_knob(ctx.props().trim)),
         }
     }
 
@@ -107,45 +127,60 @@ impl Component for Slider {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetInput(input) => {
-                let value = gain::to_gain(input, &gain::SLIDER_STEPS);
-                ctx.props().ongain.emit(value);
-                false
+                let input = input.min(MAX);
+
+                if !self.gain.set(input) {
+                    return false;
+                }
+
+                ctx.props()
+                    .ongain
+                    .emit(gain::to_gain(input, &gain::SLIDER_STEPS));
+                // The dB readout follows the fader rather than the server, so
+                // it is redrawn here rather than when the change comes back.
+                true
             }
             Msg::SetTrim(knob) => {
+                let knob = knob.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
+
+                if !self.trim.set(knob) {
+                    return false;
+                }
+
                 ctx.props().ontrim.emit(gain::trim_to_gain(knob));
-                false
+                true
             }
         }
     }
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if old.gain != ctx.props().gain {
-            if let Some(input) = self.node.cast::<HtmlInputElement>() {
-                let value = gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS);
-                let value = value.to_string();
-                input.set_value(&value);
-            }
-        }
+        let gain_moved = self
+            .gain
+            .offer(gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS));
 
-        if old.trim != ctx.props().trim {
-            self.sync_trim(ctx);
-        }
+        // A strip with no trim states no position, so there is nothing for the
+        // knob to follow and it is left where it stands.
+        let trim_moved = ctx
+            .props()
+            .trim
+            .is_some_and(|trim| self.trim.offer(gain::trim_from_gain(trim)));
 
-        ctx.props().gain != old.gain
-            || ctx.props().trim != old.trim
+        gain_moved
+            || trim_moved
+            || ctx.props().trim.is_some() != old.trim.is_some()
             || ctx.props().balance != old.balance
             || ctx.props().disabled != old.disabled
-            || ctx.props().from != old.from
-            || ctx.props().from_color != old.from_color
-            || ctx.props().to != old.to
-            || ctx.props().to_color != old.to_color
+            || ctx.props().name != old.name
+            || ctx.props().color != old.color
+            || ctx.props().feeds != old.feeds
             || ctx.props().channel != old.channel
             || ctx.props().sample_source != old.sample_source
             || ctx.props().channels != old.channels
             || ctx.props().mute != old.mute
             || ctx.props().solo != old.solo
             || ctx.props().analyze != old.analyze
+            || ctx.props().sources != old.sources
             || ctx.props().chain_host != old.chain_host
             || ctx.props().plugins_open != old.plugins_open
             || ctx.props().enabled_plugins != old.enabled_plugins
@@ -153,14 +188,9 @@ impl Component for Slider {
     }
 
     #[inline]
-    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
-        if let Some(input) = self.node.cast::<HtmlInputElement>() {
-            let value = gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS);
-            let value = value.to_string();
-            input.set_value(&value);
-        }
-
-        self.sync_trim(ctx);
+    fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        sync(&self.node, self.gain.get());
+        sync(&self.trim_node, self.trim.get());
     }
 
     #[inline]
@@ -195,40 +225,26 @@ impl Component for Slider {
             }
         });
 
-        let onwheel = Callback::from({
-            let link = ctx.link().clone();
+        let onwheel = {
+            let value = self.gain.get();
 
-            move |e: WheelEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-
-                let Ok(mut value) = str::parse::<u32>(&input.value()) else {
-                    return;
-                };
-
+            ctx.link().batch_callback(move |e: WheelEvent| {
                 if e.ctrl_key() {
-                    return;
+                    return None;
                 }
 
                 let delta = if e.shift_key() { 5 } else { 1 };
 
-                match e.delta_y() {
-                    v if v >= 1f64 => {
-                        value = value.saturating_sub(delta);
-                    }
-                    v if v <= -1f64 => {
-                        value = value.saturating_add(delta).min(MAX);
-                    }
-                    _ => {
-                        return;
-                    }
-                }
+                let value = match e.delta_y() {
+                    v if v >= 1f64 => value.saturating_sub(delta),
+                    v if v <= -1f64 => value.saturating_add(delta).min(MAX),
+                    _ => return None,
+                };
 
                 e.prevent_default();
-                link.send_message(Msg::SetInput(value));
-                let value = value.to_string();
-                input.set_value(&value);
-            }
-        });
+                Some(Msg::SetInput(value))
+            })
+        };
 
         let mute = ctx.props().mute;
         let solo = ctx.props().solo;
@@ -258,6 +274,34 @@ impl Component for Slider {
             <config data-test="config" title="Configure metering & routing" onclick={onconfig}>
                 <span class="icon adjustments-vertical" />
             </config>
+        };
+
+        // The strips feeding a bus are revealed from the master they are all
+        // summed into, which is the only strip with anything to reveal. Every
+        // other strip keeps the slot so the row of controls lines up across the
+        // surface.
+        let sources = match ctx.props().sources {
+            Some(shown) => {
+                let onsources = ctx.props().onsources.reform(|_: MouseEvent| ());
+                let classes = classes!(shown.then_some("active"));
+
+                let title = if shown {
+                    "Hide the sources feeding this bus"
+                } else {
+                    "Show the sources feeding this bus"
+                };
+
+                html! {
+                    <sources class={classes} data-test="sources" {title} onclick={onsources}>
+                        <span class="icon view-columns" />
+                    </sources>
+                }
+            }
+            None => html! {
+                <sources class="unavailable" aria-disabled="true" title="Only a bus master has sources to show">
+                    <span class="icon view-columns" />
+                </sources>
+            },
         };
 
         // A fader with no chain host has no inserts to open: a bus route is a
@@ -320,10 +364,8 @@ impl Component for Slider {
 
                 // The two fader positions worth hitting exactly are unity and
                 // silence, and neither is easy to drag onto. A modifier click
-                // jumps straight to one: shift for unity, ctrl to silence.
-                // Both suppress the drag the click would otherwise begin, and
-                // set the element directly so the fader moves now rather than
-                // when the change comes back from the server.
+                // jumps straight to one: shift for unity, ctrl to silence. Both
+                // suppress the drag the click would otherwise begin.
                 let snap = if e.shift_key() {
                     Some(gain::UNARY)
                 } else if e.ctrl_key() {
@@ -335,7 +377,6 @@ impl Component for Slider {
                 if let Some(value) = snap {
                     e.prevent_default();
                     link.send_message(Msg::SetInput(value));
-                    slider.set_value(&value.to_string());
                     return;
                 }
 
@@ -361,58 +402,54 @@ impl Component for Slider {
             }
         });
 
-        let from = ctx.props().from.as_ref().map(|name| {
-            let from_style = ctx.props().from_color.border_style();
+        // One name per strip, and it is the name of the thing being worked: the
+        // port for an input or an output, the bus for a master. A route feeding
+        // a bus is named after its source, which is the only case where the
+        // name alone is ambiguous, so that one is marked and says what it is.
+        let ports = {
+            let name = ctx.props().name.clone();
+
+            let title = match &ctx.props().feeds {
+                Some(bus) => format!(
+                    "{name} feeding {bus} — the fader, mute and solo here are the send's, not {name}'s"
+                ),
+                None => name.clone(),
+            };
 
             html! {
-                <span class="port-color from" style={from_style}>{name.clone()}</span>
+                <ports {title}>
+                    <span class="port-color" style={ctx.props().color.border_style()}>{name}</span>
+
+                    if ctx.props().feeds.is_some() {
+                        <span class="icon arrow-long-right" />
+                    }
+                </ports>
             }
-        });
-
-        let to = ctx.props().to.as_ref().map(|name| {
-            let to_style = ctx.props().to_color.border_style();
-
-            html! {
-                <span class="port-color to" style={to_style}>{name.clone()}</span>
-            }
-        });
-
-        let from = match from {
-            Some(from) => from,
-            None => html!(<span class="port-color from">{"IN"}</span>),
-        };
-
-        let to = match to {
-            Some(to) => to,
-            None => html!(<span class="port-color to">{"OUT"}</span>),
         };
 
         let unary_gain = ctx
             .link()
             .callback(|_: MouseEvent| Msg::SetInput(gain::UNARY));
-        let gain_display = format!("{} dB", gain::to_db(ctx.props().gain));
+        let gain_display = format!(
+            "{} dB",
+            gain::to_db(gain::to_gain(self.gain.get(), &gain::SLIDER_STEPS))
+        );
 
         // A trim knob only appears where a trim exists — at the head of an input
         // port's strip. It is horizontal and detented at unity, so a glance
         // tells a corrected source from an untouched one.
-        let trim = ctx.props().trim.map(|trim| {
+        let trim = ctx.props().trim.is_some().then(|| {
             let oninput = ctx.link().callback(|e: InputEvent| {
                 let input: HtmlInputElement = e.target_unchecked_into();
                 Msg::SetTrim(str::parse::<i32>(&input.value()).unwrap_or(0))
             });
 
-            let onwheel = Callback::from({
-                let link = ctx.link().clone();
+            let onwheel = {
+                let value = self.trim.get();
 
-                move |e: WheelEvent| {
-                    let input: HtmlInputElement = e.target_unchecked_into();
-
-                    let Ok(value) = str::parse::<i32>(&input.value()) else {
-                        return;
-                    };
-
+                ctx.link().batch_callback(move |e: WheelEvent| {
                     if e.ctrl_key() {
-                        return;
+                        return None;
                     }
 
                     // A tenth of a dB per notch is too fine to aim with, so the
@@ -422,19 +459,16 @@ impl Component for Slider {
                     let value = match e.delta_y() {
                         v if v >= 1f64 => value - delta,
                         v if v <= -1f64 => value + delta,
-                        _ => return,
+                        _ => return None,
                     };
 
-                    let value = value.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
-
                     e.prevent_default();
-                    link.send_message(Msg::SetTrim(value));
-                    input.set_value(&value.to_string());
-                }
-            });
+                    Some(Msg::SetTrim(value))
+                })
+            };
 
             let onreset = ctx.link().callback(|_: MouseEvent| Msg::SetTrim(0));
-            let trim_display = format!("{} dB", gain::to_trim_db(trim));
+            let trim_display = format!("{} dB", gain::to_trim_db(self.trim.get()));
 
             html! {
                 <trim data-test="trim" title="Input trim: applied ahead of the meter and the fader">
@@ -495,15 +529,10 @@ impl Component for Slider {
 
         html! {
             <slider data-test="slider" data-target-type={data_target_type} class={classes}>
-                <ports>
-                    {from}
-                    <span class="connect">
-                        <span class="icon arrow-down"></span>
-                    </span>
-                    {to}
-                </ports>
+                {ports}
 
                 {config}
+                {sources}
                 {plugins}
                 {trim}
                 {balance}
@@ -547,21 +576,27 @@ impl Component for Slider {
     }
 }
 
-impl Slider {
-    /// Push the trim prop into the range element.
-    ///
-    /// A range input's DOM value does not follow its `value` attribute once the
-    /// user has touched it, so the knob is driven imperatively, exactly like the
-    /// fader beside it.
-    fn sync_trim(&self, ctx: &Context<Self>) {
-        let Some(trim) = ctx.props().trim else {
-            return;
-        };
+/// The knob position a trim prop stands at, unity for a strip that has no trim.
+#[inline]
+fn trim_knob(trim: Option<f32>) -> i32 {
+    trim.map(gain::trim_from_gain).unwrap_or(0)
+}
 
-        let Some(input) = self.trim_node.cast::<HtmlInputElement>() else {
-            return;
-        };
+/// Push an owned position into a range element.
+///
+/// A range input's DOM value does not follow its `value` attribute once the
+/// user has touched it, so every control on the strip is driven imperatively.
+fn sync(node: &NodeRef, value: impl ToString) {
+    let Some(input) = node.cast::<HtmlInputElement>() else {
+        return;
+    };
 
-        input.set_value(&gain::trim_from_gain(trim).to_string());
+    let value = value.to_string();
+
+    // Writing a value the element already holds is not free: it moves the
+    // thumb, and doing that under a pointer that is dragging it interrupts the
+    // drag.
+    if input.value() != value {
+        input.set_value(&value);
     }
 }

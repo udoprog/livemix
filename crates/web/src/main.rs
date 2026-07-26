@@ -2,6 +2,7 @@ mod components;
 mod e2e;
 mod error;
 mod gain;
+mod knob;
 mod l10n;
 mod state;
 mod ui;
@@ -270,6 +271,26 @@ impl Component for App {
                     }) => match self.global.ports().borrow_mut().entry(port_id) {
                         Entry::Occupied(e) => {
                             let port = e.into_mut();
+
+                            // Control state is re-stated in bulk on every knob
+                            // change anywhere, so most of what arrives here
+                            // already matches. Re-rendering the surface for it
+                            // would fight whichever control is being turned.
+                            if port.direction == direction
+                                && port.order == order
+                                && port.name == name
+                                && port.channel == channel
+                                && port.kind == kind
+                                && port.color == color
+                                && port.analyze == analyze
+                                && port.meter == meter
+                                && port.trim == trim
+                                && port.balance == balance
+                                && port.fader == (Fader { gain, mute, solo })
+                            {
+                                return false;
+                            }
+
                             port.direction = direction;
                             port.order = order;
                             port.name = name.to_owned();
@@ -363,7 +384,9 @@ impl Component for App {
                         enabled,
                         settings,
                     }) => {
-                        self.global.plugins().borrow_mut().update(
+                        // See `PortUpdated`: every chain is repeated in the
+                        // bulk re-state, so most of these change nothing.
+                        if !self.global.plugins().borrow_mut().update(
                             host,
                             state::Plugin {
                                 id,
@@ -373,7 +396,9 @@ impl Component for App {
                                 enabled,
                                 settings: settings.into_iter().collect(),
                             },
-                        );
+                        ) {
+                            return false;
+                        }
                     }
                     api::StateEvent::PluginRemoved(api::PluginRemovedEvent { host, id }) => {
                         self.global.plugins().borrow_mut().remove(host, id);
@@ -404,20 +429,27 @@ impl Component for App {
                     }) => {
                         let mut buses = self.global.buses().borrow_mut();
 
-                        if let Some(bus) = buses.get_mut(&bus_id) {
-                            bus.inputs.insert(
-                                from_port,
-                                state::BusInput {
-                                    enabled,
-                                    fader: Fader { gain, mute, solo },
-                                    balance,
-                                    analyze,
-                                    meter,
-                                    insertion,
-                                    channels,
-                                },
-                            );
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        let input = state::BusInput {
+                            enabled,
+                            fader: Fader { gain, mute, solo },
+                            balance,
+                            analyze,
+                            meter,
+                            insertion,
+                            channels,
+                        };
+
+                        // See `PortUpdated`: the bulk re-state repeats every
+                        // route on every knob change.
+                        if bus.inputs.get(&from_port) == Some(&input) {
+                            return false;
                         }
+
+                        bus.inputs.insert(from_port, input);
                     }
                     api::StateEvent::BusOutputUpdated(api::BusOutputUpdatedEvent {
                         bus_id,
@@ -426,9 +458,15 @@ impl Component for App {
                     }) => {
                         let mut buses = self.global.buses().borrow_mut();
 
-                        if let Some(bus) = buses.get_mut(&bus_id) {
-                            bus.outputs.insert(to_port, state::BusOutput { channels });
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        if bus.outputs.get(&to_port).map(|o| o.channels) == Some(channels) {
+                            return false;
                         }
+
+                        bus.outputs.insert(to_port, state::BusOutput { channels });
                     }
                     api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {
                         let mut ports = self.global.ports().borrow_mut();

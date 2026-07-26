@@ -10,7 +10,7 @@ use dsp::Detector;
 use dsp::descriptor::compressor as param;
 
 use super::dynamics::{Config, Curve, Shaper, time_coeff};
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin, setting};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 
 #[derive(Default)]
 pub(super) struct Compressor {
@@ -39,7 +39,14 @@ impl Plugin for Compressor {
         };
     }
 
-    fn process(&mut self, audio: &mut Blocks<'_>, aux: &Aux<'_>, ctx: &Ctx, levels: &mut Levels) {
+    fn process(
+        &mut self,
+        audio: &mut Blocks<'_>,
+        aux: &Aux<'_>,
+        _: &mut Outs<'_>,
+        ctx: &Ctx,
+        levels: &mut Levels,
+    ) {
         self.shaper.process(&self.config, audio, aux, ctx, levels);
     }
 

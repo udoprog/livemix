@@ -7,7 +7,7 @@ use api::{Insertion, PluginId, PluginKind, PluginValue};
 
 use crate::shared::AtomicPluginLevels;
 
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin};
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
@@ -103,8 +103,14 @@ impl Chain {
                 continue;
             }
 
+            // Where a slot's taps go is a property of the slot rather than of
+            // the host, so it is resolved here — the one place that knows which
+            // plugin this is. Nothing patches one yet, so every slot currently
+            // renders its main output and nothing else.
+            let mut outs = Outs::default();
+
             let mut levels = Levels::default();
-            slot.plugin.process(audio, aux, ctx, &mut levels);
+            slot.plugin.process(audio, aux, &mut outs, ctx, &mut levels);
 
             if let Some((input, output)) = levels.get() {
                 slot.levels.store(input, output);

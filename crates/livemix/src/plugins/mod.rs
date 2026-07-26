@@ -17,6 +17,7 @@ mod config_key;
 mod dynamics;
 mod eq;
 mod expander;
+mod reverb;
 
 use std::collections::BTreeMap;
 
@@ -157,6 +158,41 @@ impl<'a> Aux<'a> {
     }
 }
 
+/// Where a plugin's auxiliary outputs go this cycle.
+///
+/// Output `0` is always the main audio and is never in here — it arrives as
+/// [`Blocks`], because it is the block being processed rather than something the
+/// plugin additionally produces.
+///
+/// Nothing patches a plugin output anywhere yet, so every entry is currently
+/// empty and a plugin that has a tap to offer simply does not render it. When
+/// something does patch one, it fills in the block to render into — no signature
+/// here changes, and no plugin has to learn a second way to run.
+pub(crate) struct Outs<'a> {
+    outputs: [Option<Blocks<'a>>; dsp::MAX_OUTPUTS],
+}
+
+impl Default for Outs<'_> {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            outputs: [const { None }; dsp::MAX_OUTPUTS],
+        }
+    }
+}
+
+impl<'a> Outs<'a> {
+    /// Where one of the plugin's outputs goes, if anywhere.
+    ///
+    /// A plugin asks before it renders a tap, so producing one costs nothing at
+    /// all while nothing is listening — which, for the main output's sake, must
+    /// stay the cheap path rather than the exceptional one.
+    #[inline]
+    pub(crate) fn get_mut(&mut self, output: usize) -> Option<&mut Blocks<'a>> {
+        self.outputs.get_mut(output)?.as_mut()
+    }
+}
+
 /// What a plugin is doing to the signal, for its visualization.
 ///
 /// A plugin that has nothing to show — an equalizer, whose curve the browser
@@ -191,8 +227,19 @@ pub(crate) trait Plugin: Send {
     /// of a filter design off the hot path.
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx);
 
-    /// Process one block in place.
-    fn process(&mut self, audio: &mut Blocks<'_>, aux: &Aux<'_>, ctx: &Ctx, levels: &mut Levels);
+    /// Process one block in place, rendering any tap that is being listened to.
+    ///
+    /// `audio` is the plugin's main output as well as its input: what is left in
+    /// it is what carries on down the chain. `outs` is where the plugin's other
+    /// outputs go, and is usually empty.
+    fn process(
+        &mut self,
+        audio: &mut Blocks<'_>,
+        aux: &Aux<'_>,
+        outs: &mut Outs<'_>,
+        ctx: &Ctx,
+        levels: &mut Levels,
+    );
 
     /// Forget history — filter memory, envelopes — so the plugin starts from
     /// silence.
@@ -211,5 +258,6 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Eq => Box::new(eq::Eq::default()),
         PluginKind::Compressor => Box::new(compressor::Compressor::default()),
         PluginKind::Expander => Box::new(expander::Expander::default()),
+        PluginKind::Reverb => Box::new(reverb::Reverb::default()),
     }
 }

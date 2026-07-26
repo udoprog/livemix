@@ -73,10 +73,10 @@ pub(crate) fn balance_from_value(balance: f32) -> i32 {
         .clamp(BALANCE_MIN as f32, BALANCE_MAX as f32) as i32
 }
 
-/// Render a balance the way a mixer labels one: `C` at the centre, and the
-/// distance travelled towards a side otherwise.
-pub(crate) fn to_balance_label(balance: f32) -> impl fmt::Display {
-    BalanceLabel(balance_from_value(balance))
+/// Render a balance knob position the way a mixer labels one: `C` at the
+/// centre, and the distance travelled towards a side otherwise.
+pub(crate) fn to_balance_label(knob: i32) -> impl fmt::Display {
+    BalanceLabel(knob)
 }
 
 struct BalanceLabel(i32);
@@ -91,9 +91,9 @@ impl fmt::Display for BalanceLabel {
     }
 }
 
-/// Coerce a trim gain to db, signed so a boost reads as one.
-pub(crate) fn to_trim_db(trim: f32) -> impl fmt::Display {
-    TrimDb(trim_from_gain(trim))
+/// Coerce a trim knob position to db, signed so a boost reads as one.
+pub(crate) fn to_trim_db(knob: i32) -> impl fmt::Display {
+    TrimDb(knob)
 }
 
 struct TrimDb(i32);

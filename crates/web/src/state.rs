@@ -137,7 +137,7 @@ pub(crate) struct Fader {
 }
 
 /// One source feeding a bus.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct BusInput {
     pub(crate) enabled: bool,
     /// The link's own fader, ahead of the bus master.
@@ -228,15 +228,20 @@ impl Plugins {
     }
 
     /// Insert or replace a plugin, keeping its host's chain in order.
-    pub(crate) fn update(&mut self, host: ChainHost, plugin: Plugin) {
+    ///
+    /// Reports whether anything actually changed, so a re-state that repeats
+    /// what is already held costs nothing beyond the comparison.
+    pub(crate) fn update(&mut self, host: ChainHost, plugin: Plugin) -> bool {
         let chain = self.chains.entry(host).or_default();
 
         match chain.iter_mut().find(|p| p.id == plugin.id) {
+            Some(existing) if *existing == plugin => return false,
             Some(existing) => *existing = plugin,
             None => chain.push(plugin),
         }
 
         chain.sort_by_key(|p| (p.order, p.id));
+        true
     }
 
     /// Remove a plugin, and its host's chain if that was the last of it.

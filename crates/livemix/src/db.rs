@@ -1821,7 +1821,7 @@ mod tests {
         {
             let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
             c.execute(
-                "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:reverb')",
+                "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:chorus')",
             )?;
         }
 

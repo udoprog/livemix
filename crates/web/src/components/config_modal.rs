@@ -341,7 +341,7 @@ fn trim_control(trim: f32, on_change: Callback<i32>) -> Html {
                 value={knob.to_string()}
                 {oninput} />
             <span class="config-trim-value clickable" title="Click to reset to 0 dB" onclick={onreset}>
-                {format!("{} dB", gain::to_trim_db(trim))}
+                {format!("{} dB", gain::to_trim_db(knob))}
             </span>
         </div>
     }

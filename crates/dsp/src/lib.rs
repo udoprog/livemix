@@ -18,8 +18,8 @@ pub mod dynamics;
 
 pub use self::biquad::{BandShape, Biquad, Coeffs, Pass, cascade};
 pub use self::descriptor::{
-    INPUT_AUDIO, INPUT_SIDECHAIN, InputDesc, ParamDesc, PluginDescriptor, SignalRole, Unit,
-    compressor, descriptor, eq, expander,
+    INPUT_AUDIO, INPUT_SIDECHAIN, InputDesc, OUTPUT_DRY, OUTPUT_MAIN, OUTPUT_WET, OutputDesc,
+    ParamDesc, PluginDescriptor, SignalRole, Unit, compressor, descriptor, eq, expander, reverb,
 };
 pub use self::dynamics::{Detector, EnvelopeFollower, compressor_out_db, expander_out_db};
 
@@ -32,6 +32,14 @@ pub use api::MAX_CHANNELS;
 /// that is only the dynamics plugins' sidechain, so two is enough — raising it
 /// is a matter of widening the array, not of changing any signature.
 pub const MAX_INPUTS: usize = 2;
+
+/// The most outputs any plugin declares.
+///
+/// A plugin's main audio is output `0` — the block it was handed, processed in
+/// place; anything beyond that is a tap a host may patch elsewhere. Today that is
+/// only the reverb's dry and wet, so three is enough — raising it is a matter of
+/// widening the array, not of changing any signature.
+pub const MAX_OUTPUTS: usize = 3;
 
 /// The level, in decibels, at which a signal is treated as silence.
 ///

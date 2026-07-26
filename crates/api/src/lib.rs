@@ -465,12 +465,19 @@ pub enum PluginKind {
     /// A downward expander, which at high ratios is a noise gate.
     #[musli(Text, name = "builtin:expander")]
     Expander,
+    /// An algorithmic reverb, carrying its dry and wet signals separately.
+    #[musli(Text, name = "builtin:reverb")]
+    Reverb,
 }
 
 impl PluginKind {
     /// Every builtin plugin, in the order they are offered.
-    pub const ALL: &'static [PluginKind] =
-        &[PluginKind::Eq, PluginKind::Compressor, PluginKind::Expander];
+    pub const ALL: &'static [PluginKind] = &[
+        PluginKind::Eq,
+        PluginKind::Compressor,
+        PluginKind::Expander,
+        PluginKind::Reverb,
+    ];
 
     /// The stable string this plugin is stored and displayed as.
     #[inline]
@@ -479,6 +486,7 @@ impl PluginKind {
             PluginKind::Eq => "builtin:eq",
             PluginKind::Compressor => "builtin:compressor",
             PluginKind::Expander => "builtin:expander",
+            PluginKind::Reverb => "builtin:reverb",
         }
     }
 
@@ -489,6 +497,7 @@ impl PluginKind {
             PluginKind::Eq => "Equalizer",
             PluginKind::Compressor => "Compressor",
             PluginKind::Expander => "Expander",
+            PluginKind::Reverb => "Reverb",
         }
     }
 }
@@ -509,6 +518,7 @@ impl FromStr for PluginKind {
             "builtin:eq" => Ok(PluginKind::Eq),
             "builtin:compressor" => Ok(PluginKind::Compressor),
             "builtin:expander" => Ok(PluginKind::Expander),
+            "builtin:reverb" => Ok(PluginKind::Reverb),
             _ => Err(()),
         }
     }

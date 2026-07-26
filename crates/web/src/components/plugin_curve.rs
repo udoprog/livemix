@@ -292,7 +292,11 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 Box::new(move |x| dsp::compressor_out_db(x, threshold, ratio, knee)),
             )
         }
-        _ => {
+        // Only a dynamics plugin has a static gain curve to draw. Naming the
+        // rest is what keeps a new kind from being drawn silently, and wrongly,
+        // with the parameter indices of whichever one this arm fell through to.
+        PluginKind::Eq | PluginKind::Reverb => return html! {},
+        PluginKind::Expander => {
             let (threshold, ratio, knee, range) = (
                 plugin.at(exp::THRESHOLD),
                 plugin.at(exp::RATIO),

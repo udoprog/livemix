@@ -12,7 +12,7 @@ use api::{MAX_CHANNELS, PluginKind, PluginValue};
 use dsp::descriptor::eq;
 use dsp::{BandShape, Biquad, Coeffs, Pass};
 
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Plugin, setting};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 
 /// Where the high-pass's sections sit.
 const HIGHPASS: usize = 0;
@@ -126,7 +126,14 @@ impl Plugin for Eq {
         self.output_gain = dsp::from_db(get(eq::OUTPUT_GAIN));
     }
 
-    fn process(&mut self, audio: &mut Blocks<'_>, _: &Aux<'_>, _: &Ctx, _: &mut Levels) {
+    fn process(
+        &mut self,
+        audio: &mut Blocks<'_>,
+        _: &Aux<'_>,
+        _: &mut Outs<'_>,
+        _: &Ctx,
+        _: &mut Levels,
+    ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let output_gain = self.output_gain;
 
@@ -164,7 +171,7 @@ mod tests {
     use dsp::descriptor::eq as param;
     use dsp::{Coeffs, descriptor};
 
-    use super::{Aux, BANDS, Blocks, ConfigKey, Ctx, Eq, Levels, Plugin, SECTIONS};
+    use super::{Aux, BANDS, Blocks, ConfigKey, Ctx, Eq, Levels, Outs, Plugin, SECTIONS};
 
     const RATE: f32 = 48_000.0;
 
@@ -197,7 +204,13 @@ mod tests {
             frames: left.len(),
         };
         let mut blocks = Blocks::new([left, right].into_iter());
-        eq.process(&mut blocks, &Aux::default(), &ctx, &mut Levels::default());
+        eq.process(
+            &mut blocks,
+            &Aux::default(),
+            &mut Outs::default(),
+            &ctx,
+            &mut Levels::default(),
+        );
     }
 
     #[test]

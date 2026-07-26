@@ -107,39 +107,45 @@ slider {
         }
     }
 
+    // One name per strip. It is the widest thing on a strip and the strips are
+    // narrow, so a long name is clipped rather than allowed to set the width;
+    // the whole of it is on the element's title.
     ports {
         display: flex;
-        flex-direction: column;
+        flex-direction: row;
         padding: 0.125em;
-        gap: 0.125em;
+        gap: 0.25em;
         border-radius: $border-radius;
         font-size: 0.75em;
         background-color: $input-background;
         align-items: center;
-
-        .connect {
-            padding: 0.125em;
-            height: 1em;
-        }
+        justify-content: center;
 
         .port-color {
             padding: 0.125em;
+            border-bottom-width: 6px;
+            border-bottom-style: solid;
+            border-bottom-color: #00000000;
 
-            &:not(.to) {
-                border-bottom-width: 6px;
-                border-bottom-style: solid;
-                border-bottom-color: #00000000;
-            }
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
 
-            &.to {
-                border-top-width: 6px;
-                border-top-style: solid;
-                border-top-color: #00000000;
-            }
+        // A route into a bus wears its source's name, so it is marked to show
+        // that the strip under the name is the send. The glyph is long rather
+        // than square, so it is given a box of its own shape to sit in.
+        > .icon {
+            flex: none;
+            height: 0.9em;
+            width: 1.4em;
+            aspect-ratio: auto;
+            opacity: 0.7;
         }
     }
 
-    channel, config, analyze, plugins {
+    channel, config, analyze, plugins, sources {
         height: $input-height;
         border-radius: $border-radius;
         user-select: none;
@@ -198,16 +204,6 @@ balance {
 .map-arrow {
     margin-top: $gap;
     margin-bottom: $gap;
-}
-
-// The visibility toggles wrap onto as many rows as they need: a mixer with a
-// dozen buses has a dozen source toggles, and they must not push the faders off
-// the bottom of the page.
-.mix-toolbar {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: $gap;
 }
 
 groups {
@@ -327,7 +323,7 @@ workspace {
     gap: $gap;
     padding: $padding;
 
-    channel, config, analyze, plugins {
+    channel, config, analyze, plugins, sources {
         @include block-variant($button-color, slider-channel);
     }
 
@@ -351,6 +347,14 @@ workspace {
         @include block-variant($button-color, slider-config, $hover: true);
     }
 
+    // Revealing a bus's sources is a change of what the surface shows, not of
+    // the signal, so it is tinted with the master colour the strips it reveals
+    // are grouped under rather than with a control colour.
+    sources {
+        cursor: pointer;
+        @include block-variant($master-color, slider-sources, $hover: true);
+    }
+
     plugins {
         cursor: pointer;
         gap: 0.5em;
@@ -372,14 +376,14 @@ workspace {
     // A block whose whole label is a glyph: inset it so it reads as a symbol on
     // a button rather than as a filled tile, and paint it in the colour the
     // block's own variant already sets on its text.
-    config, analyze {
+    config, analyze, sources {
         > .icon {
             height: 60%;
             --icon-color: currentColor;
         }
     }
 
-    channel, mute, solo, analyze, config, plugins {
+    channel, mute, solo, analyze, config, plugins, sources {
         display: flex;
         align-items: center;
         justify-content: center;

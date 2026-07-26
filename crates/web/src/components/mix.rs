@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use api::{BusId, ChainHost, Color, ControlTarget, Direction, PortId};
+use api::{BusId, ChainHost, ControlTarget, Direction, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -185,6 +185,9 @@ impl Component for Mix {
 
                 true
             }
+            // Sending a change renders nothing: the strip that raised it has
+            // already moved its own control, and everything the surface draws
+            // from the model follows when the change comes back.
             Msg::UpdateState(target, state) => {
                 let req = api::UpdateStateRequest {
                     target,
@@ -200,7 +203,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetPortTrim(port_id, trim) => {
                 let req = api::SetPortTrimRequest { port_id, trim };
@@ -212,7 +215,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetPortBalance(port_id, balance) => {
                 let req = api::SetPortBalanceRequest { port_id, balance };
@@ -224,7 +227,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetBusBalance(bus_id, balance) => {
                 let req = api::SetBusBalanceRequest { bus_id, balance };
@@ -236,7 +239,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetBusInputBalance(bus_id, from_port, balance) => {
                 let req = api::SetBusInputBalanceRequest {
@@ -252,7 +255,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetPortAnalyze(port_id, analyze) => {
                 let req = api::SetPortAnalyzeRequest { port_id, analyze };
@@ -264,7 +267,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetBusAnalyze(bus_id, analyze) => {
                 let req = api::SetBusAnalyzeRequest { bus_id, analyze };
@@ -276,7 +279,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::SetBusInputAnalyze(bus_id, from_port, analyze) => {
                 let req = api::SetBusInputAnalyzeRequest {
@@ -292,7 +295,7 @@ impl Component for Mix {
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
 
-                true
+                false
             }
             Msg::OpenConfig(target) => {
                 self.config_target = Some(target);
@@ -352,26 +355,6 @@ impl Component for Mix {
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
-                            let from;
-                            let from_color;
-                            let to;
-                            let to_color;
-
-                            match direction {
-                                Direction::Input => {
-                                    from = None;
-                                    from_color = Color::default();
-                                    to = Some(p.name.clone());
-                                    to_color = p.color;
-                                }
-                                Direction::Output => {
-                                    from = Some(p.name.clone());
-                                    from_color = p.color;
-                                    to = None;
-                                    to_color = Color::default();
-                                }
-                            }
-
                             let control_target = Some(ControlTarget::Port { id: port_id });
                             let host = ChainHost::Port { id: port_id };
                             let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
@@ -387,6 +370,7 @@ impl Component for Mix {
 
                             Some(html! {
                                 <Slider
+                                    key={format!("port-{port_id}")}
                                     {ongain}
                                     gain={p.fader.gain}
                                     {trim}
@@ -394,10 +378,8 @@ impl Component for Mix {
                                     {balance}
                                     {onbalance}
                                     disabled={!ctx.props().ready}
-                                    from={from}
-                                    from_color={from_color}
-                                    to={to}
-                                    to_color={to_color}
+                                    name={p.name.clone()}
+                                    color={p.color}
                                     channel={p.channel}
                                     channels={p.kind.channels()}
                                     sample_source={SampleSource::Port(port_id)}
@@ -425,7 +407,8 @@ impl Component for Mix {
         // through comes after the strips that pass through it.
         //
         // Showing a bus's routes always shows its master, whatever the master
-        // toggle says: a set of sends with no fader to land in is not a bus.
+        // toggle says: a set of sends with no fader to land in is not a bus, and
+        // the master carries the button the routes are revealed from.
         let bus_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
             let bus_id = bus.id;
             let inputs_shown = self.show_bus_inputs.contains(&bus_id);
@@ -482,6 +465,7 @@ impl Component for Mix {
                     .link()
                     .callback(move |_| Msg::OpenConfig(ConfigTarget::Bus(bus_id)));
                 let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
+                let onsources = ctx.link().callback(move |()| Msg::ToggleBusInputs(bus_id));
 
                 // The master balances the finished mix across the bus's own
                 // channels, so only a stereo bus has sides to sit between.
@@ -489,12 +473,13 @@ impl Component for Mix {
 
                 html! {
                     <Slider
+                        key={format!("bus-{bus_id}")}
                         {ongain}
                         gain={bus.master.gain}
                         {balance}
                         {onbalance}
                         disabled={!ctx.props().ready}
-                        from={bus.name.clone()}
+                        name={bus.name.clone()}
                         channels={bus.kind.channels()}
                         sample_source={SampleSource::BusMaster(bus_id)}
                         {onmute}
@@ -504,6 +489,8 @@ impl Component for Mix {
                         {onanalyze}
                         analyze={bus.analyze}
                         {onconfig}
+                        sources={Some(inputs_shown)}
+                        {onsources}
                         chain_host={host}
                         plugins_open={self.plugin_windows.is_open(host)}
                         {enabled_plugins}
@@ -550,14 +537,15 @@ impl Component for Mix {
 
                 html! {
                     <Slider
+                        key={format!("bus-input-{bus_id}-{port}")}
                         {ongain}
                         gain={state.fader.gain}
                         {balance}
                         {onbalance}
                         disabled={!ctx.props().ready}
-                        from={from.name.clone()}
-                        from_color={from.color}
-                        to={bus.name.clone()}
+                        name={from.name.clone()}
+                        color={from.color}
+                        feeds={bus.name.clone()}
                         channels={from.kind.channels()}
                         sample_source={SampleSource::BusInput(bus_id, port)}
                         {onmute}
@@ -590,18 +578,6 @@ impl Component for Mix {
         }
 
         inner.extend(direction_sliders(Direction::Output));
-
-        let bus_toggles = buses.values().map(|bus| {
-            let bus_id = bus.id;
-
-            toggle(
-                ctx,
-                bus.name.clone(),
-                format!("Show the sources feeding `{}`", bus.name),
-                self.show_bus_inputs.contains(&bus_id),
-                move || Msg::ToggleBusInputs(bus_id),
-            )
-        });
 
         let group_toggles = [
             toggle(
@@ -637,18 +613,9 @@ impl Component for Mix {
 
         html! {
             <workspace>
-                <div class="mix-toolbar">
-                    <div class="btn-group">
-                        <span class="btn btn-input disabled">{"Knobs:"}</span>
-                        {for group_toggles}
-                    </div>
-
-                    if !buses.is_empty() {
-                        <div class="btn-group">
-                            <span class="btn btn-input disabled">{"Bus sources:"}</span>
-                            {for bus_toggles}
-                        </div>
-                    }
+                <div class="btn-group">
+                    <span class="btn btn-input disabled">{"Show:"}</span>
+                    {for group_toggles}
                 </div>
 
                 <groups>
