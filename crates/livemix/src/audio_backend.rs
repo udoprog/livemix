@@ -1435,8 +1435,7 @@ impl BusData {
         }
 
         for &output_id in output_slots.iter() {
-            let (Some(output), Some(dest)) =
-                (outputs.get_mut(output_id), dests.get(output_id))
+            let (Some(output), Some(dest)) = (outputs.get_mut(output_id), dests.get(output_id))
             else {
                 continue;
             };

@@ -22,7 +22,9 @@ use crate::l10n::{L10n, Locale};
 use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
-use self::components::{Buses, GraphLinks, Mix, NavExtra, NavLink, Ports, Routing};
+use self::components::{
+    Buses, GraphLinks, MeterConfig, MeterConfigModal, Mix, NavExtra, NavLink, Ports, Routing,
+};
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
 #[derive(Routable, Clone, Debug, PartialEq)]
@@ -67,6 +69,8 @@ enum Msg {
     TogglePluginWindow(api::ChainHost),
     /// Replace the open plugin windows with the set restored from the layout.
     SetPluginWindows(Rc<BTreeSet<api::ChainHost>>),
+    /// Open or close the global meter settings dialog.
+    ToggleMeterConfig(bool),
 }
 
 impl From<ws::Error> for Msg {
@@ -107,6 +111,11 @@ struct App {
     /// and reconnect synchronization replace `plugin_windows` without advancing
     /// it, so the window manager does not write transient state back.
     plugin_windows_revision: u64,
+    /// How every meter behaves, decoded once here rather than in each of the
+    /// dozens of meters on screen, and handed down through context.
+    meters: MeterConfig,
+    /// Whether the meter settings dialog is open.
+    meter_config_open: bool,
 }
 
 impl App {
@@ -169,6 +178,8 @@ impl Component for App {
             onsetlang: link.callback(Msg::SetLang),
             plugin_windows: Rc::new(BTreeSet::new()),
             plugin_windows_revision: 0,
+            meters: MeterConfig::default(),
+            meter_config_open: false,
         }
     }
 
@@ -364,6 +375,14 @@ impl Component for App {
                         self.global.plugins().borrow_mut().remove(host, id);
                     }
                     api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent { key, payload }) => {
+                        // Meter settings are read by every meter on screen, so
+                        // they are decoded once here and passed down as a value
+                        // rather than re-parsed per meter per frame. A payload
+                        // this build cannot read leaves the defaults in place.
+                        if key == MeterConfig::KEY {
+                            self.meters = MeterConfig::decode(&payload).unwrap_or_default();
+                        }
+
                         self.global.configs().borrow_mut().insert(key, payload);
                     }
                     api::StateEvent::BusInputUpdated(api::BusInputUpdatedEvent {
@@ -651,6 +670,14 @@ impl Component for App {
                 self.plugin_windows = open;
                 true
             }
+            Msg::ToggleMeterConfig(open) => {
+                if self.meter_config_open == open {
+                    return false;
+                }
+
+                self.meter_config_open = open;
+                true
+            }
         }
     }
 
@@ -730,9 +757,18 @@ impl Component for App {
             ctx.link().callback(Msg::SetPluginWindows),
         );
 
+        let meter_config = self.meter_config_open.then(|| {
+            html! {
+                <MeterConfigModal
+                    config={self.meters}
+                    on_close={ctx.link().callback(|()| Msg::ToggleMeterConfig(false))} />
+            }
+        });
+
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
+                    <ContextProvider<MeterConfig> context={self.meters}>
                     <ContextProvider<ws::Handle> context={self.service.handle()}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PluginWindows> context={plugin_windows}>
@@ -758,6 +794,7 @@ impl Component for App {
                                     onclearerror={self.onclearerror.clone()}
                                     lang={self.l10n.lang()}
                                     onsetlang={self.onsetlang.clone()}
+                                    onmeters={ctx.link().callback(|()| Msg::ToggleMeterConfig(true))}
                                 />
 
                                 <main>
@@ -765,12 +802,14 @@ impl Component for App {
                                 </main>
 
                                 <WindowManager onwebsocketerror={ctx.link().callback(Msg::WebSocketError)} />
+                                {meter_config}
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
                     </ContextProvider<PluginWindows>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<ws::Handle>>
+                    </ContextProvider<MeterConfig>>
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
         }
@@ -787,6 +826,9 @@ struct StatusBarProps {
     onclearerror: Callback<()>,
     lang: Locale,
     onsetlang: Callback<Locale>,
+    /// Opens the global meter settings. Meters are on every page, so the way in
+    /// belongs somewhere that is too.
+    onmeters: Callback<()>,
 }
 
 #[function_component]
@@ -962,6 +1004,14 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             </div>
 
             {timings}
+
+            <span
+                class="item-inline clickable"
+                title={l10n.text("status-meters")}
+                onclick={props.onmeters.reform(|_: MouseEvent| ())}
+            >
+                <span class="icon adjustments-vertical" />
+            </span>
 
             <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
         </status>

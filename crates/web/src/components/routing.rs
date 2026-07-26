@@ -3,7 +3,7 @@ use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::components::{LineLevels, TextLink, Toggle};
+use crate::components::{LineMeter, TextLink, Toggle};
 use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route};
 
@@ -183,7 +183,7 @@ impl Component for Routing {
                                 <section class="rows">
                                     <span class="bus-channel">{bus.channel_label(bus_channel)}</span>
 
-                                    <LineLevels
+                                    <LineMeter
                                         class="vertical-adjust"
                                         target={SampleTarget::Bus { id: bus_id }}
                                         channel={bus_channel} />
@@ -208,7 +208,7 @@ impl Component for Routing {
                                             {from.channel_label(from_channel)}
                                         </TextLink>
 
-                                        <LineLevels
+                                        <LineMeter
                                             target={SampleTarget::Port { id: from_id }}
                                             channel={from_channel} />
                                     </section>
@@ -256,7 +256,7 @@ impl Component for Routing {
                                         {to.channel_label(to_channel)}
                                     </TextLink>
 
-                                    <LineLevels
+                                    <LineMeter
                                         class="vertical-adjust"
                                         target={SampleTarget::Port { id: to.id }}
                                         channel={to_channel} />
@@ -271,7 +271,7 @@ impl Component for Routing {
                                 <section class="rows">
                                     <span class="bus-channel">{bus.channel_label(bus_channel)}</span>
 
-                                    <LineLevels
+                                    <LineMeter
                                         target={SampleTarget::Bus { id: bus_id }}
                                         channel={bus_channel} />
                                 </section>

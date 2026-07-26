@@ -7,7 +7,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
-use crate::components::{ButtonLink, ControlGroups, KindSelect, LineLevels};
+use crate::components::{ButtonLink, ControlGroups, KindSelect, LineMeter};
 use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route};
 
@@ -260,7 +260,7 @@ impl Component for Ports {
                                     {right}
                                 </div>
 
-                                <LineLevels target={SampleTarget::Port { id: port_id }} />
+                                <LineMeter target={SampleTarget::Port { id: port_id }} />
                             </>
                         }
                     })}
@@ -396,6 +396,11 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
     // state rather than only in the mutable value.
     let kind = use_state_eq(|| props.kind);
 
+    // The channel is shown back in the selector, and an untouched name is
+    // derived from it, so picking one has to redraw the form. The mutable value
+    // alone would not: nothing observes it until something else re-renders.
+    let channel = use_state_eq(|| props.channel);
+
     let onchangekind = Callback::from({
         let value = value.clone();
         let kind = kind.clone();
@@ -437,19 +442,24 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
 
     let onchangechannel = Callback::from({
         let value = value.clone();
+        let selected = channel.clone();
         let direction = props.direction;
 
         move |channel: Channel| {
-            let mut v = value.borrow_mut();
-            v.channel = channel;
+            {
+                let mut v = value.borrow_mut();
+                v.channel = channel;
 
-            if !v.edited {
-                if channel == Channel::Mono {
-                    v.name = format!("{}{length}", direction.port_name());
-                } else {
-                    v.name = format!("{}{length}_{}", direction.port_name(), channel.as_repr());
+                if !v.edited {
+                    if channel == Channel::Mono {
+                        v.name = format!("{}{length}", direction.port_name());
+                    } else {
+                        v.name = format!("{}{length}_{}", direction.port_name(), channel.as_repr());
+                    }
                 }
             }
+
+            selected.set(channel);
         }
     });
 
@@ -495,7 +505,7 @@ pub(crate) fn UpdatePort(props: &UpdatePortProps) -> Html {
             {(!kind.is_stereo()).then(|| html! {
                 <section class="inline-form">
                     <span class="btn btn-input disabled inline-label">{"Channel:"}</span>
-                    <ChannelSelect class="btn btn-channel" value={value.channel} onchange={onchangechannel} />
+                    <ChannelSelect class="btn btn-channel" value={*channel} onchange={onchangechannel} />
                 </section>
             })}
             <section class="inline-form">

@@ -17,6 +17,7 @@ status-disconnected = Disconnected
 status-dsp = DSP
 status-health = Health
 status-health-open = DSP health — click for details
+status-meters = Meter settings
 status-health-reset = Reset counters
 status-health-input-xruns = Input xruns
 status-health-input-xruns-hint = A connected source had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind.

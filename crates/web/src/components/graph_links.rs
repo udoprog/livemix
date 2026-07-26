@@ -6,7 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{LineLevels, Toggle};
+use crate::components::{LineMeter, Toggle};
 use crate::error::{Error, ErrorSink, Message};
 
 /// A row in a matrix: an external port endpoint.
@@ -508,7 +508,7 @@ impl GraphLinks {
                 <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1;")}>
                     <section class="rows">
                         <span>{name.clone()}</span>
-                        <LineLevels
+                        <LineMeter
                             class="vertical-adjust"
                             target={SampleTarget::Port { id: *port_id }}
                             channel={*channel as usize} />

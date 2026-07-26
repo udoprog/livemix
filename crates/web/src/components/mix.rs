@@ -253,9 +253,7 @@ impl Component for Mix {
         // on the output side.
         let shows = |p: &crate::Port| match (bus, p.direction) {
             (None, _) => true,
-            (Some(b), Direction::Input) => {
-                b.inputs.get(&p.id).is_some_and(|input| input.enabled)
-            }
+            (Some(b), Direction::Input) => b.inputs.get(&p.id).is_some_and(|input| input.enabled),
             (Some(b), Direction::Output) => b.delivers_to(p),
         };
 
@@ -370,10 +368,11 @@ impl Component for Mix {
             }
         };
 
-        let mut inner = VList::default();
-        inner.extend(direction_sliders(Direction::Input));
-
-        if let Some(bus) = bus {
+        // A bus on a metering surface is its master followed by the routes
+        // feeding it: one strip everything passes through, and the strips that
+        // pass through it. The same run is used on its own when a single bus is
+        // selected and end to end in the "Buses" section when none is.
+        let bus_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
             let ports = self.global.ports().borrow();
 
             let mut links = Vec::new();
@@ -445,59 +444,88 @@ impl Component for Mix {
                 }
             };
 
-            inner.push(html! {
+            let mut sliders = vec![master];
+
+            sliders.extend(links.into_iter().map(|(from, state)| {
+                let port = from.id;
+                let target = ControlTarget::BusInput { bus: bus_id, port };
+
+                let base = MixPortState {
+                    gain: state.fader.gain,
+                    mute: state.fader.mute,
+                    solo: state.fader.solo,
+                };
+
+                let ongain = ctx
+                    .link()
+                    .callback(move |gain| Msg::UpdateState(target, MixPortState { gain, ..base }));
+                let onmute = ctx
+                    .link()
+                    .callback(move |mute| Msg::UpdateState(target, MixPortState { mute, ..base }));
+                let onsolo = ctx
+                    .link()
+                    .callback(move |solo| Msg::UpdateState(target, MixPortState { solo, ..base }));
+                let onbalance = ctx
+                    .link()
+                    .callback(move |balance| Msg::SetBusInputBalance(bus_id, port, balance));
+                let onanalyze = ctx
+                    .link()
+                    .callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
+                let onconfig = ctx
+                    .link()
+                    .callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
+
+                // A route is balanced between the channels it is delivered
+                // into, which is now the bus itself, so it is the bus that has
+                // to have two sides.
+                let balance = bus.kind.is_stereo().then_some(state.balance);
+
+                html! {
+                    <Slider
+                        {ongain}
+                        gain={state.fader.gain}
+                        {balance}
+                        {onbalance}
+                        disabled={!ctx.props().ready}
+                        from={from.name.clone()}
+                        from_color={from.color}
+                        to={bus.name.clone()}
+                        channels={from.kind.channels()}
+                        sample_source={SampleSource::BusInput(bus_id, port)}
+                        {onmute}
+                        mute={state.fader.mute}
+                        {onsolo}
+                        solo={state.fader.solo}
+                        {onanalyze}
+                        analyze={bus.analyze}
+                        {onconfig}
+                        control_target={target} />
+                }
+            }));
+
+            sliders
+        };
+
+        let mut inner = VList::default();
+        inner.extend(direction_sliders(Direction::Input));
+
+        // Selecting a bus narrows the page to that one bus; otherwise every bus
+        // is metered together, the same way the ports on either side of them
+        // are.
+        match bus {
+            Some(bus) => inner.push(html! {
                 <group>
                     <h4 class="group-title">{bus.name.clone()}</h4>
-
-                    <sliders>
-                        {master}
-                        {for links.into_iter().map(|(from, state)| {
-                            let port = from.id;
-                            let target = ControlTarget::BusInput { bus: bus_id, port };
-
-                            let base = MixPortState {
-                                gain: state.fader.gain,
-                                mute: state.fader.mute,
-                                solo: state.fader.solo,
-                            };
-
-                            let ongain = ctx.link().callback(move |gain| Msg::UpdateState(target, MixPortState { gain, ..base }));
-                            let onmute = ctx.link().callback(move |mute| Msg::UpdateState(target, MixPortState { mute, ..base }));
-                            let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(target, MixPortState { solo, ..base }));
-                            let onbalance = ctx.link().callback(move |balance| Msg::SetBusInputBalance(bus_id, port, balance));
-                            let onanalyze = ctx.link().callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
-                            let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
-
-                            // A route is balanced between the channels it is
-                            // delivered into, which is now the bus itself, so it
-                            // is the bus that has to have two sides.
-                            let balance = bus.kind.is_stereo().then_some(state.balance);
-
-                            html! {
-                                <Slider
-                                    {ongain}
-                                    gain={state.fader.gain}
-                                    {balance}
-                                    {onbalance}
-                                    disabled={!ctx.props().ready}
-                                    from={from.name.clone()}
-                                    from_color={from.color}
-                                    to={bus.name.clone()}
-                                    channels={from.kind.channels()}
-                                    sample_source={SampleSource::BusInput(bus_id, port)}
-                                    {onmute}
-                                    mute={state.fader.mute}
-                                    {onsolo}
-                                    solo={state.fader.solo}
-                                    {onanalyze}
-                                    analyze={bus.analyze}
-                                    {onconfig}
-                                    control_target={target} />
-                            }
-                        })}
-                    </sliders>
+                    <sliders>{for bus_sliders(bus)}</sliders>
                 </group>
-            });
+            }),
+            None if !buses.is_empty() => inner.push(html! {
+                <group>
+                    <h4 class="group-title">{"Buses"}</h4>
+                    <sliders>{for buses.values().flat_map(bus_sliders)}</sliders>
+                </group>
+            }),
+            None => {}
         }
 
         inner.extend(direction_sliders(Direction::Output));

@@ -68,13 +68,8 @@ impl GainSampler {
                         continue;
                     }
 
-                    self.samples.push((
-                        SampleTarget::BusInput {
-                            bus: b.id,
-                            port,
-                        },
-                        bi.meter.load(),
-                    ));
+                    self.samples
+                        .push((SampleTarget::BusInput { bus: b.id, port }, bi.meter.load()));
                 }
             }
         }

@@ -1060,8 +1060,7 @@ fn delete_target_in_group(
             w.delete_port_target.execute((group_id, id))?;
         }
         ControlTarget::BusInput { bus, port } => {
-            w.delete_bus_input_target
-                .execute((group_id, bus, port))?;
+            w.delete_bus_input_target.execute((group_id, bus, port))?;
         }
         ControlTarget::Bus { id } => {
             w.delete_bus_target.execute((group_id, id))?;

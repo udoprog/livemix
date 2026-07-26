@@ -4,7 +4,7 @@ use api::{ChainHost, Channel, Color, ControlTarget};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{BalanceKnob, ControlGroups, Level, SampleSource};
+use crate::components::{BalanceKnob, ControlGroups, Meter, SampleSource};
 use crate::gain;
 
 const MAX_STRING: &str = "1000";
@@ -297,6 +297,15 @@ impl Component for Slider {
             _ => "unknown",
         };
 
+        // A bus master is the one strip in its group that everything else in the
+        // group passes through, so it is tinted apart from them rather than
+        // being told apart by reading the labels.
+        let classes = classes!(
+            format!("slider-{}", ctx.props().channels),
+            matches!(ctx.props().control_target, Some(ControlTarget::Bus { .. }))
+                .then_some("slider-master")
+        );
+
         let onmousedown = Callback::from({
             let link = ctx.link().clone();
 
@@ -481,7 +490,7 @@ impl Component for Slider {
         };
 
         html! {
-            <slider data-test="slider" data-target-type={data_target_type} class={format!("slider-{}", ctx.props().channels)}>
+            <slider data-test="slider" data-target-type={data_target_type} class={classes}>
                 <ports>
                     {from}
                     <span class="connect">
@@ -505,7 +514,7 @@ impl Component for Slider {
                 <span class="gain-value clickable" onclick={unary_gain}>{gain_display}</span>
 
                 <controls>
-                    <Level sample_source={ctx.props().sample_source} channel={0} />
+                    <Meter sample_source={ctx.props().sample_source} channel={0} />
 
                     <input
                         ref={&self.node}
@@ -520,7 +529,7 @@ impl Component for Slider {
                         {onmousedown} />
 
                     if ctx.props().channels > 1 {
-                        <Level sample_source={ctx.props().sample_source} channel={1} />
+                        <Meter sample_source={ctx.props().sample_source} channel={1} />
                     }
                 </controls>
             </slider>

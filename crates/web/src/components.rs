@@ -28,11 +28,14 @@ pub(crate) use self::links::{ButtonLink, NavLink, TextLink};
 mod nav_extra;
 pub(crate) use self::nav_extra::NavExtra;
 
-mod visuals;
-pub(crate) use self::visuals::{Level, LineLevels, SampleSource};
+mod ballistics;
+pub(crate) use self::ballistics::{Attack, Release};
+
+mod meter;
+pub(crate) use self::meter::{LineMeter, Meter, MeterConfig, SampleSource};
 
 mod rta;
-pub(crate) use self::rta::{Attack, Release, Rta};
+pub(crate) use self::rta::Rta;
 
 mod plugin_curve;
 
@@ -49,6 +52,9 @@ pub(crate) use self::modal::Modal;
 
 mod config_modal;
 pub(crate) use self::config_modal::{ConfigModal, ConfigTarget};
+
+mod meter_config_modal;
+pub(crate) use self::meter_config_modal::MeterConfigModal;
 
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;

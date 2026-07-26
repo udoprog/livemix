@@ -17,12 +17,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{ChainHost, PluginValue, SampleTarget};
 use musli_web::web03::prelude::*;
-use serde::{Deserialize, Serialize};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
-use web_sys::{Element, MouseEvent, Performance, ResizeObserver};
+use web_sys::{Element, MouseEvent, ResizeObserver};
 use yew::prelude::*;
 
+use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, GlobalSamples};
@@ -61,89 +61,21 @@ const DB_LINES: &[f64] = &[0.0, -10.0, -20.0, -30.0, -40.0, -50.0, -60.0];
 /// Frequency gridlines/labels (Hz), drawn only where they fall within range.
 const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
 
-/// How long a falling bar takes to traverse the analyzer's displayed range.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Release {
-    Fast,
-    #[default]
-    Medium,
-    Slow,
-}
-
-impl Release {
-    const ALL: [Self; 3] = [Self::Fast, Self::Medium, Self::Slow];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Fast => "Fast",
-            Self::Medium => "Medium",
-            Self::Slow => "Slow",
-        }
-    }
-
-    fn duration_seconds(self) -> f32 {
-        match self {
-            Self::Fast => 0.15,
-            Self::Medium => 0.6,
-            Self::Slow => 2.0,
-        }
-    }
-
-    fn fall_db_per_second(self) -> f32 {
-        FLOOR_DB as f32 / self.duration_seconds()
-    }
-}
-
-/// How long a rising bar takes to traverse the analyzer's displayed range.
-/// Fast preserves the analyzer's original instantaneous attack.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Attack {
-    #[default]
-    Fast,
-    Medium,
-    Slow,
-}
-
-impl Attack {
-    const ALL: [Self; 3] = [Self::Fast, Self::Medium, Self::Slow];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Fast => "Fast",
-            Self::Medium => "Medium",
-            Self::Slow => "Slow",
-        }
-    }
-
-    fn rise_db_per_second(self) -> f32 {
-        match self {
-            // Handled as an exact jump in `apply`, avoiding infinity multiplied
-            // by a zero-length frame.
-            Self::Fast => 0.0,
-            Self::Medium => FLOOR_DB as f32 / 0.15,
-            Self::Slow => FLOOR_DB as f32 / 0.6,
-        }
-    }
-}
-
+/// Every analyzer trace's displayed levels, moved under the shared ballistics.
+///
+/// The analyzer's span is its whole dB range, so "Slow" here covers the same
+/// visual distance in the same time as it does on a channel meter.
 #[derive(Default)]
 struct BallisticsDisplay {
-    at_ms: Option<f64>,
+    clock: FrameClock,
     levels: BTreeMap<(SampleTarget, usize), Vec<f32>>,
 }
 
 impl BallisticsDisplay {
-    /// Start one display frame and return its elapsed time. The timestamp is
-    /// shared by every series so channels decay in lockstep.
-    fn begin_frame(&mut self, now_ms: f64) -> f32 {
-        let elapsed = self
-            .at_ms
-            .map(|previous| ((now_ms - previous).max(0.0) / 1000.0) as f32)
-            .unwrap_or(0.0);
-        self.at_ms = Some(now_ms);
-        elapsed
+    /// Start one display frame and return its elapsed time. The clock is shared
+    /// by every series so channels decay in lockstep.
+    fn begin_frame(&mut self) -> f32 {
+        self.clock.tick()
     }
 
     /// Move rising and falling bars at their independently selected rates.
@@ -152,8 +84,7 @@ impl BallisticsDisplay {
         key: (SampleTarget, usize),
         incoming: Vec<f32>,
         elapsed: f32,
-        attack: Attack,
-        release: Release,
+        ballistics: Ballistics,
     ) -> Vec<f32> {
         let held = self.levels.entry(key).or_insert_with(|| incoming.clone());
 
@@ -162,19 +93,8 @@ impl BallisticsDisplay {
             return held.clone();
         }
 
-        let rise = attack.rise_db_per_second() * elapsed;
-        let fall = release.fall_db_per_second() * elapsed;
-
         for (displayed, next) in held.iter_mut().zip(incoming) {
-            *displayed = if next > *displayed {
-                if attack == Attack::Fast {
-                    next
-                } else {
-                    next.min(*displayed + rise)
-                }
-            } else {
-                next.max(*displayed - fall)
-            };
+            *displayed = ballistics.advance(*displayed, next, elapsed, FLOOR_DB as f32);
         }
 
         held.clone()
@@ -286,9 +206,6 @@ pub(crate) struct Rta {
     attack: Attack,
     release: Release,
     displayed: RefCell<BallisticsDisplay>,
-    /// Browser monotonic clock, acquired once rather than looked up for every
-    /// spectrum frame.
-    performance: Option<Performance>,
     view_id: u32,
     requested_bands: usize,
     registered: bool,
@@ -333,7 +250,6 @@ impl Component for Rta {
             attack: ctx.props().attack.unwrap_or_default(),
             release: ctx.props().release.unwrap_or_default(),
             displayed: RefCell::new(BallisticsDisplay::default()),
-            performance: web_sys::window().and_then(|window| window.performance()),
             view_id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
             registered: false,
@@ -624,13 +540,9 @@ impl Component for Rta {
         let y_of = |db: f64| view.y_of(db);
 
         // Build a trace (per-band dB) for each analyzed channel that has data.
-        let now_ms = self
-            .performance
-            .as_ref()
-            .map(Performance::now)
-            .unwrap_or_default();
         let mut displayed = self.displayed.borrow_mut();
-        let elapsed = displayed.begin_frame(now_ms);
+        let elapsed = displayed.begin_frame();
+        let ballistics = Ballistics::new(self.attack, self.release);
 
         let series: Vec<Series> = traces
             .iter()
@@ -650,13 +562,7 @@ impl Component for Rta {
                     .take(bands.len())
                     .map(|&mag| dsp::to_db(mag))
                     .collect();
-                let db = displayed.apply(
-                    (*target, *channel),
-                    incoming,
-                    elapsed,
-                    self.attack,
-                    self.release,
-                );
+                let db = displayed.apply((*target, *channel), incoming, elapsed, ballistics);
 
                 // The equalizers shaping this trace, so their response can be drawn
                 // over the spectrum they produced it from.
@@ -1046,8 +952,8 @@ fn magnitude_color(db: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attack, BallisticsDisplay, FLOOR_DB, Release, Viewport, analyzer_bands, bands_for_width,
-        magnitude_color,
+        Attack, Ballistics, BallisticsDisplay, FLOOR_DB, Release, Viewport, analyzer_bands,
+        bands_for_width, magnitude_color,
     };
     use api::{PortId, SampleTarget};
 
@@ -1055,17 +961,18 @@ mod tests {
     fn release_falls_at_the_selected_rate() {
         let target = SampleTarget::Port { id: PortId::new(1) };
         let mut display = BallisticsDisplay::default();
+        let ballistics = Ballistics::new(Attack::Fast, Release::Medium);
 
         assert_eq!(
-            display.apply((target, 0), vec![-30.0], 0.0, Attack::Fast, Release::Medium),
+            display.apply((target, 0), vec![-30.0], 0.0, ballistics),
             vec![-30.0]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-20.0], 0.1, Attack::Fast, Release::Medium),
+            display.apply((target, 0), vec![-20.0], 0.1, ballistics),
             vec![-20.0]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-40.0], 0.1, Attack::Fast, Release::Medium),
+            display.apply((target, 0), vec![-40.0], 0.1, ballistics),
             vec![-30.0]
         );
     }
@@ -1074,14 +981,36 @@ mod tests {
     fn attack_rises_at_the_selected_rate() {
         let target = SampleTarget::Port { id: PortId::new(1) };
         let mut display = BallisticsDisplay::default();
+        let ballistics = Ballistics::new(Attack::Slow, Release::Medium);
 
         assert_eq!(
-            display.apply((target, 0), vec![-50.0], 0.0, Attack::Slow, Release::Medium),
+            display.apply((target, 0), vec![-50.0], 0.0, ballistics),
             vec![-50.0]
         );
         assert_eq!(
-            display.apply((target, 0), vec![-10.0], 0.1, Attack::Slow, Release::Medium),
+            display.apply((target, 0), vec![-10.0], 0.1, ballistics),
             vec![-40.0]
+        );
+    }
+
+    /// Each series keeps its own displayed levels, so one trace moving cannot
+    /// drag another with it.
+    #[test]
+    fn series_are_held_apart_by_their_key() {
+        let target = SampleTarget::Port { id: PortId::new(1) };
+        let mut display = BallisticsDisplay::default();
+        let ballistics = Ballistics::new(Attack::Fast, Release::Medium);
+
+        display.apply((target, 0), vec![-10.0], 0.0, ballistics);
+        display.apply((target, 1), vec![-50.0], 0.0, ballistics);
+
+        assert_eq!(
+            display.apply((target, 0), vec![-60.0], 0.1, ballistics),
+            vec![-20.0]
+        );
+        assert_eq!(
+            display.apply((target, 1), vec![-60.0], 0.1, ballistics),
+            vec![-60.0]
         );
     }
 

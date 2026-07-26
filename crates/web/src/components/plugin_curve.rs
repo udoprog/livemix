@@ -391,18 +391,26 @@ struct DynamicsLevelProps {
 }
 
 /// A dynamics readout using the same segmented indicator as the channel meters.
+///
+/// Drawn directly rather than through [`crate::components::Meter`]: this shows a
+/// plugin's own operating point, which is already smoothed by the detector that
+/// produced it, and adding meter ballistics on top would show neither.
 #[function_component(DynamicsLevel)]
 fn dynamics_level(props: &DynamicsLevelProps) -> Html {
-    let class = classes!("transfer-level", props.reverse.then_some("reverse"));
+    let class = classes!(
+        "meter",
+        "transfer-level",
+        props.reverse.then_some("reverse")
+    );
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
     html! {
         <div class="transfer-level-group">
             <span class="transfer-readout-label">{props.label}</span>
 
-            <level {class}>
-                <cover style={format!("height: {cover}%")} />
-            </level>
+            <section {class}>
+                <section class="meter-cover" style={format!("height: {cover}%")} />
+            </section>
 
             <span class="transfer-readout-value">
                 { if props.active { fmt_db(props.value_db) } else { "—".to_owned() } }

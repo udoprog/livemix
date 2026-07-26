@@ -890,7 +890,8 @@ impl<'a> SharedState<'a> {
         // needs the event — a full notify.
         data.control.store(data.state);
 
-        self.inner.notify(ClientEvent::BusInputUpdated(bus_id, port));
+        self.inner
+            .notify(ClientEvent::BusInputUpdated(bus_id, port));
     }
 
     /// Set where a bus input's meter (and analyzer) taps its signal.
@@ -920,12 +921,7 @@ impl<'a> SharedState<'a> {
     /// first channel of an unused route brings it into the mix, and unticking
     /// its last one takes it back out. That keeps a mono route — a single cell —
     /// behaving as the plain on/off toggle it has always been.
-    pub(crate) fn set_bus_input_channels(
-        &self,
-        bus_id: BusId,
-        port: PortId,
-        channels: ChannelMap,
-    ) {
+    pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
         // The map runs from the source port's channels to the bus's, which is
         // exactly the grid the input routing matrix presents.
         let from = self
@@ -2100,7 +2096,7 @@ impl Port {
             kind,
             color,
             State {
-                gain: 0.0,
+                gain: 1.0,
                 mute: false,
                 solo: false,
             },
@@ -2350,7 +2346,7 @@ mod tests {
 
         // Also exercise the store path with a fresh cell.
         let cell = AtomicState::shared(State {
-            gain: 0.0,
+            gain: 1.0,
             mute: false,
             solo: false,
         });

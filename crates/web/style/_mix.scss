@@ -1,3 +1,4 @@
+@use 'sass:color';
 @use 'sass:map';
 @use 'variables' as *;
 @use 'mixins' as *;
@@ -12,6 +13,18 @@ slider {
     gap: $gap;
 
     width: $slider-width;
+
+    // A bus master is the strip every route beside it passes through, so it is
+    // tinted and ruled off rather than left to be told apart by its label. In
+    // the "Buses" section, where several buses run end to end, this is also
+    // what shows where one bus stops and the next begins.
+    &.slider-master {
+        background-color: color.scale($master-color, $alpha: -88%);
+
+        >ports {
+            color: color.scale($master-color, $lightness: 45%);
+        }
+    }
 
     // Optional strip controls keep their slot so every fader has identical
     // vertical geometry. Unavailable controls remain recognizable but cannot
@@ -34,7 +47,7 @@ slider {
 
         height: $height;
 
-        >level {
+        >.meter {
             top: 6%;
             height: 88%;
         }
@@ -219,7 +232,8 @@ sliders {
     gap: $gap;
 }
 
-level {
+.meter {
+    display: block;
     position: relative;
     width: 4px;
     background-color: #00000000;
@@ -239,7 +253,7 @@ level {
         transform: rotate(180deg);
     }
 
-    >cover {
+    &-cover {
         width: auto;
         margin-left: -1px;
         position: absolute;
@@ -250,9 +264,21 @@ level {
         height: 100%;
         background: rgba(0, 0, 0, 1);
     }
+
+    // The peak marker sits over the cover, so it stays visible at the level it
+    // was caught at even once the bar has fallen away beneath it.
+    &-peak {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 2px;
+        margin-bottom: -1px;
+        background: $meter-peak-color;
+        pointer-events: none;
+    }
 }
 
-.line-levels {
+.line-meter {
     display: block;
     position: relative;
     width: $levels-size;
@@ -272,6 +298,16 @@ level {
         bottom: 0;
         width: 100%;
         background: rgba(0, 0, 0, 1);
+    }
+
+    &-peak {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 2px;
+        margin-left: -1px;
+        background: $meter-peak-color;
+        pointer-events: none;
     }
 }
 
