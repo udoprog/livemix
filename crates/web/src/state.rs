@@ -4,9 +4,9 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
-    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PluginLevels, PortId, SampleTarget,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
+    ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PluginLevels, PortId, SampleTarget, Style,
 };
 
 /// Replace a field with a decoded value, reporting whether it changed anything.
@@ -31,10 +31,8 @@ pub(crate) struct Bus {
     pub(crate) id: BusId,
     pub(crate) order: u32,
     pub(crate) name: String,
-    /// The color the bus is banded with.
-    pub(crate) color: Color,
-    /// The color the bus's name is written in.
-    pub(crate) text_color: Color,
+    /// The colours the bus is drawn with.
+    pub(crate) style: Style,
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
@@ -67,8 +65,7 @@ impl Bus {
 
         match field {
             ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
-            ConfigField::Color => set(&mut self.color, api::as_color(value)),
-            ConfigField::TextColor => set(&mut self.text_color, api::as_color(value)),
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             _ => false,
         }
     }
@@ -130,10 +127,8 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// The color the port is banded with.
-    pub(crate) color: Color,
-    /// The color the port's name is written in.
-    pub(crate) text_color: Color,
+    /// The colours the port is drawn with.
+    pub(crate) style: Style,
     /// Whether spectrum analysis is enabled for this port.
     pub(crate) analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
@@ -157,8 +152,7 @@ impl Port {
         match field {
             ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
             ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
-            ConfigField::Color => set(&mut self.color, api::as_color(value)),
-            ConfigField::TextColor => set(&mut self.text_color, api::as_color(value)),
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             _ => false,
         }
     }

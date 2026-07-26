@@ -1,4 +1,6 @@
-use api::{BusId, Channel, Color, ConfigField, ConfigValue, Direction, Insertion, Kind, PortId};
+use api::{
+    BusId, Channel, Color, ConfigField, ConfigValue, Direction, Insertion, Kind, PortId, Style,
+};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -344,7 +346,7 @@ impl Component for ConfigModal {
                     <div class="form-field">
                         <label class="form-label">{"Colour"}</label>
                         <ColorInput
-                            value={id.color}
+                            value={id.style.color}
                             onchange={oncolor}
                             title={format!("The band this {noun} is drawn with")} />
                         <span class="form-hint">
@@ -355,7 +357,7 @@ impl Component for ConfigModal {
                     <div class="form-field">
                         <label class="form-label">{"Text colour"}</label>
                         <ColorInput
-                            value={id.text_color}
+                            value={id.style.text_color}
                             onchange={ontextcolor}
                             title={format!("The colour this {noun}'s name is written in")} />
                         <span class="form-hint">
@@ -435,8 +437,7 @@ struct Identity {
     kind: Kind,
     /// The band beside the name, and the colour the name is written in. Both a
     /// port and a bus carry them.
-    color: Color,
-    text_color: Color,
+    style: Style,
     port: Option<PortIdentity>,
 }
 
@@ -460,8 +461,7 @@ impl ConfigModal {
                 Some(Identity {
                     name: p.name.clone(),
                     kind: p.kind,
-                    color: p.color,
-                    text_color: p.text_color,
+                    style: p.style,
                     port: Some(PortIdentity {
                         channel: p.channel,
                         direction: p.direction,
@@ -475,8 +475,7 @@ impl ConfigModal {
                 Some(Identity {
                     name: b.name.clone(),
                     kind: b.kind,
-                    color: b.color,
-                    text_color: b.text_color,
+                    style: b.style,
                     port: None,
                 })
             }

@@ -1642,18 +1642,87 @@ impl fmt::Display for ParseColorError {
 
 impl core::error::Error for ParseColorError {}
 
-/// A color for a port or bus.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PortColor {
-    color: Color,
+/// The pair of colours a port or a bus is drawn with: the band behind its name,
+/// and the colour that name is written in.
+///
+/// They are one value because they only mean anything together — a caller that
+/// sets one and forgets the other leaves a name in the inherited colour on a
+/// band chosen to contrast with something else. Every layer that carries a
+/// colour carries the pair.
+///
+/// [`Color::EMPTY`] means "not chosen" for either half, which is where both
+/// start: see [`Style::port_style`] for what that draws as.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Style {
+    /// The band behind the name.
+    pub color: Color,
+    /// The colour the name is written in.
+    pub text_color: Color,
 }
 
-/// A port style which communicates color.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PortStyle {
-    color: Color,
-    text_color: Color,
+impl Style {
+    /// A style with neither half chosen.
+    pub const EMPTY: Style = Style::new(Color::EMPTY, Color::EMPTY);
+
+    #[inline]
+    pub const fn new(color: Color, text_color: Color) -> Self {
+        Self { color, text_color }
+    }
+
+    /// The custom properties a port or a bus is drawn with.
+    ///
+    /// A half that was never chosen falls back rather than painting: the band
+    /// goes transparent, and the name — along with any glyph beside it — keeps
+    /// whatever colour it would otherwise have had.
+    #[inline]
+    pub fn port_style(self) -> PortStyle {
+        PortStyle(self)
+    }
+
+    /// The custom properties an icon is drawn with.
+    #[inline]
+    pub fn icon_style(self) -> IconStyle {
+        IconStyle(self)
+    }
+
+    /// Apply one half of the pair from a stored configuration value, reporting
+    /// whether it changed anything.
+    ///
+    /// A field that is not one of the two is not this type's to store, and
+    /// reports no change — so a caller can hand the whole match arm over.
+    pub fn set_config(&mut self, field: ConfigField, value: &ConfigValue) -> bool {
+        let target = match field {
+            ConfigField::Color => &mut self.color,
+            ConfigField::TextColor => &mut self.text_color,
+            _ => return false,
+        };
+
+        match as_color(value) {
+            Some(color) if color != *target => {
+                *target = color;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// One half of the pair in the form it is stored in.
+    pub fn config(&self, field: ConfigField) -> Option<String> {
+        let color = match field {
+            ConfigField::Color => self.color,
+            ConfigField::TextColor => self.text_color,
+            _ => return None,
+        };
+
+        Some(color.to_string())
+    }
 }
+
+/// A [`Style`] in the form a port element is drawn from: the custom properties
+/// the stylesheet reads, rather than the pair of colours themselves. Built by
+/// [`Style::port_style`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PortStyle(Style);
 
 #[cfg(feature = "yew")]
 impl IntoPropValue<Option<IString>> for PortStyle {
@@ -1668,19 +1737,52 @@ impl IntoPropValue<IString> for PortStyle {
     fn into_prop_value(self) -> IString {
         use core::fmt::Write;
 
+        let Style { color, text_color } = self.0;
+
         let mut s = String::with_capacity(64);
 
-        if self.color != Color::EMPTY {
-            _ = write!(s, "--port-color: {};", self.color);
+        if color != Color::EMPTY {
+            _ = write!(s, "--port-color: {color};");
         } else {
             _ = write!(s, "--port-color: transparent;");
         }
 
-        if self.text_color != Color::EMPTY {
-            _ = write!(s, " --port-text-color: {};", self.text_color);
-            _ = write!(s, " --icon-color: {};", self.text_color);
+        if text_color != Color::EMPTY {
+            _ = write!(s, " --port-text-color: {text_color};");
         } else {
             _ = write!(s, " --port-text-color: inherit;");
+        }
+
+        s.into()
+    }
+}
+
+/// A [`Style`] in the form a port element is drawn from: the custom properties
+/// the stylesheet reads, rather than the pair of colours themselves. Built by
+/// [`Style::port_style`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IconStyle(Style);
+
+#[cfg(feature = "yew")]
+impl IntoPropValue<Option<IString>> for IconStyle {
+    #[inline]
+    fn into_prop_value(self) -> Option<IString> {
+        Some(self.into_prop_value())
+    }
+}
+
+#[cfg(feature = "yew")]
+impl IntoPropValue<IString> for IconStyle {
+    fn into_prop_value(self) -> IString {
+        use core::fmt::Write;
+
+        let Style { text_color, .. } = self.0;
+
+        let mut s = String::with_capacity(64);
+
+        if text_color != Color::EMPTY {
+            _ = write!(s, " --icon-color: {text_color};");
+        } else {
             _ = write!(s, " --icon-color: currentColor;");
         }
 
@@ -1725,22 +1827,6 @@ impl Color {
     #[inline]
     pub fn alpha(&self) -> u8 {
         (self.0 >> 24) as u8
-    }
-
-    /// The custom properties a port or a bus is drawn with: the band behind its
-    /// name, and the colour the name is written in.
-    ///
-    /// The two are emitted together because they are always set together — a
-    /// caller that sets one and forgets the other leaves a name in the inherited
-    /// colour on a band chosen to contrast with something else.
-    ///
-    /// [`Color::EMPTY`] means "not chosen" for either: the band goes
-    /// transparent and the name keeps whatever colour it would have had.
-    pub fn port_style(self, text: Color) -> PortStyle {
-        PortStyle {
-            color: self,
-            text_color: text,
-        }
     }
 
     /// Get the luminance of the color.

@@ -6,9 +6,9 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
-    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PortId, SampleTarget,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
+    ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PortId, SampleTarget, Style,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -178,6 +178,7 @@ impl Shared {
                 b.order,
                 b.name.clone(),
                 b.kind,
+                b.style,
                 State {
                     gain: b.gain,
                     mute: b.mute,
@@ -510,8 +511,7 @@ impl<'a> SharedState<'a> {
                 name,
                 Channel::Mono,
                 kind,
-                Color::default(),
-                Color::default(),
+                Style::default(),
             ),
         );
 
@@ -1732,10 +1732,8 @@ pub struct Bus {
     pub(crate) order: u32,
     /// The name of the bus.
     pub(crate) name: String,
-    /// The color the bus is banded with.
-    pub(crate) color: Color,
-    /// The color the bus's name is written in.
-    pub(crate) text_color: Color,
+    /// The colours the bus is drawn with.
+    pub(crate) style: Style,
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
@@ -1776,6 +1774,7 @@ impl Bus {
             order,
             name,
             kind,
+            Style::default(),
             State {
                 gain: 1.0,
                 mute: false,
@@ -1806,20 +1805,7 @@ impl Bus {
                 }
                 _ => false,
             },
-            ConfigField::Color => match api::as_color(value) {
-                Some(color) if color != self.color => {
-                    self.color = color;
-                    true
-                }
-                _ => false,
-            },
-            ConfigField::TextColor => match api::as_color(value) {
-                Some(color) if color != self.text_color => {
-                    self.text_color = color;
-                    true
-                }
-                _ => false,
-            },
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             // A bus is a mix rather than a place in the graph, so it has no
             // channel; anything else is not its configuration at all.
             _ => false,
@@ -1830,8 +1816,7 @@ impl Bus {
     pub(crate) fn config(&self, field: ConfigField) -> Option<ConfigValue> {
         let value = match field {
             ConfigField::Name => self.name.clone(),
-            ConfigField::Color => self.color.to_string(),
-            ConfigField::TextColor => self.text_color.to_string(),
+            ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             _ => return None,
         };
 
@@ -1843,6 +1828,7 @@ impl Bus {
         order: u32,
         name: String,
         kind: Kind,
+        style: Style,
         state: State,
         balance: f32,
         meter_insertion: Insertion,
@@ -1852,8 +1838,7 @@ impl Bus {
             id,
             order,
             name,
-            color: Color::default(),
-            text_color: Color::default(),
+            style,
             kind,
             state,
             balance,
@@ -2264,10 +2249,8 @@ pub struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// The color the port is banded with.
-    pub(crate) color: Color,
-    /// The color the port's name is written in.
-    pub(crate) text_color: Color,
+    /// The colours the port is drawn with.
+    pub(crate) style: Style,
     /// The port state.
     pub(crate) state: State,
     /// The input trim, as a linear gain: a correction applied at the head of the
@@ -2304,8 +2287,7 @@ impl Port {
         name: String,
         channel: Channel,
         kind: Kind,
-        color: Color,
-        text_color: Color,
+        style: Style,
     ) -> Self {
         Self::from_state(
             direction,
@@ -2314,8 +2296,7 @@ impl Port {
             name,
             channel,
             kind,
-            color,
-            text_color,
+            style,
             State {
                 gain: 1.0,
                 mute: false,
@@ -2338,8 +2319,7 @@ impl Port {
         name: String,
         channel: Channel,
         kind: Kind,
-        color: Color,
-        text_color: Color,
+        style: Style,
         state: State,
         trim: f32,
         balance: f32,
@@ -2353,8 +2333,7 @@ impl Port {
             name,
             channel,
             kind,
-            color,
-            text_color,
+            style,
             analyze,
             meter_insertion,
             control: AtomicState::shared(state),
@@ -2393,20 +2372,7 @@ impl Port {
                 }
                 _ => false,
             },
-            ConfigField::Color => match api::as_color(value) {
-                Some(color) if color != self.color => {
-                    self.color = color;
-                    true
-                }
-                _ => false,
-            },
-            ConfigField::TextColor => match api::as_color(value) {
-                Some(color) if color != self.text_color => {
-                    self.text_color = color;
-                    true
-                }
-                _ => false,
-            },
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             // Anything else is not a port's configuration.
             _ => false,
         }
@@ -2417,8 +2383,7 @@ impl Port {
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Channel => self.channel.as_prop_value().into_owned(),
-            ConfigField::Color => self.color.to_string(),
-            ConfigField::TextColor => self.text_color.to_string(),
+            ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             _ => return None,
         };
 

@@ -14,9 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
-    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
-    PortId,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
+    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -160,10 +159,13 @@ fn port_config_ops(p: &Port) -> impl Iterator<Item = Op> + '_ {
             ConfigField::Channel,
             ConfigValue::Text(p.channel.as_prop_value().into_owned()),
         ),
-        (ConfigField::Color, ConfigValue::Text(p.color.to_string())),
+        (
+            ConfigField::Color,
+            ConfigValue::Text(p.style.color.to_string()),
+        ),
         (
             ConfigField::TextColor,
-            ConfigValue::Text(p.text_color.to_string()),
+            ConfigValue::Text(p.style.text_color.to_string()),
         ),
     ]
     .into_iter()
@@ -179,10 +181,13 @@ fn port_config_ops(p: &Port) -> impl Iterator<Item = Op> + '_ {
 fn bus_config_ops(b: &Bus) -> impl Iterator<Item = Op> + '_ {
     [
         (ConfigField::Name, ConfigValue::Text(b.name.clone())),
-        (ConfigField::Color, ConfigValue::Text(b.color.to_string())),
+        (
+            ConfigField::Color,
+            ConfigValue::Text(b.style.color.to_string()),
+        ),
         (
             ConfigField::TextColor,
-            ConfigValue::Text(b.text_color.to_string()),
+            ConfigValue::Text(b.style.text_color.to_string()),
         ),
     ]
     .into_iter()
@@ -1195,8 +1200,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             // filled in from the configuration table below.
             channel: Channel::default(),
             kind,
-            color: Color::default(),
-            text_color: Color::default(),
+            style: Style::default(),
             name: String::new(),
             gain: gain as f32,
             trim: api::clamp_trim(trim as f32),
@@ -1229,8 +1233,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             Bus {
                 id,
                 name: String::new(),
-                color: Color::default(),
-                text_color: Color::default(),
+                style: Style::default(),
                 order: ord as u32,
                 kind,
                 gain: gain as f32,
@@ -1639,7 +1642,7 @@ mod tests {
         assert_eq!(p.name, "Test");
         assert_eq!(p.direction, Direction::Input);
         assert_eq!(p.channel, Channel::FrontLeft);
-        assert_eq!(p.text_color, "#aabbcc".parse().unwrap());
+        assert_eq!(p.style.text_color, "#aabbcc".parse().unwrap());
         assert_eq!(p.kind, Kind::Stereo);
         assert_eq!(p.order, 3);
         assert!(p.mute);

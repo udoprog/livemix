@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
-    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
-    PortId,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
+    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, Style,
 };
 
 use crate::shared;
@@ -54,8 +53,7 @@ impl Config {
             Bus {
                 id: main_bus_id,
                 name: String::from("main"),
-                color: Color::default(),
-                text_color: Color::default(),
+                style: Style::default(),
                 order: 0,
                 kind: Kind::Stereo,
                 gain: 1.0,
@@ -87,10 +85,8 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// The color the port is banded with.
-    pub(crate) color: Color,
-    /// The color the port's name is written in.
-    pub(crate) text_color: Color,
+    /// The colours the port is drawn with.
+    pub(crate) style: Style,
     /// The name of the output port.
     pub(crate) name: String,
     /// The volume of the port.
@@ -134,15 +130,8 @@ impl Port {
                     self.channel = channel;
                 }
             }
-            ConfigField::Color => {
-                if let Some(color) = api::as_color(value) {
-                    self.color = color;
-                }
-            }
-            ConfigField::TextColor => {
-                if let Some(color) = api::as_color(value) {
-                    self.text_color = color;
-                }
+            ConfigField::Color | ConfigField::TextColor => {
+                self.style.set_config(field, value);
             }
             _ => {}
         }
@@ -156,8 +145,7 @@ impl Port {
             self.name.clone(),
             self.channel,
             self.kind,
-            self.color,
-            self.text_color,
+            self.style,
             shared::State {
                 gain: self.gain,
                 mute: self.mute,
@@ -240,10 +228,8 @@ pub(crate) struct Bus {
     pub(crate) id: BusId,
     /// The name of the bus.
     pub(crate) name: String,
-    /// The color the bus is banded with.
-    pub(crate) color: Color,
-    /// The color the bus's name is written in.
-    pub(crate) text_color: Color,
+    /// The colours the bus is drawn with.
+    pub(crate) style: Style,
     /// Explicit ordering of the bus.
     pub(crate) order: u32,
     /// The channel layout of the bus: how wide its mix is, and the default
@@ -283,15 +269,8 @@ impl Bus {
                     self.name = name.to_owned();
                 }
             }
-            ConfigField::Color => {
-                if let Some(color) = api::as_color(value) {
-                    self.color = color;
-                }
-            }
-            ConfigField::TextColor => {
-                if let Some(color) = api::as_color(value) {
-                    self.text_color = color;
-                }
+            ConfigField::Color | ConfigField::TextColor => {
+                self.style.set_config(field, value);
             }
             _ => {}
         }

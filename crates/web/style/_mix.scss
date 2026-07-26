@@ -13,6 +13,7 @@ port {
     align-items: center;
     justify-content: center;
     height: $input-height;
+    gap: 0.25em;
 
     background-color: var(--port-color, transparent);
     color: var(--port-text-color, inherit);
@@ -25,8 +26,8 @@ port {
         }
     }
 
-    > .icon:not(:last-child) {
-        margin-left: 0.25em;
+    > .icon {
+        height: 50%;
     }
 }
 

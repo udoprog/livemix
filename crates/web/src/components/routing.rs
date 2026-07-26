@@ -202,7 +202,7 @@ impl Component for Routing {
                                     <section class="rows">
                                         <PortLink
                                             to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
-                                            style={from.color.port_style(from.text_color)}
+                                            style={from.style.port_style()}
                                             title={format!("Only show all routes related to `{}`", from.name)}>
                                             {from.channel_label(from_channel)}
                                         </PortLink>
@@ -249,7 +249,7 @@ impl Component for Routing {
                                 <section class="rows">
                                     <PortLink
                                         to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
-                                        style={to.color.port_style(to.text_color)}
+                                        style={to.style.port_style()}
                                         title={format!("Only show all routes related to `{}`", to.name)}>
                                         {to.channel_label(to_channel)}
                                     </PortLink>

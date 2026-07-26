@@ -536,8 +536,7 @@ impl Component for Mix {
                                     {onbalance}
                                     disabled={!ctx.props().ready}
                                     name={p.name.clone()}
-                                    color={p.color}
-                                    text_color={p.text_color}
+                                    style={p.style}
                                     channel={p.channel}
                                     channels={p.kind.channels()}
                                     sample_source={SampleSource::Port(port_id)}
@@ -651,8 +650,7 @@ impl Component for Mix {
                         {onbalance}
                         disabled={!ctx.props().ready}
                         name={bus.name.clone()}
-                        color={bus.color}
-                        text_color={bus.text_color}
+                        style={bus.style}
                         channels={bus.kind.channels()}
                         sample_source={SampleSource::Bus(bus_id)}
                         {onmute}
@@ -722,8 +720,7 @@ impl Component for Mix {
                         {onbalance}
                         disabled={!ctx.props().ready}
                         name={from.name.clone()}
-                        color={from.color}
-                        text_color={from.text_color}
+                        style={from.style}
                         feeds={bus.name.clone()}
                         channels={from.kind.channels()}
                         sample_source={SampleSource::BusInput(bus_id, port)}
