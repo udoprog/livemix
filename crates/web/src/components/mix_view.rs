@@ -1,10 +1,9 @@
 //! What the mixer is showing, and whether it may be rearranged.
 //!
 //! None of this belongs to the model: it is how one browser is looking at the
-//! model right now. It lives above the surface all the same, because the
-//! controls for it do not sit on the surface — the group filters are in the
-//! status bar, nowhere near the strips they hide — so the mixer and the status
-//! bar have to be looking at the same thing.
+//! model right now. It lives above the surface all the same, because it is
+//! persisted like a setting — the surface comes back the way it was left — and
+//! because the mixer is not the only thing that has ever needed to read it.
 
 use serde::{Deserialize, Serialize};
 use yew::prelude::*;

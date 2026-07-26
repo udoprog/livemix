@@ -4,11 +4,12 @@ use std::slice;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
+use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PortId, SampleTarget, Style,
+    ControlTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
+    PluginKind, PortId, SampleTarget, Style,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -228,6 +229,15 @@ impl Shared {
                     health: Health::default(),
                 }),
                 graph_rate: AtomicU32::new(0),
+                graph_quantum: AtomicU32::new(0),
+                graph_config: Mutex::new(
+                    config
+                        .config
+                        .get(GraphConfig::KEY)
+                        .and_then(|payload| GraphConfig::decode(payload))
+                        .unwrap_or_default(),
+                ),
+                graph_clock: Mutex::new(GraphClock::default()),
                 config: Mutex::new(config.config.clone()),
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
@@ -346,6 +356,15 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
+            // The one key the server acts on rather than merely stores is
+            // decoded here, where it is written, so that everything downstream —
+            // including the audio backend's control plane — reads a typed value.
+            // A payload this build cannot read falls back to wanting nothing,
+            // which leaves the graph alone.
+            if key == GraphConfig::KEY {
+                *self.inner.graph_config.lock() = GraphConfig::decode(&payload).unwrap_or_default();
+            }
+
             config.insert(key.clone(), payload);
         }
 
@@ -427,6 +446,51 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn graph_rate(&self) -> u32 {
         self.inner.graph_rate.load(Ordering::Relaxed)
+    }
+
+    /// Publish the frames per cycle the graph is running. See
+    /// [`SharedState::set_graph_rate`].
+    #[inline]
+    pub(crate) fn set_graph_quantum(&self, quantum: u32) {
+        self.inner.graph_quantum.store(quantum, Ordering::Relaxed);
+    }
+
+    /// Frames per cycle the graph is running, or `0` before the first cycle.
+    #[inline]
+    pub(crate) fn graph_quantum(&self) -> u32 {
+        self.inner.graph_quantum.load(Ordering::Relaxed)
+    }
+
+    /// What livemix wants of the graph clock.
+    #[inline]
+    pub(crate) fn graph_config(&self) -> GraphConfig {
+        *self.inner.graph_config.lock()
+    }
+
+    /// Publish something the audio backend has learned about the graph clock.
+    ///
+    /// Read-modify-write because the parts arrive separately: the daemon's
+    /// settings when it reports them, the negotiated format when a port finishes
+    /// negotiating.
+    #[inline]
+    pub(crate) fn update_graph_clock(&self, f: impl FnOnce(&mut GraphClock)) {
+        f(&mut self.inner.graph_clock.lock());
+    }
+
+    /// What is known about the graph clock.
+    #[inline]
+    pub(crate) fn graph_clock(&self) -> GraphClock {
+        *self.inner.graph_clock.lock()
+    }
+
+    /// Ask the audio backend to write the graph's forced quantum once, now.
+    ///
+    /// A command rather than a setting: nothing about it is stored, and it is
+    /// answered even when enforcement is off — which is the whole point of the
+    /// button behind it. `None` releases the graph.
+    #[inline]
+    pub(crate) fn force_quantum(&self, quantum: Option<u32>) {
+        self.inner.notify(ClientEvent::ForceQuantum(quantum));
     }
 
     /// Set the volume for a port.
@@ -1514,6 +1578,18 @@ pub(super) struct Inner {
     // each cycle. Zero until the graph has started. Read by the web layer so the
     // UI can label spectrum frequencies.
     graph_rate: AtomicU32,
+    // Frames per cycle the graph is running, published the same way and for the
+    // same reason: it is what the last cycle actually saw, not what anything was
+    // configured to want.
+    graph_quantum: AtomicU32,
+    // What livemix wants of the graph clock, kept typed beside the JSON it is
+    // stored as. Decoded once where it is written so the audio backend never has
+    // to parse anything to find out what it is enforcing.
+    graph_config: Mutex<GraphConfig>,
+    // What the daemon says about the graph clock, and what livemix negotiated
+    // within it. Written by the audio backend from the control plane only, so a
+    // plain mutex is no risk to a cycle.
+    graph_clock: Mutex<GraphClock>,
     // Application-level JSON configuration, persisted by key.
     config: Mutex<BTreeMap<String, String>>,
     ports: Mutex<HashMap<PortId, Port>>,
@@ -2443,6 +2519,22 @@ pub(crate) struct ExternalPort {
     pub(crate) direction: Direction,
     /// The `object.path` of the port, if known.
     pub(crate) object_path: Option<String>,
+}
+
+/// What is known about the graph clock, beyond what the last cycle saw.
+///
+/// The live quantum and rate are not here: they are read from every cycle and so
+/// live in their own atomics (see [`SharedState::graph_quantum`]). These are the
+/// things the daemon or a negotiation told us once, and which no cycle revisits.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct GraphClock {
+    /// The daemon's own clock settings, as last reported.
+    pub(crate) settings: GraphSettings,
+    /// Whether those settings can be written — that is, whether a quantum can be
+    /// enforced at all. False until the daemon's `settings` object is bound.
+    pub(crate) writable: bool,
+    /// The sample format livemix's ports negotiated, once one has.
+    pub(crate) format: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]

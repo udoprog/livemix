@@ -10,9 +10,15 @@ use crate::components::{ControlGroupMembers, Meter, Readout, Rotary, SampleSourc
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
+use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";
 const MAX: u32 = 1000;
+
+/// One notch of the wheel on a fader: a two-hundredth of its travel, which is
+/// about a fifth of a decibel over the region a fader is ridden in. This is the
+/// notch every other control here is scaled against.
+const NOTCH: Notch = Notch::new(5);
 
 pub(crate) enum Msg {
     SetInput(u32),
@@ -349,22 +355,8 @@ impl Component for Slider {
             let value = self.gain.get();
 
             ctx.link().batch_callback(move |e: WheelEvent| {
-                if e.ctrl_key() {
-                    return None;
-                }
-
-                // Shift is the fine-adjust modifier: it slows the wheel to a
-                // single step rather than speeding it up.
-                let delta = if e.shift_key() { 1 } else { 5 };
-
-                let value = match e.delta_y() {
-                    v if v >= 1f64 => value.saturating_sub(delta),
-                    v if v <= -1f64 => value.saturating_add(delta).min(MAX),
-                    _ => return None,
-                };
-
-                e.prevent_default();
-                Some(Msg::SetInput(value))
+                let steps = NOTCH.steps(&e)?;
+                Some(Msg::SetInput(value.saturating_add_signed(steps).min(MAX)))
             })
         };
 
@@ -810,7 +802,7 @@ impl Component for Slider {
                 min={gain::TRIM_MIN}
                 max={gain::TRIM_MAX}
                 // A tenth of a dB per notch is too fine to aim with, so the
-                // wheel steps whole dB.
+                // wheel steps whole dB, and two tenths on the fine pass.
                 step={10}
                 disabled={ctx.props().disabled || !has_trim}
                 class={classes!((!has_trim).then_some("unavailable"))}

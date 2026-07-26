@@ -41,6 +41,13 @@ impl ClientNotify {
 pub enum ClientEvent {
     /// An application-level JSON configuration value changed.
     ConfigChanged(String),
+    /// Write the graph's forced quantum now, or release it with `None`.
+    ///
+    /// The one command among these events: everything else says what changed and
+    /// leaves each observer to decide what that means, while this asks the audio
+    /// backend — the only client holding a PipeWire connection — to do something
+    /// once. Nothing about it is persisted.
+    ForceQuantum(Option<u32>),
     /// A port has been added.
     PortUpdated(PortId),
     /// One of a port's configuration values changed. Carried by key rather than

@@ -78,6 +78,80 @@ impl PortMapping {
     }
 }
 
+/// The name a negotiated sample format is reported under, or `None` for one
+/// livemix would not have accepted anyway.
+///
+/// Named rather than formatted so the value can be published without allocating.
+/// Only the two the mixer accepts are spelled out; see [`audio_format`].
+fn format_name(format: id::AudioFormat) -> Option<&'static str> {
+    match format {
+        id::AudioFormat::F32P => Some("F32P"),
+        id::AudioFormat::F32 => Some("F32"),
+        _ => None,
+    }
+}
+
+/// Publish what the daemon says about the graph clock, and whether it can be
+/// told otherwise.
+///
+/// Logged as well as published: what the graph is running is the first thing
+/// wanted when latency is in question, and it should not take a browser to see
+/// it. Only called when something actually changed, so this stays a handful of
+/// lines per session.
+fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
+    let settings = *stream.graph_settings();
+    let writable = stream.can_force_graph_quantum();
+
+    tracing::info!(
+        quantum = ?settings.quantum,
+        forced_quantum = ?settings.forced_quantum(),
+        rate = ?settings.rate,
+        forced_rate = ?settings.forced_rate(),
+        min_quantum = ?settings.min_quantum,
+        max_quantum = ?settings.max_quantum,
+        quantum_limit = ?settings.quantum_limit,
+        writable,
+        "Graph clock settings"
+    );
+
+    client.shared().update_graph_clock(|clock| {
+        clock.settings = settings;
+        clock.writable = writable;
+    });
+}
+
+/// Bring the graph to the quantum livemix wants, if it is set to insist on it.
+///
+/// Wanting no particular quantum is an opinion too: what it asks for is a graph
+/// that is not forced at all, so enforcing it releases a force somebody else has
+/// put on rather than leaving it standing.
+///
+/// The comparison is against what the daemon holds rather than against what was
+/// written last, because the case worth handling is precisely the one where
+/// something else has changed it since.
+fn enforce_quantum(client: &SharedClient, stream: &mut Stream) -> Result<()> {
+    let config = client.shared().graph_config();
+
+    if !config.enforce {
+        return Ok(());
+    }
+
+    if stream.graph_settings().forced_quantum() == config.quantum {
+        return Ok(());
+    }
+
+    if !stream.force_graph_quantum(config.quantum)? {
+        // Nothing to write to yet. The settings object arrives shortly after
+        // connecting and brings its own event, which comes back through here.
+        tracing::debug!(
+            wanted = ?config.quantum,
+            "Graph settings not available to enforce a quantum"
+        );
+    }
+
+    Ok(())
+}
+
 /// Narrow a negotiated PipeWire format down to what the mixer needs, or `None`
 /// if it is not something we can process.
 ///
@@ -236,8 +310,13 @@ where
                         .context("Processing node")?;
 
                     // Publish the negotiated sample rate so the web layer can
-                    // label spectrum frequencies. Cheap relaxed store per cycle.
+                    // label spectrum frequencies, and the quantum beside it so it
+                    // can report the latency the graph is actually running at.
+                    // Cheap relaxed stores per cycle.
                     self.client.shared().set_graph_rate(self.inner.graph_rate);
+                    self.client
+                        .shared()
+                        .set_graph_quantum(self.inner.duration as u32);
 
                     if self.inner.publish_timings && !self.inner.timings.is_empty() {
                         self.inner.publish_timings = false;
@@ -280,6 +359,14 @@ where
                                 let negotiated =
                                     param.value.as_ref().read::<object::AudioFormat>()?;
 
+                                // Every port negotiates the same thing, so this
+                                // is the graph's format as much as this port's.
+                                let name = format_name(negotiated.format);
+
+                                self.client
+                                    .shared()
+                                    .update_graph_clock(|clock| clock.format = name);
+
                                 self.inner.set_format(
                                     client_direction(direction),
                                     PortIndex::new(port_id.index() as u32),
@@ -318,6 +405,16 @@ where
                 }
                 StreamEvent::GraphLinkRemoved { object } => {
                     self.bridge.note_graph_link_removed(object);
+                }
+                StreamEvent::GraphSettingsChanged => {
+                    publish_graph_clock(self.client, &self.stream);
+
+                    // The settings changing is how a graph moved off the wanted
+                    // quantum becomes known, whether it was the daemon, another
+                    // client, or this one that moved it. Enforcement is therefore
+                    // driven from here rather than on a timer: it re-applies
+                    // exactly when there is something to re-apply.
+                    enforce_quantum(self.client, &mut self.stream)?;
                 }
                 _ => {
                     // Other events, ignore.
@@ -1053,7 +1150,21 @@ impl Bridge {
                     // Always followed by a `PluginsChanged` for the same host,
                     // which is what adopts the chain the removal left behind.
                 }
+                // The wanted quantum is the one application setting the graph
+                // cares about. Enforcement is re-evaluated rather than applied:
+                // the setting may just as well have been switched off.
+                ClientEvent::ConfigChanged(key) if key.as_str() == api::GraphConfig::KEY => {
+                    enforce_quantum(client, stream)?;
+                }
                 ClientEvent::ConfigChanged(_) => { /* not interested */ }
+                ClientEvent::ForceQuantum(quantum) => {
+                    if !stream.force_graph_quantum(quantum)? {
+                        tracing::warn!(
+                            ?quantum,
+                            "Cannot write the graph quantum: no graph settings bound"
+                        );
+                    }
+                }
                 // A name and a colour are how a port or a bus is drawn, not how
                 // it is mixed. The one keyed value the graph does care about is
                 // a port's channel, which reaches it through `PortUpdated`.

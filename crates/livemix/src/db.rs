@@ -737,8 +737,12 @@ impl Db {
                 | ClientEvent::ExternalPortRemoved(_)
                 | ClientEvent::RuntimeLinksChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
-                | ClientEvent::AnalyzerViewRemoved { .. } => {
-                    // Live-only graph state; never persisted.
+                | ClientEvent::AnalyzerViewRemoved { .. }
+                | ClientEvent::ForceQuantum(_) => {
+                    // Live-only graph state, and the command that writes the
+                    // graph's quantum. What livemix *wants* of the clock is
+                    // persisted as a config row like any other setting; the act
+                    // of imposing it is not a thing to store.
                 }
             }
         }

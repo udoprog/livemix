@@ -290,9 +290,11 @@ async fn handler(
                     }))?;
                 }
                 ClientEvent::AnalyzerSettingChanged { .. }
-                | ClientEvent::AnalyzerViewRemoved { .. } => {
-                    // This web connection originated analyzer requirements; the
-                    // audio backend is their only observer.
+                | ClientEvent::AnalyzerViewRemoved { .. }
+                | ClientEvent::ForceQuantum(_) => {
+                    // Originated here and addressed to the audio backend, which
+                    // is the only client holding a PipeWire connection to act on
+                    // it. What came of it arrives as a graph clock update.
                 }
             }
         }
@@ -444,6 +446,32 @@ async fn handler(
         })
     }
 
+    /// What the graph clock is doing, gathered from the cells the audio backend
+    /// publishes into.
+    ///
+    /// The live quantum and rate are what the last cycle saw; everything else is
+    /// what the daemon says it will allow. Zero reads as "no cycle yet" rather
+    /// than as a quantum of nothing.
+    fn graph_clock_event(client: &SharedClient) -> api::GraphClockEvent {
+        let shared = client.shared();
+        let clock = shared.graph_clock();
+        let settings = clock.settings;
+
+        api::GraphClockEvent {
+            quantum: Some(shared.graph_quantum()).filter(|&q| q != 0),
+            rate: Some(shared.graph_rate()).filter(|&r| r != 0),
+            format: clock.format.map(str::to_owned),
+            default_quantum: settings.quantum,
+            default_rate: settings.rate,
+            forced_quantum: settings.forced_quantum(),
+            forced_rate: settings.forced_rate(),
+            min_quantum: settings.min_quantum,
+            max_quantum: settings.max_quantum,
+            quantum_limit: settings.quantum_limit,
+            writable: clock.writable,
+        }
+    }
+
     /// The wire form of a plugin instance, settings and all.
     fn plugin_event(host: api::ChainHost, p: &shared::Plugin) -> api::StateEvent {
         api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
@@ -471,6 +499,13 @@ async fn handler(
         client.initialize();
         server.broadcast(api::StateEvent::Connected)?;
         server_updates(&mut server, &client)?;
+
+        // Stated up front rather than waited for: what the graph is running is
+        // part of the picture a client needs before it draws anything, and the
+        // clock changes far too rarely to be worth a place in the event flow.
+        let mut last_clock = graph_clock_event(&client);
+        server.broadcast(api::StateEvent::GraphClockUpdated(last_clock.clone()))?;
+
         server.broadcast(api::StateEvent::Started)?;
 
         let mut samples = Vec::new();
@@ -500,6 +535,17 @@ async fn handler(
                             output_inactive: t.health.output_inactive,
                         },
                     }))?;
+
+                    // Polled on the same tick rather than pushed from the audio
+                    // thread: a quantum change is rare, and a client that hears
+                    // about it a moment late has lost nothing. Only differences
+                    // go out, so a settled graph costs one comparison a second.
+                    let clock = graph_clock_event(&client);
+
+                    if clock != last_clock {
+                        last_clock = clock.clone();
+                        server.broadcast(api::StateEvent::GraphClockUpdated(clock))?;
+                    }
                 }
                 _ = client.samples_notified() => {
                     samples.clear();
@@ -1038,6 +1084,21 @@ impl ws::Handler for MyHandler {
                         .set_config(request.key, request.payload);
                 }
 
+                outgoing.write(api::Empty);
+            }
+            api::Request::ForceQuantum => {
+                let Some(request) = incoming.read::<api::ForceQuantumRequest>() else {
+                    return Ok(());
+                };
+
+                // Clamped to what livemix can mix, the same as a stored wanted
+                // quantum is: a graph forced past that would hand every cycle a
+                // block the mixer has no buffers for.
+                let quantum = request.quantum.map(|quantum| {
+                    quantum.clamp(api::GraphConfig::MIN_QUANTUM, api::GraphConfig::MAX_QUANTUM)
+                });
+
+                self.client.shared().force_quantum(quantum);
                 outgoing.write(api::Empty);
             }
             api::Request::AddGraphLink => {

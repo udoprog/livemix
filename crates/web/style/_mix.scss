@@ -597,8 +597,16 @@ workspace {
     padding: $padding;
 
     // The toolbar is the one thing on the surface that is not a strip: it
-    // unlocks the surface and says how much of it is shown at a time.
+    // unlocks the surface, says which groups of strips are on it, and says how
+    // many of each are shown at a time. Three decisions, so three groups side by
+    // side rather than one bar of buttons that all look equally related — and
+    // they wrap rather than shrink when the window cannot hold the row.
     .mix-toolbar {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: $gap;
         width: fit-content;
     }
 

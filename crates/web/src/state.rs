@@ -825,6 +825,13 @@ pub(crate) struct GlobalTimings {
     pub(crate) health: GlobalHealth,
 }
 
+/// What the graph clock is doing, mirrored from the server.
+///
+/// Held as the wire event rather than unpacked into a model of its own: every
+/// field is a reading with nothing derived from it, and the one thing the UI does
+/// compute — the latency a quantum amounts to — needs two of them together.
+pub(crate) type GlobalClock = api::GraphClockEvent;
+
 /// DSP health counters, mirrored from the backend as monotonic cumulative
 /// totals. "Reset" in the UI is a baseline subtraction (see [`Self::since`]),
 /// so the backend never has to be told to zero them.
@@ -885,6 +892,7 @@ struct GlobalState {
     ports: RefCell<ById<PortId, Port>>,
     buses: RefCell<ById<BusId, Bus>>,
     timings: RefCell<GlobalTimings>,
+    clock: RefCell<GlobalClock>,
     control_groups: RefCell<ControlGroups>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
     external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
@@ -900,6 +908,7 @@ impl GlobalState {
             ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
+            clock: RefCell::new(GlobalClock::default()),
             control_groups: RefCell::new(ControlGroups::new()),
             graph_links: RefCell::new(BTreeMap::new()),
             external_ports: RefCell::new(BTreeMap::new()),
@@ -947,6 +956,11 @@ impl Global {
     #[inline]
     pub(crate) fn timings(&self) -> &RefCell<GlobalTimings> {
         &self.state.timings
+    }
+
+    #[inline]
+    pub(crate) fn clock(&self) -> &RefCell<GlobalClock> {
+        &self.state.clock
     }
 
     #[inline]

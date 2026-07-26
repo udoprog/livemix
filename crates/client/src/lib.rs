@@ -49,5 +49,8 @@ pub use self::stats::Stats;
 mod parameters;
 pub use self::parameters::Parameters;
 
+mod settings;
+pub use self::settings::GraphSettings;
+
 mod id;
 pub use self::id::{GlobalId, LocalId};

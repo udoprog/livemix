@@ -19,11 +19,20 @@ use crate::components::plugin_curve;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::Plugin;
+use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
 /// How many steps a continuous parameter's slider has. Fine enough that a drag
 /// feels smooth on a frequency control spanning three decades.
 const STEPS: f64 = 1000.0;
+
+/// One notch of the wheel on a continuous parameter. The same notch a fader
+/// takes over the same thousand steps, so the gesture goes the same distance
+/// wherever on the surface it is made.
+const NOTCH: Notch = Notch::new(5);
+
+/// One notch on a count, which counts whole things and so steps by one of them.
+const COUNT_NOTCH: Notch = Notch::new(1);
 
 /// How many parameter edits may be in flight before the oldest is forgotten.
 ///
@@ -1061,14 +1070,23 @@ impl Plugins {
                     Msg::SetParam(id, param, count as f32)
                 });
 
+                let count = value.round();
+
+                let onwheel = link.batch_callback(move |e: WheelEvent| {
+                    let steps = COUNT_NOTCH.steps(&e)?;
+                    let count = (count + steps as f32).clamp(param.min, param.max);
+                    Some(Msg::SetParam(id, param, count))
+                });
+
                 html! {
                     <input
                         type="range"
                         min={param.min.to_string()}
                         max={param.max.to_string()}
                         step="1"
-                        value={value.round().to_string()}
+                        value={count.to_string()}
                         {oninput}
+                        {onwheel}
                     />
                 }
             }
@@ -1082,13 +1100,25 @@ impl Plugins {
                     Msg::SetParam(id, param, from_slider(param, position))
                 });
 
+                // Nudged in slider positions rather than in the parameter's own
+                // unit, so a notch is the same fraction of the travel at either
+                // end of a control that is logarithmic in the middle of it.
+                let position = to_slider(param, value);
+
+                let onwheel = link.batch_callback(move |e: WheelEvent| {
+                    let steps = NOTCH.steps(&e)?;
+                    let position = (position + f64::from(steps)).clamp(0.0, STEPS);
+                    Some(Msg::SetParam(id, param, from_slider(param, position)))
+                });
+
                 html! {
                     <input
                         type="range"
                         min="0"
                         max={STEPS.to_string()}
-                        value={to_slider(param, value).to_string()}
+                        value={position.to_string()}
                         {oninput}
+                        {onwheel}
                     />
                 }
             }

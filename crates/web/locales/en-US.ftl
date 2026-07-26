@@ -19,6 +19,7 @@ status-dsp-avg = Average cycle
 status-dsp-max = Slowest cycle
 status-health = Health
 status-meters = Meter settings
+status-clock = Graph clock — buffer size, sample rate and format
 status-health-reset = Reset counters
 status-health-input-xruns = Input xruns
 status-health-input-xruns-hint = A connected source had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind.
@@ -33,7 +34,7 @@ status-health-output-stalled-hint = A downstream sink had not read the block it 
 status-health-output-inactive = Output inactive
 status-health-output-inactive-hint = An output port took no part in the cycle because its format was not negotiated or it had no buffers yet, so its peers re-read the previous block. Expected briefly while a link is being set up; sustained counts mean a port never finished negotiating.
 
-## Mixer (mix.rs, and its filters in the status bar)
+## Mixer (mix.rs, including its toolbar)
 
 mix-show = Show:
 mix-show-inputs = Inputs
@@ -132,6 +133,38 @@ meters-release-hint = How long a meter takes to fall the length of its scale onc
 meters-peak = Peak hold
 meters-peak-hint = How long the peak marker stays at the loudest level seen before it falls back to the bar.
 meters-global-hint = These settings apply to every meter in the mixer, so meters can be read against each other.
+
+## Graph clock (clock_config_modal.rs)
+
+clock-title = Graph clock
+clock-unknown = Not known yet
+clock-quantum = Quantum
+clock-rate = Sample rate
+clock-format = Format
+clock-forced = Forced quantum
+clock-not-forced = Not forced
+clock-forced-rate = Forced rate
+clock-default-quantum = Default quantum
+clock-default-rate = Default rate
+clock-limits = Quantum limits
+clock-limits-value = { $min } – { $max } frames, hard limit { $limit }
+clock-frames = { $frames } frames
+clock-frames-latency = { $frames } frames ({ $ms } ms)
+clock-latency = { $ms } ms
+clock-hz = { $rate } Hz
+clock-wanted = Buffer size
+clock-wanted-hint = { $frames } frames is { $ms } ms of latency at the current rate, each way through the graph.
+clock-wanted-hint-no-rate = Applied once the graph reports the rate it is running at.
+clock-auto = Auto
+clock-auto-hint = Take whatever quantum the graph negotiates. Applying this releases the graph, and enforcing it keeps the graph released.
+clock-enforce = Enforce while running
+clock-enforce-off = Off
+clock-enforce-on = On
+clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it — including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it below.
+clock-apply = Apply once
+clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
+clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits — pick Auto and apply to hand the graph back.
+clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
 
 ## Realtime analyzer (rta.rs)
 
@@ -264,3 +297,4 @@ err-updating-graph-links = Updating graph links
 err-updating-control-groups = Updating control groups
 err-closing-rta = Closing realtime analyzer
 err-saving-layout = Saving mixer layout
+err-forcing-quantum = Setting the graph quantum

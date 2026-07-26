@@ -23,6 +23,11 @@ mod plugins;
 /// processing. This matches PipeWire's default `clock.quantum-limit`.
 pub(crate) const MAX_BLOCK_FRAMES: usize = 8192;
 
+// A quantum livemix asks the graph for is clamped against the wire contract's
+// copy of this limit, so the two must agree: clamping to a larger value would
+// let a cycle arrive with a block no buffer here was provisioned for.
+const _: () = assert!(MAX_BLOCK_FRAMES == api::GraphConfig::MAX_QUANTUM as usize);
+
 pub(crate) mod web;
 
 mod shared;

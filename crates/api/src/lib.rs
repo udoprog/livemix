@@ -20,6 +20,9 @@ pub use self::config_key::{
     ConfigKey, ConfigKeyErrorKind, ConfigSegment, MAX_SEGMENTS, ParseConfigKeyError,
 };
 
+mod graph_config;
+pub use self::graph_config::GraphConfig;
+
 mod language;
 pub use self::language::{Language, ParseLanguageErr};
 
@@ -261,6 +264,12 @@ api::define! {
     pub type SetConfig;
     impl Endpoint for SetConfig {
         impl Request for SetConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type ForceQuantum;
+    impl Endpoint for ForceQuantum {
+        impl Request for ForceQuantumRequest;
         type Response<'de> = Empty;
     }
 
@@ -2639,6 +2648,53 @@ pub struct SetConfigRequest {
     pub payload: String,
 }
 
+/// Write the graph's forced quantum now, once.
+///
+/// Deliberately not a configuration value: what is stored is what livemix
+/// *wants* (see [`GraphConfig`]), while this is the act of imposing it. A client
+/// that has enforcement switched off still needs a way to say "now", and one
+/// that has it on needs a way to hand the graph back.
+#[derive(Debug, Encode, Decode)]
+pub struct ForceQuantumRequest {
+    /// The quantum to force, or `None` to release the graph so it negotiates its
+    /// own again.
+    pub quantum: Option<u32>,
+}
+
+/// What the graph clock is doing, and what the daemon's settings say it may do.
+///
+/// Every field is optional because every one of them is something we were told
+/// rather than something we know: livemix has run no cycle before its first one,
+/// and the daemon's settings are unknown until its `settings` object has been
+/// bound.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct GraphClockEvent {
+    /// Frames per cycle the graph is actually running, as of the last cycle.
+    pub quantum: Option<u32>,
+    /// The rate the graph is actually running at, in Hz.
+    pub rate: Option<u32>,
+    /// The sample format livemix's own ports negotiated, e.g. `F32P`.
+    pub format: Option<String>,
+    /// `clock.quantum` — what drivers settle on when nothing constrains them.
+    pub default_quantum: Option<u32>,
+    /// `clock.rate` — the rate they settle on likewise.
+    pub default_rate: Option<u32>,
+    /// `clock.force-quantum`, with PipeWire's zero-means-nothing collapsed into
+    /// `None`: the quantum the whole graph is currently pinned to, if any.
+    pub forced_quantum: Option<u32>,
+    /// `clock.force-rate`, collapsed the same way.
+    pub forced_rate: Option<u32>,
+    /// `clock.min-quantum` — the floor a negotiated quantum is held to.
+    pub min_quantum: Option<u32>,
+    /// `clock.max-quantum` — the ceiling it is held to.
+    pub max_quantum: Option<u32>,
+    /// `clock.quantum-limit` — the largest quantum the daemon will run at all.
+    pub quantum_limit: Option<u32>,
+    /// Whether the daemon's settings can be written: false until its `settings`
+    /// object has been bound, and while it cannot be, nothing can be enforced.
+    pub writable: bool,
+}
+
 /// A plugin has been added, moved, or otherwise changed structurally.
 ///
 /// Carries the whole instance rather than a delta: an instance is small, and a
@@ -2909,6 +2965,9 @@ pub enum StateEvent {
     PluginRemoved(PluginRemovedEvent),
     /// An application-level configuration value was loaded or changed.
     ConfigUpdated(ConfigUpdatedEvent),
+    /// What the graph clock is doing, and what the daemon will let it do.
+    #[musli(Text, name = "graph-clock-updated")]
+    GraphClockUpdated(GraphClockEvent),
 }
 
 impl StateEvent {
@@ -2938,6 +2997,7 @@ impl StateEvent {
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
             StateEvent::ConfigUpdated(_) => "config-updated",
+            StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
         }
     }
 }

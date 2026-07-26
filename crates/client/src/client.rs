@@ -14,7 +14,7 @@ use system::{ChangeInterest, Interest, RecvBuf, SendBuf};
 use tracing::Level;
 
 use crate::ports::PortParam;
-use crate::{LocalId, Parameters, PortId};
+use crate::{GlobalId, LocalId, Parameters, PortId};
 
 #[derive(Debug)]
 pub struct Client {
@@ -181,6 +181,77 @@ impl Client {
             &mut self.outgoing,
             consts::CORE_ID,
             op::Core::DESTROY,
+            pod.as_ref(),
+        )?;
+        Ok(())
+    }
+
+    /// Bind to a global object seen in the registry, creating a proxy for it
+    /// under `new_id` so its events are delivered and its methods can be called.
+    pub fn registry_bind(
+        &mut self,
+        registry: LocalId,
+        global_id: GlobalId,
+        ty: &str,
+        version: u32,
+        new_id: LocalId,
+    ) -> Result<()> {
+        let mut pod = pod::array();
+
+        pod.as_mut().write_struct(|st| {
+            st.field().write_sized(global_id.into_u32())?;
+            st.field().write_unsized(ty)?;
+            st.field().write_sized(version)?;
+            st.field().write_sized(new_id.into_u32())?;
+            Ok(())
+        })?;
+
+        self.connection.request(
+            &mut self.outgoing,
+            registry.into_u32(),
+            op::Registry::BIND,
+            pod.as_ref(),
+        )?;
+        Ok(())
+    }
+
+    /// Store one value in a metadata object.
+    ///
+    /// A `None` value removes the key instead of storing something empty, which
+    /// is the difference between "no opinion" and "this, specifically" for
+    /// everything reading it — so both are written as an absent pod rather than
+    /// as text.
+    pub fn metadata_set_property(
+        &mut self,
+        id: LocalId,
+        subject: u32,
+        key: &str,
+        ty: Option<&str>,
+        value: Option<&str>,
+    ) -> Result<()> {
+        let mut pod = pod::array();
+
+        pod.as_mut().write_struct(|st| {
+            st.field().write_sized(subject)?;
+            st.field().write_unsized(key)?;
+
+            match ty {
+                Some(ty) => st.field().write_unsized(ty)?,
+                None => st.field().write_none()?,
+            }
+
+            match value {
+                Some(value) => st.field().write_unsized(value)?,
+                None => st.field().write_none()?,
+            }
+
+            Ok(())
+        })?;
+
+        self.connection.request(
+            &mut self.outgoing,
+            id.into_u32(),
+            op::Metadata::SET_PROPERTY,
             pod.as_ref(),
         )?;
         Ok(())

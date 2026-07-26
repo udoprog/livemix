@@ -109,6 +109,8 @@ pub(crate) enum Message {
     ClosingRta,
     #[display("Saving mixer layout")]
     SavingLayout,
+    #[display("Setting the graph quantum")]
+    ForcingQuantum,
 }
 
 impl Message {
@@ -133,6 +135,7 @@ impl Message {
             Message::UpdatingControlGroups => "err-updating-control-groups",
             Message::ClosingRta => "err-closing-rta",
             Message::SavingLayout => "err-saving-layout",
+            Message::ForcingQuantum => "err-forcing-quantum",
         }
     }
 }

@@ -27,7 +27,7 @@ use protocol::ffi;
 use protocol::flags;
 use protocol::id;
 use protocol::ids::IdSet;
-use protocol::op::{self, ClientEvent, ClientNodeEvent, CoreEvent, RegistryEvent};
+use protocol::op::{self, ClientEvent, ClientNodeEvent, CoreEvent, MetadataEvent, RegistryEvent};
 use protocol::types::Header;
 use protocol::{Connection, Properties, prop};
 use slab::Slab;
@@ -40,6 +40,7 @@ use crate::events::{self, ObjectKind, StreamEvent};
 use crate::ports::PortMixInfo;
 use crate::ports::{MixIo, PortMix, PortMixInner, PortParam};
 use crate::ptr::{atomic, volatile};
+use crate::settings::{self, GraphSettings};
 use crate::utils;
 use crate::{
     Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, GraphLinkObjectId, GraphNode,
@@ -67,6 +68,13 @@ pub struct Stream {
     connection_token: Token,
     core: CoreState,
     client: ClientState,
+    /// The proxy the registry itself lives under, which is what a bind is
+    /// addressed to.
+    registry: Option<LocalId>,
+    /// The proxy of the daemon's `settings` metadata object, once bound.
+    settings_metadata: Option<LocalId>,
+    /// The daemon's graph settings, as last reported by that object.
+    settings: GraphSettings,
     registries: Slab<RegistryEntry>,
     id_to_registry: BTreeMap<GlobalId, usize>,
     factories: BTreeMap<String, usize>,
@@ -129,6 +137,9 @@ impl Stream {
             connection_token,
             core: CoreState::default(),
             client,
+            registry: None,
+            settings_metadata: None,
+            settings: GraphSettings::default(),
             registries: Slab::new(),
             id_to_registry: BTreeMap::new(),
             factories: BTreeMap::new(),
@@ -235,7 +246,48 @@ impl Stream {
                         LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
                     self.c.core_get_registry(local_id)?;
                     self.local_id_to_kind.insert(local_id, Kind::Registry);
+                    self.registry = Some(local_id);
                     self.c.core_sync(GET_REGISTRY_SYNC)?;
+                }
+                Op::BindSettings { id } => {
+                    let Some(registry) = self.registry else {
+                        tracing::warn!(?id, "No registry to bind the settings metadata through");
+                        continue;
+                    };
+
+                    // One is enough. The daemon announces a single settings
+                    // object, but a re-announcement must not leak a second proxy
+                    // that would then report every property twice.
+                    if self.settings_metadata.is_some() {
+                        continue;
+                    }
+
+                    let local_id =
+                        LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
+
+                    self.c.registry_bind(
+                        registry,
+                        id,
+                        consts::INTERFACE_METADATA,
+                        consts::METADATA_VERSION,
+                        local_id,
+                    )?;
+
+                    self.local_id_to_kind.insert(local_id, Kind::Metadata);
+                    // A registry bind is answered with properties rather than
+                    // with a bound id, so the mapping this object is cleaned up
+                    // through has to be recorded here.
+                    self.globals.insert(local_id, id);
+                    self.settings_metadata = Some(local_id);
+                    tracing::debug!(?id, ?local_id, "Bound graph settings");
+
+                    // Being able to write the settings at all is itself news,
+                    // and it is news even for a daemon that then reports no key
+                    // this client tracks.
+                    self.note_graph_settings_changed();
+                }
+                Op::GraphSettingsChanged => {
+                    return Ok(Some(StreamEvent::GraphSettingsChanged));
                 }
                 Op::CoreStarted => {
                     return Ok(Some(StreamEvent::Started));
@@ -704,6 +756,57 @@ impl Stream {
         self.globals.by_local(local_id)
     }
 
+    /// The daemon's graph settings, as last reported.
+    ///
+    /// Every field is unknown until the `settings` metadata object has been
+    /// bound, which happens on its own shortly after connecting;
+    /// [`StreamEvent::GraphSettingsChanged`] says when there is something new to
+    /// read.
+    #[inline]
+    pub fn graph_settings(&self) -> &GraphSettings {
+        &self.settings
+    }
+
+    /// Whether the daemon's graph settings can be written at all — that is,
+    /// whether its `settings` object has been bound.
+    #[inline]
+    pub fn can_force_graph_quantum(&self) -> bool {
+        self.settings_metadata.is_some()
+    }
+
+    /// Ask the daemon to force every driver to `quantum` frames per cycle, or
+    /// `None` to stop forcing one.
+    ///
+    /// This is the graph's setting, not livemix's: it moves every node in it,
+    /// which is the point — a mixer at 256 frames behind a device running 1024
+    /// has the device's latency and none of the benefit. Nothing is applied
+    /// locally here. The write comes back as a property event like any other, so
+    /// there is one path by which the forced quantum becomes known whether it was
+    /// us or `pw-metadata` that changed it.
+    ///
+    /// Returns `false` if there is no settings object to write to yet.
+    pub fn force_graph_quantum(&mut self, quantum: Option<u32>) -> Result<bool> {
+        let Some(id) = self.settings_metadata else {
+            return Ok(false);
+        };
+
+        // Zero is how PipeWire spells "not forced"; removing the key would work
+        // too, but a client that reads the settings back should see the same
+        // shape `pw-metadata` leaves behind.
+        let value = quantum.unwrap_or(0).to_string();
+
+        self.c.metadata_set_property(
+            id,
+            settings::GRAPH,
+            settings::CLOCK_FORCE_QUANTUM,
+            None,
+            Some(&value),
+        )?;
+
+        tracing::info!(?quantum, "Forcing graph quantum");
+        Ok(true)
+    }
+
     /// Create a PipeWire link between two ports identified by their global ids.
     ///
     /// The link flows from the output side (`out_node`/`out_port`) to the input
@@ -937,6 +1040,19 @@ impl Stream {
                     }
                 }
             }
+            Kind::Metadata => {
+                let op = MetadataEvent::from_raw(self.header.op());
+                tracing::trace!("Event: {op}");
+
+                match op {
+                    MetadataEvent::PROPERTY => {
+                        self.metadata_property(st).context(op)?;
+                    }
+                    op => {
+                        tracing::warn!(?op, "Metadata unsupported op");
+                    }
+                }
+            }
             Kind::GraphLink(object) => {
                 tracing::trace!(?object, ?self.header, "Unexpected event addressed to a graph link");
             }
@@ -1120,6 +1236,14 @@ impl Stream {
         }
 
         match registry.ty.as_str() {
+            consts::INTERFACE_METADATA => {
+                // Only the daemon's own settings object is of interest; the rest
+                // annotate specific globals. Binding it replays every key it
+                // already holds, so the settings are known without asking.
+                if registry.props.get(prop::METADATA_NAME) == Some(consts::METADATA_SETTINGS) {
+                    self.ops.push_back(Op::BindSettings { id });
+                }
+            }
             consts::INTERFACE_FACTORY => {
                 if let Some(name) = registry.props.get("factory.name") {
                     self.factories.insert(name.to_owned(), index);
@@ -1218,12 +1342,58 @@ impl Stream {
                         });
                     }
                 }
-                Kind::GraphLink(_) => {}
+                Kind::GraphLink(_) | Kind::Metadata => {}
             }
         }
 
         self.registries.insert(registry);
         Ok(())
+    }
+
+    /// One property of the settings metadata object, from anyone who changed it.
+    #[tracing::instrument(skip_all)]
+    fn metadata_property(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
+        let subject = st.read::<u32>()?;
+        let key = st.read::<Option<String>>()?;
+        // The declared type of the value. Everything read here is a number
+        // written as text, and the daemon leaves the type unset for those.
+        let _ = st.read::<Option<String>>()?;
+        let value = st.read::<Option<String>>()?;
+
+        if subject != settings::GRAPH {
+            return Ok(());
+        }
+
+        let changed = match &key {
+            Some(key) => self.settings.set(key, value.as_deref()),
+            // No key at all means every property of this subject was dropped.
+            None => {
+                let had = self.settings != GraphSettings::default();
+                self.settings = GraphSettings::default();
+                had
+            }
+        };
+
+        tracing::trace!(?key, ?value, changed, "Graph setting");
+
+        if changed {
+            self.note_graph_settings_changed();
+        }
+
+        Ok(())
+    }
+
+    /// Queue a settings-changed event unless one is already waiting.
+    ///
+    /// Binding the settings object replays every key it holds, and each one is a
+    /// change as far as this client is concerned. Nobody needs telling ten times
+    /// that the graph settings moved, so a burst collapses into one event.
+    fn note_graph_settings_changed(&mut self) {
+        if matches!(self.ops.back(), Some(Op::GraphSettingsChanged)) {
+            return;
+        }
+
+        self.ops.push_back(Op::GraphSettingsChanged);
     }
 
     #[tracing::instrument(skip_all)]
@@ -1254,6 +1424,15 @@ impl Stream {
                         } else {
                             tracing::info!(?node_id, "Removed client node");
                         }
+                    }
+                    Kind::Metadata => {
+                        // The settings went away with the daemon they belong to.
+                        // Forgetting them rather than keeping the last values
+                        // means nothing reports a quantum as enforced when there
+                        // is no longer anything enforcing it.
+                        self.settings_metadata = None;
+                        self.settings = GraphSettings::default();
+                        self.note_graph_settings_changed();
                     }
                     Kind::GraphLink(_) => {}
                 }
@@ -1867,6 +2046,8 @@ enum Kind {
     Registry,
     ClientNode(ClientNodeId),
     GraphLink(GraphLinkObjectId),
+    /// The daemon's `settings` metadata object.
+    Metadata,
 }
 
 /// A PipeWire link object created by this client.
@@ -1892,6 +2073,11 @@ enum NodeUpdateWhat {
 enum Op {
     CoreHello,
     GetRegistry,
+    /// Bind the daemon's `settings` metadata object, seen in the registry.
+    BindSettings {
+        id: GlobalId,
+    },
+    GraphSettingsChanged,
     CoreStarted,
     Pong {
         id: u32,

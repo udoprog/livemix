@@ -18,6 +18,7 @@ use yew::prelude::*;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
+use crate::wheel::Notch;
 
 /// How far the pointer travels to sweep a knob from one end of its range to the
 /// other. Roughly a strip's height, so a full sweep is one comfortable drag.
@@ -92,7 +93,8 @@ pub(crate) struct Props {
     /// What the knob is, named in front of its value in the hover title.
     pub(crate) name: AttrValue,
     pub(crate) readout: Readout,
-    /// How far one notch of the wheel turns it.
+    /// How far one notch of the wheel turns it. Shift is the fine pass over the
+    /// same travel, here as on the drag; see [`Notch`].
     #[prop_or(1)]
     pub(crate) step: i32,
     #[prop_or_default]
@@ -232,25 +234,11 @@ impl Component for Rotary {
         });
 
         let onwheel = {
-            let step = props.step;
+            let notch = Notch::new(props.step);
 
             link.batch_callback(move |event: WheelEvent| {
-                // Left to the browser: a page that cannot be zoomed is worse
-                // than a knob that cannot be nudged.
-                if event.ctrl_key() {
-                    return None;
-                }
-
-                let step = if event.shift_key() { step * 5 } else { step };
-
-                let value = match event.delta_y() {
-                    d if d >= 1.0 => value - step,
-                    d if d <= -1.0 => value + step,
-                    _ => return None,
-                };
-
-                event.prevent_default();
-                Some(Msg::Set(value))
+                let steps = notch.steps(&event)?;
+                Some(Msg::Set(value.saturating_add(steps)))
             })
         };
 

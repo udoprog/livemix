@@ -75,6 +75,8 @@ pub(crate) enum Msg {
     ToggleBusInputs(BusId),
     /// Unlock or lock the surface for rearranging.
     SetEditing(bool),
+    /// Change which groups of strips are on show.
+    SetConfig(MixConfig),
     /// Change how many strips a group shows at a time.
     SetPageSize(usize),
     /// Turn one group to another page of its strips.
@@ -118,7 +120,7 @@ pub(crate) struct Mix {
     plugin_windows: PluginWindows,
     _plugin_windows_handle: ContextHandle<PluginWindows>,
     /// What to show and whether the surface is unlocked. Owned above the mixer
-    /// because the buttons for it are in the status bar.
+    /// because it is persisted: the surface comes back the way it was left.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
@@ -293,6 +295,12 @@ impl Component for Mix {
             },
             Msg::SetEditing(editing) => {
                 self.view.set_editing(editing);
+                false
+            }
+            // Hiding a group leaves whatever page each of the others was on
+            // alone: the strips have not moved, only the groups around them.
+            Msg::SetConfig(config) => {
+                self.view.set_config(config);
                 false
             }
             Msg::SetPageSize(page_size) => {
@@ -899,6 +907,25 @@ impl Component for Mix {
             .link()
             .callback(move |_: MouseEvent| Msg::SetEditing(!editing));
 
+        // Which groups are on show sits with the rest of what shapes the surface,
+        // next to the strips it hides rather than in the status bar across the
+        // window from them.
+        let show = |label: &str, title: &str, active: bool, next: MixConfig| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetConfig(next));
+
+            html! {
+                <button
+                    class={classes!("btn", "btn-primary", active.then_some("active"))}
+                    title={self.l10n.text(title)}
+                    {onclick}
+                >
+                    {self.l10n.text(label)}
+                </button>
+            }
+        };
+
         let page_sizes = PAGE_SIZES.iter().map(|&size| {
             let label = if size == PAGE_ALL {
                 self.l10n.text("mix-page-all")
@@ -922,7 +949,10 @@ impl Component for Mix {
 
         html! {
             <workspace>
-                <div class="btn-group mix-toolbar">
+                // Three groups rather than one long bar: unlocking the surface,
+                // choosing which groups of strips are on it, and choosing how many
+                // of each are shown at a time are three separate decisions.
+                <div class="mix-toolbar">
                     <button
                         class={classes!("btn", "btn-primary", editing.then_some("active"))}
                         title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
@@ -933,13 +963,22 @@ impl Component for Mix {
                         <span>{self.l10n.text("mix-edit")}</span>
                     </button>
 
-                    <span
-                        class="btn btn-input disabled"
-                        title={self.l10n.text("mix-page-size-hint")}
-                    >
-                        {self.l10n.text("mix-page-size")}
-                    </span>
-                    {for page_sizes}
+                    <div class="btn-group">
+                        <span class="btn btn-input disabled">{self.l10n.text("mix-show")}</span>
+                        {show("mix-show-inputs", "mix-show-inputs-hint", config.show_inputs, MixConfig { show_inputs: !config.show_inputs, ..config })}
+                        {show("mix-show-buses", "mix-show-buses-hint", config.show_buses, MixConfig { show_buses: !config.show_buses, ..config })}
+                        {show("mix-show-outputs", "mix-show-outputs-hint", config.show_outputs, MixConfig { show_outputs: !config.show_outputs, ..config })}
+                    </div>
+
+                    <div class="btn-group">
+                        <span
+                            class="btn btn-input disabled"
+                            title={self.l10n.text("mix-page-size-hint")}
+                        >
+                            {self.l10n.text("mix-page-size")}
+                        </span>
+                        {for page_sizes}
+                    </div>
                 </div>
 
                 <groups>

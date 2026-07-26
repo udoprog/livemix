@@ -31,6 +31,7 @@ properties! {
     MEDIA_CLASS = "media.class";
     MEDIA_ROLE = "media.role";
     MEDIA_TYPE = "media.type";
+    METADATA_NAME = "metadata.name";
     LINK_INPUT_NODE = "link.input.node";
     LINK_INPUT_PORT = "link.input.port";
     LINK_OUTPUT_NODE = "link.output.node";

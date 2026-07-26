@@ -27,6 +27,19 @@ pub const INTERFACE_PORT: &str = "PipeWire:Interface:Port";
 /// The type of interface link.
 pub const INTERFACE_LINK: &str = "PipeWire:Interface:Link";
 
+/// The type of interface metadata.
+///
+/// A metadata object is a keyed store the server keeps on behalf of every
+/// client: the daemon's own graph settings live in the one named `settings`, and
+/// that is how a client asks for a quantum rather than merely observing one.
+pub const INTERFACE_METADATA: &str = "PipeWire:Interface:Metadata";
+
+/// The version of the metadata interface this client speaks.
+pub const METADATA_VERSION: u32 = 3;
+
+/// The name of the metadata object holding the daemon's graph settings.
+pub const METADATA_SETTINGS: &str = "settings";
+
 pod::macros::consts! {
     /// The direction of a port.
     #[example = OUTPUT]

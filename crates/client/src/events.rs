@@ -89,4 +89,13 @@ pub enum StreamEvent {
         /// The local handle of the removed link.
         object: GraphLinkObjectId,
     },
+    /// The daemon's graph settings changed — its quantum, its rate, or the
+    /// values either is being forced to.
+    ///
+    /// Emitted for a change made by anyone, including this client, and once per
+    /// key when the settings object is first bound. Read the new values with
+    /// [`Stream::graph_settings`].
+    ///
+    /// [`Stream::graph_settings`]: crate::Stream::graph_settings
+    GraphSettingsChanged,
 }

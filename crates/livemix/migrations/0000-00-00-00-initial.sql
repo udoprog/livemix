@@ -6,6 +6,11 @@ CREATE TABLE config (
 INSERT INTO config (key, payload)
 VALUES ('layout', '{"version":1,"windows":[]}');
 
+-- No opinion about the graph clock: livemix takes whatever quantum the graph
+-- negotiates until someone asks for a specific one.
+INSERT INTO config (key, payload)
+VALUES ('graph', '{"version":1,"quantum":null,"enforce":false}');
+
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY,
     direction INTEGER NOT NULL,

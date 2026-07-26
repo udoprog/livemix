@@ -1,0 +1,77 @@
+@use 'variables' as *;
+
+// The graph clock dialog leads with what the graph is actually running, and only
+// then offers what livemix should ask of it. The readings are ruled off from the
+// controls below them because the difference matters: a wanted quantum that has
+// not been applied must not read as the one in force.
+//
+// It spans both of the form's columns — the readings name themselves, so they
+// have no business in its label column.
+.clock-readings {
+    grid-column: 1 / -1;
+    gap: 0.2em;
+    padding-bottom: 0.55em;
+    border-bottom: 1px solid $table-border;
+
+    .clock-value {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+    }
+}
+
+// The buffer size, shown as what is wanted rather than as ten sizes across the
+// dialog: a row of ten numbers has to shrink to fit, and a number too small to
+// aim at is not a choice. The rest are in the menu this opens.
+.clock-select {
+    justify-content: space-between;
+    gap: 0.5em;
+
+    border: 1px solid $table-border;
+    background-color: $input-background;
+    color: $text-color;
+    cursor: pointer;
+
+    > .icon {
+        height: 1em;
+        width: 1em;
+    }
+}
+
+// A menu of sizes, laid out tight like a menu rather than spaced like a form.
+.clock-options {
+    gap: 0;
+    min-width: 12rem;
+
+    .clock-option {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 0.75em;
+
+        padding: 0.3em 0.5em;
+        background: transparent;
+        border: 0;
+        border-radius: $border-radius;
+        color: $text-color;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+
+        // The latency is what a size is chosen for, but it is the size that is
+        // being picked, so it reads as an annotation rather than as a second
+        // column of equals.
+        .clock-option-latency {
+            font-variant-numeric: tabular-nums;
+            opacity: 0.7;
+        }
+
+        &:hover {
+            background: $alternate-color;
+        }
+
+        &.active {
+            color: $light-text-color;
+            font-weight: bold;
+        }
+    }
+}

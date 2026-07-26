@@ -99,6 +99,19 @@ pod::macros::consts! {
         ERROR = 1;
     }
 
+    #[example = BIND]
+    #[module = protocol::consts]
+    pub struct Registry(u8) {
+        UNKNOWN;
+        /// Bind to a global object, creating a proxy for it under a client-side
+        /// identifier so its events arrive and its methods can be called.
+        #[display = "Registry::Bind"]
+        BIND = 1;
+        /// Attempt to destroy a global object.
+        #[display = "Registry::Destroy"]
+        DESTROY = 2;
+    }
+
     #[example = GLOBAL]
     #[module = protocol::consts]
     pub struct RegistryEvent(u8) {
@@ -109,6 +122,29 @@ pod::macros::consts! {
         /// A global with id was removed.
         #[display = "Registry::GlobalRemove"]
         GLOBAL_REMOVE = 1;
+    }
+
+    #[example = SET_PROPERTY]
+    #[module = protocol::consts]
+    pub struct Metadata(u8) {
+        UNKNOWN;
+        /// Store a value against a key for a subject. A `None` value removes the
+        /// key rather than storing an empty string.
+        #[display = "Metadata::SetProperty"]
+        SET_PROPERTY = 1;
+        /// Remove everything this client stored.
+        #[display = "Metadata::Clear"]
+        CLEAR = 2;
+    }
+
+    #[example = PROPERTY]
+    #[module = protocol::consts]
+    pub struct MetadataEvent(u8) {
+        UNKNOWN;
+        /// One key's value, emitted for every key held when binding and again
+        /// whenever any client changes one.
+        #[display = "Metadata::Property"]
+        PROPERTY = 0;
     }
 
     #[example = UPDATE]

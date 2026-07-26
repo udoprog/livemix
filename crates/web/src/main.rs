@@ -6,6 +6,7 @@ mod knob;
 mod l10n;
 mod state;
 mod ui;
+mod wheel;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
@@ -24,7 +25,8 @@ use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{
-    GraphLinks, MeterConfig, MeterConfigModal, Mix, MixConfig, MixView, NavExtra, NavLink, Routing,
+    ClockConfigModal, GraphLinks, MeterConfig, MeterConfigModal, Mix, MixConfig, MixView, NavExtra,
+    NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -69,6 +71,8 @@ enum Msg {
     SetPluginWindows(Rc<BTreeSet<api::ChainHost>>),
     /// Open or close the global meter settings dialog.
     ToggleMeterConfig(bool),
+    /// Open or close the graph clock dialog.
+    ToggleClockConfig(bool),
     /// Change what the mixer is showing, and remember it.
     SetMixConfig(MixConfig),
     /// Unlock or lock the mixer for rearranging.
@@ -122,8 +126,15 @@ struct App {
     meters: MeterConfig,
     /// Whether the meter settings dialog is open.
     meter_config_open: bool,
-    /// What the mixer is showing. Decoded here because the status bar carries
-    /// the controls for it and the mixer obeys them, and neither owns the other.
+    /// What livemix asks of the graph clock. Decoded here for the same reason as
+    /// the meters: the dialog that edits it and the status bar that opens it are
+    /// not the place it is kept.
+    graph: api::GraphConfig,
+    /// Whether the graph clock dialog is open.
+    clock_config_open: bool,
+    /// What the mixer is showing. Decoded here because it is a stored setting
+    /// like the others, and handed down so the surface and its toolbar are
+    /// looking at one value rather than at a copy each.
     mix: MixConfig,
     /// Whether the mixer is unlocked for rearranging. Deliberately not
     /// persisted: a mode that outlives the session it was needed in is a mode
@@ -195,6 +206,8 @@ impl Component for App {
             plugin_focus: None,
             meters: MeterConfig::default(),
             meter_config_open: false,
+            graph: api::GraphConfig::default(),
+            clock_config_open: false,
             mix: MixConfig::default(),
             editing: false,
             set_mix: ws::Request::default(),
@@ -453,11 +466,17 @@ impl Component for App {
                             self.meters = MeterConfig::decode(&payload).unwrap_or_default();
                         }
 
-                        // Likewise read once here: the status bar shows these
-                        // settings and the mixer obeys them, so neither of them
-                        // is the place they are kept.
+                        // Likewise read once here rather than in the mixer: it is
+                        // a stored setting, and this is where stored settings are
+                        // decoded and handed down.
                         if key == MixConfig::KEY {
                             self.mix = MixConfig::decode(&payload).unwrap_or_default();
+                        }
+
+                        // The one setting the server acts on as well, which is
+                        // why its shape is defined in `api` rather than here.
+                        if key == api::GraphConfig::KEY {
+                            self.graph = api::GraphConfig::decode(&payload).unwrap_or_default();
                         }
 
                         self.global.configs().borrow_mut().insert(key, payload);
@@ -559,6 +578,9 @@ impl Component for App {
                                 output_inactive: health.output_inactive,
                             },
                         };
+                    }
+                    api::StateEvent::GraphClockUpdated(clock) => {
+                        *self.global.clock().borrow_mut() = clock;
                     }
                     api::StateEvent::ControlGroupCreated(api::ControlGroupCreatedEvent {
                         group_id,
@@ -782,6 +804,14 @@ impl Component for App {
                 self.meter_config_open = open;
                 true
             }
+            Msg::ToggleClockConfig(open) => {
+                if self.clock_config_open == open {
+                    return false;
+                }
+
+                self.clock_config_open = open;
+                true
+            }
             Msg::SetMixConfig(mix) => {
                 if self.mix == mix {
                     return false;
@@ -918,6 +948,14 @@ impl Component for App {
             }
         });
 
+        let clock_config = self.clock_config_open.then(|| {
+            html! {
+                <ClockConfigModal
+                    config={self.graph}
+                    on_close={ctx.link().callback(|()| Msg::ToggleClockConfig(false))} />
+            }
+        });
+
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
@@ -947,6 +985,7 @@ impl Component for App {
                                     lang={self.l10n.lang()}
                                     onsetlang={self.onsetlang.clone()}
                                     onmeters={ctx.link().callback(|()| Msg::ToggleMeterConfig(true))}
+                                    onclock={ctx.link().callback(|()| Msg::ToggleClockConfig(true))}
                                 />
 
                                 <main>
@@ -955,6 +994,7 @@ impl Component for App {
 
                                 <WindowManager onwebsocketerror={ctx.link().callback(Msg::WebSocketError)} />
                                 {meter_config}
+                                {clock_config}
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
@@ -982,14 +1022,14 @@ struct StatusBarProps {
     /// Opens the global meter settings. Meters are on every page, so the way in
     /// belongs somewhere that is too.
     onmeters: Callback<()>,
+    /// Opens the graph clock dialog, for the same reason.
+    onclock: Callback<()>,
 }
 
 #[function_component]
 fn StatusBar(props: &StatusBarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
     let global = use_context::<Global>().expect("Expected global in context");
-    let mix_view = use_context::<MixView>().expect("Expected mix view in context");
-    let route = use_route().unwrap_or(Route::Mix);
 
     // Whether the error detail popover is open. Starts closed on every new error:
     // an error is worth showing, not worth interrupting for.
@@ -1142,72 +1182,47 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         }
     });
 
-    // Which groups of strips are on show belongs to the mixer, but the buttons
-    // for it do not belong on the surface: they are read once and then sat next
-    // to for the rest of a session, which is what the status bar is for.
-    let filters = matches!(route, Route::Mix | Route::MixBus { .. }).then(|| {
-        let config = mix_view.config();
-
-        let toggle = |label: &str, title: &str, active: bool, next: MixConfig| {
-            let view = mix_view.clone();
-            let onclick = Callback::from(move |_: MouseEvent| view.set_config(next));
-
-            html! {
-                <button
-                    class={classes!("btn", "btn-primary", active.then_some("active"))}
-                    title={l10n.text(title)}
-                    {onclick}
-                >
-                    {l10n.text(label)}
-                </button>
-            }
-        };
-
-        html! {
-            <div class="btn-group status-filters">
-                <span class="btn btn-input disabled">{l10n.text("mix-show")}</span>
-                {toggle("mix-show-inputs", "mix-show-inputs-hint", config.show_inputs, MixConfig { show_inputs: !config.show_inputs, ..config })}
-                {toggle("mix-show-buses", "mix-show-buses-hint", config.show_buses, MixConfig { show_buses: !config.show_buses, ..config })}
-                {toggle("mix-show-outputs", "mix-show-outputs-hint", config.show_outputs, MixConfig { show_outputs: !config.show_outputs, ..config })}
-            </div>
-        }
-    });
-
     html! {
         <status>
-            <div id="connection" class="columns">
-                <span class="item-inline" {title}>
-                    <span class={classes!("icon", icon, icon_color)} />
+            <span class="item-inline" {title}>
+                <span class={classes!("icon", icon, icon_color)} />
+            </span>
+
+            if let Some(error) = &props.error {
+                <span class="text">{"/"}</span>
+
+                <span
+                    ref={anchor.clone()}
+                    class="item-inline clickable"
+                    title={l10n.text(error.message.key())}
+                    onclick={on_open}
+                >
+                    <span class="icon exclamation-triangle danger" />
                 </span>
 
-                if let Some(error) = &props.error {
-                    <span class="text">{"/"}</span>
-
-                    <span
-                        ref={anchor.clone()}
-                        class="item-inline clickable"
-                        title={l10n.text(error.message.key())}
-                        onclick={on_open}
+                if *open {
+                    <ContextMenu
+                        icon="exclamation-triangle"
+                        prompt={l10n.text("toolbar-error")}
+                        anchor={anchor.clone()}
+                        {on_close}
                     >
-                        <span class="icon exclamation-triangle danger" />
-                    </span>
-
-                    if *open {
-                        <ContextMenu
-                            icon="exclamation-triangle"
-                            prompt={l10n.text("toolbar-error")}
-                            anchor={anchor.clone()}
-                            {on_close}
-                        >
-                            <ErrorBox error={error.clone()} onclearerror={on_clear} />
-                        </ContextMenu>
-                    }
+                        <ErrorBox error={error.clone()} onclearerror={on_clear} />
+                    </ContextMenu>
                 }
-            </div>
+            }
+
+            // What the graph is running is a reading, but it is one with
+            // settings behind it, so it opens a dialog rather than a popover.
+            <span
+                class="item-inline clickable"
+                title={l10n.text("status-clock")}
+                onclick={props.onclock.reform(|_: MouseEvent| ())}
+            >
+                <span class="icon clock" />
+            </span>
 
             {dsp}
-
-            {filters}
 
             <span
                 class="item-inline clickable"
