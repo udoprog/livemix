@@ -9,8 +9,8 @@ use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the local `BusId` index
 // type share the bare `Id` names, so the api identifiers are aliased here.
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, GraphLinkId, Insertion, Kind, MAX_CHANNELS,
-    MeterLevels, PluginId, PluginValue, PortId as ApiPortId, SampleTarget,
+    BusId as ApiBusId, ChainHost, ChannelMap, ConfigValue, GraphLinkId, Insertion, Kind,
+    MAX_CHANNELS, MeterLevels, PluginId, PortId as ApiPortId, SampleTarget,
 };
 use client::events::{ObjectKind, RemovePortParamEvent, SetPortParamEvent, StreamEvent};
 use client::{
@@ -2648,7 +2648,7 @@ impl Processor {
         host: ChainHost,
         plugin_id: PluginId,
         key: &ConfigKey,
-        value: &PluginValue,
+        value: &ConfigValue,
     ) {
         match host {
             ChainHost::Port { id } => {
@@ -3125,6 +3125,11 @@ impl Processor {
                     // which is what adopts the chain the removal left behind.
                 }
                 ClientEvent::ConfigChanged(_) => { /* not interested */ }
+                // A name and a colour are how a port or a bus is drawn, not how
+                // it is mixed. The one keyed value the graph does care about is
+                // a port's channel, which reaches it through `PortUpdated`.
+                ClientEvent::PortConfigChanged(..) => { /* not interested */ }
+                ClientEvent::BusConfigChanged(..) => { /* not interested */ }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }
                 ClientEvent::BusesReordered { .. } => { /* not interested */ }
                 ClientEvent::ControlTargetAssigned(_, _) => { /* not interested */ }

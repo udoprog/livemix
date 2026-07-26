@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{MAX_CHANNELS, PluginKind, PluginValue};
+use api::{ConfigValue, MAX_CHANNELS, PluginKind};
 use dsp::descriptor::eq;
 use dsp::{BandShape, Biquad, Coeffs, Pass};
 
@@ -53,7 +53,7 @@ impl Default for Eq {
 }
 
 impl Plugin for Eq {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
         let previously_active = self.coeffs.map(|coeffs| coeffs != Coeffs::BYPASS);
         let get = |index| setting(PluginKind::Eq, settings, index);
         let rate = ctx.rate.max(1.0);
@@ -167,7 +167,7 @@ impl Plugin for Eq {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{PluginKind, PluginValue};
+    use api::{ConfigValue, PluginKind};
     use dsp::descriptor::eq as param;
     use dsp::{Coeffs, descriptor};
 
@@ -175,7 +175,7 @@ mod tests {
 
     const RATE: f32 = 48_000.0;
 
-    fn set(settings: &mut BTreeMap<ConfigKey, PluginValue>, index: usize, value: f32) {
+    fn set(settings: &mut BTreeMap<ConfigKey, ConfigValue>, index: usize, value: f32) {
         let descriptor = descriptor(PluginKind::Eq)
             .param(index)
             .expect("valid EQ parameter index");
@@ -185,14 +185,14 @@ mod tests {
         );
     }
 
-    fn enabled_band() -> BTreeMap<ConfigKey, PluginValue> {
+    fn enabled_band() -> BTreeMap<ConfigKey, ConfigValue> {
         let mut settings = BTreeMap::new();
         set(&mut settings, param::band(0, param::BAND_ENABLED), 1.0);
         set(&mut settings, param::band(0, param::BAND_GAIN), 12.0);
         settings
     }
 
-    fn configure(eq: &mut Eq, settings: &BTreeMap<ConfigKey, PluginValue>, frames: usize) {
+    fn configure(eq: &mut Eq, settings: &BTreeMap<ConfigKey, ConfigValue>, frames: usize) {
         eq.reconfigure(settings, &Ctx { rate: RATE, frames });
     }
 

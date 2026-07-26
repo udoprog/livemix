@@ -76,22 +76,48 @@ async fn handler(
                         continue;
                     };
 
-                    server.broadcast(api::StateEvent::PortUpdated(api::PortUpdatedEvent {
-                        direction: p.direction,
-                        port_id,
-                        order: p.order,
-                        name: p.name.clone(),
-                        channel: p.channel,
-                        kind: p.kind,
-                        color: p.color,
-                        gain: p.state.gain,
-                        trim: p.trim,
-                        balance: p.balance,
-                        mute: p.state.mute,
-                        solo: p.state.solo,
-                        analyze: p.analyze,
-                        meter: p.meter_insertion,
-                    }))?;
+                    server.broadcast(port_event(port_id, p))?;
+
+                    // A port arrives as its columns and then its configuration,
+                    // in that order, so a value never lands for a port the
+                    // receiver has not been told about.
+                    for field in api::ConfigField::PORT {
+                        if let Some(value) = p.config(field) {
+                            server.broadcast(port_config_event(port_id, field, value))?;
+                        }
+                    }
+                }
+                ClientEvent::PortConfigChanged(port_id, key) => {
+                    let ports = shared.shared_ports();
+
+                    let Some(value) = ports
+                        .get(port_id)
+                        .and_then(|p| api::ConfigField::from_key(&key).and_then(|f| p.config(f)))
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::PortConfigUpdated(
+                        api::PortConfigUpdatedEvent {
+                            port_id,
+                            key,
+                            value,
+                        },
+                    ))?;
+                }
+                ClientEvent::BusConfigChanged(bus_id, key) => {
+                    let buses = shared.shared_buses();
+
+                    let Some(value) = buses
+                        .get(&bus_id)
+                        .and_then(|b| api::ConfigField::from_key(&key).and_then(|f| b.config(f)))
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::BusConfigUpdated(
+                        api::BusConfigUpdatedEvent { bus_id, key, value },
+                    ))?;
                 }
                 ClientEvent::PortRemoved(port_id) => {
                     server.broadcast(api::StateEvent::PortRemoved(api::PortRemovedEvent {
@@ -106,6 +132,12 @@ async fn handler(
                     };
 
                     server.broadcast(bus_event(bus_id, bus))?;
+
+                    for field in api::ConfigField::BUS {
+                        if let Some(value) = bus.config(field) {
+                            server.broadcast(bus_config_event(bus_id, field, value))?;
+                        }
+                    }
                 }
                 ClientEvent::BusRemoved(bus_id) => {
                     server
@@ -272,23 +304,16 @@ async fn handler(
         if client.take_state_dirty() {
             let ports = shared.ports().lock();
 
+            // Configuration goes out with it: this is also the re-sync a client
+            // gets on connect, so it has to restate a port whole.
             for p in ports.values() {
-                server.broadcast(api::StateEvent::PortUpdated(api::PortUpdatedEvent {
-                    direction: p.direction,
-                    port_id: p.id,
-                    order: p.order,
-                    name: p.name.clone(),
-                    channel: p.channel,
-                    kind: p.kind,
-                    color: p.color,
-                    gain: p.state.gain,
-                    trim: p.trim,
-                    balance: p.balance,
-                    mute: p.state.mute,
-                    solo: p.state.solo,
-                    analyze: p.analyze,
-                    meter: p.meter_insertion,
-                }))?;
+                server.broadcast(port_event(p.id, p))?;
+
+                for field in api::ConfigField::PORT {
+                    if let Some(value) = p.config(field) {
+                        server.broadcast(port_config_event(p.id, field, value))?;
+                    }
+                }
             }
 
             drop(ports);
@@ -297,6 +322,12 @@ async fn handler(
 
             for b in buses.values() {
                 server.broadcast(bus_event(b.id, b))?;
+
+                for field in api::ConfigField::BUS {
+                    if let Some(value) = b.config(field) {
+                        server.broadcast(bus_config_event(b.id, field, value))?;
+                    }
+                }
 
                 for (&port, bi) in b.inputs.iter() {
                     server.broadcast(bus_input_event(b.id, port, bi))?;
@@ -321,13 +352,54 @@ async fn handler(
         Ok(())
     }
 
+    /// The wire form of a port's columns. Its configuration travels separately,
+    /// one event per key.
+    fn port_event(port_id: api::PortId, p: &shared::Port) -> api::StateEvent {
+        api::StateEvent::PortUpdated(api::PortUpdatedEvent {
+            direction: p.direction,
+            port_id,
+            order: p.order,
+            kind: p.kind,
+            gain: p.state.gain,
+            trim: p.trim,
+            balance: p.balance,
+            mute: p.state.mute,
+            solo: p.state.solo,
+            analyze: p.analyze,
+            meter: p.meter_insertion,
+        })
+    }
+
+    fn port_config_event(
+        port_id: api::PortId,
+        field: api::ConfigField,
+        value: api::ConfigValue,
+    ) -> api::StateEvent {
+        api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
+            port_id,
+            key: field.key(),
+            value,
+        })
+    }
+
+    fn bus_config_event(
+        bus_id: api::BusId,
+        field: api::ConfigField,
+        value: api::ConfigValue,
+    ) -> api::StateEvent {
+        api::StateEvent::BusConfigUpdated(api::BusConfigUpdatedEvent {
+            bus_id,
+            key: field.key(),
+            value,
+        })
+    }
+
     /// The wire form of a bus, which both the event path and the bulk re-sync
     /// broadcast identically.
     fn bus_event(bus_id: api::BusId, bus: &shared::Bus) -> api::StateEvent {
         api::StateEvent::BusUpdated(api::BusUpdatedEvent {
             bus_id,
             order: bus.order,
-            name: bus.name.clone(),
             kind: bus.kind,
             gain: bus.state.gain,
             balance: bus.balance,
@@ -545,46 +617,29 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().add_port(
-                    request.direction,
-                    request.name,
-                    request.channel,
-                    request.kind,
-                    request.color,
-                );
+                self.client
+                    .shared()
+                    .add_port(request.direction, request.kind);
                 outgoing.write(api::Empty);
             }
-            api::Request::UpdatePort => {
-                let Some(request) = incoming.read::<api::UpdatePortRequest>() else {
+            api::Request::SetPortConfig => {
+                let Some(request) = incoming.read::<api::SetPortConfigRequest>() else {
                     return Ok(());
                 };
 
-                self.client.shared().update_port(request.port_id, |port| {
-                    let mut changed = false;
+                self.client
+                    .shared()
+                    .set_port_config(request.port_id, request.key, request.value);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortKind => {
+                let Some(request) = incoming.read::<api::SetPortKindRequest>() else {
+                    return Ok(());
+                };
 
-                    if port.name != request.name {
-                        port.name = request.name.to_owned();
-                        changed = true;
-                    }
-
-                    if port.channel != request.channel {
-                        port.channel = request.channel;
-                        changed = true;
-                    }
-
-                    if port.kind != request.kind {
-                        port.kind = request.kind;
-                        changed = true;
-                    }
-
-                    if port.color != request.color {
-                        port.color = request.color;
-                        changed = true;
-                    }
-
-                    changed
-                });
-
+                self.client
+                    .shared()
+                    .set_port_kind(request.port_id, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::RemovePort => {
@@ -610,17 +665,27 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().add_bus(request.name, request.kind);
+                self.client.shared().add_bus(request.kind);
                 outgoing.write(api::Empty);
             }
-            api::Request::UpdateBus => {
-                let Some(request) = incoming.read::<api::UpdateBusRequest>() else {
+            api::Request::SetBusConfig => {
+                let Some(request) = incoming.read::<api::SetBusConfigRequest>() else {
                     return Ok(());
                 };
 
                 self.client
                     .shared()
-                    .edit_bus(request.bus_id, request.name, request.kind);
+                    .set_bus_config(request.bus_id, request.key, request.value);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetBusKind => {
+                let Some(request) = incoming.read::<api::SetBusKindRequest>() else {
+                    return Ok(());
+                };
+
+                self.client
+                    .shared()
+                    .set_bus_kind(request.bus_id, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveBus => {

@@ -6,7 +6,7 @@
 //! controls from the same list. A parameter that is not here does not exist
 //! anywhere.
 
-use api::{PluginKind, PluginValue};
+use api::{ConfigValue, PluginKind};
 
 use crate::SILENCE_DB;
 
@@ -194,7 +194,7 @@ impl ParamDesc {
     /// Anything unusable — missing, the wrong storage class, out of range, not a
     /// number — becomes the default rather than reaching the DSP, so a corrupt
     /// row degrades to a sensible plugin instead of a broken one.
-    pub fn decode(&self, value: &PluginValue) -> f32 {
+    pub fn decode(&self, value: &ConfigValue) -> f32 {
         let Some(raw) = value.as_f64() else {
             return self.default;
         };
@@ -218,7 +218,7 @@ impl ParamDesc {
     ///
     /// Discrete parameters are stored as integers so they read back as integers;
     /// that is the whole reason the settings column is `ANY`.
-    pub fn encode(&self, value: f32) -> PluginValue {
+    pub fn encode(&self, value: f32) -> ConfigValue {
         let value = if value.is_finite() {
             value.clamp(self.min, self.max)
         } else {
@@ -226,15 +226,15 @@ impl ParamDesc {
         };
 
         if self.unit.is_discrete() {
-            PluginValue::Int(value.round() as i64)
+            ConfigValue::Int(value.round() as i64)
         } else {
-            PluginValue::Float(value as f64)
+            ConfigValue::Float(value as f64)
         }
     }
 
     /// The parameter's default, as it would be stored.
     #[inline]
-    pub fn encoded_default(&self) -> PluginValue {
+    pub fn encoded_default(&self) -> ConfigValue {
         self.encode(self.default)
     }
 }
@@ -593,7 +593,7 @@ static REVERB: PluginDescriptor = PluginDescriptor {
 
 #[cfg(test)]
 mod tests {
-    use api::{PluginKind, PluginValue};
+    use api::{ConfigValue, PluginKind};
 
     use super::{Unit, compressor, descriptor, eq, expander, reverb};
 
@@ -698,13 +698,13 @@ mod tests {
 
                 if param.unit.is_discrete() {
                     assert!(
-                        matches!(stored, PluginValue::Int(..)),
+                        matches!(stored, ConfigValue::Int(..)),
                         "{} stored as {stored:?}",
                         param.key
                     );
                 } else {
                     assert!(
-                        matches!(stored, PluginValue::Float(..)),
+                        matches!(stored, ConfigValue::Float(..)),
                         "{} stored as {stored:?}",
                         param.key
                     );
@@ -720,13 +720,13 @@ mod tests {
         let param = &descriptor(PluginKind::Compressor).params[compressor::THRESHOLD];
 
         assert_eq!(
-            param.decode(&PluginValue::Text("nonsense".to_owned())),
+            param.decode(&ConfigValue::Text("nonsense".to_owned())),
             param.default
         );
-        assert_eq!(param.decode(&PluginValue::Float(f64::NAN)), param.default);
+        assert_eq!(param.decode(&ConfigValue::Float(f64::NAN)), param.default);
         // Out of range is clamped rather than defaulted: the intent is legible.
-        assert_eq!(param.decode(&PluginValue::Float(-500.0)), param.min);
-        assert_eq!(param.decode(&PluginValue::Float(500.0)), param.max);
+        assert_eq!(param.decode(&ConfigValue::Float(-500.0)), param.min);
+        assert_eq!(param.decode(&ConfigValue::Float(500.0)), param.max);
     }
 
     #[test]
@@ -821,6 +821,6 @@ mod tests {
     fn an_integer_reads_back_for_a_continuous_parameter_too() {
         // A hand-written row, or one from a future where the value was whole.
         let param = &descriptor(PluginKind::Compressor).params[compressor::RATIO];
-        assert_eq!(param.decode(&PluginValue::Int(4)), 4.0);
+        assert_eq!(param.decode(&ConfigValue::Int(4)), 4.0);
     }
 }

@@ -17,7 +17,7 @@ mod toggle;
 pub(crate) use self::toggle::Toggle;
 
 mod links;
-pub(crate) use self::links::{ButtonLink, NavLink, TextLink};
+pub(crate) use self::links::{ButtonLink, NavLink, PortLink};
 
 mod nav_extra;
 pub(crate) use self::nav_extra::NavExtra;

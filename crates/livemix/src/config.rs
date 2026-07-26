@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginValue, PortId,
+    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
+    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
+    PortId,
 };
 
-use crate::plugins::ConfigKey;
 use crate::shared;
 
 /// The in-memory configuration model.
@@ -54,6 +54,8 @@ impl Config {
             Bus {
                 id: main_bus_id,
                 name: String::from("main"),
+                color: Color::default(),
+                text_color: Color::default(),
                 order: 0,
                 kind: Kind::Stereo,
                 gain: 1.0,
@@ -85,8 +87,10 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// The color of the port.
+    /// The color the port is banded with.
     pub(crate) color: Color,
+    /// The color the port's name is written in.
+    pub(crate) text_color: Color,
     /// The name of the output port.
     pub(crate) name: String,
     /// The volume of the port.
@@ -109,6 +113,41 @@ pub(crate) struct Port {
 }
 
 impl Port {
+    /// Apply one stored configuration value.
+    ///
+    /// A key this build has no field for, or a value of the wrong shape for the
+    /// field it names, leaves the default standing — a database written by a
+    /// newer build stays readable.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Name => {
+                if let Some(name) = api::as_name(value) {
+                    self.name = name.to_owned();
+                }
+            }
+            ConfigField::Channel => {
+                if let Some(channel) = api::as_channel(value) {
+                    self.channel = channel;
+                }
+            }
+            ConfigField::Color => {
+                if let Some(color) = api::as_color(value) {
+                    self.color = color;
+                }
+            }
+            ConfigField::TextColor => {
+                if let Some(color) = api::as_color(value) {
+                    self.text_color = color;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn to_shared(&self) -> shared::Port {
         shared::Port::from_state(
             self.direction,
@@ -118,6 +157,7 @@ impl Port {
             self.channel,
             self.kind,
             self.color,
+            self.text_color,
             shared::State {
                 gain: self.gain,
                 mute: self.mute,
@@ -200,6 +240,10 @@ pub(crate) struct Bus {
     pub(crate) id: BusId,
     /// The name of the bus.
     pub(crate) name: String,
+    /// The color the bus is banded with.
+    pub(crate) color: Color,
+    /// The color the bus's name is written in.
+    pub(crate) text_color: Color,
     /// Explicit ordering of the bus.
     pub(crate) order: u32,
     /// The channel layout of the bus: how wide its mix is, and the default
@@ -226,6 +270,34 @@ pub(crate) struct Bus {
     pub(crate) outputs: BTreeMap<PortId, BusOutput>,
 }
 
+impl Bus {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Name => {
+                if let Some(name) = api::as_name(value) {
+                    self.name = name.to_owned();
+                }
+            }
+            ConfigField::Color => {
+                if let Some(color) = api::as_color(value) {
+                    self.color = color;
+                }
+            }
+            ConfigField::TextColor => {
+                if let Some(color) = api::as_color(value) {
+                    self.text_color = color;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// One instantiated plugin as it was stored.
 #[derive(Debug, Clone)]
 pub(crate) struct Plugin {
@@ -241,7 +313,7 @@ pub(crate) struct Plugin {
     pub(crate) enabled: bool,
     /// Every setting stored for it. A parameter that has never been written is
     /// simply absent, and falls back to its descriptor's default.
-    pub(crate) settings: BTreeMap<ConfigKey, PluginValue>,
+    pub(crate) settings: BTreeMap<ConfigKey, ConfigValue>,
 }
 
 impl Plugin {

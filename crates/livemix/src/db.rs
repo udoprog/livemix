@@ -14,8 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginValue, PortId,
+    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
+    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
+    PortId,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -23,7 +24,6 @@ use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
 use crate::config::{Bus, BusInput, BusOutput, Config, ControlGroup, GraphLink, Plugin, Port};
-use crate::plugins::ConfigKey;
 use crate::shared::ClientEvent;
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
@@ -58,17 +58,14 @@ const TARGET_BUS: i64 = 2;
 struct Read {
     #[sql = "SELECT key, payload FROM config"]
     select_config: TypedStatement<(), (String, String)>,
-    #[sql = "SELECT id, direction, ord, channel, kind, color, name, gain, trim, balance, mute, solo, analyze, meter FROM ports"]
+    #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
         (
             PortId,
             Direction,
             i64,
-            String,
             Kind,
-            String,
-            String,
             f64,
             f64,
             f64,
@@ -78,9 +75,12 @@ struct Read {
             Insertion,
         ),
     >,
-    #[sql = "SELECT id, name, ord, kind, gain, balance, mute, solo, meter, analyze FROM buses"]
-    select_buses:
-        TypedStatement<(), (BusId, String, i64, Kind, f64, f64, i64, i64, Insertion, i64)>,
+    #[sql = "SELECT port_id, key, value FROM ports_config"]
+    select_ports_config: TypedStatement<(), (PortId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT id, ord, kind, gain, balance, mute, solo, meter, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, i64, Kind, f64, f64, i64, i64, Insertion, i64)>,
+    #[sql = "SELECT bus_id, key, value FROM buses_config"]
+    select_buses_config: TypedStatement<(), (BusId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, analyze, meter, insertion, channels FROM bus_input_links"]
     select_bus_input_links: TypedStatement<
         (),
@@ -139,27 +139,71 @@ struct Read {
     #[sql = "SELECT id, port_id, kind, insertion, ord, enabled FROM port_plugins"]
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String, Insertion, i64, i64)>,
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_settings"]
-    select_port_plugin_settings: TypedStatement<(), (PluginId, String, PluginValue)>,
+    select_port_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 
     #[sql = "SELECT id, bus_id, kind, insertion, ord, enabled FROM bus_plugins"]
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String, Insertion, i64, i64)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_settings"]
-    select_bus_plugin_settings: TypedStatement<(), (PluginId, String, PluginValue)>,
+    select_bus_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 }
 
 /// Read/write prepared statements. Embeds the read statements so a write guard
 /// can also read.
+/// Every configuration row a port carries, as ops.
+///
+/// Written whole rather than a key at a time wherever there is nothing to diff
+/// against — the initial persist, and a port that has just been created.
+fn port_config_ops(p: &Port) -> impl Iterator<Item = Op> + '_ {
+    [
+        (ConfigField::Name, ConfigValue::Text(p.name.clone())),
+        (
+            ConfigField::Channel,
+            ConfigValue::Text(p.channel.as_prop_value().into_owned()),
+        ),
+        (ConfigField::Color, ConfigValue::Text(p.color.to_string())),
+        (
+            ConfigField::TextColor,
+            ConfigValue::Text(p.text_color.to_string()),
+        ),
+    ]
+    .into_iter()
+    .map(|(field, value)| Op::UpsertPortConfig {
+        id: p.id,
+        key: field.key(),
+        value,
+    })
+}
+
+/// Every configuration row a bus carries. A bus is a mix rather than a place in
+/// the graph, so it has no channel.
+fn bus_config_ops(b: &Bus) -> impl Iterator<Item = Op> + '_ {
+    [
+        (ConfigField::Name, ConfigValue::Text(b.name.clone())),
+        (ConfigField::Color, ConfigValue::Text(b.color.to_string())),
+        (
+            ConfigField::TextColor,
+            ConfigValue::Text(b.text_color.to_string()),
+        ),
+    ]
+    .into_iter()
+    .map(|(field, value)| Op::UpsertBusConfig {
+        id: b.id,
+        key: field.key(),
+        value,
+    })
+}
+
 #[derive(Statements)]
 struct Write {
     #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
     upsert_config: TypedStatement<(String, String), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction, ord, channel, kind, color, name, gain, trim, balance, mute, solo, analyze, meter)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
-    #[sql = "direction = excluded.direction, ord = excluded.ord, channel = excluded.channel,"]
-    #[sql = "kind = excluded.kind, color = excluded.color, name = excluded.name,"]
+    #[sql = "direction = excluded.direction, ord = excluded.ord,"]
+    #[sql = "kind = excluded.kind,"]
     #[sql = "gain = excluded.gain, trim = excluded.trim, balance = excluded.balance,"]
     #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
     #[sql = "meter = excluded.meter"]
@@ -168,10 +212,7 @@ struct Write {
             PortId,
             Direction,
             i64,
-            String,
             Kind,
-            String,
-            String,
             f64,
             f64,
             f64,
@@ -187,27 +228,21 @@ struct Write {
     #[sql = "UPDATE ports SET ord = ? WHERE id = ?"]
     update_port_order: TypedStatement<(i64, PortId), ()>,
 
-    #[sql = "INSERT INTO buses (id, name, ord, kind, gain, balance, mute, solo, meter, analyze)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ord = excluded.ord,"]
+    #[sql = "INSERT INTO ports_config (port_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(port_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_port_config: TypedStatement<(PortId, ConfigKey, ConfigValue), ()>,
+
+    #[sql = "INSERT INTO buses (id, ord, kind, gain, balance, mute, solo, meter, analyze)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord,"]
     #[sql = "kind = excluded.kind, gain = excluded.gain, balance = excluded.balance,"]
     #[sql = "mute = excluded.mute, solo = excluded.solo, meter = excluded.meter,"]
     #[sql = "analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<
-        (
-            BusId,
-            String,
-            i64,
-            Kind,
-            f64,
-            f64,
-            bool,
-            bool,
-            Insertion,
-            bool,
-        ),
-        (),
-    >,
+    upsert_bus: TypedStatement<(BusId, i64, Kind, f64, f64, bool, bool, Insertion, bool), ()>,
+
+    #[sql = "INSERT INTO buses_config (bus_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_bus_config: TypedStatement<(BusId, ConfigKey, ConfigValue), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_input_links WHERE bus_id = ?"]
@@ -313,7 +348,7 @@ struct Write {
     delete_port_plugin: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_port_plugin_setting: TypedStatement<(PluginId, String, PluginValue), ()>,
+    upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
 
     #[sql = "INSERT INTO bus_plugins (id, bus_id, kind, insertion, ord, enabled)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
@@ -324,7 +359,7 @@ struct Write {
     delete_bus_plugin: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
-    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, PluginValue), ()>,
+    upsert_bus_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
 }
 
 /// A single persisted change, produced by draining client events and applied to
@@ -338,10 +373,7 @@ enum Op {
         id: PortId,
         direction: Direction,
         ord: i64,
-        channel: String,
         kind: Kind,
-        color: String,
-        name: String,
         gain: f64,
         trim: f64,
         balance: f64,
@@ -350,11 +382,17 @@ enum Op {
         analyze: bool,
         meter: Insertion,
     },
+    /// One of a port's configuration values. Keyed rather than columned, so
+    /// adding a setting adds no variant here.
+    UpsertPortConfig {
+        id: PortId,
+        key: ConfigKey,
+        value: ConfigValue,
+    },
     RemovePort(PortId),
     SetPortOrder(PortId, i64),
     UpsertBus {
         id: BusId,
-        name: String,
         ord: i64,
         kind: Kind,
         gain: f64,
@@ -363,6 +401,11 @@ enum Op {
         solo: bool,
         meter: Insertion,
         analyze: bool,
+    },
+    UpsertBusConfig {
+        id: BusId,
+        key: ConfigKey,
+        value: ConfigValue,
     },
     RemoveBus(BusId),
     SetBusOrder(BusId, i64),
@@ -416,7 +459,7 @@ enum Op {
         host: ChainHost,
         id: PluginId,
         key: String,
-        value: PluginValue,
+        value: ConfigValue,
     },
 }
 
@@ -491,17 +534,40 @@ impl Db {
             })
             .collect();
 
-        ops.extend(config.buses.values().map(|b| Op::UpsertBus {
-            id: b.id,
-            name: b.name.clone(),
-            ord: b.order as i64,
-            kind: b.kind,
-            gain: b.gain as f64,
-            balance: b.balance as f64,
-            mute: b.mute,
-            solo: b.solo,
-            meter: b.meter,
-            analyze: b.analyze,
+        ops.extend(config.buses.values().flat_map(|b| {
+            let bus = Op::UpsertBus {
+                id: b.id,
+                ord: b.order as i64,
+                kind: b.kind,
+                gain: b.gain as f64,
+                balance: b.balance as f64,
+                mute: b.mute,
+                solo: b.solo,
+                meter: b.meter,
+                analyze: b.analyze,
+            };
+
+            std::iter::once(bus).chain(bus_config_ops(b))
+        }));
+
+        // A default configuration has no ports, but this is also the only place
+        // that writes one whole, so it states them the same way it states buses.
+        ops.extend(config.ports.iter().flat_map(|p| {
+            let port = Op::UpsertPort {
+                id: p.id,
+                direction: p.direction,
+                ord: p.order as i64,
+                kind: p.kind,
+                gain: p.gain as f64,
+                trim: p.trim as f64,
+                balance: p.balance as f64,
+                mute: p.mute,
+                solo: p.solo,
+                analyze: p.analyze,
+                meter: p.meter,
+            };
+
+            std::iter::once(port).chain(port_config_ops(p))
         }));
 
         let mut w = self.pool.clone().exclusive().await?;
@@ -524,10 +590,7 @@ impl Db {
                             id,
                             direction: p.direction,
                             ord: p.order as i64,
-                            channel: p.channel.as_prop_value().into_owned(),
                             kind: p.kind,
-                            color: p.color.to_string(),
-                            name: p.name.clone(),
                             gain: p.state.gain as f64,
                             trim: p.trim as f64,
                             balance: p.balance as f64,
@@ -536,6 +599,26 @@ impl Db {
                             analyze: p.analyze,
                             meter: p.meter_insertion,
                         });
+                    }
+                }
+                ClientEvent::PortConfigChanged(id, key) => {
+                    let ports = state.shared_ports();
+
+                    if let Some(value) = ports
+                        .get(id)
+                        .and_then(|p| ConfigField::from_key(&key).and_then(|f| p.config(f)))
+                    {
+                        ops.push(Op::UpsertPortConfig { id, key, value });
+                    }
+                }
+                ClientEvent::BusConfigChanged(id, key) => {
+                    let buses = state.shared_buses();
+
+                    if let Some(value) = buses
+                        .get(&id)
+                        .and_then(|b| ConfigField::from_key(&key).and_then(|f| b.config(f)))
+                    {
+                        ops.push(Op::UpsertBusConfig { id, key, value });
                     }
                 }
                 ClientEvent::PortRemoved(id) => ops.push(Op::RemovePort(id)),
@@ -666,10 +749,7 @@ impl Db {
                     id: p.id,
                     direction: p.direction,
                     ord: p.order as i64,
-                    channel: p.channel.as_prop_value().into_owned(),
                     kind: p.kind,
-                    color: p.color.to_string(),
-                    name: p.name.clone(),
                     gain: p.state.gain as f64,
                     trim: p.trim as f64,
                     balance: p.balance as f64,
@@ -818,10 +898,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 id,
                 direction,
                 ord,
-                channel,
                 kind,
-                color,
-                name,
                 gain,
                 trim,
                 balance,
@@ -831,9 +908,14 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 meter,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, channel, kind, color, name, gain, trim, balance, mute,
-                    solo, analyze, meter,
+                    id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter,
                 ))?;
+            }
+            Op::UpsertPortConfig { id, key, value } => {
+                w.upsert_port_config.execute((id, key, value))?;
+            }
+            Op::UpsertBusConfig { id, key, value } => {
+                w.upsert_bus_config.execute((id, key, value))?;
             }
             Op::RemovePort(id) => {
                 w.delete_port.execute((id,))?;
@@ -845,7 +927,6 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             }
             Op::UpsertBus {
                 id,
-                name,
                 ord,
                 kind,
                 gain,
@@ -855,9 +936,8 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 meter,
                 analyze,
             } => {
-                w.upsert_bus.execute((
-                    id, name, ord, kind, gain, balance, mute, solo, meter, analyze,
-                ))?;
+                w.upsert_bus
+                    .execute((id, ord, kind, gain, balance, mute, solo, meter, analyze))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -1021,7 +1101,6 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
 fn bus_op(b: &crate::shared::Bus) -> Op {
     Op::UpsertBus {
         id: b.id,
-        name: b.name.clone(),
         ord: b.order as i64,
         kind: b.kind,
         gain: b.state.gain as f64,
@@ -1105,31 +1184,20 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((
-        id,
-        direction,
-        ord,
-        channel,
-        kind,
-        color,
-        name,
-        gain,
-        trim,
-        balance,
-        mute,
-        solo,
-        analyze,
-        meter,
-    )) = q.next()?
+    while let Some((id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter)) =
+        q.next()?
     {
         ports.push(Port {
             direction,
             id,
             order: ord as u32,
-            channel: Channel::from_str(&channel).unwrap_or_default(),
+            // Everything keyed rather than columned starts at its default and is
+            // filled in from the configuration table below.
+            channel: Channel::default(),
             kind,
-            color: Color::from_str(&color).unwrap_or_default(),
-            name,
+            color: Color::default(),
+            text_color: Color::default(),
+            name: String::new(),
             gain: gain as f32,
             trim: api::clamp_trim(trim as f32),
             balance: api::clamp_balance(balance as f32),
@@ -1140,15 +1208,29 @@ fn load_all(r: &mut Read) -> Result<Config> {
         });
     }
 
+    // A key this build has no field for is skipped rather than failing the load:
+    // a database written by a newer build stays readable by an older one.
+    let mut q = r.select_ports_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(port) = ports.iter_mut().find(|p| p.id == id) else {
+            continue;
+        };
+
+        port.set_config(key, &value);
+    }
+
     let mut buses = BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, name, ord, kind, gain, balance, mute, solo, meter, analyze)) = q.next()? {
+    while let Some((id, ord, kind, gain, balance, mute, solo, meter, analyze)) = q.next()? {
         buses.insert(
             id,
             Bus {
                 id,
-                name,
+                name: String::new(),
+                color: Color::default(),
+                text_color: Color::default(),
                 order: ord as u32,
                 kind,
                 gain: gain as f32,
@@ -1161,6 +1243,16 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 outputs: BTreeMap::new(),
             },
         );
+    }
+
+    let mut q = r.select_buses_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(bus) = buses.get_mut(&id) else {
+            continue;
+        };
+
+        bus.set_config(key, &value);
     }
 
     let mut q = r.select_bus_input_links.query()?;
@@ -1338,8 +1430,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
 /// Collect a settings table into a map per plugin.
 fn load_settings(
-    mut q: sqll::BoundStatement<'_, (), (PluginId, String, PluginValue)>,
-) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, PluginValue>>> {
+    mut q: sqll::BoundStatement<'_, (), (PluginId, String, ConfigValue)>,
+) -> Result<BTreeMap<PluginId, BTreeMap<ConfigKey, ConfigValue>>> {
     let mut settings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
 
     while let Some((plugin_id, key, value)) = q.next()? {
@@ -1502,22 +1594,38 @@ mod tests {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(
                 &mut w,
-                vec![Op::UpsertPort {
-                    id: PortId::new(42),
-                    direction: Direction::Input,
-                    ord: 3,
-                    channel: "FL".to_owned(),
-                    kind: Kind::Stereo,
-                    color: "#aabbcc".to_owned(),
-                    name: "Test".to_owned(),
-                    gain: 0.5,
-                    trim: 2.0,
-                    balance: -0.5,
-                    mute: true,
-                    solo: false,
-                    analyze: true,
-                    meter: Insertion::PreFader,
-                }],
+                vec![
+                    Op::UpsertPort {
+                        id: PortId::new(42),
+                        direction: Direction::Input,
+                        ord: 3,
+                        kind: Kind::Stereo,
+                        gain: 0.5,
+                        trim: 2.0,
+                        balance: -0.5,
+                        mute: true,
+                        solo: false,
+                        analyze: true,
+                        meter: Insertion::PreFader,
+                    },
+                    // Name, channel and the colours are keyed rather than
+                    // columned, so they are written as their own rows.
+                    Op::UpsertPortConfig {
+                        id: PortId::new(42),
+                        key: ConfigField::Name.key(),
+                        value: ConfigValue::Text("Test".to_owned()),
+                    },
+                    Op::UpsertPortConfig {
+                        id: PortId::new(42),
+                        key: ConfigField::Channel.key(),
+                        value: ConfigValue::Text("FL".to_owned()),
+                    },
+                    Op::UpsertPortConfig {
+                        id: PortId::new(42),
+                        key: ConfigField::TextColor.key(),
+                        value: ConfigValue::Text("#aabbcc".to_owned()),
+                    },
+                ],
             )?;
         }
 
@@ -1531,6 +1639,7 @@ mod tests {
         assert_eq!(p.name, "Test");
         assert_eq!(p.direction, Direction::Input);
         assert_eq!(p.channel, Channel::FrontLeft);
+        assert_eq!(p.text_color, "#aabbcc".parse().unwrap());
         assert_eq!(p.kind, Kind::Stereo);
         assert_eq!(p.order, 3);
         assert!(p.mute);
@@ -1563,10 +1672,7 @@ mod tests {
                     id: PortId::new(99),
                     direction: Direction::Input,
                     ord: 0,
-                    channel: "FL".to_owned(),
                     kind: Kind::Mono,
-                    color: "#000000".to_owned(),
-                    name: String::new(),
                     gain: 1.0,
                     trim: 1.0,
                     balance: 0.0,
@@ -1607,10 +1713,7 @@ mod tests {
             id: PortId::new(id),
             direction: Direction::Input,
             ord: 0,
-            channel: "FL".to_owned(),
             kind: Kind::Mono,
-            color: "#000000".to_owned(),
-            name: String::new(),
             gain: 1.0,
             trim: 1.0,
             balance: 0.0,
@@ -1624,7 +1727,6 @@ mod tests {
     fn test_bus(id: u64) -> Op {
         Op::UpsertBus {
             id: BusId::new(id),
-            name: String::new(),
             ord: 0,
             kind: Kind::Mono,
             gain: 1.0,
@@ -1665,13 +1767,13 @@ mod tests {
                         host: port_host,
                         id: PluginId::new(100),
                         key: "highpass.freq".to_owned(),
-                        value: PluginValue::Float(120.0),
+                        value: ConfigValue::Float(120.0),
                     },
                     Op::UpsertPluginSetting {
                         host: port_host,
                         id: PluginId::new(100),
                         key: "highpass.enabled".to_owned(),
-                        value: PluginValue::Int(1),
+                        value: ConfigValue::Int(1),
                     },
                     Op::UpsertPlugin {
                         host: bus_host,
@@ -1699,11 +1801,11 @@ mod tests {
         let highpass_enabled = "highpass.enabled".parse::<ConfigKey>().unwrap();
         assert_eq!(
             port_chain[0].settings.get(&highpass_freq),
-            Some(&PluginValue::Float(120.0))
+            Some(&ConfigValue::Float(120.0))
         );
         assert_eq!(
             port_chain[0].settings.get(&highpass_enabled),
-            Some(&PluginValue::Int(1))
+            Some(&ConfigValue::Int(1))
         );
 
         let bus_chain = &config.plugins[&bus_host];
@@ -1752,7 +1854,7 @@ mod tests {
                         host,
                         id: PluginId::new(100),
                         key: "threshold".to_owned(),
-                        value: PluginValue::Float(-30.0),
+                        value: ConfigValue::Float(-30.0),
                     },
                 ],
             )?;
@@ -1794,7 +1896,7 @@ mod tests {
                         host,
                         id: PluginId::new(101),
                         key: "output.gain".to_owned(),
-                        value: PluginValue::Float(3.0),
+                        value: ConfigValue::Float(3.0),
                     },
                     Op::RemovePort(PortId::new(10)),
                 ],
@@ -1844,7 +1946,6 @@ mod tests {
                 &mut w,
                 vec![Op::UpsertBus {
                     id: BusId::new(1),
-                    name: "main".to_owned(),
                     ord: 0,
                     kind: Kind::Stereo,
                     gain: 0.25,
@@ -1877,10 +1978,7 @@ mod tests {
             id: PortId::new(id),
             direction: Direction::Input,
             ord: 0,
-            channel: "FL".to_owned(),
             kind: Kind::Mono,
-            color: "#000000".to_owned(),
-            name: String::new(),
             gain: 1.0,
             trim: 1.0,
             balance: 0.0,
@@ -1897,7 +1995,6 @@ mod tests {
                 vec![
                     Op::UpsertBus {
                         id: BusId::new(1),
-                        name: String::new(),
                         ord: 0,
                         kind: Kind::Stereo,
                         gain: 1.0,

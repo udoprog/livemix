@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{MAX_CHANNELS, PluginKind, PluginValue};
+use api::{ConfigValue, MAX_CHANNELS, PluginKind};
 use dsp::descriptor::reverb as param;
 
 use crate::audio_math as math;
@@ -364,7 +364,7 @@ impl Reverb {
 }
 
 impl Plugin for Reverb {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Reverb, settings, index);
 
         let rate = ctx.rate;
@@ -530,7 +530,7 @@ impl Plugin for Reverb {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{PluginKind, PluginValue};
+    use api::{ConfigValue, PluginKind};
     use dsp::descriptor::reverb as param;
 
     use super::{Aux, Blocks, ConfigKey, Ctx, Delay, Levels, Outs, Plugin, Reverb};
@@ -792,7 +792,7 @@ mod tests {
         let mut settings = BTreeMap::new();
         settings.insert(
             "mix".parse::<ConfigKey>().unwrap(),
-            PluginValue::Text("nonsense".to_owned()),
+            ConfigValue::Text("nonsense".to_owned()),
         );
 
         let mut reverb = Reverb::default();

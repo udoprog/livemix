@@ -3,7 +3,7 @@ use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::components::{LineMeter, TextLink, Toggle};
+use crate::components::{LineMeter, PortLink, Toggle};
 use crate::error::{Error, ErrorSink, Message};
 use crate::{Global, Route};
 
@@ -200,13 +200,12 @@ impl Component for Routing {
                             <section class="table-row">
                                 <section class="table-cell row-header">
                                     <section class="rows">
-                                        <TextLink
+                                        <PortLink
                                             to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
-                                            class="port-color"
-                                            style={from.color.port_color()}
+                                            style={from.color.port_style(from.text_color)}
                                             title={format!("Only show all routes related to `{}`", from.name)}>
                                             {from.channel_label(from_channel)}
-                                        </TextLink>
+                                        </PortLink>
 
                                         <LineMeter
                                             target={SampleTarget::Port { id: from_id }}
@@ -248,13 +247,12 @@ impl Component for Routing {
                         {for outputs.iter().map(|&(to, to_channel)| html! {
                             <section class="table-cell column-header">
                                 <section class="rows">
-                                    <TextLink
+                                    <PortLink
                                         to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
-                                        class="port-color"
-                                        style={to.color.port_color()}
+                                        style={to.color.port_style(to.text_color)}
                                         title={format!("Only show all routes related to `{}`", to.name)}>
                                         {to.channel_label(to_channel)}
-                                    </TextLink>
+                                    </PortLink>
 
                                     <LineMeter
                                         class="vertical-adjust"
@@ -301,7 +299,8 @@ impl Component for Routing {
             let content = html! {
                 <div class="rows">
                     <h4>
-                        <TextLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</TextLink>
+                        <PortLink to={Route::BusRouting { bus_id }} title="Only show routes for bus">{bus.name.clone()}</PortLink>
+
                         {bus.kind.is_stereo().then(|| html! {
                             <span class="btn btn-input disabled" title="This bus mixes two channels">{"stereo"}</span>
                         })}

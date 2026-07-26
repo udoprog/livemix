@@ -1,4 +1,4 @@
-use api::{BusId, Channel, Color, Direction, Insertion, Kind, PortId};
+use api::{BusId, Channel, Color, ConfigField, ConfigValue, Direction, Insertion, Kind, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -34,6 +34,7 @@ pub(crate) enum Msg {
     SetKind(Kind),
     SetChannel(Channel),
     SetColor(Color),
+    SetTextColor(Color),
     /// Arm or disarm the removal confirmation.
     ArmRemove(bool),
     /// Delete whatever the dialog is open on.
@@ -195,27 +196,27 @@ impl Component for ConfigModal {
                 false
             }
             Msg::CommitName => {
-                self.save(ctx, |_| ());
+                self.commit_name(ctx);
                 false
             }
             Msg::SetKind(kind) => {
-                self.save(ctx, |id| id.kind = kind);
+                self.set_kind(ctx, kind);
                 false
             }
             Msg::SetChannel(channel) => {
-                self.save(ctx, |id| {
-                    if let Some(port) = &mut id.port {
-                        port.channel = channel;
-                    }
-                });
+                self.set_config(
+                    ctx,
+                    ConfigField::Channel,
+                    channel.as_prop_value().into_owned(),
+                );
                 false
             }
             Msg::SetColor(color) => {
-                self.save(ctx, |id| {
-                    if let Some(port) = &mut id.port {
-                        port.color = color;
-                    }
-                });
+                self.set_config(ctx, ConfigField::Color, color.to_string());
+                false
+            }
+            Msg::SetTextColor(color) => {
+                self.set_config(ctx, ConfigField::TextColor, color.to_string());
                 false
             }
             Msg::ArmRemove(arm) => {
@@ -312,46 +313,57 @@ impl Component for ConfigModal {
 
             let onkind = ctx.link().callback(Msg::SetKind);
 
-            // Only a port sits somewhere in the graph and is drawn in a colour
-            // of its own; a bus is a mix, and has neither.
-            let port_fields = id.port.map(|port| {
+            // Only a port sits somewhere in the graph; a bus is a mix, and has
+            // no single position to be mapped to.
+            let channel_field = id.port.filter(|_| !id.kind.is_stereo()).map(|port| {
                 let onchannel = ctx.link().callback(Msg::SetChannel);
 
-                let oncolor = ctx.link().batch_callback(|e: Event| {
-                    let input: HtmlInputElement = e.target_unchecked_into();
-                    str::parse(&input.value()).ok().map(Msg::SetColor)
-                });
-
-                // A stereo port is a left/right pair and has no single position
-                // to be mapped to, so the picker only appears on a mono one.
-                let channel_field = (!id.kind.is_stereo()).then(|| {
-                    html! {
-                        <div class="form-field">
-                            <label class="form-label">{"Channel"}</label>
-                            <div class="form-options">
-                                <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
-                            </div>
-                            <span class="form-hint">
-                                {"The position this port carries, as the graph sees it."}
-                            </span>
-                        </div>
-                    }
-                });
-
                 html! {
-                    <>
-                        {channel_field}
-
-                        <div class="form-field">
-                            <label class="form-label">{"Colour"}</label>
-                            <input class="input-color" type="color" value={port.color.to_string()} onchange={oncolor} />
-                            <span class="form-hint">
-                                {"How this port is banded wherever it is drawn."}
-                            </span>
+                    <div class="form-field">
+                        <label class="form-label">{"Channel"}</label>
+                        <div class="form-options">
+                            <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
                         </div>
-                    </>
+                        <span class="form-hint">
+                            {"The position this port carries, as the graph sees it."}
+                        </span>
+                    </div>
                 }
             });
+
+            // Both a port and a bus are drawn in colours of their own: one the
+            // band beside the name, one the name itself.
+            let oncolor = ctx.link().batch_callback(|e: Event| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                str::parse(&input.value()).ok().map(Msg::SetColor)
+            });
+
+            let ontextcolor = ctx.link().batch_callback(|e: Event| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                str::parse(&input.value()).ok().map(Msg::SetTextColor)
+            });
+
+            let noun = if is_port { "port" } else { "bus" };
+
+            let colour_fields = html! {
+                <>
+                    <div class="form-field">
+                        <label class="form-label">{"Colour"}</label>
+                        <input class="input-color" type="color" value={id.color.to_string()} onchange={oncolor} />
+                        <span class="form-hint">
+                            {format!("How this {noun} is banded wherever it is drawn.")}
+                        </span>
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label">{"Text colour"}</label>
+                        <input class="input-color" type="color" value={id.text_color.to_string()} onchange={ontextcolor} />
+                        <span class="form-hint">
+                            {format!("What colour this {noun}'s name is written in.")}
+                        </span>
+                    </div>
+                </>
+            };
 
             let layout_hint = if is_port {
                 "A stereo port is two channels behind one fader, with a meter each."
@@ -381,18 +393,21 @@ impl Component for ConfigModal {
                         <span class="form-hint">{layout_hint}</span>
                     </div>
 
-                    {port_fields}
+                    {channel_field}
+                    {colour_fields}
                 </>
             }
         });
 
-        // Leaving the mixer and deleting the target both end this dialog, so
-        // they sit at the bottom, past everything that can be adjusted in place.
-        let footer = identity.as_ref().map(|id| self.footer(ctx, id));
+        // Following the target to its routes and deleting it both end this
+        // dialog, so they lead it rather than hiding under the settings: they
+        // are what you came for when you are not here to adjust anything.
+        let actions = identity.as_ref().map(|id| self.actions(ctx, id));
 
         html! {
             <Modal title={title} on_close={ctx.props().on_close.clone()}>
                 <div class="form">
+                    {actions}
                     {identity_fields}
 
                     <div class="form-field">
@@ -403,7 +418,6 @@ impl Component for ConfigModal {
 
                     {trim_field}
                     {insertion_field}
-                    {footer}
                 </div>
             </Modal>
         }
@@ -419,13 +433,16 @@ impl Component for ConfigModal {
 struct Identity {
     name: String,
     kind: Kind,
+    /// The band beside the name, and the colour the name is written in. Both a
+    /// port and a bus carry them.
+    color: Color,
+    text_color: Color,
     port: Option<PortIdentity>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct PortIdentity {
     channel: Channel,
-    color: Color,
     direction: Direction,
 }
 
@@ -443,9 +460,10 @@ impl ConfigModal {
                 Some(Identity {
                     name: p.name.clone(),
                     kind: p.kind,
+                    color: p.color,
+                    text_color: p.text_color,
                     port: Some(PortIdentity {
                         channel: p.channel,
-                        color: p.color,
                         direction: p.direction,
                     }),
                 })
@@ -457,6 +475,8 @@ impl ConfigModal {
                 Some(Identity {
                     name: b.name.clone(),
                     kind: b.kind,
+                    color: b.color,
+                    text_color: b.text_color,
                     port: None,
                 })
             }
@@ -465,8 +485,9 @@ impl ConfigModal {
     }
 
     /// The two actions that end the dialog: following the target to its routes,
-    /// and deleting it.
-    fn footer(&self, ctx: &Context<Self>, id: &Identity) -> Html {
+    /// and deleting it. They lead the form rather than trail it — they are what
+    /// the dialog is for when you are not here to adjust something.
+    fn actions(&self, ctx: &Context<Self>, id: &Identity) -> Html {
         let (noun, routes) = match (ctx.props().target, id.port) {
             (ConfigTarget::Port(port_id), Some(port)) => (
                 "Port",
@@ -526,45 +547,63 @@ impl ConfigModal {
         }
     }
 
-    /// Send the target's identity with one field replaced.
+    /// Store one configuration value against the target.
     ///
-    /// The wire request carries the whole of it, so every other field is taken
-    /// from the model — including the name being typed, which goes along with
-    /// whatever else changed rather than waiting for a save of its own.
-    fn save(&mut self, ctx: &Context<Self>, edit: impl FnOnce(&mut Identity)) {
-        let Some(mut id) = self.identity(ctx) else {
+    /// Each key travels on its own, so changing a colour says only that the
+    /// colour changed rather than restating everything the target is.
+    fn set_config(&mut self, ctx: &Context<Self>, field: ConfigField, value: String) {
+        let request = self.ws.request();
+        let on_response = ctx.link().callback(Msg::OnResponse);
+        let value = ConfigValue::Text(value);
+
+        self.request = match ctx.props().target {
+            ConfigTarget::Port(port_id) => request
+                .body(api::SetPortConfigRequest {
+                    port_id,
+                    key: field.key(),
+                    value,
+                })
+                .on_raw_packet(on_response)
+                .send(),
+            ConfigTarget::Bus(bus_id) => request
+                .body(api::SetBusConfigRequest {
+                    bus_id,
+                    key: field.key(),
+                    value,
+                })
+                .on_raw_packet(on_response)
+                .send(),
+            // A route through a bus is neither, and has no configuration of its
+            // own to set.
+            ConfigTarget::BusInput(..) => return,
+        };
+    }
+
+    /// Commit whatever the name field holds, if it says anything new.
+    fn commit_name(&mut self, ctx: &Context<Self>) {
+        let Some(name) = self.name.clone() else {
             return;
         };
 
-        if let Some(name) = self.name.clone() {
-            id.name = name;
-        }
+        self.set_config(ctx, ConfigField::Name, name);
+    }
 
-        edit(&mut id);
-
+    /// Set the target's channel layout, which is a column rather than a
+    /// configuration value.
+    fn set_kind(&mut self, ctx: &Context<Self>, kind: Kind) {
         let request = self.ws.request();
         let on_response = ctx.link().callback(Msg::OnResponse);
 
-        self.request = match (ctx.props().target, id.port) {
-            (ConfigTarget::Port(port_id), Some(port)) => request
-                .body(api::UpdatePortRequest {
-                    port_id,
-                    name: &id.name,
-                    channel: port.channel,
-                    kind: id.kind,
-                    color: port.color,
-                })
+        self.request = match ctx.props().target {
+            ConfigTarget::Port(port_id) => request
+                .body(api::SetPortKindRequest { port_id, kind })
                 .on_raw_packet(on_response)
                 .send(),
-            (ConfigTarget::Bus(bus_id), _) => request
-                .body(api::UpdateBusRequest {
-                    bus_id,
-                    name: &id.name,
-                    kind: id.kind,
-                })
+            ConfigTarget::Bus(bus_id) => request
+                .body(api::SetBusKindRequest { bus_id, kind })
                 .on_raw_packet(on_response)
                 .send(),
-            _ => return,
+            ConfigTarget::BusInput(..) => return,
         };
     }
 

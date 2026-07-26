@@ -6,17 +6,33 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind, PluginValue, PortId,
-    SampleTarget,
+    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
+    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
+    PluginKind, PortId, SampleTarget,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
+
+/// The name a newly added port or bus takes.
+///
+/// The kind's own word and the lowest number not already spoken for, so adding
+/// one after removing another does not collide with what is left. Chosen here
+/// rather than by the client because this is what knows the whole set.
+fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
+    for n in 1.. {
+        let name = format!("{base}{n}");
+
+        if !taken.contains(name.as_str()) {
+            return name;
+        }
+    }
+
+    base.to_owned()
+}
 use system::EventFd;
 use tokio::sync::Notify;
 
 use crate::config::{self, Config};
-use crate::plugins::ConfigKey;
 
 use super::spectra::SpectraFrame;
 use super::{ClientEvent, ClientNotify, SharedClient, client};
@@ -102,7 +118,7 @@ pub(crate) struct ControlGroup {
 #[derive(Default)]
 pub(crate) struct AnalyzerView {
     pub(crate) target: Option<SampleTarget>,
-    pub(crate) settings: BTreeMap<ConfigKey, PluginValue>,
+    pub(crate) settings: BTreeMap<ConfigKey, ConfigValue>,
 }
 
 #[derive(Default)]
@@ -467,16 +483,21 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Set the volume for a port.
-    pub(crate) fn add_port(
-        &self,
-        direction: api::Direction,
-        name: &str,
-        channel: Channel,
-        kind: Kind,
-        color: Color,
-    ) {
+    /// Add a port, named after the side it is on.
+    ///
+    /// The name is chosen here rather than by the caller because this is what
+    /// knows which names are already taken. Everything else about the port is
+    /// configured afterwards, from its own strip.
+    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind) {
         let mut ports = self.inner.ports.lock();
+
+        let taken = ports
+            .values()
+            .filter(|p| p.direction == direction)
+            .map(|p| p.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name(direction.port_name(), &taken);
 
         let port_id = PortId::random();
         let order = ports.len() as u32;
@@ -486,14 +507,58 @@ impl<'a> SharedState<'a> {
                 direction,
                 port_id,
                 order,
-                name.to_owned(),
-                channel,
+                name,
+                Channel::Mono,
                 kind,
-                color,
+                Color::default(),
+                Color::default(),
             ),
         );
 
+        drop(ports);
         self.inner.notify(ClientEvent::PortUpdated(port_id));
+
+        // The name, channel and colours are configuration rather than columns,
+        // so they are stated as such — the same way a later edit to any of them
+        // will be.
+        for field in ConfigField::PORT {
+            self.inner
+                .notify(ClientEvent::PortConfigChanged(port_id, field.key()));
+        }
+    }
+
+    /// Store one of a port's configuration values.
+    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: ConfigValue) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !port.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.inner
+            .notify(ClientEvent::PortConfigChanged(port_id, key));
+    }
+
+    /// Set a port's channel layout.
+    ///
+    /// Widening or narrowing a port changes how much of the graph it occupies,
+    /// so this goes through [`Self::update_port`], which cascades the graph
+    /// links a narrowed port leaves behind.
+    pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
+        self.update_port(port_id, |port| {
+            if port.kind == kind {
+                return false;
+            }
+
+            port.kind = kind;
+            true
+        });
     }
 
     /// Remove the given port.
@@ -827,12 +892,62 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the volume for a port.
-    pub(crate) fn add_bus(&self, name: &str, kind: Kind) {
+    pub(crate) fn add_bus(&self, kind: Kind) {
         let mut buses = self.inner.buses.lock();
+
+        let taken = buses
+            .values()
+            .map(|b| b.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name("bus", &taken);
 
         let bus_id = BusId::random();
         let order = buses.len() as u32;
-        buses.insert(bus_id, Bus::new(bus_id, order, name.to_owned(), kind));
+        buses.insert(bus_id, Bus::new(bus_id, order, name, kind));
+
+        drop(buses);
+        self.inner.notify(ClientEvent::BusUpdated(bus_id));
+
+        for field in ConfigField::BUS {
+            self.inner
+                .notify(ClientEvent::BusConfigChanged(bus_id, field.key()));
+        }
+    }
+
+    /// Store one of a bus's configuration values.
+    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: ConfigValue) {
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if !bus.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.inner
+            .notify(ClientEvent::BusConfigChanged(bus_id, key));
+    }
+
+    /// Set a bus's channel layout: how wide the mix is.
+    pub(crate) fn set_bus_kind(&self, bus_id: BusId, kind: Kind) {
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if bus.kind == kind {
+                return;
+            }
+
+            bus.kind = kind;
+        }
 
         self.inner.notify(ClientEvent::BusUpdated(bus_id));
     }
@@ -845,31 +960,6 @@ impl<'a> SharedState<'a> {
             drop(buses);
             self.inner.notify(ClientEvent::BusRemoved(bus_id));
             self.drop_chain(ChainHost::Bus { id: bus_id });
-        }
-    }
-
-    /// Remove the given bus.
-    pub(crate) fn edit_bus(&self, bus_id: BusId, name: &str, kind: Kind) {
-        let mut buses = self.inner.buses.lock();
-
-        let Some(bus) = buses.get_mut(&bus_id) else {
-            return;
-        };
-
-        let mut changed = false;
-
-        if bus.name != name {
-            bus.name = name.to_owned();
-            changed = true;
-        }
-
-        if bus.kind != kind {
-            bus.kind = kind;
-            changed = true;
-        }
-
-        if changed {
-            self.inner.notify(ClientEvent::BusUpdated(bus_id));
         }
     }
 
@@ -1168,7 +1258,7 @@ impl<'a> SharedState<'a> {
         host: ChainHost,
         plugin_id: PluginId,
         key: &str,
-        value: &PluginValue,
+        value: &ConfigValue,
     ) {
         let (key, value) = {
             let Ok(key) = key.parse::<crate::plugins::ConfigKey>() else {
@@ -1212,7 +1302,7 @@ impl<'a> SharedState<'a> {
         view_id: u32,
         target: Option<SampleTarget>,
         key: &str,
-        value: &PluginValue,
+        value: &ConfigValue,
     ) {
         let Ok(key) = key.parse::<ConfigKey>() else {
             return;
@@ -1642,6 +1732,10 @@ pub struct Bus {
     pub(crate) order: u32,
     /// The name of the bus.
     pub(crate) name: String,
+    /// The color the bus is banded with.
+    pub(crate) color: Color,
+    /// The color the bus's name is written in.
+    pub(crate) text_color: Color,
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
@@ -1694,6 +1788,56 @@ impl Bus {
     }
 
     #[inline]
+    /// Store one configuration value, reporting whether it changed anything.
+    ///
+    /// A key this build has no field for, or a value of the wrong shape for the
+    /// field it names, leaves the bus as it was — the stored row is still kept,
+    /// so nothing is lost by a build that does not understand it.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => match api::as_name(value) {
+                Some(name) if name != self.name => {
+                    self.name = name.to_owned();
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Color => match api::as_color(value) {
+                Some(color) if color != self.color => {
+                    self.color = color;
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::TextColor => match api::as_color(value) {
+                Some(color) if color != self.text_color => {
+                    self.text_color = color;
+                    true
+                }
+                _ => false,
+            },
+            // A bus is a mix rather than a place in the graph, so it has no
+            // channel; anything else is not its configuration at all.
+            _ => false,
+        }
+    }
+
+    /// This bus's configuration, as it would be stored.
+    pub(crate) fn config(&self, field: ConfigField) -> Option<ConfigValue> {
+        let value = match field {
+            ConfigField::Name => self.name.clone(),
+            ConfigField::Color => self.color.to_string(),
+            ConfigField::TextColor => self.text_color.to_string(),
+            _ => return None,
+        };
+
+        Some(ConfigValue::Text(value))
+    }
+
     fn from_state(
         id: BusId,
         order: u32,
@@ -1708,6 +1852,8 @@ impl Bus {
             id,
             order,
             name,
+            color: Color::default(),
+            text_color: Color::default(),
             kind,
             state,
             balance,
@@ -1742,7 +1888,7 @@ pub struct Plugin {
     /// Every setting, keyed by parameter key. Seeded with the descriptor's
     /// defaults so an instance is fully described by what is stored for it and
     /// changing a default later cannot silently change an existing patch.
-    settings: BTreeMap<ConfigKey, PluginValue>,
+    settings: BTreeMap<ConfigKey, ConfigValue>,
     /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
 }
@@ -1760,7 +1906,7 @@ impl Plugin {
         insertion: Insertion,
         order: u32,
         enabled: bool,
-        mut settings: BTreeMap<ConfigKey, PluginValue>,
+        mut settings: BTreeMap<ConfigKey, ConfigValue>,
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
@@ -1794,7 +1940,7 @@ impl Plugin {
 
     /// Every setting stored for this plugin.
     #[inline]
-    pub(crate) fn settings(&self) -> impl Iterator<Item = (&ConfigKey, &PluginValue)> {
+    pub(crate) fn settings(&self) -> impl Iterator<Item = (&ConfigKey, &ConfigValue)> {
         self.settings.iter()
     }
 
@@ -1803,7 +1949,7 @@ impl Plugin {
     /// The value is normalized through the parameter's descriptor on the way in,
     /// so a request cannot store something out of range or of the wrong storage
     /// class.
-    pub(crate) fn set_setting(&mut self, key: &ConfigKey, value: &PluginValue) -> bool {
+    pub(crate) fn set_setting(&mut self, key: &ConfigKey, value: &ConfigValue) -> bool {
         let descriptor = dsp::descriptor(self.kind);
 
         let Some(index) = descriptor
@@ -2118,8 +2264,10 @@ pub struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// The color of the port.
+    /// The color the port is banded with.
     pub(crate) color: Color,
+    /// The color the port's name is written in.
+    pub(crate) text_color: Color,
     /// The port state.
     pub(crate) state: State,
     /// The input trim, as a linear gain: a correction applied at the head of the
@@ -2157,6 +2305,7 @@ impl Port {
         channel: Channel,
         kind: Kind,
         color: Color,
+        text_color: Color,
     ) -> Self {
         Self::from_state(
             direction,
@@ -2166,6 +2315,7 @@ impl Port {
             channel,
             kind,
             color,
+            text_color,
             State {
                 gain: 1.0,
                 mute: false,
@@ -2189,6 +2339,7 @@ impl Port {
         channel: Channel,
         kind: Kind,
         color: Color,
+        text_color: Color,
         state: State,
         trim: f32,
         balance: f32,
@@ -2203,6 +2354,7 @@ impl Port {
             channel,
             kind,
             color,
+            text_color,
             analyze,
             meter_insertion,
             control: AtomicState::shared(state),
@@ -2214,6 +2366,63 @@ impl Port {
             trim,
             balance,
         }
+    }
+
+    /// Store one configuration value, reporting whether it changed anything.
+    ///
+    /// A key this build has no field for, or a value of the wrong shape for the
+    /// field it names, leaves the port as it was — the stored row is still kept,
+    /// so nothing is lost by a build that does not understand it.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => match api::as_name(value) {
+                Some(name) if name != self.name => {
+                    self.name = name.to_owned();
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Channel => match api::as_channel(value) {
+                Some(channel) if channel != self.channel => {
+                    self.channel = channel;
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Color => match api::as_color(value) {
+                Some(color) if color != self.color => {
+                    self.color = color;
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::TextColor => match api::as_color(value) {
+                Some(color) if color != self.text_color => {
+                    self.text_color = color;
+                    true
+                }
+                _ => false,
+            },
+            // Anything else is not a port's configuration.
+            _ => false,
+        }
+    }
+
+    /// This port's configuration, as it would be stored.
+    pub(crate) fn config(&self, field: ConfigField) -> Option<ConfigValue> {
+        let value = match field {
+            ConfigField::Name => self.name.clone(),
+            ConfigField::Channel => self.channel.as_prop_value().into_owned(),
+            ConfigField::Color => self.color.to_string(),
+            ConfigField::TextColor => self.text_color.to_string(),
+            _ => return None,
+        };
+
+        Some(ConfigValue::Text(value))
     }
 }
 
@@ -2329,7 +2538,7 @@ impl Health {
 
 #[cfg(test)]
 mod tests {
-    use api::{Insertion, MeterLevels, PluginId, PluginKind, PluginValue};
+    use api::{ConfigValue, Insertion, MeterLevels, PluginId, PluginKind};
 
     use super::{AtomicMeter, AtomicState, Plugin, State, place_plugin};
     use crate::plugins::ConfigKey;
@@ -2339,9 +2548,9 @@ mod tests {
         let mut plugin = Plugin::new(PluginId::random(), PluginKind::Eq, Insertion::PreFader, 0);
         let key = "band[0].gain".parse::<ConfigKey>().unwrap();
 
-        assert!(!plugin.set_setting(&key, &PluginValue::Float(0.0)));
-        assert!(plugin.set_setting(&key, &PluginValue::Float(6.0)));
-        assert!(!plugin.set_setting(&key, &PluginValue::Float(6.0)));
+        assert!(!plugin.set_setting(&key, &ConfigValue::Float(0.0)));
+        assert!(plugin.set_setting(&key, &ConfigValue::Float(6.0)));
+        assert!(!plugin.set_setting(&key, &ConfigValue::Float(6.0)));
     }
 
     #[test]

@@ -3,8 +3,31 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.port-color {
+// One name per strip. It is the widest thing on a strip and the strips are
+// narrow, so a long name is clipped rather than allowed to set the width; the
+// whole of it is on the element's title.
+port {
+    display: flex;
+    flex-direction: row;
+    border-radius: $border-radius;
+    align-items: center;
+    justify-content: center;
+    height: $input-height;
+
     background-color: var(--port-color, #00000000);
+    color: var(--port-text-color, inherit);
+
+    &[draggable="true"] {
+        cursor: grab;
+
+        &:active {
+            cursor: grabbing;
+        }
+    }
+
+    > .icon:not(:last-child) {
+        margin-left: 0.25em;
+    }
 }
 
 slider {
@@ -24,10 +47,6 @@ slider {
     // what shows where one bus stops and the next begins.
     &.slider-bus {
         background-color: color.scale($bus-color, $alpha: -88%);
-
-        >ports {
-            color: color.scale($bus-color, $lightness: 45%);
-        }
     }
 
     // The strip being carried is dimmed rather than hidden, so the run it came
@@ -125,39 +144,6 @@ slider {
                 border-radius: $border-radius;
                 cursor: pointer;
             }
-        }
-    }
-
-    // One name per strip. It is the widest thing on a strip and the strips are
-    // narrow, so a long name is clipped rather than allowed to set the width;
-    // the whole of it is on the element's title.
-    ports {
-        display: flex;
-        flex-direction: row;
-        border-radius: $border-radius;
-        align-items: center;
-        justify-content: center;
-        height: $input-height;
-
-        // The name is also the strip's drag handle, which is the only reason a
-        // label would ever be grabbable.
-        &[draggable="true"] {
-            cursor: grab;
-
-            &:active {
-                cursor: grabbing;
-            }
-        }
-
-        // A route into a bus wears its source's name, so it is marked to show
-        // that the strip under the name is the send. The glyph is long rather
-        // than square, so it is given a box of its own shape to sit in.
-        > .icon {
-            flex: none;
-            height: 0.9em;
-            width: 1.4em;
-            aspect-ratio: auto;
-            opacity: 0.7;
         }
     }
 

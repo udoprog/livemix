@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{
-    BusId, ChainHost, ControlGroupId, ControlTarget, GraphLinkId, MeterLevels, PluginId, PortId,
-    SampleTarget,
+    BusId, ChainHost, ConfigKey, ControlGroupId, ControlTarget, GraphLinkId, MeterLevels, PluginId,
+    PortId, SampleTarget,
 };
 use parking_lot::Mutex;
 use system::EventFd;
@@ -43,12 +43,17 @@ pub enum ClientEvent {
     ConfigChanged(String),
     /// A port has been added.
     PortUpdated(PortId),
+    /// One of a port's configuration values changed. Carried by key rather than
+    /// as a variant per setting, so adding one adds nothing here.
+    PortConfigChanged(PortId, ConfigKey),
     /// A port has been removed.
     PortRemoved(PortId),
     /// Ports have been reordered.
     PortsReordered,
     /// A bus has been added.
     BusUpdated(BusId),
+    /// One of a bus's configuration values changed.
+    BusConfigChanged(BusId, ConfigKey),
     /// A bus has been removed.
     BusRemoved(BusId),
     /// Buses have been reordered.
@@ -83,7 +88,7 @@ pub enum ClientEvent {
         host: ChainHost,
         plugin_id: PluginId,
         key: crate::plugins::ConfigKey,
-        value: api::PluginValue,
+        value: api::ConfigValue,
     },
     /// One rendered analyzer view changed a normalized requirement.
     AnalyzerSettingChanged {
@@ -91,7 +96,7 @@ pub enum ClientEvent {
         view_id: u32,
         target: Option<SampleTarget>,
         key: crate::plugins::ConfigKey,
-        value: api::PluginValue,
+        value: api::ConfigValue,
     },
     /// A rendered analyzer disappeared or its client disconnected.
     AnalyzerViewRemoved { client_id: usize, view_id: u32 },
@@ -361,7 +366,7 @@ impl SharedClient {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ChainHost, Insertion, PluginId, PluginKind, PluginValue, PortId, SampleTarget};
+    use api::{ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PortId, SampleTarget};
 
     use super::ClientEvent;
     use crate::config::{Config, Plugin};
@@ -412,7 +417,7 @@ mod tests {
             7,
             Some(target),
             "bands",
-            &PluginValue::Int(96),
+            &ConfigValue::Int(96),
         );
 
         let observer = shared.notify_client();
@@ -426,7 +431,7 @@ mod tests {
                     view_id: 7,
                     target: Some(event_target),
                     ref key,
-                    value: PluginValue::Int(96),
+                    value: ConfigValue::Int(96),
                 } if client_id == owner.index()
                     && event_target == target
                     && key.matches("bands")

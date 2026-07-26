@@ -68,20 +68,20 @@ pub(crate) fn btn_link(props: &BtnLinkProps) -> Html {
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct TextLinkProps {
+pub(crate) struct PortLinkProps {
     pub(crate) to: Route,
     #[prop_or_default]
     pub(crate) children: Html,
     #[prop_or_default]
-    pub(crate) title: Option<String>,
+    pub(crate) title: AttrValue,
     #[prop_or_default]
     pub(crate) class: Classes,
     #[prop_or_default]
-    pub(crate) style: Option<String>,
+    pub(crate) style: AttrValue,
 }
 
-#[function_component(TextLink)]
-pub(crate) fn text_link(props: &TextLinkProps) -> Html {
+#[function_component]
+pub(crate) fn PortLink(props: &PortLinkProps) -> Html {
     let to = props.to.clone();
     let children = props.children.clone();
 
@@ -96,11 +96,9 @@ pub(crate) fn text_link(props: &TextLinkProps) -> Html {
     });
 
     let mut class = props.class.clone();
-    class.push("link");
-
-    let style = props.style.clone();
+    class.push("clickable");
 
     html! {
-        <span {onclick} {class} {style} title={props.title.clone()}>{children}</span>
+        <port {onclick} {class} style={&props.style} title={props.title.clone()}>{children}</port>
     }
 }

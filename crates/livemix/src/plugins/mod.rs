@@ -13,7 +13,6 @@
 
 mod chain;
 mod compressor;
-mod config_key;
 mod dynamics;
 mod eq;
 mod expander;
@@ -22,15 +21,15 @@ mod reverb;
 use std::collections::BTreeMap;
 
 pub(crate) use self::chain::Inserts;
-pub(crate) use self::config_key::ConfigKey;
+pub(crate) use api::ConfigKey;
 
-use api::{MAX_CHANNELS, PluginKind, PluginValue};
+use api::{ConfigValue, MAX_CHANNELS, PluginKind};
 
 /// Decode one descriptor field from canonical persisted settings.
 #[inline]
 pub(crate) fn setting(
     kind: PluginKind,
-    settings: &BTreeMap<ConfigKey, PluginValue>,
+    settings: &BTreeMap<ConfigKey, ConfigValue>,
     index: usize,
 ) -> f32 {
     let Some(param) = dsp::descriptor(kind).param(index) else {
@@ -225,7 +224,7 @@ pub(crate) trait Plugin: Send {
     /// Called only when a parameter or the sample rate actually changed, never
     /// per block and never per sample, which is what keeps the expensive parts
     /// of a filter design off the hot path.
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, PluginValue>, ctx: &Ctx);
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx);
 
     /// Process one block in place, rendering any tap that is being listened to.
     ///

@@ -4,16 +4,37 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ControlGroupId, ControlTarget, Direction,
-    GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind, PluginLevels, PluginValue,
-    PortId, SampleTarget,
+    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, ConfigValue,
+    ControlGroupId, ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
+    PluginKind, PluginLevels, PortId, SampleTarget,
 };
+
+/// Replace a field with a decoded value, reporting whether it changed anything.
+///
+/// A value that did not decode leaves the field alone: the surface keeps
+/// whatever it had rather than reverting to a default it was never told about.
+fn set<T>(field: &mut T, value: Option<T>) -> bool
+where
+    T: PartialEq,
+{
+    match value {
+        Some(value) if *field != value => {
+            *field = value;
+            true
+        }
+        _ => false,
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Bus {
     pub(crate) id: BusId,
     pub(crate) order: u32,
     pub(crate) name: String,
+    /// The color the bus is banded with.
+    pub(crate) color: Color,
+    /// The color the bus's name is written in.
+    pub(crate) text_color: Color,
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take. A link with an explicit
     /// channel map overrides it.
@@ -35,6 +56,23 @@ pub(crate) struct Bus {
 }
 
 impl Bus {
+    /// Apply one configuration value, reporting whether it changed anything.
+    ///
+    /// A key this build has no field for leaves the bus alone: the surface
+    /// simply has nothing to draw with it.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Color => set(&mut self.color, api::as_color(value)),
+            ConfigField::TextColor => set(&mut self.text_color, api::as_color(value)),
+            _ => false,
+        }
+    }
+
     /// The bus channels, as indices.
     #[inline]
     pub(crate) fn channels(&self) -> std::ops::Range<usize> {
@@ -92,8 +130,10 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// The color of the port.
+    /// The color the port is banded with.
     pub(crate) color: Color,
+    /// The color the port's name is written in.
+    pub(crate) text_color: Color,
     /// Whether spectrum analysis is enabled for this port.
     pub(crate) analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
@@ -108,6 +148,21 @@ pub(crate) struct Port {
 }
 
 impl Port {
+    /// Apply one configuration value. See [`Bus::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Channel => set(&mut self.channel, api::as_channel(value)),
+            ConfigField::Color => set(&mut self.color, api::as_color(value)),
+            ConfigField::TextColor => set(&mut self.text_color, api::as_color(value)),
+            _ => false,
+        }
+    }
+
     /// The label for one channel of this port.
     ///
     /// A stereo port is patched and routed a side at a time, so each side names
@@ -176,7 +231,7 @@ pub(crate) struct Plugin {
     /// Whether it processes, as opposed to being bypassed in place.
     pub(crate) enabled: bool,
     /// Every setting the server has for it, keyed by parameter key.
-    pub(crate) settings: BTreeMap<String, PluginValue>,
+    pub(crate) settings: BTreeMap<String, ConfigValue>,
 }
 
 impl Plugin {

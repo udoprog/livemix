@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{MAX_CHANNELS, PluginValue, SampleTarget};
+use api::{ConfigValue, MAX_CHANNELS, SampleTarget};
 
 use crate::plugins::ConfigKey;
 
@@ -143,7 +143,7 @@ pub(crate) struct SpectrumConfig {
 }
 
 /// Validate and normalize one analyzer setting at the control-plane boundary.
-pub(crate) fn normalize_setting(key: &ConfigKey, value: &PluginValue) -> Option<PluginValue> {
+pub(crate) fn normalize_setting(key: &ConfigKey, value: &ConfigValue) -> Option<ConfigValue> {
     if !key.matches("bands") {
         return None;
     }
@@ -152,7 +152,7 @@ pub(crate) fn normalize_setting(key: &ConfigKey, value: &PluginValue) -> Option<
     let bands = usize::try_from(bands)
         .ok()?
         .clamp(api::MIN_SPECTRUM_BANDS, api::MAX_SPECTRUM_BANDS);
-    Some(PluginValue::Int(bands as i64))
+    Some(ConfigValue::Int(bands as i64))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -858,7 +858,7 @@ impl SpectrumRing {
 #[derive(Default)]
 struct SpectrumView {
     target: Option<SampleTarget>,
-    settings: BTreeMap<ConfigKey, PluginValue>,
+    settings: BTreeMap<ConfigKey, ConfigValue>,
 }
 
 pub(crate) struct SpectrumEngine {
@@ -924,7 +924,7 @@ impl SpectrumEngine {
         view_id: u32,
         target: Option<SampleTarget>,
         key: ConfigKey,
-        value: PluginValue,
+        value: ConfigValue,
     ) {
         let view = self.views.entry((client_id, view_id)).or_default();
 
@@ -987,7 +987,7 @@ impl SpectrumEngine {
 mod tests {
     use std::sync::Arc;
 
-    use api::PluginValue;
+    use api::ConfigValue;
 
     use super::{FilterState, HOP, SpectrumEngine, SpectrumRing, normalize_setting};
     use crate::plugins::ConfigKey;
@@ -1286,8 +1286,8 @@ mod tests {
             id: api::PortId::new(7),
         };
 
-        engine.set_setting(1, 1, Some(target), key.clone(), PluginValue::Int(96));
-        engine.set_setting(1, 2, None, key.clone(), PluginValue::Int(48));
+        engine.set_setting(1, 1, Some(target), key.clone(), ConfigValue::Int(96));
+        engine.set_setting(1, 2, None, key.clone(), ConfigValue::Int(48));
         assert_eq!(engine.bands(), 96);
         assert!(engine.requests(target));
 
@@ -1302,16 +1302,23 @@ mod tests {
     fn analyzer_settings_are_normalized_at_the_boundary() {
         let key = "bands".parse::<ConfigKey>().unwrap();
         assert_eq!(
-            normalize_setting(&key, &PluginValue::Int(1)),
-            Some(PluginValue::Int(api::MIN_SPECTRUM_BANDS as i64))
+            normalize_setting(&key, &ConfigValue::Int(1)),
+            Some(ConfigValue::Int(api::MIN_SPECTRUM_BANDS as i64))
         );
         assert_eq!(
-            normalize_setting(&key, &PluginValue::Int(10_000)),
-            Some(PluginValue::Int(api::MAX_SPECTRUM_BANDS as i64))
+            normalize_setting(&key, &ConfigValue::Int(10_000)),
+            Some(ConfigValue::Int(api::MAX_SPECTRUM_BANDS as i64))
         );
 
-        let unknown = "window".parse::<ConfigKey>().unwrap();
-        assert_eq!(normalize_setting(&unknown, &PluginValue::Int(64)), None);
-        assert_eq!(normalize_setting(&key, &PluginValue::Float(64.0)), None);
+        // A field name nothing answers to is now rejected by the key parser, so
+        // it never reaches here at all.
+        assert!("window".parse::<ConfigKey>().is_err());
+
+        // A field that exists but is not one of the analyzer's does reach here,
+        // and is refused.
+        let other = "gain".parse::<ConfigKey>().unwrap();
+        assert_eq!(normalize_setting(&other, &ConfigValue::Int(64)), None);
+
+        assert_eq!(normalize_setting(&key, &ConfigValue::Float(64.0)), None);
     }
 }

@@ -37,10 +37,13 @@ pub(crate) struct Props {
     /// for a bus, and the source for a route feeding a bus.
     #[prop_or_default]
     pub(crate) name: String,
-    /// The colour the name is banded with, matching the one that port is drawn
-    /// in everywhere else. A bus has none.
+    /// The colour the name is banded with, matching the one this port or bus is
+    /// drawn in everywhere else.
     #[prop_or_default]
     pub(crate) color: Color,
+    /// The colour the name is written in.
+    #[prop_or_default]
+    pub(crate) text_color: Color,
     /// The bus this strip feeds, when it is a route into one. A route is named
     /// after its source, so it has to say so: the controls beneath the name are
     /// the send's, not the source's.
@@ -201,6 +204,7 @@ impl Component for Slider {
             || ctx.props().disabled != old.disabled
             || ctx.props().name != old.name
             || ctx.props().color != old.color
+            || ctx.props().text_color != old.text_color
             || ctx.props().feeds != old.feeds
             || ctx.props().channel != old.channel
             || ctx.props().sample_source != old.sample_source
@@ -485,13 +489,13 @@ impl Component for Slider {
             let ondragend = ctx.props().ondragend.reform(|_: DragEvent| ());
 
             html! {
-                <ports {title} {draggable} {ondragstart} {ondragend} class="port-color" style={ctx.props().color.port_color()}>
+                <port {title} {draggable} {ondragstart} {ondragend} style={ctx.props().color.port_style(ctx.props().text_color)}>
                     <span>{name}</span>
 
                     if ctx.props().feeds.is_some() {
                         <span class="icon arrow-long-right" />
                     }
-                </ports>
+                </port>
             }
         };
 

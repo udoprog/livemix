@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{ChainHost, PluginValue, SampleTarget};
+use api::{ChainHost, ConfigValue, SampleTarget};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
@@ -310,7 +310,7 @@ impl Component for Rta {
                         view_id: self.view_id,
                         target: ctx.props().target,
                         key: "bands",
-                        value: PluginValue::Int(bands as i64),
+                        value: ConfigValue::Int(bands as i64),
                     })
                     .on_raw_packet(ctx.link().callback(Msg::AnalyzerResponse))
                     .send();

@@ -498,7 +498,7 @@ fn handles(
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{Insertion, PluginId, PluginKind, PluginValue};
+    use api::{ConfigValue, Insertion, PluginId, PluginKind};
     use dsp::eq;
 
     use crate::state::Plugin;
@@ -529,7 +529,7 @@ mod tests {
 
         plugin
             .settings
-            .insert("bands".to_owned(), PluginValue::Int(0));
+            .insert("bands".to_owned(), ConfigValue::Int(0));
 
         assert_eq!(
             Section::all(&plugin).collect::<Vec<_>>(),
@@ -552,10 +552,10 @@ mod tests {
 
         plugin
             .settings
-            .insert("band[2].type".to_owned(), PluginValue::Int(1));
+            .insert("band[2].type".to_owned(), ConfigValue::Int(1));
         plugin
             .settings
-            .insert("band[2].freq".to_owned(), PluginValue::Float(120.0));
+            .insert("band[2].freq".to_owned(), ConfigValue::Float(120.0));
 
         assert_eq!(Section::Band(2).title(&plugin), "Low shelf at 120 Hz");
     }
@@ -636,7 +636,7 @@ mod tests {
 
         plugin
             .settings
-            .insert("bands".to_owned(), PluginValue::Int(eq::MAX_BANDS as i64));
+            .insert("bands".to_owned(), ConfigValue::Int(eq::MAX_BANDS as i64));
         assert_eq!(new_band_at(&plugin, 1500.0, 8.5), None);
     }
 }

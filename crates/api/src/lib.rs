@@ -10,6 +10,14 @@ use yew::html::IntoPropValue;
 #[cfg(feature = "yew")]
 use yew::virtual_dom::{Key, VNode};
 
+mod config_field;
+pub use self::config_field::{ConfigField, UnknownConfigField, as_channel, as_color, as_name};
+
+mod config_key;
+pub use self::config_key::{
+    ConfigKey, ConfigKeyErrorKind, ConfigSegment, MAX_SEGMENTS, ParseConfigKeyError,
+};
+
 mod language;
 pub use self::language::{Language, ParseLanguageErr};
 
@@ -28,13 +36,19 @@ api::define! {
 
     pub type AddPort;
     impl Endpoint for AddPort {
-        impl<'de> Request for AddPortRequest<'de>;
+        impl Request for AddPortRequest;
         type Response<'de> = Empty;
     }
 
-    pub type UpdatePort;
-    impl Endpoint for UpdatePort {
-        impl<'de> Request for UpdatePortRequest<'de>;
+    pub type SetPortConfig;
+    impl Endpoint for SetPortConfig {
+        impl Request for SetPortConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPortKind;
+    impl Endpoint for SetPortKind {
+        impl Request for SetPortKindRequest;
         type Response<'de> = Empty;
     }
 
@@ -52,13 +66,19 @@ api::define! {
 
     pub type AddBus;
     impl Endpoint for AddBus {
-        impl<'de> Request for AddBusRequest<'de>;
+        impl Request for AddBusRequest;
         type Response<'de> = Empty;
     }
 
-    pub type UpdateBus;
-    impl Endpoint for UpdateBus {
-        impl<'de> Request for UpdateBusRequest<'de>;
+    pub type SetBusConfig;
+    impl Endpoint for SetBusConfig {
+        impl Request for SetBusConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetBusKind;
+    impl Endpoint for SetBusKind {
+        impl Request for SetBusKindRequest;
         type Response<'de> = Empty;
     }
 
@@ -537,18 +557,20 @@ impl ::sqll::BindValue for PluginKind {
     }
 }
 
-/// The value of one plugin setting.
+/// The value stored against one [`ConfigKey`] — a plugin's parameter, or a port's
+/// or bus's own configuration.
 ///
 /// Settings are stored in an `ANY` column, so a value keeps the storage class it
-/// was written with instead of every parameter being flattened into a real. A
-/// discrete parameter — a toggle, a filter type — stays an integer, and reads
-/// back as one.
+/// was written with instead of every setting being flattened into a real. A
+/// discrete one — a toggle, a filter type — stays an integer, and reads back as
+/// one.
 ///
-/// What an integer *means* is not this type's business: the plugin's parameter
-/// descriptor is what says whether `1` is a boolean or the second variant of an
-/// enum. That keeps the storage layer from having to know anything about DSP.
+/// What an integer *means* is not this type's business: for a plugin the
+/// parameter descriptor says whether `1` is a boolean or the second variant of
+/// an enum, and for a port the key does. That keeps the storage layer from
+/// having to know anything about what it is holding.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-pub enum PluginValue {
+pub enum ConfigValue {
     /// An integer: a boolean, or an enum discriminant.
     Int(i64),
     /// A continuous value — a frequency, a gain, a time constant.
@@ -558,7 +580,7 @@ pub enum PluginValue {
     Text(String),
 }
 
-impl PluginValue {
+impl ConfigValue {
     /// The value as an integer, if it is one.
     #[inline]
     pub fn as_i64(&self) -> Option<i64> {
@@ -595,7 +617,7 @@ impl PluginValue {
     }
 }
 
-impl fmt::Display for PluginValue {
+impl fmt::Display for ConfigValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Int(n) => write!(f, "{n}"),
@@ -606,7 +628,7 @@ impl fmt::Display for PluginValue {
 }
 
 #[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for PluginValue {
+impl ::sqll::FromColumn<'_> for ConfigValue {
     type Type = ::sqll::ty::Any;
 
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Any) -> ::sqll::Result<Self> {
@@ -615,34 +637,34 @@ impl ::sqll::FromColumn<'_> for PluginValue {
         // Integer before float: an INTEGER storage class must not decay into a
         // real, or a toggle would read back as `0.0` and stop being a toggle.
         if let Some(n) = value.as_integer() {
-            return Ok(PluginValue::Int(n));
+            return Ok(ConfigValue::Int(n));
         }
 
         if let Some(n) = value.as_float() {
-            return Ok(PluginValue::Float(n));
+            return Ok(ConfigValue::Float(n));
         }
 
         if let Some(s) = value.as_text() {
             let s = s
                 .to_str()
                 .map_err(|e| ::sqll::Error::new(::sqll::Code::MISMATCH, e))?;
-            return Ok(PluginValue::Text(s.to_owned()));
+            return Ok(ConfigValue::Text(s.to_owned()));
         }
 
         Err(::sqll::Error::new(
             ::sqll::Code::MISMATCH,
-            "plugin value must be an integer, real or text",
+            "a configuration value must be an integer, real or text",
         ))
     }
 }
 
 #[cfg(feature = "sqll")]
-impl ::sqll::BindValue for PluginValue {
+impl ::sqll::BindValue for ConfigValue {
     fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
         match self {
-            PluginValue::Int(n) => n.bind_value(stmt, index),
-            PluginValue::Float(n) => n.bind_value(stmt, index),
-            PluginValue::Text(s) => s.as_str().bind_value(stmt, index),
+            ConfigValue::Int(n) => n.bind_value(stmt, index),
+            ConfigValue::Float(n) => n.bind_value(stmt, index),
+            ConfigValue::Text(s) => s.as_str().bind_value(stmt, index),
         }
     }
 }
@@ -1623,7 +1645,7 @@ impl core::error::Error for ParseColorError {}
 pub struct Color(u32);
 
 impl Color {
-    const BLACK: Color = Color::new(0, 0, 0, 255);
+    const EMPTY: Color = Color::new(0, 0, 0, 0);
 
     #[inline]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
@@ -1652,11 +1674,30 @@ impl Color {
 
     /// Coerce into a border style.
     pub fn port_color(&self) -> String {
-        if *self != Self::BLACK {
+        if *self != Self::EMPTY {
             format!("--port-color: {};", self)
         } else {
             format!("--port-color: #00000000;")
         }
+    }
+
+    /// The custom properties a port or a bus is drawn with: the band behind its
+    /// name, and the colour the name is written in.
+    ///
+    /// The two are emitted together because they are always set together — a
+    /// caller that sets one and forgets the other leaves a name in the inherited
+    /// colour on a band chosen to contrast with something else.
+    ///
+    /// Black means "not chosen" for either: the band goes transparent and the
+    /// name keeps whatever colour it would have had.
+    pub fn port_style(self, text: Color) -> String {
+        let text = if text != Self::EMPTY {
+            text.to_string()
+        } else {
+            "inherit".to_owned()
+        };
+
+        format!("{} --port-text-color: {text};", self.port_color())
     }
 
     /// Get the luminance of the color.
@@ -1906,14 +1947,8 @@ pub struct PortUpdatedEvent {
     pub port_id: PortId,
     /// The order of the port.
     pub order: u32,
-    /// The name of the port.
-    pub name: String,
-    /// The channel the port belongs to.
-    pub channel: Channel,
     /// The channel layout of the port.
     pub kind: Kind,
-    /// The color the port has.
-    pub color: Color,
     /// The gain to set.
     pub gain: f32,
     /// The input trim, as a linear gain. Only an input port applies it; an
@@ -1991,8 +2026,6 @@ pub struct BusUpdatedEvent {
     pub bus_id: BusId,
     /// The order of the bus.
     pub order: u32,
-    /// The name of the updated bus.
-    pub name: String,
     /// The channel layout of the bus: how wide its mix is, and the default
     /// routing the links on either side of it take.
     pub kind: Kind,
@@ -2074,17 +2107,27 @@ pub struct HealthEvent {
 
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
-pub struct AddPortRequest<'de> {
+pub struct AddPortRequest {
     /// The direction of the port to add.
     pub direction: Direction,
-    /// The name of the port to add.
-    pub name: &'de str,
-    /// Channel to add port to.
-    pub channel: Channel,
     /// The channel layout of the port.
     pub kind: Kind,
-    /// Color to add port with.
-    pub color: Color,
+}
+
+/// One of a port's configuration values, as the server now holds it.
+#[derive(Debug, Encode, Decode)]
+pub struct PortConfigUpdatedEvent {
+    pub port_id: PortId,
+    pub key: ConfigKey,
+    pub value: ConfigValue,
+}
+
+/// One of a bus's configuration values, as the server now holds it.
+#[derive(Debug, Encode, Decode)]
+pub struct BusConfigUpdatedEvent {
+    pub bus_id: BusId,
+    pub key: ConfigKey,
+    pub value: ConfigValue,
 }
 
 /// Remove a port.
@@ -2098,17 +2141,21 @@ pub struct RemovePortRequest {
 
 /// Rename a port.
 #[derive(Debug, Encode, Decode)]
-pub struct UpdatePortRequest<'de> {
-    /// The port to rename.
+pub struct SetPortConfigRequest {
+    /// The port to configure.
     pub port_id: PortId,
-    /// Name to set.
-    pub name: &'de str,
-    /// Channel to set.
-    pub channel: Channel,
-    /// The channel layout to set.
+    /// Which setting is being changed.
+    pub key: ConfigKey,
+    /// What to store against it.
+    pub value: ConfigValue,
+}
+
+/// Set a port's channel layout, which is a column rather than a configuration
+/// value: how wide a port is decides how much of the graph it occupies.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortKindRequest {
+    pub port_id: PortId,
     pub kind: Kind,
-    /// Color to update port with.
-    pub color: Color,
 }
 
 /// Remove a port.
@@ -2124,9 +2171,7 @@ pub struct ReorderPortRequest {
 
 /// Add a new port.
 #[derive(Debug, Encode, Decode)]
-pub struct AddBusRequest<'de> {
-    /// The name of the bus to add.
-    pub name: &'de str,
+pub struct AddBusRequest {
     /// The channel layout of the bus.
     pub kind: Kind,
 }
@@ -2140,12 +2185,20 @@ pub struct RemoveBusRequest {
 
 /// Rename a bus.
 #[derive(Debug, Encode, Decode)]
-pub struct UpdateBusRequest<'de> {
-    /// The bus to rename.
+pub struct SetBusConfigRequest {
+    /// The bus to configure.
     pub bus_id: BusId,
-    /// Name to set.
-    pub name: &'de str,
-    /// The channel layout to set.
+    /// Which setting is being changed.
+    pub key: ConfigKey,
+    /// What to store against it.
+    pub value: ConfigValue,
+}
+
+/// Set a bus's channel layout, which is a column rather than a configuration
+/// value: how wide the mix is decides what every route through it carries.
+#[derive(Debug, Encode, Decode)]
+pub struct SetBusKindRequest {
+    pub bus_id: BusId,
     pub kind: Kind,
 }
 
@@ -2413,7 +2466,7 @@ pub struct SetPluginSettingRequest<'de> {
     /// The parameter key, as named by the plugin's descriptor.
     pub key: &'de str,
     /// The value to store.
-    pub value: PluginValue,
+    pub value: ConfigValue,
 }
 
 /// Incrementally configure one rendered analyzer view.
@@ -2428,7 +2481,7 @@ pub struct SetAnalyzerSettingRequest<'de> {
     /// settings.
     pub key: &'de str,
     /// The requested value. Currently `bands` is an integer.
-    pub value: PluginValue,
+    pub value: ConfigValue,
 }
 
 /// Stop considering a rendered analyzer view's requirements.
@@ -2468,7 +2521,7 @@ pub struct PluginUpdatedEvent {
     /// Every setting it has stored, keyed by parameter key. A parameter that has
     /// never been touched is absent, and the client falls back to the
     /// descriptor's default.
-    pub settings: Vec<(String, PluginValue)>,
+    pub settings: Vec<(String, ConfigValue)>,
 }
 
 /// A plugin has been removed.
@@ -2669,10 +2722,19 @@ pub enum StateEvent {
     Started,
     /// A streamed port state update.
     PortUpdated(PortUpdatedEvent),
+    /// One of a port's configuration values changed. Always follows the
+    /// `PortUpdated` that introduced the port, so a value never arrives for a
+    /// port the receiver has not been told about.
+    #[musli(Text, name = "port-config-updated")]
+    PortConfigUpdated(PortConfigUpdatedEvent),
     /// A port has been removed.
     PortRemoved(PortRemovedEvent),
     /// A bus has been updated.
     BusUpdated(BusUpdatedEvent),
+    /// One of a bus's configuration values changed. Always follows the
+    /// `BusUpdated` that introduced the bus.
+    #[musli(Text, name = "bus-config-updated")]
+    BusConfigUpdated(BusConfigUpdatedEvent),
     /// A bus has been removed.
     BusRemoved(BusRemovedEvent),
     /// A source feeding a bus has been updated.
@@ -2715,8 +2777,10 @@ impl StateEvent {
             StateEvent::Connected => "connected",
             StateEvent::Started => "started",
             StateEvent::PortUpdated(_) => "port-updated",
+            StateEvent::PortConfigUpdated(_) => "port-config-updated",
             StateEvent::PortRemoved(_) => "port-removed",
             StateEvent::BusUpdated(_) => "bus-updated",
+            StateEvent::BusConfigUpdated(_) => "bus-config-updated",
             StateEvent::BusRemoved(_) => "bus-removed",
             StateEvent::BusInputUpdated(_) => "bus-input-updated",
             StateEvent::BusOutputUpdated(_) => "bus-output-updated",

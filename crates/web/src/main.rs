@@ -253,10 +253,7 @@ impl Component for App {
                         direction,
                         port_id,
                         order,
-                        name,
-                        channel,
                         kind,
-                        color,
                         gain,
                         trim,
                         balance,
@@ -274,10 +271,7 @@ impl Component for App {
                             // would fight whichever control is being turned.
                             if port.direction == direction
                                 && port.order == order
-                                && port.name == name
-                                && port.channel == channel
                                 && port.kind == kind
-                                && port.color == color
                                 && port.analyze == analyze
                                 && port.meter == meter
                                 && port.trim == trim
@@ -289,10 +283,7 @@ impl Component for App {
 
                             port.direction = direction;
                             port.order = order;
-                            port.name = name.to_owned();
-                            port.channel = channel;
                             port.kind = kind;
-                            port.color = color;
                             port.analyze = analyze;
                             port.meter = meter;
                             port.trim = trim;
@@ -300,14 +291,17 @@ impl Component for App {
                             port.fader = Fader { gain, mute, solo };
                         }
                         Entry::Vacant(e) => {
+                            // Name, channel and colours follow as their own
+                            // events, so a fresh port starts at its defaults.
                             e.insert(Port {
                                 direction,
                                 id: port_id,
                                 order,
-                                name: name.to_owned(),
-                                channel,
+                                name: String::new(),
+                                channel: api::Channel::default(),
                                 kind,
-                                color,
+                                color: api::Color::default(),
+                                text_color: api::Color::default(),
                                 analyze,
                                 meter,
                                 trim,
@@ -319,7 +313,6 @@ impl Component for App {
                     api::StateEvent::BusUpdated(api::BusUpdatedEvent {
                         bus_id,
                         order,
-                        name,
                         kind,
                         gain,
                         balance,
@@ -332,7 +325,6 @@ impl Component for App {
                             let b = e.into_mut();
 
                             if b.fader == (Fader { gain, mute, solo })
-                                && b.name == name
                                 && b.order == order
                                 && b.kind == kind
                                 && b.balance == balance
@@ -342,7 +334,6 @@ impl Component for App {
                                 return false;
                             }
 
-                            b.name = name.clone();
                             b.kind = kind;
                             b.order = order;
                             b.balance = balance;
@@ -351,10 +342,13 @@ impl Component for App {
                             b.fader = Fader { gain, mute, solo };
                         }
                         Entry::Vacant(e) => {
+                            // Name and colours follow as their own events.
                             e.insert(state::Bus {
                                 id: bus_id,
                                 order,
-                                name: name.clone(),
+                                name: String::new(),
+                                color: api::Color::default(),
+                                text_color: api::Color::default(),
                                 kind,
                                 meter,
                                 analyze,
@@ -365,6 +359,38 @@ impl Component for App {
                             });
                         }
                     },
+                    // Configuration arrives keyed, so a value added later needs
+                    // no new arm — only a `ConfigField` and somewhere to put it.
+                    api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
+                        port_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut ports = self.global.ports().borrow_mut();
+
+                        let Some(port) = ports.get_mut(&port_id) else {
+                            return false;
+                        };
+
+                        if !port.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::BusConfigUpdated(api::BusConfigUpdatedEvent {
+                        bus_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
+
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        if !bus.set_config(key, &value) {
+                            return false;
+                        }
+                    }
                     api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         _ = self.global.buses().borrow_mut().remove(&bus_id).is_some();
                         let host = api::ChainHost::Bus { id: bus_id };

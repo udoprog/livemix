@@ -1,6 +1,6 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
-use api::{BusId, ChainHost, Channel, Color, ControlTarget, Direction, Kind, PortId};
+use api::{BusId, ChainHost, ControlTarget, Direction, Kind, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -360,30 +360,16 @@ impl Component for Mix {
                 self.config_target = None;
                 true
             }
+            // The server names what it creates: it is what knows which names are
+            // already taken. Everything else about a new port or bus is set
+            // afterwards, from its own strip.
             Msg::AddPort(direction) => {
-                let taken = self
-                    .global
-                    .ports()
-                    .borrow()
-                    .values()
-                    .map(|p| p.name.clone())
-                    .collect();
-
-                let name = next_name(direction.port_name(), &taken);
-
                 self.add_port = self
                     .ws
                     .request()
                     .body(api::AddPortRequest {
                         direction,
-                        name: &name,
-                        // A new port is one mono channel at unity with no colour
-                        // of its own. Everything about it is then editable from
-                        // its own strip, so the defaults only have to be a
-                        // sensible place to start.
-                        channel: Channel::Mono,
                         kind: Kind::Mono,
-                        color: Color::default(),
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
                     .send();
@@ -391,24 +377,12 @@ impl Component for Mix {
                 false
             }
             Msg::AddBus => {
-                let taken = self
-                    .global
-                    .buses()
-                    .borrow()
-                    .values()
-                    .map(|b| b.name.clone())
-                    .collect();
-
-                let name = next_name("bus", &taken);
-
                 self.add_bus = self
                     .ws
                     .request()
                     .body(api::AddBusRequest {
-                        name: &name,
                         // A bus is a mix, and a mix is stereo unless there is a
-                        // reason for it not to be. Everything else about it is
-                        // set from its own strip.
+                        // reason for it not to be.
                         kind: Kind::Stereo,
                     })
                     .on_raw_packet(ctx.link().callback(Msg::OnResponse))
@@ -563,6 +537,7 @@ impl Component for Mix {
                                     disabled={!ctx.props().ready}
                                     name={p.name.clone()}
                                     color={p.color}
+                                    text_color={p.text_color}
                                     channel={p.channel}
                                     channels={p.kind.channels()}
                                     sample_source={SampleSource::Port(port_id)}
@@ -676,6 +651,8 @@ impl Component for Mix {
                         {onbalance}
                         disabled={!ctx.props().ready}
                         name={bus.name.clone()}
+                        color={bus.color}
+                        text_color={bus.text_color}
                         channels={bus.kind.channels()}
                         sample_source={SampleSource::Bus(bus_id)}
                         {onmute}
@@ -746,6 +723,7 @@ impl Component for Mix {
                         disabled={!ctx.props().ready}
                         name={from.name.clone()}
                         color={from.color}
+                        text_color={from.text_color}
                         feeds={bus.name.clone()}
                         channels={from.kind.channels()}
                         sample_source={SampleSource::BusInput(bus_id, port)}
@@ -831,22 +809,6 @@ impl Component for Mix {
             </workspace>
         }
     }
-}
-
-/// The name a newly added port or bus takes.
-///
-/// The kind's own word and the lowest number not already spoken for, so adding
-/// one after removing another does not collide with what is left.
-fn next_name(base: &str, taken: &HashSet<String>) -> String {
-    for n in 1.. {
-        let name = format!("{base}{n}");
-
-        if !taken.contains(&name) {
-            return name;
-        }
-    }
-
-    base.to_owned()
 }
 
 /// One group-visibility button. A press is the whole of what it reports, so the

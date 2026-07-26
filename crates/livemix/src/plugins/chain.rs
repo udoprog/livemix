@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{Insertion, PluginId, PluginKind, PluginValue};
+use api::{ConfigValue, Insertion, PluginId, PluginKind};
 
 use crate::shared::AtomicPluginLevels;
 
@@ -18,7 +18,7 @@ struct Slot {
     enabled: bool,
     plugin: Box<dyn Plugin>,
     /// Canonical persisted settings, adopted on the control-plane pass.
-    settings: BTreeMap<ConfigKey, PluginValue>,
+    settings: BTreeMap<ConfigKey, ConfigValue>,
     /// Whether the plugin has been configured at least once.
     configured: bool,
     /// The rate the plugin was last configured for.
@@ -32,7 +32,7 @@ impl Slot {
         id: PluginId,
         kind: PluginKind,
         enabled: bool,
-        settings: BTreeMap<ConfigKey, PluginValue>,
+        settings: BTreeMap<ConfigKey, ConfigValue>,
         levels: Arc<AtomicPluginLevels>,
     ) -> Self {
         Self {
@@ -59,7 +59,7 @@ impl Slot {
     }
 
     /// Adopt one normalized setting without rebuilding this runtime slot.
-    fn set_setting(&mut self, key: &ConfigKey, value: &PluginValue) -> bool {
+    fn set_setting(&mut self, key: &ConfigKey, value: &ConfigValue) -> bool {
         if self.settings.get(key) == Some(value) {
             return false;
         }
@@ -119,7 +119,7 @@ impl Chain {
     }
 
     /// Apply one setting delta to the runtime slot it addresses.
-    fn set_setting(&mut self, plugin_id: PluginId, key: &ConfigKey, value: &PluginValue) -> bool {
+    fn set_setting(&mut self, plugin_id: PluginId, key: &ConfigKey, value: &ConfigValue) -> bool {
         let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == plugin_id) else {
             return false;
         };
@@ -184,7 +184,7 @@ struct Wanted {
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
-    settings: BTreeMap<ConfigKey, PluginValue>,
+    settings: BTreeMap<ConfigKey, ConfigValue>,
     levels: Arc<AtomicPluginLevels>,
 }
 
@@ -208,7 +208,7 @@ impl Inserts {
         &mut self,
         plugin_id: PluginId,
         key: &ConfigKey,
-        value: &PluginValue,
+        value: &ConfigValue,
     ) -> bool {
         // A valid chain contains an id exactly once. Updating both halves keeps
         // this robust while a structural event is moving a slot between them.
@@ -252,7 +252,7 @@ impl Inserts {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{PluginId, PluginKind, PluginValue};
+    use api::{ConfigValue, PluginId, PluginKind};
 
     use crate::shared::AtomicPluginLevels;
 
@@ -279,7 +279,7 @@ mod tests {
         chain.slots = vec![slot(changed), slot(untouched)];
 
         let key = " band [ 0 ] . gain ".parse::<ConfigKey>().unwrap();
-        let value = PluginValue::Float(6.0);
+        let value = ConfigValue::Float(6.0);
         assert!(chain.set_setting(changed, &key, &value));
 
         assert_eq!(key.to_string(), "band[0].gain");

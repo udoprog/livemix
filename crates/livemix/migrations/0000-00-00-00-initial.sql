@@ -10,9 +10,6 @@ CREATE TABLE ports (
     id INTEGER PRIMARY KEY,
     direction INTEGER NOT NULL,
     ord INTEGER NOT NULL DEFAULT 0,
-    channel TEXT NOT NULL DEFAULT 'UNKNOWN',
-    color TEXT NOT NULL DEFAULT '#000000',
-    name TEXT NOT NULL DEFAULT '',
     trim REAL NOT NULL DEFAULT 1.0,
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
@@ -25,7 +22,6 @@ CREATE TABLE ports (
 
 CREATE TABLE buses (
     id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL DEFAULT '',
     ord INTEGER NOT NULL DEFAULT 0,
     gain REAL NOT NULL DEFAULT 1.0,
     balance REAL NOT NULL DEFAULT 0.0,
@@ -34,6 +30,25 @@ CREATE TABLE buses (
     solo INTEGER NOT NULL DEFAULT 0,
     meter INTEGER NOT NULL DEFAULT 0,
     kind INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- What a port *is*, as opposed to how it is mixed: its name, the position it
+-- carries, and the colours it is drawn in. Keyed rather than columned so a
+-- setting can be added without a schema change, exactly as a plugin's are.
+CREATE TABLE ports_config (
+    port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (port_id, key)
+) STRICT;
+
+-- The same for a bus. A bus is a mix rather than a place in the graph, so it
+-- has a name and colours but no channel.
+CREATE TABLE buses_config (
+    bus_id INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (bus_id, key)
 ) STRICT;
 
 CREATE TABLE bus_input_links (
