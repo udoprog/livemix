@@ -17,7 +17,9 @@
     white-space: nowrap;
     user-select: none;
 
-    > section {
+    // Whatever the header holds — the label alone is a `port`, which carries
+    // its own level indicator.
+    > * {
         position: absolute;
         left: 50%;
         bottom: 0;
@@ -130,14 +132,6 @@ td, .table-cell {
             white-space: nowrap;
         }
     }
-}
-
-// A name in a matrix sizes its own band, so the text needs room inside it. On a
-// strip the band is the width of the strip and the same padding would only eat
-// into the name.
-.table-routing port,
-.graph-matrix port {
-    padding: 0 $border-radius;
 }
 
 // Graph-links patchbay: a CSS grid so each external node's label can span — and

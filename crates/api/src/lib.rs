@@ -1741,16 +1741,15 @@ impl IntoPropValue<IString> for PortStyle {
 
         let mut s = String::with_capacity(64);
 
+        // A colour that was never chosen is left unsaid rather than stated as a
+        // neutral one, so what an unstyled band looks like is the stylesheet's
+        // `var()` fallback to decide.
         if color != Color::EMPTY {
             _ = write!(s, "--port-color: {color};");
-        } else {
-            _ = write!(s, "--port-color: transparent;");
         }
 
         if text_color != Color::EMPTY {
             _ = write!(s, " --port-text-color: {text_color};");
-        } else {
-            _ = write!(s, " --port-text-color: inherit;");
         }
 
         s.into()

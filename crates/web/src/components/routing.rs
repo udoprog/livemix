@@ -180,16 +180,13 @@ impl Component for Routing {
 
                         {for bus.channels().map(|bus_channel| html! {
                             <section class="table-cell column-header">
-                                <section class="rows">
-                                    <port style={bus.style.port_style()}>
-                                        {bus.channel_label(bus_channel)}
-                                    </port>
+                                <port style={bus.style.port_style()}>
+                                    {bus.channel_label(bus_channel)}
 
                                     <LineMeter
-                                        class="vertical-adjust"
                                         target={SampleTarget::Bus { id: bus_id }}
                                         channel={bus_channel} />
-                                </section>
+                                </port>
                             </section>
                         })}
                     </section>
@@ -201,18 +198,16 @@ impl Component for Routing {
                         html! {
                             <section class="table-row">
                                 <section class="table-cell row-header">
-                                    <section class="rows">
-                                        <PortLink
-                                            to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
-                                            style={from.style.port_style()}
-                                            title={format!("Only show all routes related to `{}`", from.name)}>
-                                            {from.channel_label(from_channel)}
-                                        </PortLink>
+                                    <PortLink
+                                        to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
+                                        style={from.style.port_style()}
+                                        title={format!("Only show all routes related to `{}`", from.name)}>
+                                        {from.channel_label(from_channel)}
 
                                         <LineMeter
                                             target={SampleTarget::Port { id: from_id }}
                                             channel={from_channel} />
-                                    </section>
+                                    </PortLink>
                                 </section>
 
                                 {for bus.channels().map(|bus_channel| {
@@ -248,19 +243,16 @@ impl Component for Routing {
 
                         {for outputs.iter().map(|&(to, to_channel)| html! {
                             <section class="table-cell column-header">
-                                <section class="rows">
-                                    <PortLink
-                                        to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
-                                        style={to.style.port_style()}
-                                        title={format!("Only show all routes related to `{}`", to.name)}>
-                                        {to.channel_label(to_channel)}
-                                    </PortLink>
+                                <PortLink
+                                    to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                    style={to.style.port_style()}
+                                    title={format!("Only show all routes related to `{}`", to.name)}>
+                                    {to.channel_label(to_channel)}
 
                                     <LineMeter
-                                        class="vertical-adjust"
                                         target={SampleTarget::Port { id: to.id }}
                                         channel={to_channel} />
-                                </section>
+                                </PortLink>
                             </section>
                         })}
                     </section>
@@ -268,15 +260,13 @@ impl Component for Routing {
                     {for bus.channels().map(|bus_channel| html! {
                         <section class="table-row">
                             <section class="table-cell row-header">
-                                <section class="rows">
-                                    <port style={bus.style.port_style()}>
-                                        {bus.channel_label(bus_channel)}
-                                    </port>
+                                <port style={bus.style.port_style()}>
+                                    {bus.channel_label(bus_channel)}
 
                                     <LineMeter
                                         target={SampleTarget::Bus { id: bus_id }}
                                         channel={bus_channel} />
-                                </section>
+                                </port>
                             </section>
 
                             {for outputs.iter().map(|&(to, to_channel)| {

@@ -49,8 +49,9 @@ $border-radius: 5px;
 $levels-size: 100px;
 // The room a matrix reserves above itself for its diagonal headers. A label at
 // 45° stands its own length over √2 tall, so this is what decides how long a
-// name can get before it leans out over whatever is above the matrix.
-$diagonal-header-height: 8em;
+// name can get before it leans out over whatever is above the matrix — and a
+// name that does only leans into the gap above, which is empty.
+$diagonal-header-height: 6em;
 $input-height: 32px;
 $input-height-touch: 48px;
 $gap: 10px;

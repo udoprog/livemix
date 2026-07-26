@@ -299,13 +299,13 @@ impl Component for LineMeter {
         let (bar, peak) = self.core.advance(level);
 
         html! {
-            <section class={classes!("line-meter", ctx.props().class.clone())}>
-                <section class="line-meter-cover" style={format!("left: {bar}%; right: 0px;")}></section>
+            <line-meter class={&ctx.props().class}>
+                <section class="cover" style={format!("left: {bar}%; right: 0px;")}></section>
 
                 if let Some(peak) = peak {
-                    <section class="line-meter-peak" style={format!("left: {peak}%")}></section>
+                    <section class="peak" style={format!("left: {peak}%")}></section>
                 }
-            </section>
+            </line-meter>
         }
     }
 }

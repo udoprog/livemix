@@ -9,14 +9,28 @@
 port {
     display: flex;
     flex-direction: row;
+    position: relative;
     border-radius: $border-radius;
     align-items: center;
     justify-content: center;
     height: $input-height;
     gap: 0.25em;
+    // A band that sizes itself to its name — anywhere the width is not already
+    // the strip's — would otherwise have the text against its edges.
+    padding: 0 $border-radius;
+    // Both the name and the level indicator are kept to the band.
+    overflow: hidden;
 
-    background-color: var(--port-color, transparent);
+    // A band whose colour was never chosen still reads as a band rather than
+    // disappearing into whatever it is drawn on.
+    background-color: var(--port-color, #{$input-background});
     color: var(--port-text-color, inherit);
+
+    // A band carrying a level is a block rather than a pill: the rule runs the
+    // full width of the foot, and rounded corners would cut its ends off.
+    &:has(> line-meter) {
+        border-radius: 0;
+    }
 
     &[draggable="true"] {
         cursor: grab;
@@ -28,6 +42,18 @@ port {
 
     > .icon {
         height: 50%;
+    }
+
+    // A level belonging to what the band names is drawn as part of the band:
+    // ruled along the foot of it, the full width of it. It is taken out of the
+    // row so the name stays centred in the band rather than being shouldered
+    // aside by a meter sitting beside it.
+    > line-meter {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: auto;
     }
 }
 
@@ -283,12 +309,6 @@ add-strip {
     background-size: auto 100%;
     overflow: hidden;
 
-    &.vertical-adjust {
-        margin-right: 4px;
-        height: $levels-size;
-        margin-bottom: -40px;
-    }
-
     // Gain reduction grows away from 0 dB in the opposite direction to an
     // absolute signal level.
     &.reverse {
@@ -320,7 +340,7 @@ add-strip {
     }
 }
 
-.line-meter {
+line-meter {
     display: block;
     position: relative;
     width: $levels-size;
@@ -330,7 +350,7 @@ add-strip {
     background-size: 100% auto;
     overflow: hidden;
 
-    &-cover {
+    >.cover {
         height: 6px;
         margin-top: -1px;
         position: absolute;
@@ -342,7 +362,7 @@ add-strip {
         background: rgba(0, 0, 0, 1);
     }
 
-    &-peak {
+    >.peak {
         position: absolute;
         top: 0;
         bottom: 0;

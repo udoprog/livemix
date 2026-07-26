@@ -506,13 +506,13 @@ impl GraphLinks {
 
             items.push(html! {
                 <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1;")}>
-                    <section class="rows">
-                        <port style={style.port_style()}>{name.clone()}</port>
+                    <port style={style.port_style()}>
+                        {name.clone()}
+
                         <LineMeter
-                            class="vertical-adjust"
                             target={SampleTarget::Port { id: *port_id }}
                             channel={*channel as usize} />
-                    </section>
+                    </port>
                 </div>
             });
         }
