@@ -110,6 +110,15 @@
     }
 }
 
+// The channel picker is a drill-down over a great many positions, so it wraps
+// onto as many rows as the dialog's width needs.
+.config-channels {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.25em;
+}
+
 .config-toggle-group {
     display: flex;
     flex-direction: row;

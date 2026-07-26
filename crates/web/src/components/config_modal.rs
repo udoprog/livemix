@@ -1,12 +1,12 @@
-use api::{BusId, Direction, Insertion, PortId};
+use api::{BusId, Channel, Color, Direction, Insertion, Kind, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::Modal;
+use crate::components::{ButtonLink, ChannelSelect, KindSelect, Modal};
 use crate::error::{Error, ErrorSink, Message};
-use crate::{Global, gain};
+use crate::{Global, Route, gain};
 
 /// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
 /// referenced, so any view can open the same dialog.
@@ -27,6 +27,16 @@ pub(crate) enum Msg {
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
+    /// A keystroke in the name field. Held as a draft until it is committed.
+    EditName(String),
+    /// Commit whatever the name field holds, on blur or on enter.
+    CommitName,
+    SetKind(Kind),
+    SetChannel(Channel),
+    SetColor(Color),
+    /// Arm or disarm the removal confirmation.
+    ArmRemove(bool),
+    RemovePort,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -43,6 +53,13 @@ pub(crate) struct ConfigModal {
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
     request: ws::Request,
+    /// The name being typed, held until the server is showing it back. The
+    /// whole surface is restated on any change, so a field driven straight from
+    /// the model would be rewritten mid-word.
+    name: Option<String>,
+    /// Whether the remove button is armed. Removing a port takes its routes and
+    /// its plugin chain with it, so it asks first.
+    arm_remove: bool,
 }
 
 impl Component for ConfigModal {
@@ -72,13 +89,32 @@ impl Component for ConfigModal {
             errors,
             _errors_handle,
             request: ws::Request::default(),
+            name: None,
+            arm_remove: false,
         }
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        // Nothing typed against one target carries over to another.
+        if ctx.props().target != old.target {
+            self.name = None;
+            self.arm_remove = false;
+        }
+
+        true
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetGlobal(global) => {
                 self.global = global;
+
+                // Let go of the typed name once the server is showing it, so
+                // the field goes back to following the model.
+                if self.name.is_some() && self.name == self.identity(ctx).map(|(_, id)| id.name) {
+                    self.name = None;
+                }
+
                 true
             }
             Msg::SetWs(ws) => {
@@ -151,6 +187,51 @@ impl Component for ConfigModal {
 
                 false
             }
+            Msg::EditName(name) => {
+                self.name = Some(name);
+                // The field is uncontrolled while it is being typed in; redrawing
+                // it would only move the caret.
+                false
+            }
+            Msg::CommitName => {
+                self.save(ctx, |_| ());
+                false
+            }
+            Msg::SetKind(kind) => {
+                self.save(ctx, |id| id.kind = kind);
+                false
+            }
+            Msg::SetChannel(channel) => {
+                self.save(ctx, |id| id.channel = channel);
+                false
+            }
+            Msg::SetColor(color) => {
+                self.save(ctx, |id| id.color = color);
+                false
+            }
+            Msg::ArmRemove(arm) => {
+                self.arm_remove = arm;
+                true
+            }
+            Msg::RemovePort => {
+                self.arm_remove = false;
+
+                let Some((port_id, direction)) = self.port_direction(ctx) else {
+                    return true;
+                };
+
+                self.request = self
+                    .ws
+                    .request()
+                    .body(api::RemovePortRequest { direction, port_id })
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                // The port is gone as far as this dialog is concerned; there is
+                // nothing left for it to configure.
+                ctx.props().on_close.emit(());
+                false
+            }
         }
     }
 
@@ -209,9 +290,97 @@ impl Component for ConfigModal {
             )
         };
 
+        // A port is the only target this dialog can define rather than merely
+        // configure: a bus is edited on the buses page, and a route is nothing
+        // but the pairing of a port with a bus.
+        let identity = self.identity(ctx).map(|(_, id)| {
+            let name = self.name.clone().unwrap_or(id.name);
+
+            let oninput = ctx.link().callback(|e: InputEvent| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                Msg::EditName(input.value())
+            });
+
+            let onblur = ctx.link().callback(|_: FocusEvent| Msg::CommitName);
+
+            let onkeydown = ctx.link().batch_callback(|e: KeyboardEvent| {
+                e.key()
+                    .eq_ignore_ascii_case("enter")
+                    .then_some(Msg::CommitName)
+            });
+
+            let onkind = ctx.link().callback(Msg::SetKind);
+
+            let onchannel = ctx.link().callback(Msg::SetChannel);
+
+            let oncolor = ctx.link().batch_callback(|e: Event| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                str::parse(&input.value()).ok().map(Msg::SetColor)
+            });
+
+            // A stereo port is a left/right pair and has no single position to
+            // be mapped to, so the picker only appears on a mono one.
+            let channel_field = (!id.kind.is_stereo()).then(|| {
+                html! {
+                    <div class="config-field">
+                        <label class="config-label">{"Channel"}</label>
+                        <div class="config-channels">
+                            <ChannelSelect class="btn btn-channel" value={id.channel} onchange={onchannel} />
+                        </div>
+                        <span class="config-hint">
+                            {"The position this port carries, as the graph sees it."}
+                        </span>
+                    </div>
+                }
+            });
+
+            html! {
+                <>
+                    <div class="config-field">
+                        <label class="config-label">{"Name"}</label>
+                        <input
+                            class="input"
+                            type="text"
+                            value={name}
+                            {oninput}
+                            {onblur}
+                            {onkeydown} />
+                    </div>
+
+                    <div class="config-field">
+                        <label class="config-label">{"Layout"}</label>
+                        <div class="btn-group">
+                            <KindSelect value={id.kind} onchange={onkind} />
+                        </div>
+                        <span class="config-hint">
+                            {"A stereo port is two channels behind one fader, with a meter each."}
+                        </span>
+                    </div>
+
+                    {channel_field}
+
+                    <div class="config-field">
+                        <label class="config-label">{"Colour"}</label>
+                        <input class="input" type="color" value={id.color.to_string()} onchange={oncolor} />
+                        <span class="config-hint">
+                            {"How this port is banded wherever it is drawn."}
+                        </span>
+                    </div>
+                </>
+            }
+        });
+
+        // Leaving the mixer and deleting the port both end this dialog, so they
+        // sit at the bottom, past everything that can be adjusted in place.
+        let footer = self
+            .identity(ctx)
+            .map(|(port_id, id)| self.footer(ctx, port_id, id.direction));
+
         html! {
             <Modal title={title} on_close={ctx.props().on_close.clone()}>
                 <div class="config-form">
+                    {identity}
+
                     <div class="config-field">
                         <label class="config-label">{"Meter & analyzer"}</label>
                         {meter_toggle}
@@ -220,13 +389,127 @@ impl Component for ConfigModal {
 
                     {trim_field}
                     {insertion_field}
+                    {footer}
                 </div>
             </Modal>
         }
     }
 }
 
+/// What a port is, as opposed to how it is metered: the fields the ports view
+/// used to own, which now live in this dialog.
+#[derive(Clone, PartialEq)]
+struct PortIdentity {
+    name: String,
+    channel: Channel,
+    kind: Kind,
+    color: Color,
+    direction: Direction,
+}
+
 impl ConfigModal {
+    /// The target's identity as the model currently holds it, for a port.
+    fn identity(&self, ctx: &Context<Self>) -> Option<(PortId, PortIdentity)> {
+        let ConfigTarget::Port(port_id) = ctx.props().target else {
+            return None;
+        };
+
+        let ports = self.global.ports().borrow();
+        let p = ports.get(&port_id)?;
+
+        Some((
+            port_id,
+            PortIdentity {
+                name: p.name.clone(),
+                channel: p.channel,
+                kind: p.kind,
+                color: p.color,
+                direction: p.direction,
+            },
+        ))
+    }
+
+    fn port_direction(&self, ctx: &Context<Self>) -> Option<(PortId, Direction)> {
+        let (port_id, id) = self.identity(ctx)?;
+        Some((port_id, id.direction))
+    }
+
+    /// The two actions that end the dialog: following the port to its routes,
+    /// and deleting it.
+    fn footer(&self, ctx: &Context<Self>, port_id: PortId, direction: Direction) -> Html {
+        let remove = if self.arm_remove {
+            let onconfirm = ctx.link().callback(|_: MouseEvent| Msg::RemovePort);
+            let oncancel = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(false));
+
+            html! {
+                <>
+                    <span class="btn btn-input disabled">{"Remove?"}</span>
+                    <span class="btn btn-danger" onclick={onconfirm} title="Confirm">
+                        <span class="icon trash" />
+                    </span>
+                    <span class="btn btn-primary" onclick={oncancel} title="Cancel">
+                        <span class="icon x-mark" />
+                    </span>
+                </>
+            }
+        } else {
+            let onremove = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true));
+
+            html! {
+                <span class="btn" onclick={onremove} title="Remove this port (requires confirmation)">
+                    <span class="icon trash" />
+                    <span>{"Remove"}</span>
+                </span>
+            }
+        };
+
+        html! {
+            <div class="config-field">
+                <label class="config-label">{"Port"}</label>
+                <div class="btn-group">
+                    <ButtonLink to={Route::PortRouting { direction, port_id }} title="See routes for this port">
+                        <span class="icon link" />
+                        <span>{"Routes"}</span>
+                    </ButtonLink>
+                    {remove}
+                </div>
+                <span class="config-hint">
+                    {"Removing a port takes its routes and its plugin chain with it."}
+                </span>
+            </div>
+        }
+    }
+
+    /// Send the port's identity with one field replaced.
+    ///
+    /// The wire request carries the whole of it, so every other field is taken
+    /// from the model — including the name being typed, which goes along with
+    /// whatever else changed rather than waiting for a save of its own.
+    fn save(&mut self, ctx: &Context<Self>, edit: impl FnOnce(&mut PortIdentity)) {
+        let Some((port_id, mut id)) = self.identity(ctx) else {
+            return;
+        };
+
+        if let Some(name) = self.name.clone() {
+            id.name = name;
+        }
+
+        edit(&mut id);
+
+        self.request = self
+            .ws
+            .request()
+            .body(api::UpdatePortRequest {
+                port_id,
+                name: &id.name,
+                channel: id.channel,
+                kind: id.kind,
+                color: id.color,
+            })
+            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+            .send();
+    }
+
     fn try_update(&self, msg: Msg) -> Result<(), Error> {
         let Msg::OnResponse(response) = msg else {
             unreachable!("only response messages are fallible")

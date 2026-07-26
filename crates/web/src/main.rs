@@ -24,7 +24,7 @@ use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{
-    Buses, GraphLinks, MeterConfig, MeterConfigModal, Mix, NavExtra, NavLink, Ports, Routing,
+    Buses, GraphLinks, MeterConfig, MeterConfigModal, Mix, NavExtra, NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -34,8 +34,6 @@ pub(crate) enum Route {
     Mix,
     #[at("/mix/:bus_id")]
     MixBus { bus_id: BusId },
-    #[at("/ports")]
-    Ports,
     #[at("/buses")]
     Buses,
     #[at("/routing")]
@@ -756,9 +754,6 @@ impl Component for App {
                         <Mix {ready} bus={bus_id} {onwebsocketerror} />
                     }
                 }
-                Route::Ports => html! {
-                    <Ports {ready} {onwebsocketerror} />
-                },
                 Route::Buses => html! {
                     <Buses {ready} {onwebsocketerror} />
                 },
@@ -822,7 +817,6 @@ impl Component for App {
                                 <nav>
                                     <section class="nav-items">
                                         <NavLink to={Route::Mix}>{self.l10n.text("nav-mix")}</NavLink>
-                                        <NavLink to={Route::Ports}>{self.l10n.text("nav-ports")}</NavLink>
                                         <NavLink to={Route::Buses}>{self.l10n.text("nav-buses")}</NavLink>
                                         <NavLink to={Route::Routing}>{self.l10n.text("nav-routing")}</NavLink>
                                         <NavLink to={Route::GraphInputs}>{self.l10n.text("nav-inputs")}</NavLink>

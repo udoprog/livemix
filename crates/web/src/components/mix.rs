@@ -1,15 +1,42 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use api::{BusId, ChainHost, ControlTarget, Direction, PortId};
+use api::{BusId, ChainHost, Channel, Color, ControlTarget, Direction, Kind, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::Global;
-use crate::components::{ConfigModal, ConfigTarget, SampleSource, Slider};
+use crate::components::{ConfigModal, ConfigTarget, Reorder, SampleSource, Slider};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::PluginWindows;
+
+/// A strip whose position on the surface is its own to choose, and so can be
+/// dragged to a new one. Ordering runs per group, so a strip only ever lands
+/// among its own kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Strip {
+    Port(Direction, PortId),
+    Bus(BusId),
+}
+
+/// The run of strips a [`Strip`] is ordered within. Only strips sharing one can
+/// be dropped on each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Ports(Direction),
+    Buses,
+}
+
+impl Strip {
+    #[inline]
+    fn group(&self) -> Group {
+        match *self {
+            Strip::Port(direction, _) => Group::Ports(direction),
+            Strip::Bus(_) => Group::Buses,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
@@ -43,6 +70,13 @@ pub(crate) enum Msg {
     SetBusInputAnalyze(BusId, PortId, bool),
     OpenConfig(ConfigTarget),
     CloseConfig,
+    /// Add a port to one side of the surface, with a default configuration.
+    AddPort(Direction),
+    /// A strip was picked up, hovered over, released, or let go of.
+    DragStart(Strip),
+    DragOver(Strip),
+    Drop(Strip),
+    DragEnd,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -77,6 +111,12 @@ pub(crate) struct Mix {
     /// too: the routes feeding a bus are meaningless without the fader they all
     /// pass through.
     show_bus_inputs: BTreeSet<BusId>,
+    add_port: ws::Request,
+    reorder: ws::Request,
+    /// The strip being dragged, and the one it is currently over. A drop moves
+    /// the first into the second's place.
+    drag: Option<Strip>,
+    over: Option<Strip>,
 }
 
 impl Component for Mix {
@@ -126,6 +166,10 @@ impl Component for Mix {
             // A `/mix/:bus_id` link opens with that bus's routes already shown,
             // which is the only thing naming a bus in the URL can usefully mean.
             show_bus_inputs: ctx.props().bus.into_iter().collect(),
+            add_port: ws::Request::default(),
+            reorder: ws::Request::default(),
+            drag: None,
+            over: None,
         }
     }
 
@@ -305,6 +349,94 @@ impl Component for Mix {
                 self.config_target = None;
                 true
             }
+            Msg::AddPort(direction) => {
+                let name = self.next_port_name(direction);
+
+                self.add_port = self
+                    .ws
+                    .request()
+                    .body(api::AddPortRequest {
+                        direction,
+                        name: &name,
+                        // A new port is one mono channel at unity with no colour
+                        // of its own. Everything about it is then editable from
+                        // its own strip, so the defaults only have to be a
+                        // sensible place to start.
+                        channel: Channel::Mono,
+                        kind: Kind::Mono,
+                        color: Color::default(),
+                    })
+                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                    .send();
+
+                false
+            }
+            Msg::DragStart(strip) => {
+                self.drag = Some(strip);
+                self.over = None;
+                true
+            }
+            Msg::DragOver(strip) => {
+                // A strip can only be dropped among its own kind, and dropping
+                // one on itself is not a move.
+                let over = self
+                    .drag
+                    .filter(|drag| *drag != strip && drag.group() == strip.group())
+                    .map(|_| strip);
+
+                if self.over == over {
+                    return false;
+                }
+
+                self.over = over;
+                true
+            }
+            Msg::Drop(target) => {
+                let source = self.drag.take();
+                self.over = None;
+
+                let Some(source) = source.filter(|s| *s != target && s.group() == target.group())
+                else {
+                    return true;
+                };
+
+                // The server moves a strip by a signed number of places within
+                // its own group, so a drop is the distance between where the
+                // strip is and where the one under the pointer is.
+                let Some(delta) = self.distance(source, target) else {
+                    return true;
+                };
+
+                self.reorder = match source {
+                    Strip::Port(direction, port_id) => self
+                        .ws
+                        .request()
+                        .body(api::ReorderPortRequest {
+                            direction,
+                            port_id,
+                            delta,
+                        })
+                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                        .send(),
+                    Strip::Bus(bus_id) => self
+                        .ws
+                        .request()
+                        .body(api::ReorderBusRequest { bus_id, delta })
+                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
+                        .send(),
+                };
+
+                true
+            }
+            Msg::DragEnd => {
+                if self.drag.is_none() && self.over.is_none() {
+                    return false;
+                }
+
+                self.drag = None;
+                self.over = None;
+                true
+            }
         }
     }
 
@@ -355,6 +487,12 @@ impl Component for Mix {
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
+                            let strip = Strip::Port(direction, port_id);
+                            let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
+                            let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
+                            let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
+                            let ondragend = ctx.link().callback(|()| Msg::DragEnd);
+
                             let control_target = Some(ControlTarget::Port { id: port_id });
                             let host = ChainHost::Port { id: port_id };
                             let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
@@ -394,9 +532,16 @@ impl Component for Mix {
                                     plugins_open={self.plugin_windows.is_open(host)}
                                     {enabled_plugins}
                                     {onplugins}
+                                    reorder={Some(self.reorder_of(strip))}
+                                    {ondragstart}
+                                    {ondragend}
+                                    {ondragover}
+                                    {ondrop}
                                     {control_target} />
                             })
                         })}
+
+                        {self.add_strip(ctx, direction)}
                     </sliders>
                 </group>
             })
@@ -467,6 +612,12 @@ impl Component for Mix {
                 let onplugins = ctx.link().callback(move |()| Msg::TogglePlugins(host));
                 let onsources = ctx.link().callback(move |()| Msg::ToggleBusInputs(bus_id));
 
+                let strip = Strip::Bus(bus_id);
+                let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
+                let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
+                let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
+                let ondragend = ctx.link().callback(|()| Msg::DragEnd);
+
                 // The master balances the finished mix across the bus's own
                 // channels, so only a stereo bus has sides to sit between.
                 let balance = bus.kind.is_stereo().then_some(bus.balance);
@@ -495,6 +646,11 @@ impl Component for Mix {
                         plugins_open={self.plugin_windows.is_open(host)}
                         {enabled_plugins}
                         {onplugins}
+                        reorder={Some(self.reorder_of(strip))}
+                        {ondragstart}
+                        {ondragend}
+                        {ondragover}
+                        {ondrop}
                         control_target={target} />
                 }
             };
@@ -643,6 +799,92 @@ where
 }
 
 impl Mix {
+    /// Where a strip sits within its own group, counting only the strips it is
+    /// ordered against.
+    fn index(&self, strip: Strip) -> Option<usize> {
+        match strip {
+            Strip::Port(direction, port_id) => self
+                .global
+                .ports()
+                .borrow()
+                .values()
+                .filter(|p| p.direction == direction)
+                .position(|p| p.id == port_id),
+            Strip::Bus(bus_id) => self
+                .global
+                .buses()
+                .borrow()
+                .values()
+                .position(|b| b.id == bus_id),
+        }
+    }
+
+    /// How far `source` has to move to land where `target` stands.
+    fn distance(&self, source: Strip, target: Strip) -> Option<i32> {
+        let source = i32::try_from(self.index(source)?).ok()?;
+        let target = i32::try_from(self.index(target)?).ok()?;
+        Some(target - source)
+    }
+
+    /// The name a newly added port takes.
+    ///
+    /// The direction's own word and the lowest number not already spoken for, so
+    /// adding a port after removing one does not collide with what is left.
+    fn next_port_name(&self, direction: Direction) -> String {
+        let ports = self.global.ports().borrow();
+        let taken = ports
+            .values()
+            .map(|p| p.name.as_str())
+            .collect::<HashSet<_>>();
+        let base = direction.port_name();
+
+        for n in 1.. {
+            let name = format!("{base}{n}");
+
+            if !taken.contains(name.as_str()) {
+                return name;
+            }
+        }
+
+        base.to_owned()
+    }
+
+    /// The empty slot at the end of a run of ports, standing where the next one
+    /// would, which adds one when it is pressed.
+    ///
+    /// Ports are made and unmade from the surface they are used on rather than
+    /// from a page of their own, so this is the only place either happens.
+    fn add_strip(&self, ctx: &Context<Self>, direction: Direction) -> Html {
+        let onclick = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::AddPort(direction));
+
+        let title = format!(
+            "Add an {} port — name, layout and colour are set from its own strip",
+            direction.port_name()
+        );
+
+        // The group's heading already says which side this is, so the slot only
+        // has to say what pressing it does.
+        html! {
+            <add-strip data-test="add-strip" {title} {onclick}>
+                <span class="icon plus" />
+                <span>{"Add"}</span>
+            </add-strip>
+        }
+    }
+
+    /// How a strip should draw itself while a drag is in progress.
+    fn reorder_of(&self, strip: Strip) -> Reorder {
+        if self.drag == Some(strip) {
+            Reorder::Source
+        } else if self.over == Some(strip) {
+            Reorder::Target
+        } else {
+            Reorder::Idle
+        }
+    }
+
     fn try_update(&self, msg: Msg) -> Result<(), Error> {
         let Msg::OnResponse(response) = msg else {
             unreachable!("only response messages are fallible")

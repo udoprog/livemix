@@ -4,7 +4,6 @@
 ## Navigation (main.rs)
 
 nav-mix = Mix
-nav-ports = Ports
 nav-buses = Buses
 nav-routing = Routing
 nav-inputs = Inputs

@@ -14,7 +14,6 @@ pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
     match route {
         Route::Mix { .. }
         | Route::MixBus { .. }
-        | Route::Ports { .. }
         | Route::Buses { .. }
         | Route::Routing { .. }
         | Route::GraphInputs { .. }

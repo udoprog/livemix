@@ -26,6 +26,18 @@ slider {
         }
     }
 
+    // The strip being carried is dimmed rather than hidden, so the run it came
+    // out of keeps its shape while the drag is under way.
+    &.slider-dragging {
+        opacity: 0.4;
+    }
+
+    // The strip about to be displaced is ruled down its leading edge: the mark
+    // sits where the carried strip would land.
+    &.slider-drop {
+        box-shadow: inset 3px 0 0 0 $primary-color;
+    }
+
     // Optional strip controls keep their slot so every fader has identical
     // vertical geometry. Unavailable controls remain recognizable but cannot
     // be mistaken for active ones.
@@ -120,6 +132,16 @@ slider {
         background-color: $input-background;
         align-items: center;
         justify-content: center;
+
+        // The name is also the strip's drag handle, which is the only reason a
+        // label would ever be grabbable.
+        &[draggable="true"] {
+            cursor: grab;
+
+            &:active {
+                cursor: grabbing;
+            }
+        }
 
         .port-color {
             padding: 0.125em;
@@ -236,6 +258,39 @@ sliders {
     display: flex;
     flex-direction: row;
     gap: $gap;
+    align-items: stretch;
+}
+
+// The empty slot at the end of a run of ports, standing exactly where the next
+// strip would. It is outlined rather than filled so it reads as somewhere a
+// strip could go rather than as a strip that is already there.
+add-strip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: $gap;
+
+    width: $slider-width;
+    min-height: 6em;
+
+    border: 1px dashed color.scale($text-color, $alpha: -60%);
+    border-radius: $border-radius;
+    color: color.scale($text-color, $lightness: -20%);
+    font-size: $font-size-sm;
+    cursor: pointer;
+    user-select: none;
+
+    .icon {
+        height: 1.5em;
+        --icon-color: currentColor;
+    }
+
+    &:hover {
+        border-color: $primary-color;
+        border-style: solid;
+        color: $primary-color;
+    }
 }
 
 .meter {

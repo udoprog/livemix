@@ -16,6 +16,17 @@ pub(crate) enum Msg {
     SetTrim(i32),
 }
 
+/// How a strip is taking part in drag-to-reorder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reorder {
+    /// At rest, and available to be picked up by its name.
+    Idle,
+    /// The strip being dragged.
+    Source,
+    /// The strip the dragged one is over, and whose place it would take.
+    Target,
+}
+
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     #[prop_or_default]
@@ -83,6 +94,23 @@ pub(crate) struct Props {
     /// Fired when the sources button is clicked.
     #[prop_or_default]
     pub(crate) onsources: Callback<()>,
+    /// How the strip takes part in drag-to-reorder, when its position is its
+    /// own to choose. A route feeding a bus has none: it follows the port that
+    /// feeds it.
+    #[prop_or_default]
+    pub(crate) reorder: Option<Reorder>,
+    /// Fired when the strip is picked up by its name.
+    #[prop_or_default]
+    pub(crate) ondragstart: Callback<()>,
+    /// Fired when the drag ends, dropped or abandoned.
+    #[prop_or_default]
+    pub(crate) ondragend: Callback<()>,
+    /// Fired while a drag is over this strip.
+    #[prop_or_default]
+    pub(crate) ondragover: Callback<()>,
+    /// Fired when a drag is released over this strip.
+    #[prop_or_default]
+    pub(crate) ondrop: Callback<()>,
     /// The plugin chain this fader sits in the middle of, when it has one. A
     /// bus route does not: it is a signal on its way through, not a place
     /// processing can be inserted.
@@ -181,6 +209,7 @@ impl Component for Slider {
             || ctx.props().solo != old.solo
             || ctx.props().analyze != old.analyze
             || ctx.props().sources != old.sources
+            || ctx.props().reorder != old.reorder
             || ctx.props().chain_host != old.chain_host
             || ctx.props().plugins_open != old.plugins_open
             || ctx.props().enabled_plugins != old.enabled_plugins
@@ -353,7 +382,12 @@ impl Component for Slider {
         let classes = classes!(
             format!("slider-{}", ctx.props().channels),
             matches!(ctx.props().control_target, Some(ControlTarget::Bus { .. }))
-                .then_some("slider-master")
+                .then_some("slider-master"),
+            match ctx.props().reorder {
+                Some(Reorder::Source) => Some("slider-dragging"),
+                Some(Reorder::Target) => Some("slider-drop"),
+                Some(Reorder::Idle) | None => None,
+            }
         );
 
         let onmousedown = Callback::from({
@@ -408,18 +442,50 @@ impl Component for Slider {
         // port for an input or an output, the bus for a master. A route feeding
         // a bus is named after its source, which is the only case where the
         // name alone is ambiguous, so that one is marked and says what it is.
+        //
+        // The name doubles as the strip's drag handle. It is the one part of a
+        // strip that is not itself a control, so a drag started here cannot be
+        // confused with a drag of the fader or a knob.
         let ports = {
             let name = ctx.props().name.clone();
 
-            let title = match &ctx.props().feeds {
+            let mut title = match &ctx.props().feeds {
                 Some(bus) => format!(
                     "{name} feeding {bus} — the fader, mute and solo here are the send's, not {name}'s"
                 ),
                 None => name.clone(),
             };
 
+            let movable = ctx.props().reorder.is_some();
+
+            if movable {
+                title.push_str(" — drag to reorder");
+            }
+
+            let draggable = movable.then_some("true");
+
+            let ondragstart = {
+                let ondragstart = ctx.props().ondragstart.clone();
+                let name = name.clone();
+
+                Callback::from(move |e: DragEvent| {
+                    // A drag that carries nothing never starts in Firefox, so
+                    // the strip puts its name on the transfer. The drop is
+                    // resolved from what the mixer knows rather than read back
+                    // off this, which is only here to make the drag legal.
+                    if let Some(data) = e.data_transfer() {
+                        data.set_effect_allowed("move");
+                        _ = data.set_data("text/plain", &name);
+                    }
+
+                    ondragstart.emit(());
+                })
+            };
+
+            let ondragend = ctx.props().ondragend.reform(|_: DragEvent| ());
+
             html! {
-                <ports {title}>
+                <ports {title} {draggable} {ondragstart} {ondragend}>
                     <span class="port-color" style={ctx.props().color.border_style()}>{name}</span>
 
                     if ctx.props().feeds.is_some() {
@@ -427,6 +493,42 @@ impl Component for Slider {
                     }
                 </ports>
             }
+        };
+
+        // A strip is a drop target over its whole area, not just its handle: the
+        // name is a small thing to aim a drag at, and the strip beneath it is
+        // unambiguously the place being pointed to. A strip that cannot be
+        // reordered takes no listeners at all, so the browser refuses a drop on
+        // it rather than swallowing one.
+        let (ondragover, ondrop) = match ctx.props().reorder {
+            Some(_) => {
+                let ondragover = {
+                    let ondragover = ctx.props().ondragover.clone();
+
+                    Callback::from(move |e: DragEvent| {
+                        // Without this the browser refuses the drop outright.
+                        e.prevent_default();
+
+                        if let Some(data) = e.data_transfer() {
+                            data.set_drop_effect("move");
+                        }
+
+                        ondragover.emit(());
+                    })
+                };
+
+                let ondrop = {
+                    let ondrop = ctx.props().ondrop.clone();
+
+                    Callback::from(move |e: DragEvent| {
+                        e.prevent_default();
+                        ondrop.emit(());
+                    })
+                };
+
+                (Some(ondragover), Some(ondrop))
+            }
+            None => (None, None),
         };
 
         let unary_gain = ctx
@@ -530,7 +632,7 @@ impl Component for Slider {
         };
 
         html! {
-            <slider data-test="slider" data-target-type={data_target_type} class={classes}>
+            <slider data-test="slider" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
                 {ports}
 
                 {config}

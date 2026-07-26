@@ -1,14 +1,11 @@
 mod slider;
-pub(crate) use self::slider::Slider;
+pub(crate) use self::slider::{Reorder, Slider};
 
 mod balance;
 pub(crate) use self::balance::BalanceKnob;
 
 mod mix;
 pub(crate) use self::mix::Mix;
-
-mod ports;
-pub(crate) use self::ports::Ports;
 
 mod buses;
 pub(crate) use self::buses::Buses;
@@ -58,3 +55,6 @@ pub(crate) use self::meter_config_modal::MeterConfigModal;
 
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
+
+mod channel_select;
+pub(crate) use self::channel_select::ChannelSelect;
