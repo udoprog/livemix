@@ -251,6 +251,7 @@ pub struct Rig {
     inputs: Vec<Controls>,
     buses: Vec<Controls>,
     outputs: Vec<Controls>,
+    builtins: Vec<(Target, Insertion, PluginKind, PluginId, f32)>,
 }
 
 impl Rig {
@@ -282,6 +283,35 @@ impl Rig {
             Target::Bus(i) => &self.buses[i],
             Target::Output(i) => &self.outputs[i],
         }
+    }
+
+    /// Engage or bypass a builtin, as the control plane does when the toggle is
+    /// flipped in the UI: the chain is rebuilt with the same plugin identity, so
+    /// the slot keeps its state.
+    pub fn set_builtin_enabled(&mut self, index: usize, enabled: bool) {
+        let (target, insertion, kind, id, makeup_db) = self.builtins[index];
+        let mut settings = BTreeMap::new();
+
+        // Everything but the toggle stays as it was: the control plane rebuilds
+        // a chain from the whole stored plugin, not from one field of it.
+        if makeup_db != 0.0 {
+            settings.insert(
+                "makeup".parse::<ConfigKey>().expect("descriptor key"),
+                ConfigValue::Float(makeup_db as f64),
+            );
+        }
+
+        let chain = [Plugin::from_state(
+            id, kind, insertion, 0, enabled, settings,
+        )];
+
+        let inserts = match target {
+            Target::Input(i) => &mut self.mixer.inputs[self.inputs[i].slot].inserts,
+            Target::Bus(i) => &mut self.mixer.buses[i].inserts,
+            Target::Output(i) => &mut self.mixer.outputs[self.outputs[i].slot].inserts,
+        };
+
+        inserts.attach(&chain);
     }
 
     pub fn set_gain(&mut self, target: Target, gain: f32) {
@@ -359,7 +389,7 @@ pub struct Builder {
     analyzed: Vec<Target>,
     plugins: Vec<(Target, Insertion)>,
     active: Vec<(Target, Insertion, usize)>,
-    builtins: Vec<(Target, Insertion, PluginKind)>,
+    builtins: Vec<(Target, Insertion, PluginKind, f32)>,
 }
 
 impl Builder {
@@ -437,14 +467,30 @@ impl Builder {
         self
     }
 
+    /// A compressor with a specific makeup gain, to show what bypassing one
+    /// with output gain applied actually does to the signal.
+    pub fn compressor_with_makeup(self, target: Target, insertion: Insertion, db: f32) -> Self {
+        self.builtin_with(target, insertion, PluginKind::Compressor, db)
+    }
+
     /// Put a builtin plugin in a target's chain, at its defaults.
     ///
     /// Unlike the equalizer, whose defaults are deliberately transparent, the
     /// dynamics and reverb defaults all engage on an ordinary signal — a
     /// compressor threshold of -18 dB at 3:1, for instance — so these are doing
     /// real work from the first cycle.
-    pub fn builtin(mut self, target: Target, insertion: Insertion, kind: PluginKind) -> Self {
-        self.builtins.push((target, insertion, kind));
+    pub fn builtin(self, target: Target, insertion: Insertion, kind: PluginKind) -> Self {
+        self.builtin_with(target, insertion, kind, 0.0)
+    }
+
+    fn builtin_with(
+        mut self,
+        target: Target,
+        insertion: Insertion,
+        kind: PluginKind,
+        makeup_db: f32,
+    ) -> Self {
+        self.builtins.push((target, insertion, kind, makeup_db));
         self
     }
 
@@ -518,6 +564,7 @@ impl Builder {
             next += channels;
         }
 
+        let mut builtins = Vec::new();
         let mut buses = Vec::new();
 
         for (index, &kind) in self.buses.iter().enumerate() {
@@ -539,12 +586,23 @@ impl Builder {
             attach_send(&mut mixer, bus, slot, port, map);
         }
 
-        for (index, (target, insertion, kind)) in self.builtins.iter().enumerate() {
-            let chain = [Plugin::new(
+        for (index, (target, insertion, kind, makeup_db)) in self.builtins.iter().enumerate() {
+            let mut settings = BTreeMap::new();
+
+            if *makeup_db != 0.0 {
+                settings.insert(
+                    "makeup".parse::<ConfigKey>().expect("descriptor key"),
+                    ConfigValue::Float(*makeup_db as f64),
+                );
+            }
+
+            let chain = [Plugin::from_state(
                 PluginId::new(2_000 + index as u64),
                 *kind,
                 *insertion,
                 0,
+                true,
+                settings,
             )];
 
             let inserts = match target {
@@ -554,6 +612,13 @@ impl Builder {
             };
 
             inserts.attach(&chain);
+            builtins.push((
+                *target,
+                *insertion,
+                *kind,
+                PluginId::new(2_000 + index as u64),
+                *makeup_db,
+            ));
         }
 
         for bus in mixer.buses.iter_mut() {
@@ -635,6 +700,7 @@ impl Builder {
         Rig {
             mixer,
             transport,
+            builtins,
             alloc: bumpalo::Bump::with_capacity(super::PROCESS_ARENA_BYTES),
             inputs,
             buses,

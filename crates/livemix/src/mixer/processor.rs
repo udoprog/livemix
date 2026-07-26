@@ -8,7 +8,7 @@ use api::{BusId as ApiBusId, Direction, Insertion, SampleTarget};
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
-use crate::plugins::{Aux, Blocks, Ctx};
+use crate::plugins::{Aux, Blocks, Bypass, Ctx};
 use crate::shared::Health;
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
@@ -78,6 +78,10 @@ pub(crate) struct Processor {
     pub(crate) to_bus: HashMap<ApiBusId, BusId>,
     // Collected timings.
     pub(crate) timings: VecDeque<u64>,
+    // Scratch for crossfading a plugin into or out of circuit. One is enough:
+    // only one chain runs at a time, and a slot that is not mid-transition does
+    // not touch it at all.
+    pub(crate) bypass: Bypass,
     // Shared analyzer configuration and output staging.
     pub(crate) spectrum: SpectrumEngine,
     // The graph's negotiated sample rate (Hz) as of the last processed cycle,
@@ -148,6 +152,11 @@ impl Processor {
             output_channels: ChannelIndex::default(),
             to_bus: HashMap::new(),
             timings: VecDeque::with_capacity(TIMING_SAMPLES),
+            bypass: {
+                let mut bypass = Bypass::default();
+                bypass.reserve_limit();
+                bypass
+            },
             spectrum: SpectrumEngine::new(),
             graph_rate: 0,
             // No cycle has been seen, so no coefficient can match yet.
@@ -244,21 +253,21 @@ impl Processor {
             d.trim.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
-            d.inserts.advance(&ctx);
+            d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
         }
 
         for d in self.outputs.iter_mut() {
             d.dynamics.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
-            d.inserts.advance(&ctx);
+            d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
         }
 
         for bus in self.buses.iter_mut() {
             bus.dynamics.advance(cycle_nanos, smoothing_alpha);
             bus.balance.advance(cycle_nanos, smoothing_alpha);
             bus.analysis.decay(meter_decay);
-            bus.inserts.advance(&ctx);
+            bus.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
 
             // A disabled route needs only let any visible meter settle. Poll
             // controls exclusively for the sparse enabled ones.
@@ -298,6 +307,7 @@ impl Processor {
             inputs,
             input_channels,
             window,
+            bypass,
             ..
         } = self;
 
@@ -480,7 +490,7 @@ impl Processor {
                 *dry_ready = true;
 
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.pre.process(&mut blocks, &aux, &ctx);
+                inserts.pre.process(&mut blocks, &aux, &ctx, bypass);
             }
 
             // The input fader is otherwise never written into a block — it is
@@ -502,7 +512,7 @@ impl Processor {
                     math::copy_ramp(out, &c.buffer, fader_start, fader_end);
                 }
 
-                inserts.post.process(&mut post.blocks(), &aux, &ctx);
+                inserts.post.process(&mut post.blocks(), &aux, &ctx, bypass);
                 *post_ready = true;
             }
 
@@ -686,11 +696,12 @@ impl Processor {
             inputs,
             outputs,
             buses,
+            bypass,
             ..
         } = self;
 
         for bus in buses.iter_mut() {
-            bus.mix(inputs, outputs, duration, spectrum);
+            bus.mix(inputs, outputs, duration, spectrum, bypass);
         }
     }
 
@@ -710,7 +721,10 @@ impl Processor {
         let graph_rate = self.graph_rate;
 
         let Processor {
-            outputs, window, ..
+            outputs,
+            window,
+            bypass,
+            ..
         } = self;
 
         let ctx = Ctx {
@@ -760,7 +774,7 @@ impl Processor {
             // The pre-fader chain runs over the finished mix.
             if inserts.pre.is_active() {
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.pre.process(&mut blocks, &aux, &ctx);
+                inserts.pre.process(&mut blocks, &aux, &ctx, bypass);
             }
 
             tap(analysis, channels, Insertion::PreFaderEffects);
@@ -788,7 +802,7 @@ impl Processor {
             // limiter placed here governs what actually leaves.
             if inserts.post.is_active() {
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.post.process(&mut blocks, &aux, &ctx);
+                inserts.post.process(&mut blocks, &aux, &ctx, bypass);
             }
 
             tap(analysis, channels, Insertion::PostFaderEffects);

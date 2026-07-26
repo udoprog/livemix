@@ -7,7 +7,9 @@ use api::{ConfigValue, Insertion, PluginId, PluginKind};
 
 use crate::shared::AtomicPluginLevels;
 
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin};
+use crate::gain_smoother::GainSmoother;
+
+use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, Outs, Plugin};
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
@@ -16,6 +18,12 @@ struct Slot {
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
+    /// How far this slot is into circuit, `0.0` to `1.0`.
+    ///
+    /// Engagement is a target that is ramped rather than a switch, so putting a
+    /// plugin in or taking it out is a crossfade instead of a step. See
+    /// [`Bypass`].
+    engaged: GainSmoother,
     plugin: Box<dyn Plugin>,
     /// Canonical persisted settings, adopted on the control-plane pass.
     settings: BTreeMap<ConfigKey, ConfigValue>,
@@ -39,6 +47,9 @@ impl Slot {
             id,
             kind,
             enabled,
+            // A slot that arrives engaged has no previous signal to be
+            // continuous with, so it starts fully in rather than fading up.
+            engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
             plugin: super::instantiate(kind),
             settings,
             configured: false,
@@ -47,8 +58,18 @@ impl Slot {
         }
     }
 
-    /// Reconfigure after adoption or a sample-rate change.
-    fn advance(&mut self, ctx: &Ctx) {
+    /// Whether this slot is anywhere in circuit, including part-way through
+    /// being taken out of it.
+    #[inline]
+    fn engaged(&self) -> bool {
+        self.enabled || self.engaged.previous() > 0.0 || self.engaged.current() > 0.0
+    }
+
+    /// Reconfigure after adoption or a sample-rate change, and advance the
+    /// engagement ramp by one cycle.
+    fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
+        self.engaged.advance_with_default_alpha(cycle_nanos, alpha);
+
         if self.configured && self.rate == ctx.rate {
             return;
         }
@@ -84,10 +105,17 @@ impl Chain {
     ///
     /// Called once per cycle from the same pass that advances every fader, so
     /// all of a block's configuration is settled before any of it is processed.
-    pub(crate) fn advance(&mut self, ctx: &Ctx) {
+    pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
+        let mut active = false;
+
         for slot in &mut self.slots {
-            slot.advance(ctx);
+            slot.advance(ctx, cycle_nanos, alpha);
+            active |= slot.engaged();
         }
+
+        // A slot still fading out is still in circuit, so the host has to keep
+        // presenting it a signal until the fade has landed.
+        self.active = active;
     }
 
     /// Whether this chain would do anything to a block.
@@ -97,10 +125,29 @@ impl Chain {
     }
 
     /// Run every engaged plugin over `audio`, in order.
-    pub(crate) fn process(&mut self, audio: &mut Blocks<'_>, aux: &Aux<'_>, ctx: &Ctx) {
+    pub(crate) fn process(
+        &mut self,
+        audio: &mut Blocks<'_>,
+        aux: &Aux<'_>,
+        ctx: &Ctx,
+        bypass: &mut Bypass,
+    ) {
         for slot in &mut self.slots {
-            if !slot.enabled {
+            let (start, end) = (slot.engaged.previous(), slot.engaged.current());
+
+            // Fully out of circuit and staying there: the plugin is not run at
+            // all, which is what makes a bypassed slot free.
+            if start == 0.0 && end == 0.0 {
                 continue;
+            }
+
+            // Anything short of fully in, at either edge of the block, is a slot
+            // on its way in or out. Keep what it was handed so the two can be
+            // crossed rather than switched between.
+            let crossfading = start != 1.0 || end != 1.0;
+
+            if crossfading {
+                bypass.capture(audio);
             }
 
             // Where a slot's taps go is a property of the slot rather than of
@@ -111,6 +158,10 @@ impl Chain {
 
             let mut levels = Levels::default();
             slot.plugin.process(audio, aux, &mut outs, ctx, &mut levels);
+
+            if crossfading {
+                bypass.blend(audio, start, end);
+            }
 
             if let Some((input, output)) = levels.get() {
                 slot.levels.store(input, output);
@@ -158,14 +209,18 @@ impl Chain {
                 ),
             };
 
-            // Engaging a bypassed plugin starts it from silence: it has not seen
-            // the signal for however long it was out of circuit, and resuming
-            // from that memory would thump.
-            if want.enabled && !slot.enabled {
+            // Engaging a plugin that had fallen all the way out starts it from
+            // silence: it has not seen the signal for however long it was out of
+            // circuit, and resuming from that memory would thump. One that is
+            // still fading out keeps its state, so a toggle reversed mid-fade
+            // simply turns around.
+            if want.enabled && !slot.engaged() {
                 slot.plugin.reset();
             }
 
             slot.enabled = want.enabled;
+            slot.engaged
+                .set_target(if want.enabled { 1.0 } else { 0.0 });
             if slot.settings != want.settings {
                 slot.settings = want.settings.clone();
                 slot.configured = false;
@@ -175,7 +230,7 @@ impl Chain {
             self.slots.push(slot);
         }
 
-        self.active = self.slots.iter().any(|s| s.enabled);
+        self.active = self.slots.iter().any(Slot::engaged);
     }
 }
 
@@ -198,9 +253,9 @@ pub(crate) struct Inserts {
 impl Inserts {
     /// Advance both chains.
     #[inline]
-    pub(crate) fn advance(&mut self, ctx: &Ctx) {
-        self.pre.advance(ctx);
-        self.post.advance(ctx);
+    pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
+        self.pre.advance(ctx, cycle_nanos, alpha);
+        self.post.advance(ctx, cycle_nanos, alpha);
     }
 
     /// Apply one setting delta to whichever insertion contains the plugin.

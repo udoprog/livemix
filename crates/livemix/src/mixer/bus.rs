@@ -7,7 +7,7 @@
 use api::{BusId as ApiBusId, ChannelMap, Insertion, Kind, PortId as ApiPortId};
 
 use crate::audio_math as math;
-use crate::plugins::{Aux, Ctx, Inserts};
+use crate::plugins::{Aux, Bypass, Ctx, Inserts};
 use crate::spectrum::SpectrumConfig;
 
 use super::{Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch};
@@ -129,6 +129,7 @@ impl BusData {
         outputs: &mut [OutputPort],
         duration: usize,
         spectrum: &SpectrumConfig,
+        bypass: &mut Bypass,
     ) {
         let BusData {
             inputs: links,
@@ -249,7 +250,9 @@ impl BusData {
         tap(analysis, scratch, Insertion::PreFader);
 
         if inserts.pre.is_active() {
-            inserts.pre.process(&mut scratch.blocks(), &aux, &ctx);
+            inserts
+                .pre
+                .process(&mut scratch.blocks(), &aux, &ctx, bypass);
         }
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
@@ -273,7 +276,9 @@ impl BusData {
         tap(analysis, scratch, Insertion::PostFader);
 
         if inserts.post.is_active() {
-            inserts.post.process(&mut scratch.blocks(), &aux, &ctx);
+            inserts
+                .post
+                .process(&mut scratch.blocks(), &aux, &ctx, bypass);
         }
 
         tap(analysis, scratch, Insertion::PostFaderEffects);

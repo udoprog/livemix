@@ -625,3 +625,97 @@ fn a_post_fader_chain_does_not_double_apply_the_fader() {
         "the fader must be applied exactly once"
     );
 }
+
+/// Taking a plugin out of circuit must not step the signal.
+///
+/// A compressor holding six decibels off a signal is six decibels away from the
+/// signal beside it. Switching between them between one sample and the next is
+/// a discontinuity, and a discontinuity is a click — which is what bypass used
+/// to be before it became a ramp. The makeup cases matter because makeup moves
+/// how far apart the two signals are, and so how loud the click was.
+#[test]
+fn bypassing_a_plugin_crosses_rather_than_steps() {
+    for makeup_db in [0.0f32, 6.0, -6.0] {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route_at(0, 0, Insertion::PostFaderEffects)
+            .send(0, 0)
+            .compressor_with_makeup(Target::Input(0), Insertion::PostFader, makeup_db)
+            .build();
+
+        // A constant input, so every step in the output is the plugin's doing
+        // rather than the signal's.
+        rig.feed(0, &vec![0.5f32; 64]);
+        settle(&mut rig);
+
+        let engaged = rig.published(0, 0).to_vec();
+        rig.set_builtin_enabled(0, false);
+        rig.cycle().expect("cycle");
+        let crossing = rig.published(0, 0).to_vec();
+
+        // Nothing jumps at the boundary, and nothing jumps inside the block
+        // either: the whole transition is a ramp.
+        let boundary = (crossing[0] - engaged[63]).abs();
+        assert!(
+            boundary <= 1e-3,
+            "makeup {makeup_db}: bypass stepped {boundary} at the block boundary"
+        );
+
+        let largest = crossing
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            largest <= 1e-2,
+            "makeup {makeup_db}: bypass stepped {largest} within the block"
+        );
+
+        // And it does finish: once the fade has landed the signal is the one
+        // that arrived, untouched.
+        settle(&mut rig);
+        for (index, sample) in rig.published(0, 0).iter().enumerate() {
+            assert!(
+                (sample - 0.5).abs() <= 1e-4,
+                "makeup {makeup_db}: sample {index} settled at {sample}, not the dry signal"
+            );
+        }
+    }
+}
+
+/// And the same putting one back in.
+#[test]
+fn engaging_a_plugin_crosses_rather_than_steps() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PostFaderEffects)
+        .send(0, 0)
+        .compressor_with_makeup(Target::Input(0), Insertion::PostFader, 6.0)
+        .build();
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_builtin_enabled(0, false);
+    settle(&mut rig);
+
+    let bypassed = rig.published(0, 0).to_vec();
+    rig.set_builtin_enabled(0, true);
+    rig.cycle().expect("cycle");
+    let crossing = rig.published(0, 0).to_vec();
+
+    let boundary = (crossing[0] - bypassed[63]).abs();
+    assert!(boundary <= 1e-3, "engaging stepped {boundary}");
+
+    let largest = crossing
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        largest <= 1e-2,
+        "engaging stepped {largest} within the block"
+    );
+}

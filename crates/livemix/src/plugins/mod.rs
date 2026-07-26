@@ -227,6 +227,73 @@ impl Levels {
 }
 
 /// One builtin plugin.
+/// Scratch for crossfading a plugin into or out of circuit.
+///
+/// Engaging a plugin is not a switch. A compressor pulling six decibels off a
+/// signal is six decibels away from the signal beside it, and dropping it out
+/// between one sample and the next is exactly the discontinuity that a fader
+/// stepping at a block boundary would be — it clicks for the same reason.
+///
+/// So bypass ramps, the way mute does: the chain keeps the signal as it arrived,
+/// runs the plugin over it, and crosses from one to the other. Only a slot
+/// actually mid-transition pays for this; once engagement has settled at either
+/// end, the fast paths take over and nothing is copied.
+pub(crate) struct Bypass {
+    channels: [Vec<f32>; MAX_CHANNELS],
+    len: usize,
+}
+
+impl Default for Bypass {
+    fn default() -> Self {
+        Self {
+            channels: std::array::from_fn(|_| Vec::new()),
+            len: 0,
+        }
+    }
+}
+
+impl Bypass {
+    /// Provision on the control plane, so a transition cannot allocate.
+    pub(crate) fn reserve_limit(&mut self) {
+        for channel in &mut self.channels {
+            if channel.capacity() < crate::MAX_BLOCK_FRAMES {
+                channel.reserve_exact(crate::MAX_BLOCK_FRAMES.saturating_sub(channel.len()));
+            }
+        }
+    }
+
+    /// Keep the signal as it stands, before the plugin runs over it.
+    fn capture(&mut self, audio: &Blocks<'_>) {
+        self.len = audio.channels().min(MAX_CHANNELS);
+
+        for channel in 0..self.len {
+            let Some(block) = audio.get(channel) else {
+                continue;
+            };
+
+            let into = &mut self.channels[channel];
+            into.clear();
+            into.extend_from_slice(block);
+        }
+    }
+
+    /// Cross from the captured signal to the processed one, `start` to `end`.
+    fn blend(&self, audio: &mut Blocks<'_>, start: f32, end: f32) {
+        for channel in 0..self.len {
+            let Some(dry) = self.channels.get(channel) else {
+                continue;
+            };
+
+            let Some(wet) = audio.get_mut(channel) else {
+                continue;
+            };
+
+            crate::audio_math::scale_ramp(wet, start, end);
+            crate::audio_math::add_ramp(wet, dry, 1.0 - start, 1.0 - end);
+        }
+    }
+}
+
 pub(crate) trait Plugin: Send {
     /// Recompute derived state — filter coefficients, time constants — from the
     /// plugin's canonical settings.
