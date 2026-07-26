@@ -20,13 +20,13 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
-use crate::l10n::{L10n, Locale};
+use crate::l10n::{L10n, Locale, args};
 use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
 
 use self::components::{
-    ClockConfigModal, GraphLinks, MeterConfig, MeterConfigModal, Mix, MixConfig, MixView, NavExtra,
-    NavLink, Routing,
+    Band, ClockConfigModal, DspModal, GraphLinks, Load, MeterConfig, MeterConfigModal, Mix,
+    MixConfig, MixView, NavExtra, NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -1057,11 +1057,12 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
-    // The DSP popover has its own open state, anchor, and a baseline snapshot:
-    // "reset" records the current cumulative totals as the baseline so the
-    // displayed counters are events *since* the reset.
+    // The DSP dialog's open state, and a baseline snapshot: "reset" records the
+    // current cumulative totals as the baseline so the displayed counters are
+    // events *since* the reset. The baseline is kept out here rather than in the
+    // dialog because closing the dialog must not undo a reset — and because the
+    // count beside the indicator is drawn from it too.
     let dsp_open = use_state(|| false);
-    let dsp_anchor = use_node_ref();
     let health_baseline = use_state(GlobalHealth::default);
 
     let on_dsp_toggle = {
@@ -1089,87 +1090,73 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     };
 
     // Cycle times and glitch counters are worth a glance, not a permanent row
-    // of numbers across the toolbar. They live behind one indicator, opened the
-    // same way the meter settings and the language picker are.
+    // of numbers across the toolbar. They live behind one indicator, which opens
+    // a dialog because there is more to say about them than a popover can hold.
     let dsp = props.ready.then(|| {
         let t = global.timings().borrow();
 
-        // Events since the last reset (baseline subtraction).
-        let health = t.health.since(&health_baseline);
-        let total = health.total();
+        // Glitches since the last reset (baseline subtraction).
+        let total = t.health.since(&health_baseline).total();
 
-        // Each counter gets its value (danger-highlighted when non-zero) and a
-        // translated hint explaining what it means.
-        let row = |name: &str, hint: &str, value: u64| {
-            let value_color = (value > 0).then_some("text-danger");
+        // Whether the slowest recent cycle is anywhere near the time a cycle has.
+        // `None` until both the graph and the DSP have reported: no reading is not
+        // the same as a good one, so an unknown load colours the same as a clear
+        // one but explains nothing.
+        let load = Load::new(&t, &global.clock().borrow());
+        let band = load.map(Load::band);
 
+        let modal = (*dsp_open).then(|| {
             html! {
-                <div class="rows health-row">
-                    <div class="columns">
-                        <span class="health-name fill">{l10n.text(name)}</span>
-                        <span class={classes!("health-value", value_color)}>{value.to_string()}</span>
-                    </div>
-                    <span class="health-hint">{l10n.text(hint)}</span>
-                </div>
-            }
-        };
-
-        let reading = |label: &str, value: u64| {
-            html! {
-                <div class="columns dsp-timing">
-                    <span class="fill">{l10n.text(label)}</span>
-                    <span class="dsp-timing-value">{timing(value)}</span>
-                </div>
-            }
-        };
-
-        let menu = (*dsp_open).then(|| {
-            html! {
-                <ContextMenu
-                    icon="cpu-chip"
-                    prompt={l10n.text("status-dsp")}
-                    anchor={dsp_anchor.clone()}
+                <DspModal
+                    baseline={*health_baseline}
+                    on_reset={on_health_reset.clone()}
                     on_close={on_dsp_close.clone()}
-                >
-                    <div class="rows health-menu">
-                        <div class="rows dsp-timings">
-                            {reading("status-dsp-min", t.min)}
-                            {reading("status-dsp-avg", t.average())}
-                            {reading("status-dsp-max", t.max)}
-                        </div>
-
-                        <span class="dsp-heading">{l10n.text("status-health")}</span>
-
-                        {row("status-health-input-xruns", "status-health-input-xruns-hint", health.input_xruns)}
-                        {row("status-health-output-xruns", "status-health-output-xruns-hint", health.output_xruns)}
-                        {row("status-health-input-size", "status-health-input-size-hint", health.input_size_mismatch)}
-                        {row("status-health-output-size", "status-health-output-size-hint", health.output_size_mismatch)}
-                        {row("status-health-output-stalled", "status-health-output-stalled-hint", health.output_stalled)}
-                        {row("status-health-output-inactive", "status-health-output-inactive-hint", health.output_inactive)}
-
-                        <button class="btn" onclick={on_health_reset.clone()}>
-                            {l10n.text("status-health-reset")}
-                        </button>
-                    </div>
-                </ContextMenu>
+                />
             }
         });
 
-        // The count is the one thing worth surfacing without opening anything,
-        // and only when there is something to report: a glitch has to be
-        // noticeable from across the room, a clean run needs no number at all.
-        let color = if total == 0 {
-            "text-success"
-        } else {
-            "text-danger"
+        // A DSP that cannot finish inside a cycle is the worst thing this bar can
+        // report — worse than the glitches it causes, because it is the reason for
+        // them and the thing that can be acted on. So it owns the colour, and the
+        // tooltip says what it means rather than leaving red to be guessed at.
+        let (color, title) = match (band, total) {
+            (Some(Band::Over), _) => {
+                let load = load.expect("a band implies a load");
+
+                (
+                    Band::Over.text(),
+                    l10n.msg(
+                        "status-dsp-over",
+                        &args([("percent", load.percent()), ("budget", load.budget())]),
+                    ),
+                )
+            }
+            (_, 1..) => (
+                "text-danger",
+                l10n.msg("status-dsp-glitches", &args([("count", total.to_string())])),
+            ),
+            (Some(Band::Tight), _) => {
+                let load = load.expect("a band implies a load");
+
+                (
+                    Band::Tight.text(),
+                    l10n.msg(
+                        "status-dsp-tight",
+                        &args([("percent", load.percent()), ("budget", load.budget())]),
+                    ),
+                )
+            }
+            _ => ("text-success", l10n.text("status-dsp-open")),
         };
 
+        // The glitch count is the one thing worth surfacing without opening
+        // anything, and only when there is something to report: a glitch has to be
+        // noticeable from across the room, a clean run needs no number at all.
         html! {
             <>
                 <span
-                    ref={dsp_anchor.clone()}
                     class={classes!("item-inline", "clickable", color)}
-                    title={l10n.text("status-dsp-open")}
+                    {title}
                     onclick={on_dsp_toggle.clone()}
                 >
                     <span class="icon cpu-chip" />
@@ -1177,7 +1164,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                         <span class="status-count">{total.to_string()}</span>
                     }
                 </span>
-                {menu}
+                {modal}
             </>
         }
     });
@@ -1251,19 +1238,4 @@ fn main() {
 
     tracing::info!("Started up");
     yew::Renderer::<App>::new().render();
-}
-
-fn timing(nanos: u64) -> String {
-    if nanos < 1_000 {
-        format!("{}ns", nanos)
-    } else if nanos < 1_000_000 {
-        let rem = nanos % 1_000;
-        format!("{}.{rem:03}μs", nanos / 1_000)
-    } else if nanos < 1_000_000_000 {
-        let rem = (nanos % 1_000_000) / 1_000;
-        format!("{}.{rem:03}ms", nanos / 1_000_000)
-    } else {
-        let rem = (nanos % 1_000_000_000) / 1_000_000;
-        format!("{}.{rem:03}s", nanos / 1_000_000_000)
-    }
 }

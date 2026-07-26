@@ -1,0 +1,116 @@
+@use 'sass:color';
+@use 'variables' as *;
+
+// The DSP dialog: the headroom left of a graph cycle, then the times it was
+// worked out from, then one row per health counter (name and value on a line, an
+// explanatory hint beneath), then the reset button.
+.dsp-panel {
+    .health-row {
+        .health-value {
+            font-variant-numeric: tabular-nums;
+            font-weight: 600;
+        }
+
+        .health-hint {
+            opacity: 0.7;
+        }
+    }
+}
+
+// The reading the dialog exists for, so it leads and is ruled off from the rest.
+.dsp-headroom {
+    gap: 0.35em;
+    padding-bottom: 0.55em;
+    border-bottom: 1px solid $table-border;
+
+    .dsp-headroom-value {
+        font-size: 1.6em;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        line-height: 1;
+    }
+}
+
+// The track the load fills. Its height is deliberately modest: this is a reading
+// restated once a second, not a meter, and a tall bar would invite it to be
+// watched like one.
+.dsp-bar {
+    position: relative;
+    height: 0.9em;
+    overflow: hidden;
+    background: color.scale($input-background, $lightness: -30%);
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+
+    // Where the warning band begins. Marked on the track rather than left to the
+    // fill's colour alone, so the line a bar is heading for can be seen before it
+    // is crossed.
+    &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 80%;
+        width: 1px;
+        background: color.scale($warning-color, $alpha: -40%);
+    }
+}
+
+// Filled by the load rather than drained by the headroom, so it grows as things
+// get worse. Eased because it moves once a second: a jump between two readings a
+// second apart reads as a fault of its own.
+.dsp-bar-fill {
+    height: 100%;
+    transition: width 0.3s ease-out, background-color 0.3s linear;
+
+    &.clear {
+        background: $success-color;
+    }
+
+    &.tight {
+        background: $warning-color;
+    }
+
+    &.over {
+        background: $danger-color;
+    }
+}
+
+.dsp-hint {
+    font-size: 0.8em;
+    color: color.scale($text-color, $lightness: -25%);
+}
+
+// The cycle times, ruled off from the counters below them: they say how hard the
+// graph is working, the counters say what it dropped.
+.dsp-timings {
+    gap: 0.2em;
+    padding-bottom: 0.4em;
+    border-bottom: 1px solid $table-border;
+
+    .dsp-timing-value {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+    }
+
+    // The share of a cycle a time amounts to. It is the figure that means
+    // something on its own, but it is the time that was measured, so it reads as
+    // an annotation ahead of it rather than as a second column of equals.
+    .dsp-timing-share {
+        font-variant-numeric: tabular-nums;
+        font-size: 0.85em;
+    }
+}
+
+// Names the run of counters, which the cycle times above them are not part of.
+.dsp-heading {
+    font-weight: bold;
+    color: $heading-color;
+}
+
+// The glitch count beside the toolbar's DSP icon. Present only when something
+// has actually been dropped, so it reads as an alarm rather than as a reading.
+.status-count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}

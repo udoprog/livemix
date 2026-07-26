@@ -36,9 +36,9 @@ const COUNT_NOTCH: Notch = Notch::new(1);
 
 /// How many parameter edits may be in flight before the oldest is forgotten.
 ///
-/// One gesture can be several edits — a dragged band moves in frequency and gain
-/// at once, and creating one writes a whole band's worth — and a forgotten handle
-/// takes with it the error its response might have carried.
+/// One gesture can be several edits, a dragged band moves in frequency and gain
+/// at once, and creating one writes a whole band's worth, and a forgotten
+/// handle takes with it the error its response might have carried.
 const PENDING_SETTINGS: usize = 8;
 
 /// Existing application icon which best describes each built-in effect.
@@ -142,7 +142,7 @@ pub(crate) struct Plugins {
     _ws_handle: ContextHandle<ws::Handle>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
-    /// Structural edits — add, remove, reorder, bypass.
+    /// Structural edits, add, remove, reorder, bypass.
     request: ws::Request,
     /// Parameter edits, kept apart so a knob drag never cancels a pending
     /// structural change (dropping a request cancels it).
@@ -320,8 +320,8 @@ impl Component for Plugins {
                 }
             },
             Msg::Select(plugin_id) => {
-                // A section is a position inside one plugin; carrying it over to
-                // another would start its panel on a band it may not have.
+                // A section is a position inside one plugin; carrying it over
+                // to another would start its panel on a band it may not have.
                 if self.selected != Some(plugin_id) {
                     self.section = Section::HighPass;
                 }
@@ -430,7 +430,7 @@ impl Component for Plugins {
             Msg::SelectSection(section) => {
                 // Choosing a section is working on this editor, which is also
                 // how it becomes the one a key press is meant for without a
-                // pointer being involved — tabbing onto a handle selects it.
+                // pointer being involved, tabbing onto a handle selects it.
                 self.section = section;
                 self.active = true;
                 true
@@ -654,7 +654,7 @@ impl Plugins {
 
         // The bands are summed rather than run in order, so which slot holds
         // which band means nothing to the sound. The last one therefore moves
-        // into the gap, instead of every band after this one shifting down —
+        // into the gap, instead of every band after this one shifting down,
         // which would be a write per parameter of each of them for a result
         // that sounds the same.
         let last = count - 1;
@@ -678,7 +678,7 @@ impl Plugins {
     /// gesture that moves two parameters at once has both of them answered for.
     ///
     /// The value is stored locally as well because a gesture is often several
-    /// edits computed from what the one before it left behind — removing a band
+    /// edits computed from what the one before it left behind, removing a band
     /// is a whole band's worth of writes and then the new count. Reading the
     /// server's copy between them would give the state before any of it, so a
     /// second removal would re-send a count the server already holds. An
@@ -849,9 +849,10 @@ impl Plugins {
         // within the small shift a different rate would cause.
         let rate = if rate > 0 { rate as f32 } else { 48_000.0 };
 
-        // An equalizer has more parameters than a panel holds, nearly all of them
-        // belonging to one band or another, so it edits a section at a time.
-        // Everything else is small enough to put every control on screen at once.
+        // An equalizer has more parameters than a panel holds, nearly all of
+        // them belonging to one band or another, so it edits a section at a
+        // time. Everything else is small enough to put every control on screen
+        // at once.
         let body = match plugin.kind {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
             PluginKind::Compressor | PluginKind::Expander => {
@@ -893,8 +894,9 @@ impl Plugins {
 
     /// Which section of an equalizer is being worked on.
     ///
-    /// A band that has since been taken away falls back to the high-pass, so the
-    /// panel is never showing the controls of something that is no longer there.
+    /// A band that has since been taken away falls back to the high-pass, so
+    /// the panel is never showing the controls of something that is no longer
+    /// there.
     fn section_of(&self, plugin: &Plugin) -> Section {
         match self.section {
             Section::Band(index) if index >= eq_ui::bands(plugin) => Section::HighPass,
@@ -956,8 +958,8 @@ impl Plugins {
                     </button>
                 })
             }
-            // A pass filter is part of what an equalizer is rather than something
-            // it was given, so it is bypassed rather than removed.
+            // A pass filter is part of what an equalizer is rather than
+            // something it was given, so it is bypassed rather than removed.
             Section::HighPass | Section::LowPass => None,
         };
 
@@ -1124,9 +1126,9 @@ impl Plugins {
             }
         };
 
-        // A cycle button already reads as its own value, so the reading beside it
-        // would only say the same thing twice. The cell stays, empty, to keep
-        // every row's control the same width as the rows around it.
+        // A cycle button already reads as its own value, so the reading beside
+        // it would only say the same thing twice. The cell stays, empty, to
+        // keep every row's control the same width as the rows around it.
         let cycling = matches!(param.unit, Unit::Choice(..));
 
         let reading = html! {
@@ -1139,13 +1141,14 @@ impl Plugins {
             </>
         };
 
-        // A `<label>` forwards a click anywhere on it to its control, which for a
-        // button means that reading the row's name would change its value. A row
-        // that cycles is therefore a plain row, and resets from its own control
-        // rather than from a double-click that would cycle it twice on the way.
+        // A `<label>` forwards a click anywhere on it to its control, which for
+        // a button means that reading the row's name would change its value. A
+        // row that cycles is therefore a plain row, and resets from its own
+        // control rather than from a double-click that would cycle it twice on
+        // the way.
         if cycling {
             return html! {
-                <div class="plugin-param" title={format!("{} — click to cycle", param.key)}>
+                <div class="plugin-param" title={format!("{}, click to cycle", param.key)}>
                     {reading}
                 </div>
             };
@@ -1154,7 +1157,7 @@ impl Plugins {
         html! {
             <label
                 class="plugin-param"
-                title={format!("{} — Double-click to reset", param.key)}
+                title={format!("{}, Double-click to reset", param.key)}
                 ondblclick={onreset}
             >
                 {reading}
@@ -1165,8 +1168,8 @@ impl Plugins {
 
 /// The share of a deep gain slider's travel spent below [`dsp::DEEP_CUT_DB`].
 ///
-/// Everything under that line is one gesture — taking the band, the output or
-/// the makeup out of circuit entirely — so it needs enough travel to be
+/// Everything under that line is one gesture, taking the band, the output or
+/// the makeup out of circuit entirely, so it needs enough travel to be
 /// reachable and no more. The rest of the slider keeps the resolution it had
 /// when the range stopped at -24 dB.
 const DEEP_SHARE: f64 = 0.25;
@@ -1174,9 +1177,9 @@ const DEEP_SHARE: f64 = 0.25;
 /// Whether this parameter reaches so far below zero that a slider linear in
 /// decibels would spend most of its travel on cuts nobody dials in by ear.
 ///
-/// Only a *bipolar* gain qualifies. A threshold runs from silence up to zero and
-/// is used across its whole span, so it stays linear — which is also how every
-/// other compressor's threshold behaves.
+/// Only a *bipolar* gain qualifies. A threshold runs from silence up to zero
+/// and is used across its whole span, so it stays linear, which is also how
+/// every other compressor's threshold behaves.
 fn is_deep_db(param: &ParamDesc) -> bool {
     matches!(param.unit, Unit::Db) && param.max > 0.0 && param.min < dsp::DEEP_CUT_DB
 }
@@ -1209,8 +1212,7 @@ fn to_slider(param: &ParamDesc, value: f32) -> f64 {
     (fraction.clamp(0.0, 1.0) * STEPS).round()
 }
 
-/// A slider position back to a parameter's value. The inverse of
-/// [`to_slider`].
+/// A slider position back to a parameter's value. The inverse of [`to_slider`].
 fn from_slider(param: &ParamDesc, position: f64) -> f32 {
     let (min, max) = (param.min as f64, param.max as f64);
     let fraction = (position / STEPS).clamp(0.0, 1.0);
@@ -1259,7 +1261,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
 
 /// A readable name for a parameter key.
 ///
-/// The keys are structured for storage — `band[0].gain` — and that structure is
+/// The keys are structured for storage, `band[0].gain`, and that structure is
 /// exactly what makes a good label once the punctuation is turned back into
 /// words.
 fn label_of(key: &str) -> String {

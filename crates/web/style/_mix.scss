@@ -15,8 +15,8 @@ port {
     justify-content: center;
     height: $input-height;
     gap: 0.25em;
-    // A band that sizes itself to its name — anywhere the width is not already
-    // the strip's — would otherwise have the text against its edges.
+    // A band that sizes itself to its name, anywhere the width is not already
+    // the strip's, would otherwise have the text against its edges.
     padding: 0 $border-radius;
     // Both the name and the level indicator are kept to the band.
     overflow: hidden;
@@ -69,10 +69,10 @@ slider {
 
     width: $slider-width;
 
-    // A bus is the strip every route beside it passes through, so it is
-    // tinted and ruled off rather than left to be told apart by its label. In
-    // the "Buses" section, where several buses run end to end, this is also
-    // what shows where one bus stops and the next begins.
+    // A bus is the strip every route beside it passes through, so it is tinted
+    // and ruled off rather than left to be told apart by its label. In the
+    // "Buses" section, where several buses run end to end, this is also what
+    // shows where one bus stops and the next begins.
     &.slider-bus {
         background-color: color.scale($bus-color, $alpha: -88%);
     }
@@ -95,8 +95,8 @@ slider {
     }
 
     // Optional strip controls keep their slot so every fader has identical
-    // vertical geometry. Unavailable controls remain recognizable but cannot
-    // be mistaken for active ones.
+    // vertical geometry. Unavailable controls remain recognizable but cannot be
+    // mistaken for active ones.
     .unavailable {
         opacity: 0.5;
         pointer-events: none;
@@ -104,8 +104,8 @@ slider {
     }
 
     // Every row on a strip is exactly its own height and gives none of it up.
-    // Without this they are all shrinkable, so anything that opens on a strip —
-    // the chain, a second meter — is taken out of the controls rather than out
+    // Without this they are all shrinkable, so anything that opens on a strip,
+    // the chain, a second meter, is taken out of the controls rather than out
     // of the fader, and a row of strips stops lining up with itself.
     >* {
         flex: 0 0 auto;
@@ -236,7 +236,7 @@ groups {
     flex-direction: row;
     gap: $gap * 2;
     // Every group is as tall as the surface, so a fader's travel is the same
-    // length wherever it is — which is the only way two strips can be read
+    // length wherever it is, which is the only way two strips can be read
     // against each other at a glance.
     align-items: stretch;
     min-height: 0;
@@ -259,7 +259,7 @@ group {
     // heading included, so a long name would otherwise pull a whole run of
     // strips out of line with the runs beside it. `width: 0` keeps the heading
     // out of that measurement entirely, and `min-width: 100%` puts it back
-    // across whatever width the strips settled on — a percentage resolves
+    // across whatever width the strips settled on, a percentage resolves
     // against the group only once it has one, so it cannot feed back into it.
     .group-title {
         box-sizing: border-box;
@@ -290,8 +290,8 @@ group {
 
     // An arrow at each end of the heading, not two buttons on a toolbar. `.btn`
     // is here for its hover and disabled states; the box it would otherwise
-    // draw — a full input's height, and half a rem of padding on every side
-    // squeezing the glyph down to nothing — is taken back off it.
+    // draw, a full input's height, and half a rem of padding on every side
+    // squeezing the glyph down to nothing, is taken back off it.
     .group-page-step {
         flex: 0 0 auto;
         padding: 0;
@@ -426,9 +426,8 @@ line-meter {
 }
 
 // The chain, listed in place under the FX button that reveals it. It hangs off
-// the button rather than floating below it — no gap, square top — so the two
-// read as one thing that was opened rather than as a list that happens to be
-// there.
+// the button rather than floating below it, no gap, square top, so the two read
+// as one thing that was opened rather than as a list that happens to be there.
 //
 // The signal runs down it: everything ahead of the fader, the fader, then
 // everything after it.
@@ -445,17 +444,17 @@ chain {
     border-bottom-right-radius: $border-radius;
     background-color: color.scale($input-background, $lightness: -35%);
 
-    // The chain is the one part of a strip that has no size of its own, so
-    // it is what the strip's spare height goes to. Everything else is drawn
-    // at a fixed size, and a taller surface means a longer chain on show
-    // rather than a stretched fader.
+    // The chain is the one part of a strip that has no size of its own, so it
+    // is what the strip's spare height goes to. Everything else is drawn at a
+    // fixed size, and a taller surface means a longer chain on show rather than
+    // a stretched fader.
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
 }
 
-// One addressable gap in the rail, and the whole of how a drop is aimed.
-// Closed to nothing at rest, so the rail reads as a stack of slots; opened to a
+// One addressable gap in the rail, and the whole of how a drop is aimed. Closed
+// to nothing at rest, so the rail reads as a stack of slots; opened to a
 // hairline while something is being carried, and to a landing strip under the
 // pointer. The same gesture, timing and colours as the editor's own chain (see
 // `.plugin-drop-zone`), in the width a strip has.
@@ -495,7 +494,7 @@ chain.dragging chain-drop {
 }
 
 // One slot of that chain. Narrow enough that a strip's width is never set by
-// it, and identical whether it holds an effect or the fader — the point of the
+// it, and identical whether it holds an effect or the fader, the point of the
 // list is the order, and an odd one out would read as a break in it.
 chain-slot {
     // The one being carried is dimmed rather than lifted out, so the rail keeps
@@ -528,8 +527,8 @@ chain-slot {
         --icon-color: currentColor;
     }
 
-    // A bypassed effect keeps its place in the order: what a chain does is
-    // as much about what is switched out of it as what is in it.
+    // A bypassed effect keeps its place in the order: what a chain does is as
+    // much about what is switched out of it as what is in it.
     &.bypassed {
         opacity: 0.45;
     }
@@ -555,13 +554,13 @@ chain-slot {
         }
     }
 
-    // Which side of the fader a slot sits on, in the colours the plugin
-    // editor already uses for it (see `_plugins.scss`). The rail and the
-    // editor are two views of one chain, so a slot has to be the same
-    // colour in both or they read as two different things.
+    // Which side of the fader a slot sits on, in the colours the plugin editor
+    // already uses for it (see `_plugins.scss`). The rail and the editor are
+    // two views of one chain, so a slot has to be the same colour in both or
+    // they read as two different things.
     //
-    // Last, because these carry the same weight as the plain hover above
-    // and would otherwise lose the tie to it.
+    // Last, because these carry the same weight as the plain hover above and
+    // would otherwise lose the tie to it.
     &.pre-fader {
         border-inline-start: 0.25rem solid $danger-color;
         background: color.change($danger-color, $alpha: 0.08);
@@ -598,8 +597,8 @@ workspace {
 
     // The toolbar is the one thing on the surface that is not a strip: it
     // unlocks the surface, says which groups of strips are on it, and says how
-    // many of each are shown at a time. Three decisions, so three groups side by
-    // side rather than one bar of buttons that all look equally related — and
+    // many of each are shown at a time. Three decisions, so three groups side
+    // by side rather than one bar of buttons that all look equally related, and
     // they wrap rather than shrink when the window cannot hold the row.
     .mix-toolbar {
         display: flex;
@@ -635,8 +634,8 @@ workspace {
     }
 
     // Revealing a bus's sources is a change of what the surface shows, not of
-    // the signal, so it is tinted with the bus colour the strips it reveals
-    // are grouped under rather than with a control colour.
+    // the signal, so it is tinted with the bus colour the strips it reveals are
+    // grouped under rather than with a control colour.
     sources {
         cursor: pointer;
         @include block-variant($bus-color, slider-sources, $hover: true);

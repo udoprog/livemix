@@ -91,8 +91,8 @@ pub(crate) struct Props {
     /// Whether spectrum analysis is enabled for this slider's target.
     #[prop_or_default]
     pub(crate) analyze: bool,
-    /// The target's input trim, as a linear gain, when it has one. Only an input
-    /// port does: trim is the head of a capture channel strip.
+    /// The target's input trim, as a linear gain, when it has one. Only an
+    /// input port does: trim is the head of a capture channel strip.
     #[prop_or_default]
     pub(crate) trim: Option<f32>,
     /// The target's balance, when it has one. Only a stereo target does.
@@ -117,8 +117,7 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
     /// Whether the sources feeding this strip are on show, when it has any to
-    /// show. Only a bus does: it is the one strip other strips are
-    /// summed into.
+    /// show. Only a bus does: it is the one strip other strips are summed into.
     #[prop_or_default]
     pub(crate) sources: Option<bool>,
     /// Fired when the sources button is clicked.
@@ -150,8 +149,8 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) plugins_open: bool,
     /// The strip's effects in signal order, listed under the FX button. Behind
-    /// an `Rc` because every strip on the surface is handed one on every frame a
-    /// meter moves.
+    /// an `Rc` because every strip on the surface is handed one on every frame
+    /// a meter moves.
     #[prop_or_default]
     pub(crate) chain: Rc<Vec<ChainSlot>>,
     /// Fired when one listed effect's inline power button is pressed, with the
@@ -181,8 +180,8 @@ pub(crate) struct Slider {
     /// same way, so there is nothing of theirs here.
     gain: Knob<u32>,
     /// The effect being carried up or down the rail, and the gap it is over.
-    /// Local because it is a gesture, not a fact about the mix — nothing
-    /// outside this strip has any use for it until it is dropped.
+    /// Local because it is a gesture, not a fact about the mix, nothing outside
+    /// this strip has any use for it until it is dropped.
     chain_drag: Option<PluginId>,
     chain_over: Option<(Insertion, u32)>,
     l10n: L10n,
@@ -374,8 +373,8 @@ impl Component for Slider {
 
         let onconfig = ctx.props().onconfig.reform(|_: MouseEvent| ());
 
-        // A stereo target has no single channel mapping of its own — it is a
-        // left/right pair — so it is labelled as one.
+        // A stereo target has no single channel mapping of its own, it is a
+        // left/right pair, so it is labelled as one.
         let channel = if ctx.props().channels > 1 {
             Cow::Borrowed("L/R")
         } else {
@@ -455,7 +454,8 @@ impl Component for Slider {
 
         // What a strip's signal runs through, in the order it runs through it.
         // Always on show: an effect nobody can see is one nobody remembers is
-        // on, and the count on the FX button says how many without saying which.
+        // on, and the count on the FX button says how many without saying
+        // which.
         let chain = {
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
@@ -521,7 +521,7 @@ impl Component for Slider {
             };
 
             // One addressable gap in the rail. Closed to a hairline until
-            // something is being carried, then opening under the pointer — the
+            // something is being carried, then opening under the pointer, the
             // same gesture the editor's chain uses, in the width a strip has.
             let zone = |insertion: Insertion, position: u32| {
                 let link = ctx.link();
@@ -619,9 +619,9 @@ impl Component for Slider {
             _ => "unknown",
         };
 
-        // A bus is the one strip in its group that everything else in the
-        // group passes through, so it is tinted apart from them rather than
-        // being told apart by reading the labels.
+        // A bus is the one strip in its group that everything else in the group
+        // passes through, so it is tinted apart from them rather than being
+        // told apart by reading the labels.
         let classes = classes!(
             format!("slider-{}", ctx.props().channels),
             matches!(ctx.props().control_target, Some(ControlTarget::Bus { .. }))
@@ -682,9 +682,10 @@ impl Component for Slider {
         });
 
         // One name per strip, and it is the name of the thing being worked: the
-        // port for an input or an output, the bus for a bus strip. A route feeding
-        // a bus is named after its source, which is the only case where the
-        // name alone is ambiguous, so that one is marked and says what it is.
+        // port for an input or an output, the bus for a bus strip. A route
+        // feeding a bus is named after its source, which is the only case where
+        // the name alone is ambiguous, so that one is marked and says what it
+        // is.
         //
         // The name doubles as the strip's drag handle. It is the one part of a
         // strip that is not itself a control, so a drag started here cannot be
@@ -741,12 +742,12 @@ impl Component for Slider {
             }
         };
 
-        // A strip is a drop target over its whole area, not just its handle: the
-        // name is a small thing to aim a drag at, and the strip beneath it is
-        // unambiguously the place being pointed to. A strip that cannot be
+        // A strip is a drop target over its whole area, not just its handle:
+        // the name is a small thing to aim a drag at, and the strip beneath it
+        // is unambiguously the place being pointed to. A strip that cannot be
         // reordered takes no listeners at all, so the browser refuses a drop on
-        // it rather than swallowing one — and neither does one whose own rail
-        // is mid-drag, or carrying an effect across the strip would read as an
+        // it rather than swallowing one, and neither does one whose own rail is
+        // mid-drag, or carrying an effect across the strip would read as an
         // offer to move the strip.
         let (ondragover, ondrop) = match ctx.props().reorder.filter(|_| self.chain_drag.is_none()) {
             Some(_) => {
@@ -837,8 +838,8 @@ impl Component for Slider {
             <slider data-test="slider" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
                 {ports}
 
-                // What the strip carries — one channel or two, and which side
-                // a mono port is delivered to — belongs with its name: both say
+                // What the strip carries, one channel or two, and which side a
+                // mono port is delivered to, belongs with its name: both say
                 // what the strip *is*, ahead of anything that shapes it.
                 <channel>{channel}</channel>
 
@@ -847,14 +848,15 @@ impl Component for Slider {
                 {plugins}
                 {chain}
 
-                // Two knobs on one row rather than two labelled sliders on four.
+                // Two knobs on one row rather than two labelled sliders on
+                // four.
                 <knobs>
                     {trim}
                     {balance}
                 </knobs>
 
-                // Mute and solo are one decision each and are read as a pair, so
-                // they sit as a pair, initialled.
+                // Mute and solo are one decision each and are read as a pair,
+                // so they sit as a pair, initialled.
                 <states>
                     <mute
                         class={mute_classes}

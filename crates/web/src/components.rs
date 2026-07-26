@@ -56,6 +56,9 @@ pub(crate) use self::meter_config_modal::MeterConfigModal;
 mod clock_config_modal;
 pub(crate) use self::clock_config_modal::ClockConfigModal;
 
+mod dsp_modal;
+pub(crate) use self::dsp_modal::{Band, DspModal, Load};
+
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
 

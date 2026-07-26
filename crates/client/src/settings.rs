@@ -1,10 +1,10 @@
 //! The daemon's graph settings, as held in the `settings` metadata object.
 //!
-//! These are the numbers that decide how the whole graph runs, and they belong to
-//! the daemon rather than to any node in it: a client may read them, and may ask
-//! for a different quantum or rate by writing the `force-` keys, but it is the
-//! daemon that then re-drives every driver. Reading and writing therefore go
-//! through exactly one place — a property event on this object — whether the
+//! These are the numbers that decide how the whole graph runs, and they belong
+//! to the daemon rather than to any node in it: a client may read them, and may
+//! ask for a different quantum or rate by writing the `force-` keys, but it is
+//! the daemon that then re-drives every driver. Reading and writing therefore
+//! go through exactly one place, a property event on this object, whether the
 //! change came from us or from `pw-metadata` in another terminal.
 
 /// The subject under which the graph's own settings are stored. Any other
@@ -18,27 +18,27 @@ pub(crate) const CLOCK_FORCE_QUANTUM: &str = "clock.force-quantum";
 
 /// The daemon's graph settings.
 ///
-/// Every field is `None` until the daemon has told us about it, which is not the
-/// same as zero: a missing `clock.max-quantum` means we have not been told,
+/// Every field is `None` until the daemon has told us about it, which is not
+/// the same as zero: a missing `clock.max-quantum` means we have not been told,
 /// while a zero `clock.force-quantum` means the daemon is deliberately not
 /// forcing one. See [`GraphSettings::forced_quantum`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GraphSettings {
-    /// `clock.rate` — the rate the graph runs at unless a rate is forced.
+    /// `clock.rate`, the rate the graph runs at unless a rate is forced.
     pub rate: Option<u32>,
-    /// `clock.force-rate` — the rate every driver is forced to.
+    /// `clock.force-rate`, the rate every driver is forced to.
     pub force_rate: Option<u32>,
-    /// `clock.quantum` — the quantum drivers settle on when nothing else
+    /// `clock.quantum`, the quantum drivers settle on when nothing else
     /// constrains them.
     pub quantum: Option<u32>,
-    /// `clock.force-quantum` — the quantum every driver is forced to.
+    /// `clock.force-quantum`, the quantum every driver is forced to.
     pub force_quantum: Option<u32>,
-    /// `clock.min-quantum` — the floor a negotiated quantum is clamped to.
+    /// `clock.min-quantum`, the floor a negotiated quantum is clamped to.
     pub min_quantum: Option<u32>,
-    /// `clock.max-quantum` — the ceiling a negotiated quantum is clamped to.
+    /// `clock.max-quantum`, the ceiling a negotiated quantum is clamped to.
     pub max_quantum: Option<u32>,
-    /// `clock.quantum-limit` — the largest quantum the daemon will run at all,
+    /// `clock.quantum-limit`, the largest quantum the daemon will run at all,
     /// forced or not. Buffers everywhere in the graph are sized against this.
     pub quantum_limit: Option<u32>,
 }

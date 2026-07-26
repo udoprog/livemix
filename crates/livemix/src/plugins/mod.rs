@@ -1,7 +1,7 @@
 //! The builtin plugins and the chains they run in.
 //!
-//! A chain is the only thing the audio path knows about: a host — an input port,
-//! an output port, a bus's contribution to one destination — hands its blocks to
+//! A chain is the only thing the audio path knows about: a host, an input port,
+//! an output port, a bus's contribution to one destination, hands its blocks to
 //! [`Chain::process`] and gets them back processed. What is in the chain, and
 //! what each slot does with the block, is entirely behind the [`Plugin`] trait.
 //!
@@ -54,7 +54,7 @@ pub(crate) struct Ctx {
 /// The main audio of a plugin, processed in place.
 ///
 /// At most [`MAX_CHANNELS`] blocks, each exactly [`Ctx::frames`] long. Built
-/// from whatever the host has — a port's channel accumulators, a bus's scratch —
+/// from whatever the host has, a port's channel accumulators, a bus's scratch —
 /// without moving any samples.
 pub(crate) struct Blocks<'a> {
     channels: [Option<&'a mut [f32]>; MAX_CHANNELS],
@@ -89,8 +89,7 @@ impl<'a> Blocks<'a> {
         Some(self.channels.get(channel)?.as_deref()?)
     }
 
-    /// One channel, for writing.
-    /// Both channels at once, when there are two.
+    /// One channel, for writing. Both channels at once, when there are two.
     ///
     /// Lets a stereo plugin present its two channels to a kernel that can
     /// overlap them, rather than walking one and then the other.
@@ -132,9 +131,9 @@ impl Signal<'_> {
 
 /// Where a plugin's control input comes from this cycle.
 ///
-/// Sidechain sends are not routed yet, so every control input currently resolves
-/// to `Internal` and a detector always has a signal to work from. When something
-/// does route one, it fills in `External` — no signature here changes.
+/// Sidechain sends are not routed yet, so every control input currently
+/// resolves to `Internal` and a detector always has a signal to work from. When
+/// something does route one, it fills in `External`, no signature here changes.
 #[derive(Default, Clone, Copy)]
 pub(crate) enum Control<'a> {
     /// Detect off the plugin's own audio input.
@@ -142,7 +141,7 @@ pub(crate) enum Control<'a> {
     Internal,
     /// Detect off a patched send carrying a control signal.
     ///
-    /// Nothing routes a send yet, so nothing constructs this — which is the
+    /// Nothing routes a send yet, so nothing constructs this, which is the
     /// point. The audio path already handles it, so routing one later is a
     /// matter of filling it in rather than reshaping the trait around it.
     #[expect(dead_code)]
@@ -151,7 +150,7 @@ pub(crate) enum Control<'a> {
 
 /// The auxiliary inputs of a plugin, indexed by its descriptor's input list.
 ///
-/// Input `0` is always the main audio and is never in here — it arrives as
+/// Input `0` is always the main audio and is never in here, it arrives as
 /// [`Blocks`], because it is the thing being processed rather than something
 /// being listened to.
 #[derive(Default, Clone, Copy)]
@@ -169,13 +168,13 @@ impl<'a> Aux<'a> {
 
 /// Where a plugin's auxiliary outputs go this cycle.
 ///
-/// Output `0` is always the main audio and is never in here — it arrives as
-/// [`Blocks`], because it is the block being processed rather than something the
-/// plugin additionally produces.
+/// Output `0` is always the main audio and is never in here, it arrives as
+/// [`Blocks`], because it is the block being processed rather than something
+/// the plugin additionally produces.
 ///
 /// Nothing patches a plugin output anywhere yet, so every entry is currently
 /// empty and a plugin that has a tap to offer simply does not render it. When
-/// something does patch one, it fills in the block to render into — no signature
+/// something does patch one, it fills in the block to render into, no signature
 /// here changes, and no plugin has to learn a second way to run.
 pub(crate) struct Outs<'a> {
     outputs: [Option<Blocks<'a>>; dsp::MAX_OUTPUTS],
@@ -194,7 +193,7 @@ impl<'a> Outs<'a> {
     /// Where one of the plugin's outputs goes, if anywhere.
     ///
     /// A plugin asks before it renders a tap, so producing one costs nothing at
-    /// all while nothing is listening — which, for the main output's sake, must
+    /// all while nothing is listening, which, for the main output's sake, must
     /// stay the cheap path rather than the exceptional one.
     #[inline]
     pub(crate) fn get_mut(&mut self, output: usize) -> Option<&mut Blocks<'a>> {
@@ -204,8 +203,8 @@ impl<'a> Outs<'a> {
 
 /// What a plugin is doing to the signal, for its visualization.
 ///
-/// A plugin that has nothing to show — an equalizer, whose curve the browser
-/// draws from its parameters alone — simply never sets it.
+/// A plugin that has nothing to show, an equalizer, whose curve the browser
+/// draws from its parameters alone, simply never sets it.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Levels {
     reported: Option<(f32, f32)>,
@@ -226,18 +225,17 @@ impl Levels {
     }
 }
 
-/// One builtin plugin.
-/// Scratch for crossfading a plugin into or out of circuit.
+/// One builtin plugin. Scratch for crossfading a plugin into or out of circuit.
 ///
 /// Engaging a plugin is not a switch. A compressor pulling six decibels off a
 /// signal is six decibels away from the signal beside it, and dropping it out
 /// between one sample and the next is exactly the discontinuity that a fader
-/// stepping at a block boundary would be — it clicks for the same reason.
+/// stepping at a block boundary would be, it clicks for the same reason.
 ///
-/// So bypass ramps, the way mute does: the chain keeps the signal as it arrived,
-/// runs the plugin over it, and crosses from one to the other. Only a slot
-/// actually mid-transition pays for this; once engagement has settled at either
-/// end, the fast paths take over and nothing is copied.
+/// So bypass ramps, the way mute does: the chain keeps the signal as it
+/// arrived, runs the plugin over it, and crosses from one to the other. Only a
+/// slot actually mid-transition pays for this; once engagement has settled at
+/// either end, the fast paths take over and nothing is copied.
 pub(crate) struct Bypass {
     channels: [Vec<f32>; MAX_CHANNELS],
     len: usize,
@@ -295,7 +293,7 @@ impl Bypass {
 }
 
 pub(crate) trait Plugin: Send {
-    /// Recompute derived state — filter coefficients, time constants — from the
+    /// Recompute derived state, filter coefficients, time constants, from the
     /// plugin's canonical settings.
     ///
     /// Called only when a parameter or the sample rate actually changed, never
@@ -305,9 +303,9 @@ pub(crate) trait Plugin: Send {
 
     /// Process one block in place, rendering any tap that is being listened to.
     ///
-    /// `audio` is the plugin's main output as well as its input: what is left in
-    /// it is what carries on down the chain. `outs` is where the plugin's other
-    /// outputs go, and is usually empty.
+    /// `audio` is the plugin's main output as well as its input: what is left
+    /// in it is what carries on down the chain. `outs` is where the plugin's
+    /// other outputs go, and is usually empty.
     fn process(
         &mut self,
         audio: &mut Blocks<'_>,
@@ -317,7 +315,7 @@ pub(crate) trait Plugin: Send {
         levels: &mut Levels,
     );
 
-    /// Forget history — filter memory, envelopes — so the plugin starts from
+    /// Forget history, filter memory, envelopes, so the plugin starts from
     /// silence.
     ///
     /// Called when a bypassed plugin is engaged again: resuming with the memory

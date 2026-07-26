@@ -9,13 +9,13 @@
 //! Two things are worth knowing before changing anything here:
 //!
 //! - Delay memory is provisioned once, when the plugin is instantiated, for the
-//!   longest anything may be asked to hold at [`MAX_RATE`] — a little under a
+//!   longest anything may be asked to hold at [`MAX_RATE`], a little under a
 //!   megabyte. [`Plugin::reconfigure`] runs on the audio thread, so it may only
 //!   ever compute *indices* into that memory, never resize it.
 //! - Feeding the network is scaled by how much it is already recirculating, so
-//!   `decay` changes how long the tail lasts rather than how loud it is. Without
-//!   that, the reverb time doubles as a volume control and `mix` stops meaning
-//!   anything.
+//!   `decay` changes how long the tail lasts rather than how loud it is.
+//!   Without that, the reverb time doubles as a volume control and `mix` stops
+//!   meaning anything.
 
 use std::collections::BTreeMap;
 
@@ -42,9 +42,9 @@ const DIFFUSERS: usize = param::DIFFUSERS;
 
 /// The highest sample rate the delay memory is provisioned for.
 ///
-/// Above it the delays are clamped to the memory that exists, so a graph running
-/// faster than this reverberates in a smaller room rather than reading past the
-/// end of a buffer or asking the audio thread for more.
+/// Above it the delays are clamped to the memory that exists, so a graph
+/// running faster than this reverberates in a smaller room rather than reading
+/// past the end of a buffer or asking the audio thread for more.
 const MAX_RATE: f32 = 192_000.0;
 
 /// The length of each delay line, in milliseconds, at full size.
@@ -74,16 +74,16 @@ const MAX_FEEDBACK: f32 = 0.9995;
 
 /// The mixing matrix, as the one coefficient a Householder reflection needs.
 ///
-/// `y = x - HOUSEHOLDER * sum(x)` reflects the whole vector about a plane, which
-/// is unitary at any size: the network redistributes energy between its lines
-/// without creating or destroying any, so the only thing setting the decay is
-/// the per-line gain.
+/// `y = x - HOUSEHOLDER * sum(x)` reflects the whole vector about a plane,
+/// which is unitary at any size: the network redistributes energy between its
+/// lines without creating or destroying any, so the only thing setting the
+/// decay is the per-line gain.
 const HOUSEHOLDER: f32 = 2.0 / LINES as f32;
 
 /// What each side's output tap is scaled by.
 ///
-/// Half the lines land on each side and they are mutually uncorrelated, so their
-/// sum grows as the square root of how many there are.
+/// Half the lines land on each side and they are mutually uncorrelated, so
+/// their sum grows as the square root of how many there are.
 const TAP_SCALE: f32 = 0.5;
 
 /// How much delay memory a line of `ms` needs, in samples.
@@ -145,7 +145,7 @@ impl Delay {
     /// The clamp is deliberately kept here rather than hoisted to the caller.
     /// It is the second line of defence behind [`delay_samples`], and dropping
     /// it turns a total function into one whose misuse panics on the audio
-    /// thread — worth more than the few percent it costs the feedback network.
+    /// thread, worth more than the few percent it costs the feedback network.
     #[inline]
     fn peek(&self, delay: usize) -> f32 {
         let len = self.buffer.len();
@@ -233,8 +233,8 @@ impl Default for Config {
             damping: 1.0,
             low_cut: 0.0,
             width: 1.0,
-            // Until the plugin has been configured the network holds nothing, so
-            // a block that somehow reached it is handed straight back.
+            // Until the plugin has been configured the network holds nothing,
+            // so a block that somehow reached it is handed straight back.
             mix: 0.0,
         }
     }
@@ -252,9 +252,9 @@ pub(super) struct Reverb {
     /// The balance the previous block ended on, so a moved control crossfades
     /// across a block rather than stepping at its edge.
     applied_mix: f32,
-    /// The signal as it arrived. The main output is a mix *of* it and processing
-    /// is in place, so by the time the mix happens the block no longer holds
-    /// what went into it.
+    /// The signal as it arrived. The main output is a mix *of* it and
+    /// processing is in place, so by the time the mix happens the block no
+    /// longer holds what went into it.
     dry: [Vec<f32>; MAX_CHANNELS],
     /// The reverberation alone, with none of the signal that caused it.
     wet: [Vec<f32>; MAX_CHANNELS],
@@ -338,9 +338,10 @@ impl Reverb {
             damped[index] += config.damping * (value - damped[index]);
             value = damped[index];
 
-            // A one-pole low-pass subtracted from its own input is the high-pass
-            // of it, and at the bottom of its range it is a DC blocker — which a
-            // network this recirculant needs whether or not anyone asks for one.
+            // A one-pole low-pass subtracted from its own input is the
+            // high-pass of it, and at the bottom of its range it is a DC
+            // blocker, which a network this recirculant needs whether or not
+            // anyone asks for one.
             cut[index] += config.low_cut * (value - cut[index]);
             *sample = value - cut[index];
         }
@@ -656,7 +657,8 @@ mod tests {
     fn the_longest_tail_at_the_smallest_room_stays_bounded() {
         // The worst case for a recirculating network: every line as short as it
         // goes, so each sample goes round as many times as possible, and the
-        // decay as long as it goes, so it loses as little as possible each time.
+        // decay as long as it goes, so it loses as little as possible each
+        // time.
         let mut reverb = configured(&[
             (param::MIX, 100.0),
             (param::DECAY, 10_000.0),
@@ -763,8 +765,8 @@ mod tests {
 
     #[test]
     fn a_delay_longer_than_its_memory_is_clamped_rather_than_wrapped() {
-        // Above the provisioned rate the room gets smaller; it does not silently
-        // become a much shorter one by wrapping around the buffer.
+        // Above the provisioned rate the room gets smaller; it does not
+        // silently become a much shorter one by wrapping around the buffer.
         let mut delay = Delay::new(4);
 
         for sample in 1..=4 {

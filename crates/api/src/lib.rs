@@ -442,8 +442,8 @@ pub enum ControlTarget {
     #[musli(Text, name = "port")]
     Port { id: PortId },
     /// One source feeding a bus. A bus's output side carries no fader of its
-    /// own — it is the fader that everything through the bus passes — so only
-    /// the input side is a control target.
+    /// own, it is the fader that everything through the bus passes, so only the
+    /// input side is a control target.
     #[musli(Text, name = "bus-input")]
     BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
@@ -466,8 +466,8 @@ pub enum SampleTarget {
 
 /// What a plugin chain is attached to.
 ///
-/// This is what selects which pair of tables a plugin lives in — `port_plugins`
-/// or `bus_plugins` — so it is never itself a stored column. Nothing in the
+/// This is what selects which pair of tables a plugin lives in, `port_plugins`
+/// or `bus_plugins`, so it is never itself a stored column. Nothing in the
 /// schema is polymorphic over it.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
@@ -567,10 +567,10 @@ impl FromStr for PluginKind {
     }
 }
 
-/// Written as text; read back through [`FromStr`] by the loader rather than by a
-/// `FromColumn` impl. A plugin whose kind we do not recognize cannot be
-/// instantiated as anything, and there is no sentinel it could safely decode to,
-/// so the row has to be skipped — which a column decoder has no way to do
+/// Written as text; read back through [`FromStr`] by the loader rather than by
+/// a `FromColumn` impl. A plugin whose kind we do not recognize cannot be
+/// instantiated as anything, and there is no sentinel it could safely decode
+/// to, so the row has to be skipped, which a column decoder has no way to do
 /// without failing the whole query.
 #[cfg(feature = "sqll")]
 impl ::sqll::BindValue for PluginKind {
@@ -580,12 +580,12 @@ impl ::sqll::BindValue for PluginKind {
     }
 }
 
-/// The value stored against one [`ConfigKey`] — a plugin's parameter, or a port's
-/// or bus's own configuration.
+/// The value stored against one [`ConfigKey`], a plugin's parameter, or a
+/// port's or bus's own configuration.
 ///
-/// Settings are stored in an `ANY` column, so a value keeps the storage class it
-/// was written with instead of every setting being flattened into a real. A
-/// discrete one — a toggle, a filter type — stays an integer, and reads back as
+/// Settings are stored in an `ANY` column, so a value keeps the storage class
+/// it was written with instead of every setting being flattened into a real. A
+/// discrete one, a toggle, a filter type, stays an integer, and reads back as
 /// one.
 ///
 /// What an integer *means* is not this type's business: for a plugin the
@@ -596,7 +596,7 @@ impl ::sqll::BindValue for PluginKind {
 pub enum ConfigValue {
     /// An integer: a boolean, or an enum discriminant.
     Int(i64),
-    /// A continuous value — a frequency, a gain, a time constant.
+    /// A continuous value, a frequency, a gain, a time constant.
     Float(f64),
     /// Text. No builtin plugin uses one yet; it exists so an `ANY` column that
     /// holds text still round-trips instead of failing the load.
@@ -758,7 +758,7 @@ impl FromStr for Direction {
 
 /// Stored as an integer, like [`Kind`] and [`Insertion`]: `Input` as `1` and
 /// `Output` as `2`. Zero is left unused as the same "never written" sentinel
-/// those two reserve, and decodes to `Input` — the direction a row falls back to
+/// those two reserve, and decodes to `Input`, the direction a row falls back to
 /// rather than failing the whole load.
 #[cfg(feature = "sqll")]
 impl ::sqll::FromColumn<'_> for Direction {
@@ -788,8 +788,8 @@ impl ::sqll::BindValue for Direction {
     }
 }
 
-/// Where a signal is tapped — by a meter and analyzer, or by a bus route
-/// reading its source — relative to the fader and the plugin chains around it.
+/// Where a signal is tapped, by a meter and analyzer, or by a bus route reading
+/// its source, relative to the fader and the plugin chains around it.
 ///
 /// A channel strip runs `pre-fader chain → fader → post-fader chain`, which
 /// gives four distinct points a tap can sit at. The two `…Effects` variants sit
@@ -798,21 +798,22 @@ impl ::sqll::BindValue for Direction {
 /// identical, which is why the plain ones remain the defaults.
 ///
 /// The same type also records which of a host's two chains a *plugin* sits in.
-/// A plugin is only ever stored as `PreFader` or `PostFader` — there is no chain
-/// for it to sit after other than the one it is in — and everything that places
+/// A plugin is only ever stored as `PreFader` or `PostFader`, there is no chain
+/// for it to sit after other than the one it is in, and everything that places
 /// plugins splits on [`Insertion::is_post_fader`] alone.
 ///
 /// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
 /// `Unknown` sentinel is encoded as `0`, `PreFader` as `1`, `PostFader` as `2`,
 /// `PreFaderEffects` as `3` and `PostFaderEffects` as `4`. `Unknown` behaves
-/// exactly as `PostFader` at runtime, so a defaulted or unrecognized value falls
-/// back to the safe post-fader default.
+/// exactly as `PostFader` at runtime, so a defaulted or unrecognized value
+/// falls back to the safe post-fader default.
 ///
 /// The variants are declared in signal order, so the derived ordering runs from
 /// the head of the strip to its tail.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Insertion {
-    /// Unknown/unspecified; encoded as `0` and treated as [`Insertion::PostFader`].
+    /// Unknown/unspecified; encoded as `0` and treated as
+    /// [`Insertion::PostFader`].
     #[musli(Text, name = "unknown")]
     Unknown,
     /// Ahead of the fader and ahead of the pre-fader chain: the raw signal as
@@ -879,7 +880,7 @@ impl Insertion {
     }
 
     /// The equivalent insertion point restricted to the two fader-relative
-    /// ones, for a target with no chains to sit around — a bus route's own
+    /// ones, for a target with no chains to sit around, a bus route's own
     /// meter, or a plugin's placement.
     #[inline]
     pub fn to_chain(self) -> Insertion {
@@ -969,13 +970,14 @@ impl ::sqll::BindValue for Insertion {
 ///
 /// A stereo port is backed by two PipeWire ports behind a single fader, and is
 /// patched and routed a channel at a time. A bus's layout is the width its
-/// routes fold through by default (see [`ChannelMap`]): a mono bus sums a stereo
-/// source on the way through, a stereo bus keeps both channels apart.
+/// routes fold through by default (see [`ChannelMap`]): a mono bus sums a
+/// stereo source on the way through, a stereo bus keeps both channels apart.
 ///
 /// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
-/// `Unknown` sentinel is encoded as `0`, `Mono` as `1` and `Stereo` as `2`. Both
-/// `Unknown` and `Mono` are one channel at runtime (see [`Kind::channels`]), so a
-/// defaulted or unrecognized value falls back to the safe mono default.
+/// `Unknown` sentinel is encoded as `0`, `Mono` as `1` and `Stereo` as `2`.
+/// Both `Unknown` and `Mono` are one channel at runtime (see
+/// [`Kind::channels`]), so a defaulted or unrecognized value falls back to the
+/// safe mono default.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// Unknown/unspecified; encoded as `0` and treated as mono.
@@ -1082,20 +1084,22 @@ const CHANNEL_MAP_EXPLICIT: u16 = 1 << 15;
 
 /// Which channels of one side of a route feed which channels of the other.
 ///
-/// A bus is routed a side at a time: an input link maps a source port's channels
-/// onto the bus's, and an output link maps the bus's onto a destination port's.
-/// Either way it is a small matrix — every channel on the near side can
-/// contribute to every channel on the far side, and a far-side channel sums
-/// whatever is mapped onto it. That covers the obvious cases and some useful ones
-/// besides — a diagonal keeps a stereo signal intact, a filled row duplicates a
-/// mono signal across both sides, a filled column sums a stereo signal down to
-/// mono, and a single cell hard-pans a signal to one side.
+/// A bus is routed a side at a time: an input link maps a source port's
+/// channels onto the bus's, and an output link maps the bus's onto a
+/// destination port's. Either way it is a small matrix, every channel on the
+/// near side can contribute to every channel on the far side, and a far-side
+/// channel sums whatever is mapped onto it. That covers the obvious cases and
+/// some useful ones besides, a diagonal keeps a stereo signal intact, a filled
+/// row duplicates a mono signal across both sides, a filled column sums a
+/// stereo signal down to mono, and a single cell hard-pans a signal to one
+/// side.
 ///
 /// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
 /// [`ChannelMap::AUTO`]: the map is unset and the natural fold for whatever
 /// layouts are in play applies (see [`ChannelMap::fold`]). Any other value
 /// carries [`CHANNEL_MAP_EXPLICIT`] alongside its assignment bits, so unticking
-/// every cell is a choice the route keeps rather than a silent return to `AUTO`.
+/// every cell is a choice the route keeps rather than a silent return to
+/// `AUTO`.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 #[musli(transparent)]
 pub struct ChannelMap(u16);
@@ -1140,8 +1144,8 @@ impl ChannelMap {
 
     /// This map with the `from` -> `to` assignment set or cleared.
     ///
-    /// The result is always explicit, so clearing the last assignment leaves the
-    /// route silent rather than reverting it to the automatic fold.
+    /// The result is always explicit, so clearing the last assignment leaves
+    /// the route silent rather than reverting it to the automatic fold.
     #[inline]
     pub const fn with(self, from: usize, to: usize, on: bool) -> Self {
         let Some(bit) = Self::bit(from, to) else {
@@ -1255,8 +1259,8 @@ impl ::sqll::BindValue for ChannelMap {
 ///
 /// A mono target only ever reports `left`; a stereo target reports both, in the
 /// order the channels are laid out on the port or bus. Kept as a fixed pair
-/// rather than a vector so the per-frame meter broadcast stays a flat, allocation
-/// free copy, and so a level can live in a single atomic cell.
+/// rather than a vector so the per-frame meter broadcast stays a flat,
+/// allocation free copy, and so a level can live in a single atomic cell.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq)]
 #[musli(Binary, packed)]
 pub struct MeterLevels {
@@ -1402,7 +1406,8 @@ macro_rules! channels {
                 }
             }
 
-            /// Get the channel as a string used when writing as a pipewire property.
+            /// Get the channel as a string used when writing as a pipewire
+            /// property.
             pub fn as_prop_value(&self) -> Cow<'static, str> {
                 match self {
                     $(Self::$variant => Cow::Borrowed($variant_prop),)*
@@ -1666,7 +1671,7 @@ impl core::error::Error for ParseColorError {}
 /// The pair of colours a port or a bus is drawn with: the band behind its name,
 /// and the colour that name is written in.
 ///
-/// They are one value because they only mean anything together — a caller that
+/// They are one value because they only mean anything together, a caller that
 /// sets one and forgets the other leaves a name in the inherited colour on a
 /// band chosen to contrast with something else. Every layer that carries a
 /// colour carries the pair.
@@ -1693,7 +1698,7 @@ impl Style {
     /// The custom properties a port or a bus is drawn with.
     ///
     /// A half that was never chosen falls back rather than painting: the band
-    /// goes transparent, and the name — along with any glyph beside it — keeps
+    /// goes transparent, and the name, along with any glyph beside it, keeps
     /// whatever colour it would otherwise have had.
     #[inline]
     pub fn port_style(self) -> PortStyle {
@@ -1710,7 +1715,7 @@ impl Style {
     /// whether it changed anything.
     ///
     /// A field that is not one of the two is not this type's to store, and
-    /// reports no change — so a caller can hand the whole match arm over.
+    /// reports no change, so a caller can hand the whole match arm over.
     pub fn set_config(&mut self, field: ConfigField, value: &ConfigValue) -> bool {
         let target = match field {
             ConfigField::Color => &mut self.color,
@@ -1884,7 +1889,8 @@ impl FromStr for Color {
             return Err(ParseColorError);
         };
 
-        // Parse hex color codes like rgb, rrggbb, rrggbbaa that is compatible with css and pack them into a u32.
+        // Parse hex color codes like rgb, rrggbb, rrggbbaa that is compatible
+        // with css and pack them into a u32.
 
         let r;
         let g;
@@ -2138,7 +2144,8 @@ pub struct BusInputUpdatedEvent {
     pub analyze: bool,
     /// Where the link's meter (and analyzer) taps its signal.
     pub meter: Insertion,
-    /// Where this route injects the source signal, relative to the source fader.
+    /// Where this route injects the source signal, relative to the source
+    /// fader.
     pub insertion: Insertion,
     /// Which source channels feed which channels of the bus.
     pub channels: ChannelMap,
@@ -2147,10 +2154,10 @@ pub struct BusInputUpdatedEvent {
 /// One destination the bus mix is delivered to has changed.
 ///
 /// The output side carries no fader: what leaves the bus has already passed the
-/// bus fader and its chains, so a destination is nothing but a channel assignment.
-/// Whether it delivers anything is that assignment resolved against the two
-/// layouts in play, so it is not carried separately and cannot go stale when one
-/// of them changes.
+/// bus fader and its chains, so a destination is nothing but a channel
+/// assignment. Whether it delivers anything is that assignment resolved against
+/// the two layouts in play, so it is not carried separately and cannot go stale
+/// when one of them changes.
 #[derive(Debug, Encode, Decode)]
 pub struct BusOutputUpdatedEvent {
     /// The bus the mix comes from.
@@ -2410,7 +2417,7 @@ pub struct SetBusMeterRequest {
 /// The quietest an input trim can be set to, in decibels.
 ///
 /// Trim corrects a source that arrives too hot or too quiet before it reaches
-/// the channel strip. It is not a second fader — it never reaches for silence —
+/// the channel strip. It is not a second fader, it never reaches for silence —
 /// so it spans a symmetric range around unity.
 pub const MIN_TRIM_DB: f32 = -20.0;
 
@@ -2426,7 +2433,7 @@ pub const MAX_TRIM: f32 = 10.0;
 /// Coerce a linear trim gain into the supported range.
 ///
 /// A trim arriving over the wire is not trusted to be in range, or even to be a
-/// number, so anything unusable becomes unity — the trim that changes nothing.
+/// number, so anything unusable becomes unity, the trim that changes nothing.
 #[inline]
 pub fn clamp_trim(trim: f32) -> f32 {
     if trim.is_nan() {
@@ -2464,8 +2471,8 @@ pub fn clamp_balance(balance: f32) -> f32 {
 /// The gain a `balance` applies to one of the two channels it sits between.
 ///
 /// Turning towards one side attenuates the other and leaves the side turned
-/// towards at unity, so moving the control never makes the signal louder than it
-/// already was. Channels beyond a stereo pair are left alone — there is no
+/// towards at unity, so moving the control never makes the signal louder than
+/// it already was. Channels beyond a stereo pair are left alone, there is no
 /// meaningful "side" for them to be on.
 #[inline]
 pub fn balance_gain(balance: f32, channel: usize) -> f32 {
@@ -2651,22 +2658,22 @@ pub struct SetConfigRequest {
 /// Write the graph's forced quantum now, once.
 ///
 /// Deliberately not a configuration value: what is stored is what livemix
-/// *wants* (see [`GraphConfig`]), while this is the act of imposing it. A client
-/// that has enforcement switched off still needs a way to say "now", and one
-/// that has it on needs a way to hand the graph back.
+/// *wants* (see [`GraphConfig`]), while this is the act of imposing it. A
+/// client that has enforcement switched off still needs a way to say "now", and
+/// one that has it on needs a way to hand the graph back.
 #[derive(Debug, Encode, Decode)]
 pub struct ForceQuantumRequest {
-    /// The quantum to force, or `None` to release the graph so it negotiates its
-    /// own again.
+    /// The quantum to force, or `None` to release the graph so it negotiates
+    /// its own again.
     pub quantum: Option<u32>,
 }
 
 /// What the graph clock is doing, and what the daemon's settings say it may do.
 ///
 /// Every field is optional because every one of them is something we were told
-/// rather than something we know: livemix has run no cycle before its first one,
-/// and the daemon's settings are unknown until its `settings` object has been
-/// bound.
+/// rather than something we know: livemix has run no cycle before its first
+/// one, and the daemon's settings are unknown until its `settings` object has
+/// been bound.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphClockEvent {
     /// Frames per cycle the graph is actually running, as of the last cycle.
@@ -2675,20 +2682,20 @@ pub struct GraphClockEvent {
     pub rate: Option<u32>,
     /// The sample format livemix's own ports negotiated, e.g. `F32P`.
     pub format: Option<String>,
-    /// `clock.quantum` — what drivers settle on when nothing constrains them.
+    /// `clock.quantum`, what drivers settle on when nothing constrains them.
     pub default_quantum: Option<u32>,
-    /// `clock.rate` — the rate they settle on likewise.
+    /// `clock.rate`, the rate they settle on likewise.
     pub default_rate: Option<u32>,
     /// `clock.force-quantum`, with PipeWire's zero-means-nothing collapsed into
     /// `None`: the quantum the whole graph is currently pinned to, if any.
     pub forced_quantum: Option<u32>,
     /// `clock.force-rate`, collapsed the same way.
     pub forced_rate: Option<u32>,
-    /// `clock.min-quantum` — the floor a negotiated quantum is held to.
+    /// `clock.min-quantum`, the floor a negotiated quantum is held to.
     pub min_quantum: Option<u32>,
-    /// `clock.max-quantum` — the ceiling it is held to.
+    /// `clock.max-quantum`, the ceiling it is held to.
     pub max_quantum: Option<u32>,
-    /// `clock.quantum-limit` — the largest quantum the daemon will run at all.
+    /// `clock.quantum-limit`, the largest quantum the daemon will run at all.
     pub quantum_limit: Option<u32>,
     /// Whether the daemon's settings can be written: false until its `settings`
     /// object has been bound, and while it cannot be, nothing can be enforced.
@@ -2714,8 +2721,8 @@ pub struct PluginUpdatedEvent {
     pub order: u32,
     /// Whether it processes, as opposed to being bypassed in place.
     pub enabled: bool,
-    /// Every setting it has stored, keyed by parameter key. A parameter that has
-    /// never been touched is absent, and the client falls back to the
+    /// Every setting it has stored, keyed by parameter key. A parameter that
+    /// has never been touched is absent, and the client falls back to the
     /// descriptor's default.
     pub settings: Vec<(String, ConfigValue)>,
 }
@@ -3009,7 +3016,7 @@ pub struct SamplesBody {
     pub samples: Vec<(SampleTarget, MeterLevels)>,
     /// Live levels for every dynamics plugin that is processing, one entry per
     /// instance. Rides along with the meters because it is the same kind of
-    /// data at the same rate — something a curve is drawn against, not state.
+    /// data at the same rate, something a curve is drawn against, not state.
     pub plugins: Vec<(PluginId, PluginLevels)>,
 }
 
@@ -3080,7 +3087,7 @@ pub fn spectrum_band(index: usize, bands: usize, sample_rate: u32) -> SpectrumBa
 /// A stereo target is analyzed a channel at a time, so `bins` holds each
 /// channel's magnitudes one after another and `channels` says how many. The
 /// count travels with the data rather than being inferred from the target's
-/// layout, so a frame is always split the way it was actually produced — even
+/// layout, so a frame is always split the way it was actually produced, even
 /// across the moment a port's layout changes.
 #[derive(Debug, Encode, Decode)]
 pub struct Spectrum {

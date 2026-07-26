@@ -4,15 +4,15 @@
 //! [`WindowManager`] hosts a set of panels that live *docked* in a top-right
 //! region and can be *popped out* into a floating, draggable window (and popped
 //! back in), or minimized into a title at its dock position. Which panels exist
-//! is derived from application state — the RTA is shown whenever any
-//! channel has analysis enabled, and plugin windows are opened by their strip —
-//! while geometry, placement, minimize state, and stacking order are persisted
-//! as the mixer layout.
+//! is derived from application state, the RTA is shown whenever any channel has
+//! analysis enabled, and plugin windows are opened by their strip, while
+//! geometry, placement, minimize state, and stacking order are persisted as the
+//! mixer layout.
 //!
-//! Dragging reuses the full-viewport "catcher" idiom already used by the context
-//! and control-group menus: while a drag is in progress a transparent overlay
-//! captures `mousemove`/`mouseup`, so no manual event-listener lifecycle is
-//! needed.
+//! Dragging reuses the full-viewport "catcher" idiom already used by the
+//! context and control-group menus: while a drag is in progress a transparent
+//! overlay captures `mousemove`/`mouseup`, so no manual event-listener
+//! lifecycle is needed.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -44,8 +44,8 @@ const LAYOUT_VERSION: u32 = 1;
 
 /// Which plugin windows are open, and how to open one.
 ///
-/// The analyzer's presence is derived from state — it is up whenever something
-/// is being analyzed — but a plugin window is opened deliberately, so the set
+/// The analyzer's presence is derived from state, it is up whenever something
+/// is being analyzed, but a plugin window is opened deliberately, so the set
 /// has to live somewhere both the mixer and the window manager can see. It is
 /// owned by the app and handed down as context, which is also what lets the
 /// window's own close button reach it.
@@ -521,8 +521,8 @@ fn bring_to_front(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> bool 
 
 /// Keep DOM order independent of stacking order. Docked windows do not overlap,
 /// so moving a focused one in the DOM would put a different panel under the
-/// pointer mid-click. Their explicit dock order changes only after a drop, while
-/// floating windows use their inline `z-index`.
+/// pointer mid-click. Their explicit dock order changes only after a drop,
+/// while floating windows use their inline `z-index`.
 fn sort_for_render(windows: &mut [(WindowId, WinUi)]) {
     windows.sort_by_key(|(id, ui)| (ui.dock_order, *id));
 }
@@ -683,8 +683,8 @@ pub(crate) struct WindowManager {
     rta_release: Release,
     /// Whether the analyzer panel is on show. It opens when something starts
     /// being analyzed and stays open until it is closed, so dropping its last
-    /// source leaves the panel standing — with its own list of sources, which is
-    /// where a source is added back from — rather than making it disappear.
+    /// source leaves the panel standing, with its own list of sources, which is
+    /// where a source is added back from, rather than making it disappear.
     rta_open: bool,
     /// What [`Self::rta_active`] last reported, so the panel opens on the edge
     /// rather than on the level: closing it must not be undone by whatever
@@ -694,8 +694,8 @@ pub(crate) struct WindowManager {
     resize: Option<Resize>,
     /// The current dock-width resize, if any.
     dock_resize: Option<DockResize>,
-    /// Retains the in-flight "disable analysis" requests issued on close so they
-    /// are not cancelled before the server replies.
+    /// Retains the in-flight "disable analysis" requests issued on close so
+    /// they are not cancelled before the server replies.
     close_reqs: Vec<ws::Request>,
     /// Retains the latest in-flight layout request.
     layout_req: ws::Request,
@@ -703,8 +703,8 @@ pub(crate) struct WindowManager {
 
 impl WindowManager {
     /// Whether the RTA window should be present: true when anything with an
-    /// analyzer toggle has it on — a port, a bus, or a single source
-    /// feeding a bus.
+    /// analyzer toggle has it on, a port, a bus, or a single source feeding a
+    /// bus.
     fn rta_active(&self) -> bool {
         let ports = self.global.ports().borrow();
         let buses = self.global.buses().borrow();
@@ -725,7 +725,8 @@ impl WindowManager {
     }
 
     /// Every window currently represented by application state, in stable dock
-    /// order. Floating windows retain that order for when they are docked again.
+    /// order. Floating windows retain that order for when they are docked
+    /// again.
     fn present_windows(&self) -> Vec<(WindowId, WinUi)> {
         let present = self
             .rta_open
