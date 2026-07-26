@@ -233,7 +233,9 @@ impl Component for Slider {
                     return None;
                 }
 
-                let delta = if e.shift_key() { 5 } else { 1 };
+                // Shift is the fine-adjust modifier: it slows the wheel to a
+                // single step rather than speeding it up.
+                let delta = if e.shift_key() { 1 } else { 5 };
 
                 let value = match e.delta_y() {
                     v if v >= 1f64 => value.saturating_sub(delta),
