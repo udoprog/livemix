@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use api::{Direction, GraphLinkId, PortId, SampleTarget};
+use api::{Direction, GraphLinkId, PortId, SampleTarget, Style};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -13,10 +13,10 @@ use crate::error::{Error, ErrorSink, Message};
 /// `(node.name identity, node display label, port.name, object.path)`.
 type ExternalColumn = (String, String, String, Option<String>);
 
-/// A column in a matrix: one channel of one livemix port, with its label. A
-/// stereo port contributes a column per channel, so each side can be patched
-/// independently.
-type LivemixColumn = (PortId, u32, String);
+/// A column in a matrix: one channel of one livemix port, with its label and
+/// the colours that port is drawn with. A stereo port contributes a column per
+/// channel, so each side can be patched independently.
+type LivemixColumn = (PortId, u32, String, Style);
 
 /// Lookup from (livemix port, channel, external node, external port) to the
 /// link's id.
@@ -202,7 +202,7 @@ impl Component for GraphLinks {
             .filter(|p| p.direction == direction)
             .flat_map(|p| {
                 p.channels()
-                    .map(move |channel| (p.id, channel as u32, p.channel_label(channel)))
+                    .map(move |channel| (p.id, channel as u32, p.channel_label(channel), p.style))
             })
             .collect::<Vec<_>>();
 
@@ -501,13 +501,13 @@ impl GraphLinks {
         }
 
         // Diagonal column headers: our own ports, with a live meter.
-        for (c, (port_id, channel, name)) in cols.iter().enumerate() {
+        for (c, (port_id, channel, name, style)) in cols.iter().enumerate() {
             let col = check_base + c;
 
             items.push(html! {
                 <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1;")}>
                     <section class="rows">
-                        <span>{name.clone()}</span>
+                        <port style={style.port_style()}>{name.clone()}</port>
                         <LineMeter
                             class="vertical-adjust"
                             target={SampleTarget::Port { id: *port_id }}
@@ -531,7 +531,7 @@ impl GraphLinks {
                 </div>
             });
 
-            for (c, (port_id, channel, _)) in cols.iter().enumerate() {
+            for (c, (port_id, channel, _, _)) in cols.iter().enumerate() {
                 let col = check_base + c;
 
                 let key = (*port_id, *channel, node_name.clone(), port_name.clone());

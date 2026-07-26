@@ -174,14 +174,16 @@ impl Component for Routing {
             let input_matrix = html! {
                 <section class="table table-routing">
                     <section class="table-row">
-                        <section class="table-cell">
+                        <section class="table-cell corner">
                             <span class="btn btn-input disabled">{"in"}</span>
                         </section>
 
                         {for bus.channels().map(|bus_channel| html! {
                             <section class="table-cell column-header">
                                 <section class="rows">
-                                    <span class="bus-channel">{bus.channel_label(bus_channel)}</span>
+                                    <port style={bus.style.port_style()}>
+                                        {bus.channel_label(bus_channel)}
+                                    </port>
 
                                     <LineMeter
                                         class="vertical-adjust"
@@ -240,7 +242,7 @@ impl Component for Routing {
             let output_matrix = html! {
                 <section class="table table-routing">
                     <section class="table-row">
-                        <section class="table-cell">
+                        <section class="table-cell corner">
                             <span class="btn btn-input disabled">{"out"}</span>
                         </section>
 
@@ -267,7 +269,9 @@ impl Component for Routing {
                         <section class="table-row">
                             <section class="table-cell row-header">
                                 <section class="rows">
-                                    <span class="bus-channel">{bus.channel_label(bus_channel)}</span>
+                                    <port style={bus.style.port_style()}>
+                                        {bus.channel_label(bus_channel)}
+                                    </port>
 
                                     <LineMeter
                                         target={SampleTarget::Bus { id: bus_id }}

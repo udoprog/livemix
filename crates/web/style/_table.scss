@@ -1,5 +1,32 @@
 @use 'variables' as *;
 
+// A diagonal column header.
+//
+// The label is taken out of the cell's flow and rotated about the bottom of its
+// own column, so a name lengthens the diagonal rather than widening the column:
+// the matrix collapses to the width of the cells beneath it however long the
+// names are. It is laid out at its natural width *before* the rotation — a
+// label squeezed into the column first would wrap to nothing and its band would
+// have no width to paint.
+//
+// The caller reserves the height, since a table cell and a grid item say it
+// differently.
+@mixin diagonal-header {
+    position: relative;
+    font-weight: bold;
+    white-space: nowrap;
+    user-select: none;
+
+    > section {
+        position: absolute;
+        left: 50%;
+        bottom: 0;
+        width: max-content;
+        transform: rotate(-45deg);
+        transform-origin: bottom left;
+    }
+}
+
 .table-row {
     display: table-row;
 }
@@ -81,19 +108,17 @@ td, .table-cell {
         border-collapse: collapse;
 
         .column-header {
-            position: relative;
-            font-weight: bold;
-            // transform: rotate(45deg);
-            vertical-align: bottom;
-            user-select: none;
-            white-space: nowrap;
+            @include diagonal-header;
 
-            & > section {
-                transform: rotate(-45deg);
-                transform-origin: bottom left;
-                width: 0px;
-                margin-left: 20px;
-            }
+            // Nothing is left in the cell's flow to give the row its height.
+            height: $diagonal-header-height;
+        }
+
+        // The axis label beside the diagonals, kept at the foot of the header
+        // row so it reads along the top of the matrix rather than floating
+        // above it.
+        .corner {
+            vertical-align: bottom;
         }
 
         .row-header {
@@ -104,14 +129,15 @@ td, .table-cell {
             user-select: none;
             white-space: nowrap;
         }
-
-        // A bus channel labels one side of the bus itself rather than a port, so
-        // it is not a link to anywhere and carries no port colour — but it sits
-        // in the same headers and has to line up with them.
-        .bus-channel {
-            padding: 0.125em;
-        }
     }
+}
+
+// A name in a matrix sizes its own band, so the text needs room inside it. On a
+// strip the band is the width of the strip and the same padding would only eat
+// into the name.
+.table-routing port,
+.graph-matrix port {
+    padding: 0 $border-radius;
 }
 
 // Graph-links patchbay: a CSS grid so each external node's label can span — and
@@ -121,7 +147,9 @@ td, .table-cell {
 .graph-matrix {
     display: grid;
     width: fit-content;
-    grid-template-rows: 6em;
+    // The first row is the diagonal headers, which stand out of their own flow
+    // and so cannot give the row its height.
+    grid-template-rows: $diagonal-header-height;
     // Port rows stay ~3em; an expanded group's inline detail row grows to fit.
     grid-auto-rows: minmax(3em, auto);
     margin-top: calc($padding * 4);
@@ -181,18 +209,12 @@ td, .table-cell {
         justify-content: center;
     }
 
-    // Diagonal header for one of our own ports.
+    // Diagonal header for one of our own ports. The box collapses to nothing
+    // around its rotated label, so ending it against the row bottom is what
+    // puts that label on the matrix.
     .graph-col-header {
-        align-self: end;
-        position: relative;
-        font-weight: bold;
-        white-space: nowrap;
+        @include diagonal-header;
 
-        & > section {
-            transform: rotate(-45deg);
-            transform-origin: bottom left;
-            width: 0;
-            margin-left: 20px;
-        }
+        align-self: end;
     }
 }
