@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{ChainHost, PluginId};
+use api::{ChainHost, PluginId, SessionId};
 use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
 use web_sys::{HtmlElement, MouseEvent};
@@ -695,6 +695,15 @@ pub(crate) struct Props {
     /// this is only the frame the window sits in.
     pub(crate) meters: MeterConfig,
     pub(crate) graph: api::GraphConfig,
+    /// The session being looked through. Moving to another one is the only
+    /// thing that puts the surface back to what it ships as, which is why the
+    /// window manager is told which it is rather than inferring it from a layout
+    /// going missing.
+    pub(crate) session: SessionId,
+    /// Whether the server has finished stating everything. Watched here because
+    /// a reconnect re-announces the layout that is already up, and the surface
+    /// has to be willing to hear it again.
+    pub(crate) ready: bool,
     #[prop_or_default]
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
@@ -724,6 +733,10 @@ pub(crate) struct WindowManager {
     dock_width: Option<f64>,
     /// Last layout payload loaded or sent, to avoid replaying our own update.
     layout_payload: Option<String>,
+    /// Whether that payload is one written here that has not been seen coming
+    /// back yet. While it has not, the session still holds the layout it is
+    /// about to replace, and that is not something to follow.
+    layout_written: bool,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
     /// Insertion position offered by the dock during the current drag.
@@ -854,6 +867,15 @@ impl WindowManager {
         true
     }
 
+    fn apply_layout(&mut self, layout: DecodedLayout) {
+        self.windows = layout.windows;
+        self.rta_attack = layout.rta_attack;
+        self.rta_release = layout.rta_release;
+        self.dock_width = layout.dock_width;
+        self.settings_tab = layout.settings_tab;
+        self.open_windows.set_open(layout.open);
+    }
+
     fn load_layout(&mut self) {
         let payload = self
             .global
@@ -862,28 +884,42 @@ impl WindowManager {
             .get(LAYOUT_KEY)
             .cloned();
 
-        if payload == self.layout_payload {
+        // Nothing here is the surface being told nothing, not being told to put
+        // itself away. Everything a session is showing is dropped on a reconnect
+        // and re-announced behind it, and a session that has never been arranged
+        // has no layout to announce at all, so an absence is never an answer:
+        // acting on one closes whatever is open on no evidence. What it does
+        // mean is that the last payload no longer stands, so an identical one
+        // arriving next is applied rather than mistaken for our own update.
+        // Putting the surface back to what it ships as is a session change, and
+        // `changed` is where that is seen.
+        let Some(payload) = payload else {
+            self.layout_payload = None;
+            self.layout_written = false;
+            return;
+        };
+
+        // Our own update, come back. The session holds it now, so there is
+        // nothing outstanding and nothing to apply: this is already the surface.
+        if self.layout_payload.as_deref() == Some(payload.as_str()) {
+            self.layout_written = false;
             return;
         }
 
-        // A session that has never been arranged has no layout at all, and that
-        // is an answer rather than an absence: joining it puts the surface back
-        // to what it ships as instead of leaving the last session's windows up.
-        let layout = match payload.as_deref() {
-            Some(payload) => decode_layout(payload),
-            None => Some(DecodedLayout::default()),
-        };
-
-        if let Some(layout) = layout {
-            self.windows = layout.windows;
-            self.rta_attack = layout.rta_attack;
-            self.rta_release = layout.rta_release;
-            self.dock_width = layout.dock_width;
-            self.settings_tab = layout.settings_tab;
-            self.open_windows.set_open(layout.open);
+        // This runs on every state event, not only on a layout change, so it is
+        // reached constantly in the moment between writing a layout and hearing
+        // it back. What is here until then is the layout the write is replacing:
+        // applying it would undo the press that caused the write, and a window
+        // just opened would close again on whatever update arrived next.
+        if self.layout_written {
+            return;
         }
 
-        self.layout_payload = payload;
+        if let Some(layout) = decode_layout(&payload) {
+            self.apply_layout(layout);
+        }
+
+        self.layout_payload = Some(payload);
     }
 
     fn persist_layout(&mut self, ctx: &Context<Self>) {
@@ -903,6 +939,7 @@ impl WindowManager {
         };
 
         self.layout_payload = Some(payload.clone());
+        self.layout_written = true;
         self.layout_req = self
             .ws
             .request()
@@ -1170,6 +1207,7 @@ impl Component for WindowManager {
             dock_ref: NodeRef::default(),
             dock_width: None,
             layout_payload: None,
+            layout_written: false,
             drag: None,
             dock_target: None,
             rta_attack: Attack::default(),
@@ -1183,6 +1221,38 @@ impl Component for WindowManager {
         };
         manager.load_layout();
         manager
+    }
+
+    /// The two moments the surface is put back rather than merely kept up to
+    /// date. Both are told to this component rather than worked out from the
+    /// layout going missing, because a layout is missing for a third reason as
+    /// well: it has been written and its update has not come back yet.
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        // A dropped connection puts the windows away, since the graph they point
+        // at is restated from scratch, and the layout announced on the way back
+        // is what puts them up again. That layout is usually the one already
+        // applied, so the payload remembered to keep this from replaying its own
+        // writes has to go with the connection: held onto, it reads the
+        // re-announcement as an echo and leaves the surface empty.
+        if !ctx.props().ready {
+            self.layout_payload = None;
+            self.layout_written = false;
+            return true;
+        }
+
+        // A session that has never been arranged announces no layout at all, so
+        // nothing would arrive to replace what the last one was showing. Joining
+        // is therefore what puts the surface back to what it ships as, and
+        // whatever layout that session does have lands on top of it a moment
+        // later.
+        if ctx.props().session != old.session {
+            self.apply_layout(DecodedLayout::default());
+            self.layout_payload = None;
+            self.layout_written = false;
+        }
+
+        self.load_layout();
+        true
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -1513,6 +1583,10 @@ impl Component for WindowManager {
                 match self.decode_empty(response, Message::SavingLayout) {
                     Ok(()) => false,
                     Err(error) => {
+                        // A write that never landed is never coming back, so the
+                        // surface stops waiting for it. Otherwise one failed save
+                        // leaves it ignoring the session for good.
+                        self.layout_written = false;
                         self.errors.emit(error);
                         false
                     }

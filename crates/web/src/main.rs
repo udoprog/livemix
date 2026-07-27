@@ -1064,6 +1064,8 @@ impl Component for App {
                                 <WindowManager
                                     meters={self.meters}
                                     graph={self.graph}
+                                    session={self.session}
+                                    {ready}
                                     onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}
                                 />
                             </section>
