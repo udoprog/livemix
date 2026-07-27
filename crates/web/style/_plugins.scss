@@ -519,6 +519,29 @@
     vector-effect: non-scaling-stroke;
 }
 
+// The departure from flat, filled between the curve and unity. Faint on
+// purpose: it is read as a shape against the spectrum underneath it, and the
+// curve drawn over it is what carries the exact value. The colour comes from
+// the curve it belongs to, inline, so a channel's fill and its curve are the
+// one colour.
+.plugin-curve-area {
+    stroke: none;
+    fill-opacity: 0.16;
+}
+
+// What a pass filter has removed. The fill is a gradient named on the element,
+// so nothing here may set `fill` — a CSS declaration would win over the
+// attribute and paint the band flat. What it is made of belongs to the stops.
+.plugin-eq-stopband {
+    pointer-events: none;
+}
+
+// The shading's colour. Every stop is this; what varies between them is only
+// opacity, which follows the filter's rolloff.
+.plugin-eq-stopband-fade stop {
+    stop-color: $dark-text-color;
+}
+
 .plugin-eq-bypassed,
 .transfer-bypassed {
     opacity: 0.45;
@@ -539,8 +562,12 @@
     font-variant-numeric: tabular-nums;
 }
 
+// A meter is either readable or it is nothing, so the row of them holds its
+// width and the plot beside it gives way instead — it is the one thing here that
+// can be read at any size.
 .transfer-level-group {
     display: grid;
+    flex: 0 0 auto;
     grid-template-rows: auto minmax(5rem, 1fr) auto;
     justify-items: center;
     gap: 0.25rem;

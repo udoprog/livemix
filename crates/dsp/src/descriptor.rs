@@ -10,16 +10,31 @@ use api::{ConfigValue, PluginKind};
 
 use crate::SILENCE_DB;
 
-/// The deepest cut a gain parameter offers, and the point at which it stops
-/// being a level and becomes silence: [`crate::from_db`] returns exactly zero
-/// there, so a band, an output or a makeup gain set to it removes the signal
-/// outright rather than leaving something quiet but audible behind.
-const MIN_DB: f32 = SILENCE_DB;
-
-/// The deepest attenuation an expander offers. It has to reach silence for the
-/// same reason, but is expressed as a depth below the threshold rather than as a
-/// level, so it is the mirror of [`MIN_DB`].
+/// The deepest attenuation an expander offers.
+///
+/// A gate that cannot close all the way is not a gate, so this reaches silence:
+/// [`crate::from_db`] returns exactly zero at [`crate::SILENCE_DB`], and this is
+/// its mirror, being a depth below the threshold rather than a level. It is the
+/// one control here that wants the whole of that range — the rest are set
+/// against what a signal does, not against how far down a number can go.
 const MAX_DEPTH_DB: f32 = -SILENCE_DB;
+
+/// The quietest a detector threshold is worth setting.
+///
+/// A threshold is compared against a signal, so its useful range is the range
+/// signals actually occupy. Taking it down to silence would spend nine tenths of
+/// the control's travel below anything a converter will ever produce, where
+/// every position means the same thing: always open.
+const MIN_THRESHOLD_DB: f32 = -60.0;
+
+/// The most gain a makeup control offers.
+///
+/// Makeup only ever gives back what the detector took away, so it starts at
+/// unity and goes up. A makeup that could attenuate would be a second fader
+/// hidden inside a dynamics processor, and one wired backwards at that: it would
+/// be turning the signal down in the one place whose job is compensating for
+/// having turned it down.
+const MAX_MAKEUP_DB: f32 = 24.0;
 
 /// What a plugin input carries.
 ///
@@ -191,9 +206,13 @@ impl ParamDesc {
 
     /// A stored value as the number the audio thread works in.
     ///
-    /// Anything unusable, whether missing, the wrong storage class, out of
-    /// range or not a number, becomes the default rather than reaching the DSP,
-    /// so a corrupt row degrades to a sensible plugin instead of a broken one.
+    /// Anything unreadable — missing, the wrong storage class, or not a finite
+    /// number — becomes the default rather than reaching the DSP, so a corrupt
+    /// row degrades to a sensible plugin instead of a broken one. A number that
+    /// is merely outside the range is *clamped* into it, not discarded: that is
+    /// what makes narrowing a range safe against settings already stored under
+    /// the old one, which come back as the nearest value still offered rather
+    /// than losing what was set.
     pub fn decode(&self, value: &ConfigValue) -> f32 {
         let Some(raw) = value.as_f64() else {
             return self.default;
@@ -347,13 +366,21 @@ pub mod eq {
     /// How many bands a new equalizer starts with.
     pub const DEFAULT_BANDS: usize = 4;
 
-    /// The largest boost a band or the output offers. Cuts carry on past it,
-    /// down to silence, so a band can be taken out of the signal with its gain
-    /// rather than only with its switch.
+    /// How far a band or the output moves the signal, in either direction.
     ///
-    /// It is also how much room above unity the editor's plot leaves, so a band
-    /// boosted to the top of its range is drawn rather than clipped off.
-    pub const MAX_GAIN_DB: f32 = 30.0;
+    /// Symmetric, the way an equalizer's controls are read: a band at the same
+    /// distance either side of centre does the same amount, and the curve drawn
+    /// for a cut is the mirror of the one drawn for the matching boost. A range
+    /// that boosted 30 dB and cut 120 spent almost all of its travel on cuts so
+    /// deep the band has effectively been switched off — which is what the
+    /// band's own switch is for.
+    ///
+    /// It is also how much room the editor's plot leaves either side of unity,
+    /// so a band at the top or bottom of its range is drawn rather than clipped.
+    pub const MAX_GAIN_DB: f32 = 24.0;
+
+    /// The other end of [`MAX_GAIN_DB`].
+    pub const MIN_GAIN_DB: f32 = -MAX_GAIN_DB;
 
     pub const BAND_COUNT: usize = 0;
     pub const HIGHPASS_ENABLED: usize = 1;
@@ -416,7 +443,7 @@ macro_rules! eq_params {
                 ParamDesc::toggle(concat!("band[", $index, "].enabled"), false),
                 ParamDesc::choice(concat!("band[", $index, "].type"), eq::TYPES, 0),
                 ParamDesc::hz(concat!("band[", $index, "].freq"), $freq),
-                ParamDesc::db(concat!("band[", $index, "].gain"), MIN_DB, eq::MAX_GAIN_DB, 0.0),
+                ParamDesc::db(concat!("band[", $index, "].gain"), eq::MIN_GAIN_DB, eq::MAX_GAIN_DB, 0.0),
                 ParamDesc::q(concat!("band[", $index, "].q"), 1.0),
             )*
         ]
@@ -433,7 +460,7 @@ static EQ_PARAMS: &[ParamDesc] = eq_params![
     ParamDesc::hz("lowpass.freq", 12_000.0),
     ParamDesc::q("lowpass.q", core::f32::consts::FRAC_1_SQRT_2),
     ParamDesc::choice("lowpass.slope", eq::SLOPES, 0),
-    ParamDesc::db("output.gain", MIN_DB, eq::MAX_GAIN_DB, 0.0),
+    ParamDesc::db("output.gain", eq::MIN_GAIN_DB, eq::MAX_GAIN_DB, 0.0),
     ;
     // The first [`eq::DEFAULT_BANDS`] are spread across the spectrum so a fresh
     // equalizer has a band roughly where you would reach for one. Each of the
@@ -482,12 +509,12 @@ pub mod compressor {
 // spans, not how far down it reaches. So it keeps its own range while every
 // gain here goes to silence.
 static COMPRESSOR_PARAMS: &[ParamDesc] = &[
-    ParamDesc::db("threshold", MIN_DB, 0.0, -18.0),
+    ParamDesc::db("threshold", MIN_THRESHOLD_DB, 0.0, -18.0),
     ParamDesc::ratio("ratio", 1.0, 20.0, 3.0),
     ParamDesc::db("knee", 0.0, 24.0, 6.0),
     ParamDesc::ms("attack", 0.1, 200.0, 10.0),
     ParamDesc::ms("release", 5.0, 2000.0, 120.0),
-    ParamDesc::db("makeup", MIN_DB, 24.0, 0.0),
+    ParamDesc::db("makeup", 0.0, MAX_MAKEUP_DB, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
 ];
@@ -516,7 +543,7 @@ pub mod expander {
 }
 
 static EXPANDER_PARAMS: &[ParamDesc] = &[
-    ParamDesc::db("threshold", MIN_DB, 0.0, -40.0),
+    ParamDesc::db("threshold", MIN_THRESHOLD_DB, 0.0, -40.0),
     ParamDesc::ratio("ratio", 1.0, 20.0, 2.0),
     ParamDesc::db("knee", 0.0, 24.0, 6.0),
     ParamDesc::ms("attack", 0.1, 100.0, 2.0),
@@ -525,7 +552,7 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
     // A gate that cannot close all the way is not a gate, so the range reaches
     // as far down as a level can go.
     ParamDesc::db("range", 0.0, MAX_DEPTH_DB, 40.0),
-    ParamDesc::db("makeup", MIN_DB, 24.0, 0.0),
+    ParamDesc::db("makeup", 0.0, MAX_MAKEUP_DB, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
 ];

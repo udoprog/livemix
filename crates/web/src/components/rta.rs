@@ -35,8 +35,10 @@ const VB_H: f64 = 300.0;
 const BAND1: f32 = -40.0;
 const BAND2: f32 = -20.0;
 
-/// Dynamic range of the display, in dB below full scale. `0 dB` sits at the top
-/// of the plot, `-FLOOR_DB` at the bottom.
+/// Dynamic range of a *spectrum*, in dB below full scale: `0 dB` at the top of
+/// the plot, `-FLOOR_DB` at the bottom, whatever the labelled scale beside it
+/// says. Also the default of that scale, which is the analyzer's own use of this
+/// plot — where the two coincide. See [`Props::floor_db`].
 const FLOOR_DB: f64 = 60.0;
 
 static NEXT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
@@ -55,8 +57,34 @@ const PALETTE: [&str; 8] = [
     "#4fc3f7", "#ff8a65", "#81c784", "#ba68c8", "#ffd54f", "#4db6ac", "#f06292", "#a1887f",
 ];
 
-/// dB gridlines drawn across the plot.
-const DB_LINES: &[f64] = &[0.0, -10.0, -20.0, -30.0, -40.0, -50.0, -60.0];
+/// The gridlines and labels for a plot running from `ceiling` down to `-floor`.
+///
+/// Stepped out from unity in both directions rather than down from the top, so
+/// that 0 dB always carries a line: it is the one value on this axis that means
+/// something on its own, whether the plot is measuring a level against full
+/// scale or a curve against flat.
+///
+/// The step is picked to land on both ends of either scale this plot is used at
+/// — ten for the analyzer's sixty decibels of range, twelve for an equalizer's
+/// twenty-four either side of unity — so the ends are labelled rather than
+/// falling between marks.
+fn db_lines(ceiling: f64, floor: f64) -> Vec<f64> {
+    let step = if ceiling + floor > 48.0 { 10.0 } else { 12.0 };
+    let mut lines = Vec::new();
+
+    let above = (ceiling / step).floor() as i32;
+    let below = (floor / step).floor() as i32;
+
+    for n in (1..=above).rev() {
+        lines.push(f64::from(n) * step);
+    }
+
+    for n in 0..=below {
+        lines.push(-f64::from(n) * step);
+    }
+
+    lines
+}
 
 /// Frequency gridlines/labels (Hz), drawn only where they fall within range.
 const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
@@ -168,6 +196,22 @@ pub(crate) struct Props {
     /// Extra headroom for response curves that boost above unity.
     #[prop_or_default]
     pub(crate) ceiling_db: f64,
+    /// How far below unity the labelled scale reaches.
+    ///
+    /// The analyzer's own [`FLOOR_DB`] by default, which is the dynamic range a
+    /// spectrum is read over. An equalizer editor asks for its band range
+    /// instead: the scale there is describing a *curve*, and sixty decibels of
+    /// it spent on cuts nothing can be dialled to leaves the whole of what the
+    /// equalizer does crammed into the top third of the plot.
+    ///
+    /// This is the scale the grid, its labels and the response curve are drawn
+    /// against. The spectrum is not: it keeps its own [`FLOOR_DB`] whatever the
+    /// scale says, because the two are different quantities that happen to share
+    /// an axis — one is a level against full scale, the other a gain against
+    /// flat — and squeezing the spectrum into an equalizer's range would flatten
+    /// everything quieter than a cut it could make into the floor.
+    #[prop_or(FLOOR_DB)]
+    pub(crate) floor_db: f64,
     /// Anything the owner wants laid over the plot, given the viewport the plot
     /// was drawn in.
     ///
@@ -534,7 +578,7 @@ impl Component for Rta {
             f_min: 0.0,
             f_max,
             zero_fraction: 1.0 / ranges.len().max(1) as f64,
-            floor_db: FLOOR_DB,
+            floor_db: ctx.props().floor_db,
             ceiling_db: ctx.props().ceiling_db,
         };
 
@@ -542,6 +586,12 @@ impl Component for Rta {
 
         let x_of = |f: f64| view.x_of(f);
         let y_of = |db: f64| view.y_of(db);
+
+        // A spectrum is a level against full scale, and is drawn over the whole
+        // height whatever scale the grid is labelled in; see `Props::floor_db`.
+        // On the analyzer the two are the same mapping, which is why this was one
+        // of them until an equalizer wanted a scale of its own.
+        let spectrum_y = |db: f64| ((-db) / FLOOR_DB).clamp(0.0, 1.0) * VB_H;
 
         // Build a trace (per-band dB) for each analyzed channel that has data.
         let mut displayed = self.displayed.borrow_mut();
@@ -590,14 +640,7 @@ impl Component for Rta {
             })
             .collect();
 
-        let db_lines = if ctx.props().ceiling_db > 0.0 {
-            let mut lines = Vec::with_capacity(DB_LINES.len() + 1);
-            lines.push(ctx.props().ceiling_db);
-            lines.extend(DB_LINES.iter().copied());
-            lines
-        } else {
-            DB_LINES.to_vec()
-        };
+        let db_lines = db_lines(ctx.props().ceiling_db, ctx.props().floor_db);
 
         // The SVG contains only geometry. Labels are HTML overlays so their text
         // remains the same physical size when a floating window is resized.
@@ -608,9 +651,9 @@ impl Component for Rta {
 
         let db_labels = db_lines.iter().map(|&db| {
             let y = y_of(db);
-            let edge = if db == ctx.props().ceiling_db {
+            let edge = if db >= ctx.props().ceiling_db {
                 "rta-axis-label-top"
-            } else if db == -FLOOR_DB {
+            } else if db <= -ctx.props().floor_db {
                 "rta-axis-label-bottom"
             } else {
                 "rta-axis-label-middle"
@@ -666,7 +709,7 @@ impl Component for Rta {
             let slot_width = (band.t_hi - band.t_lo) * VB_W;
             let bar_width = (slot_width - gap).max(1.0);
             let x = slot_x + (slot_width - bar_width) * 0.5;
-            let y = y_of(db as f64);
+            let y = spectrum_y(db as f64);
 
             html! {
                 <rect

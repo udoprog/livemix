@@ -111,11 +111,16 @@ impl Viewport {
     }
 }
 
-/// The frequency response of one equalizer, as an SVG path.
+/// The frequency response of one equalizer, sampled across the plot.
 ///
 /// Sums every engaged section's magnitude, which is what a cascade of biquads
 /// does to a signal, and is therefore the curve the equalizer actually has.
-pub(crate) fn eq_response(plugin: &Plugin, rate: f32, view: &Viewport) -> String {
+///
+/// Points rather than a finished string, because two things are drawn from the
+/// same samples — the curve, and the area between it and unity — and a few
+/// hundred biquad evaluations is not worth doing twice for one frame of one
+/// equalizer.
+fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
     let mut sections: Vec<Coeffs> = Vec::new();
     let rate = rate.max(1.0);
 
@@ -196,18 +201,26 @@ pub(crate) fn eq_response(plugin: &Plugin, rate: f32, view: &Viewport) -> String
     freqs.append(&mut corners);
     freqs.sort_by(f64::total_cmp);
 
-    let mut points = String::with_capacity(freqs.len() * 14);
+    freqs
+        .into_iter()
+        .map(|freq| {
+            // Cascaded sections multiply, so their decibels add.
+            let db = sections
+                .iter()
+                .map(|c| c.magnitude_db(freq as f32, rate) as f64)
+                .sum::<f64>()
+                + output_gain;
 
-    for freq in freqs {
-        // Cascaded sections multiply, so their decibels add.
-        let db = sections
-            .iter()
-            .map(|c| c.magnitude_db(freq as f32, rate) as f64)
-            .sum::<f64>()
-            + output_gain;
+            (view.x_of(freq), view.y_of(db))
+        })
+        .collect()
+}
 
-        let x = view.x_of(freq);
-        let y = view.y_of(db);
+/// Sampled points as the `points` of a polyline.
+fn points_of(samples: &[(f64, f64)]) -> String {
+    let mut points = String::with_capacity(samples.len() * 14);
+
+    for (x, y) in samples {
         // Written straight into the string: this runs a few hundred times per
         // curve per frame, and formatting into a temporary first would allocate
         // every one of them.
@@ -215,6 +228,35 @@ pub(crate) fn eq_response(plugin: &Plugin, rate: f32, view: &Viewport) -> String
     }
 
     points
+}
+
+/// The area between an equalizer's curve and unity, as an SVG path.
+///
+/// What is filled is the *departure from flat*: a boost fills up from the 0 dB
+/// line to the curve, a cut fills down from it, and an equalizer doing nothing
+/// fills nothing at all. That is the reading a mixer's equalizer display has,
+/// and it is why the fill is bounded by unity rather than by an edge of the plot
+/// — an area measured from the top of the plot would be at its largest when the
+/// equalizer was flat.
+///
+/// The path closes back along the unity line, so where the curve crosses it the
+/// outline self-intersects and each lobe is filled on its own. Both fill rules
+/// give the same answer for that, so the default is left alone.
+fn eq_area(samples: &[(f64, f64)], view: &Viewport) -> String {
+    let (Some((first_x, _)), Some((last_x, _))) = (samples.first(), samples.last()) else {
+        return String::new();
+    };
+
+    let unity = view.y_of(0.0);
+    let mut path = String::with_capacity(samples.len() * 14 + 48);
+
+    for (index, (x, y)) in samples.iter().enumerate() {
+        let cmd = if index == 0 { 'M' } else { 'L' };
+        _ = write!(path, "{cmd}{x:.1},{y:.1} ");
+    }
+
+    _ = write!(path, "L{last_x:.1},{unity:.1} L{first_x:.1},{unity:.1} Z");
+    path
 }
 
 /// The frequency response of every engaged equalizer on a target, drawn over an
@@ -231,15 +273,176 @@ pub(crate) struct OverlayProps {
     pub(crate) color: String,
 }
 
+/// How many steps the shading over a pass filter's stopband fades in.
+///
+/// It is following a rolloff that is a straight line on these axes, so a handful
+/// of stops is already indistinguishable from the curve itself.
+const PASS_SHADE_STOPS: usize = 12;
+
+/// The attenuation at which a pass filter's shading is fully opaque.
+///
+/// Not the plot's whole range: a filter is *audibly* finished long before it
+/// stops measuring, and shading that only reached full at the bottom of the plot
+/// would leave the region a highpass has plainly emptied looking half removed.
+const PASS_SHADE_FULL_DB: f64 = 24.0;
+
+/// The shading over what an enabled pass filter has taken out.
+///
+/// A highpass passes what is high, so what it removes is *below* its corner and
+/// the shading is against the left edge of the plot; a lowpass is the mirror of
+/// it against the right. Only the ends of the plot are ever shaded, never the
+/// middle: this says what is no longer there, where the fill under the curve
+/// says what is being done to what remains.
+///
+/// The opacity follows the filter's own attenuation rather than being a block
+/// bounded at the corner. A corner is the -3 dB point, not a wall — a 12 dB per
+/// octave highpass at 80 Hz still passes most of what sits at 60 — and a hard
+/// edge there would be claiming the filter removed something it did not. Fading
+/// it along the rolloff also makes the slope visible: a steeper filter darkens
+/// sooner, which is the difference between the two settings.
+fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
+    let mut window = [Coeffs::BYPASS; eq::MAX_STAGES];
+    let mut shades = Vec::new();
+
+    for (pass, on, corner_of, q_of, slope_of) in [
+        (
+            Pass::High,
+            eq::HIGHPASS_ENABLED,
+            eq::HIGHPASS_FREQ,
+            eq::HIGHPASS_Q,
+            eq::HIGHPASS_SLOPE,
+        ),
+        (
+            Pass::Low,
+            eq::LOWPASS_ENABLED,
+            eq::LOWPASS_FREQ,
+            eq::LOWPASS_Q,
+            eq::LOWPASS_SLOPE,
+        ),
+    ] {
+        if !plugin.flag(on) {
+            continue;
+        }
+
+        let corner = plugin.at(corner_of);
+        let sections = dsp::cascade(
+            pass,
+            rate,
+            corner,
+            plugin.at(q_of),
+            eq::stages(plugin.at(slope_of)),
+            &mut window,
+        );
+
+        // The stopband, from the corner out to the edge of the plot the filter
+        // faces. Sampled in plot units so the gradient's offsets and the
+        // frequencies they stand for are the same points.
+        let corner_x = view.x_of(f64::from(corner)).clamp(0.0, view.width);
+
+        let (from, to) = match pass {
+            Pass::High => (0.0, corner_x),
+            Pass::Low => (corner_x, view.width),
+        };
+
+        if to - from <= 0.0 {
+            continue;
+        }
+
+        let stops = (0..PASS_SHADE_STOPS).map(|i| {
+            let along = i as f64 / (PASS_SHADE_STOPS - 1) as f64;
+            let x = from + (to - from) * along;
+            let freq = view.freq_at(x / view.width);
+
+            // Cascaded sections multiply, so their decibels add. Attenuation is
+            // a loss, so it reads as a positive depth here.
+            let depth = -sections
+                .iter()
+                .map(|c| c.magnitude_db(freq as f32, rate) as f64)
+                .sum::<f64>();
+
+            let opacity = (depth / PASS_SHADE_FULL_DB).clamp(0.0, 1.0);
+
+            html! {
+                <stop
+                    offset={format!("{along:.4}")}
+                    stop-opacity={format!("{opacity:.3}")}
+                />
+            }
+        });
+
+        // Keyed on the plugin so two equalizers overlaid on one plot cannot
+        // reach for each other's gradient.
+        let id = match pass {
+            Pass::High => format!("eq-stopband-hp-{}", plugin.id),
+            Pass::Low => format!("eq-stopband-lp-{}", plugin.id),
+        };
+
+        shades.push(html! {
+            <>
+                <defs>
+                    <linearGradient
+                        class="plugin-eq-stopband-fade"
+                        id={id.clone()}
+                        gradientUnits="userSpaceOnUse"
+                        x1={format!("{from:.1}")}
+                        x2={format!("{to:.1}")}
+                    >
+                        { for stops }
+                    </linearGradient>
+                </defs>
+                <rect
+                    class="plugin-eq-stopband"
+                    x={format!("{from:.1}")}
+                    y="0"
+                    width={format!("{:.1}", to - from)}
+                    height={format!("{:.1}", view.height)}
+                    fill={format!("url(#{id})")}
+                />
+            </>
+        });
+    }
+
+    html! { <> { for shades } </> }
+}
+
 #[function_component(EqOverlay)]
 pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
+    // The fill wants unity to be a line *inside* the plot, with room either side
+    // of it: that is what makes an area above it read as a boost and one below
+    // it as a cut. The analyzer's top is full scale and its unity is that same
+    // top edge, so there is no above — every equalizer would fill downwards from
+    // the ceiling and several channels overlaid would silt the spectrum up.
+    // There the curve is left as a line, which is what it has always been.
+    let filled = props.view.ceiling_db > 0.0;
+
     let curves = props.plugins.iter().map(|plugin| {
+        let samples = eq_samples(plugin, props.rate, &props.view);
+
+        let area = filled.then(|| {
+            html! {
+                <path
+                    class="plugin-curve-area"
+                    d={eq_area(&samples, &props.view)}
+                    style={format!("fill: {}", props.color)}
+                />
+            }
+        });
+
         html! {
-            <polyline
-                class="plugin-curve"
-                points={eq_response(plugin, props.rate, &props.view)}
-                style={format!("stroke: {}", props.color)}
-            />
+            <>
+                // Under the curve it belongs to, and under the fill: it is the
+                // ground the response is read against, not a mark on it. Drawn
+                // whatever the plot is, unlike the fill — what a filter has taken
+                // out is a fact about frequency, and holds on axes with no room
+                // above unity just as well.
+                { pass_shading(plugin, props.rate, &props.view) }
+                { area }
+                <polyline
+                    class="plugin-curve"
+                    points={points_of(&samples)}
+                    style={format!("stroke: {}", props.color)}
+                />
+            </>
         }
     });
 
@@ -327,9 +530,11 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
     // something is actually going through it.
     let live = plugin.enabled && props.input_db > SQ_MIN_DB as f32;
 
+    let out_level = apply_makeup(props.output_db, makeup);
+
     let point = live.then(|| {
         let x = x_of(props.input_db as f64);
-        let y = y_of(apply_makeup(props.output_db, makeup) as f64);
+        let y = y_of(out_level as f64);
 
         html! {
             <>
@@ -369,6 +574,18 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     value_db={props.reduction_db}
                     fraction={reduction_fraction(props.reduction_db)}
                     reverse=true
+                    active={live}
+                />
+                // What actually leaves the plugin, which is the reduced signal
+                // *plus* makeup — the same figure the operating point is plotted
+                // at. Metering the level before makeup would be metering a
+                // signal that never exists outside the processor, and would sit
+                // there unmoved while the one control it is there to help set was
+                // being turned.
+                <DynamicsLevel
+                    label="out"
+                    value_db={out_level}
+                    fraction={level_fraction(out_level)}
                     active={live}
                 />
             </div>

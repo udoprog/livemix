@@ -2583,16 +2583,21 @@ pub struct SetBusMeterRequest {
 /// Trim corrects a source that arrives too hot or too quiet before it reaches
 /// the channel strip. It is not a second fader and it never reaches for
 /// silence, so it spans a symmetric range around unity.
-pub const MIN_TRIM_DB: f32 = -20.0;
+pub const MIN_TRIM_DB: f32 = -24.0;
 
 /// The loudest an input trim can be set to, in decibels. See [`MIN_TRIM_DB`].
-pub const MAX_TRIM_DB: f32 = 20.0;
+pub const MAX_TRIM_DB: f32 = 24.0;
 
 /// [`MIN_TRIM_DB`] as a linear gain.
-pub const MIN_TRIM: f32 = 0.1;
+///
+/// Written out rather than converted, because a `powf` is not a `const fn` and
+/// this has to be one. The pair is what [`clamp_trim`] compares against, so it
+/// is checked against the conversion in `gain.rs`, where the knob that spans
+/// them lives.
+pub const MIN_TRIM: f32 = 0.063_095_734;
 
-/// [`MAX_TRIM_DB`] as a linear gain.
-pub const MAX_TRIM: f32 = 10.0;
+/// [`MAX_TRIM_DB`] as a linear gain. See [`MIN_TRIM`].
+pub const MAX_TRIM: f32 = 15.848_932;
 
 /// Coerce a linear trim gain into the supported range.
 ///

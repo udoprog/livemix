@@ -106,6 +106,28 @@
         outline-offset: -1px;
     }
 
+    // A dock holding nothing previews a drop over the workspace rather than in
+    // it; see `overlay` in `window.rs`. Its width is still the share it is set
+    // to, inline, which against the row now means a share of the row instead of
+    // a share taken out of it.
+    //
+    // Above the docks it is drawn over, and below the window being dragged,
+    // which has to stay on top of its own preview.
+    &-empty {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        z-index: 550;
+
+        &.window-dock-left {
+            left: 0;
+        }
+
+        &.window-dock-right {
+            right: 0;
+        }
+    }
+
     // Where a window being dragged would land in a side dock. Big enough to be
     // aimed at rather than merely noticed: a hairline between two panels is a
     // target the pointer has to already be exactly on, and a drop that misses

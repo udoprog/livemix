@@ -361,9 +361,14 @@ impl Component for EqPlot {
                     equalizers={vec![props.plugin.clone()]}
                     sample_rate={props.rate}
                     // The plot covers the whole of the gain a band can be
-                    // dialled to, so every value a handle can be dragged to is
-                    // somewhere on it.
+                    // dialled to and no more, so every value a handle can be
+                    // dragged to is somewhere on it and none of the height goes
+                    // to gains it cannot reach. Symmetric, because the range is:
+                    // a cut is drawn as far from unity as the boost that matches
+                    // it. The spectrum behind keeps its own range; see the
+                    // analyzer's `floor_db`.
                     ceiling_db={f64::from(eq::MAX_GAIN_DB)}
+                    floor_db={f64::from(-eq::MIN_GAIN_DB)}
                     overlay={Some(overlay)}
                     onplotdoubleclick={ctx.link().callback(
                         |point: crate::components::rta::PlotPoint| Msg::Add(point.freq, point.db)

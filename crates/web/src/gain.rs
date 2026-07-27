@@ -19,10 +19,10 @@ pub(crate) const TRIM_PER_DB: f32 = 10.0;
 
 /// The trim knob's travel, in tenths of a decibel. Spans [`api::MIN_TRIM_DB`]
 /// to [`api::MAX_TRIM_DB`], with unity at the centre detent of zero.
-pub(crate) const TRIM_MIN: i32 = -200;
+pub(crate) const TRIM_MIN: i32 = -240;
 
 /// The top of the trim knob's travel. See [`TRIM_MIN`].
-pub(crate) const TRIM_MAX: i32 = 200;
+pub(crate) const TRIM_MAX: i32 = 240;
 
 /// Map a trim knob position to a linear gain.
 ///
@@ -206,10 +206,20 @@ fn test_trim_knob_spans_the_api_range() {
     assert_eq!(TRIM_MIN, (api::MIN_TRIM_DB * TRIM_PER_DB) as i32);
     assert_eq!(TRIM_MAX, (api::MAX_TRIM_DB * TRIM_PER_DB) as i32);
 
-    // The ends of the travel are exactly the gains the server clamps to, so a
-    // knob at either extreme survives the round trip untouched.
-    assert!((trim_to_gain(TRIM_MIN) - api::MIN_TRIM).abs() < 1e-6);
-    assert!((trim_to_gain(TRIM_MAX) - api::MAX_TRIM).abs() < 1e-6);
+    // The ends of the travel are the gains the server clamps to, so a knob at
+    // either extreme survives the round trip untouched.
+    //
+    // Compared relatively rather than to a fixed epsilon: the constants in `api`
+    // are the conversion written out, because a `powf` cannot be a `const fn`,
+    // and at a gain of ~16 one f32 step is already larger than an absolute 1e-6.
+    // A fixed epsilon there would be asserting that two spellings of the same
+    // number round to the same bits, which is not what this is about.
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() <= b.abs() * 4.0 * f32::EPSILON
+    }
+
+    assert!(close(trim_to_gain(TRIM_MIN), api::MIN_TRIM));
+    assert!(close(trim_to_gain(TRIM_MAX), api::MAX_TRIM));
     assert_eq!(trim_to_gain(0), 1.0);
 }
 

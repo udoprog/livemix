@@ -122,11 +122,18 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     /// What the chains being edited belong to.
     pub(crate) host: ChainHost,
-    /// The effect this window was opened onto, when it was opened from a strip
-    /// that named one. Only ever a starting point: which slot is being edited
-    /// is the panel's own business once it is up.
+    /// The effect this window opens onto: what a strip named when it opened it,
+    /// or failing that what the window was last left editing.
+    ///
+    /// A starting point rather than a controlled value — which slot is being
+    /// edited is the panel's own business while it is up — but every change to
+    /// it is reported back through `onselect`, so what the panel decides is what
+    /// comes back here the next time it opens.
     #[prop_or_default]
     pub(crate) focus: Option<PluginId>,
+    /// Reports the effect now being edited, so the layout can remember it.
+    #[prop_or_default]
+    pub(crate) onselect: Callback<Option<PluginId>>,
 }
 
 pub(crate) struct Plugins {
@@ -318,6 +325,10 @@ impl Component for Plugins {
 
                 self.selected = Some(plugin_id);
                 self.active = true;
+                // Announced so the layout holds it: reopening this panel on
+                // whatever happened to be first is losing the choice the press
+                // that got here just made.
+                ctx.props().onselect.emit(self.selected);
                 true
             }
             Msg::Add(kind, insertion) => {
@@ -327,6 +338,7 @@ impl Component for Plugins {
             Msg::Remove(plugin_id) => {
                 if self.selected == Some(plugin_id) {
                     self.selected = None;
+                    ctx.props().onselect.emit(None);
                 }
 
                 self.global.remove_plugin(host, plugin_id);

@@ -350,7 +350,6 @@ add-strip {
     display: block;
     position: relative;
     width: 4px;
-    background-color: transparent;
     background: url('/assets/levels.svg') no-repeat center center;
     background-size: auto 100%;
     overflow: hidden;
@@ -361,6 +360,7 @@ add-strip {
         transform: rotate(180deg);
     }
 
+    // Dims the scale above the bar rather than hiding it; see `$meter-unlit`.
     &-cover {
         width: auto;
         margin-left: -1px;
@@ -370,7 +370,7 @@ add-strip {
         right: 0;
         bottom: 0;
         height: 100%;
-        background: rgba(0, 0, 0, 1);
+        background: $meter-unlit;
     }
 
     // The peak marker sits over the cover, so it stays visible at the level it
@@ -391,11 +391,11 @@ line-meter {
     position: relative;
     width: $levels-size;
     height: 4px;
-    background-color: transparent;
     background: url('/assets/line-levels.svg') no-repeat center center;
     background-size: 100% auto;
     overflow: hidden;
 
+    // See `.meter-cover`.
     >.cover {
         height: 6px;
         margin-top: -1px;
@@ -405,7 +405,7 @@ line-meter {
         right: 0;
         bottom: 0;
         width: 100%;
-        background: rgba(0, 0, 0, 1);
+        background: $meter-unlit;
     }
 
     >.peak {
