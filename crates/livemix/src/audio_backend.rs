@@ -103,17 +103,7 @@ fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
     let settings = *stream.graph_settings();
     let writable = stream.can_force_graph_quantum();
 
-    tracing::info!(
-        quantum = ?settings.quantum,
-        forced_quantum = ?settings.forced_quantum(),
-        rate = ?settings.rate,
-        forced_rate = ?settings.forced_rate(),
-        min_quantum = ?settings.min_quantum,
-        max_quantum = ?settings.max_quantum,
-        quantum_limit = ?settings.quantum_limit,
-        writable,
-        "Graph clock settings"
-    );
+    tracing::debug!(?settings, writable, "Graph clock settings");
 
     client.shared().update_graph_clock(|clock| {
         clock.settings = settings;

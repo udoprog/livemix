@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use anyhow::Result;
 use axum::Router;
@@ -16,17 +17,32 @@ use tracing::Instrument;
 use crate::shared::{self, ClientEvent};
 use crate::{Shared, SharedClient, SpectraFrame};
 
-pub(crate) fn common_routes(router: Router, shared: Shared) -> Router {
-    router.route("/ws", any(handler).with_state(shared))
+/// What a websocket is served from: the mixer's own state, and the things
+/// alongside it which are not part of the model everyone is sharing.
+#[derive(Clone)]
+pub(crate) struct WebState {
+    shared: Shared,
+    /// How to install livemix at login, or `None` on a server which was not
+    /// told how to relaunch itself. Autostart is then reported as something
+    /// this server cannot change, which is the truth.
+    autostart: Option<Arc<autostart::Autostart>>,
+}
+
+pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
+    router.route("/ws", any(handler).with_state(state))
 }
 
 /// Set up the server that interacts with livemix.
-pub async fn serve(shared: Shared, listener: TcpListener) -> Result<()> {
+pub async fn serve(
+    shared: Shared,
+    autostart: Option<Arc<autostart::Autostart>>,
+    listener: TcpListener,
+) -> Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::any())
         .allow_methods(AllowMethods::any());
 
-    let router = common_routes(Router::new(), shared);
+    let router = common_routes(Router::new(), WebState { shared, autostart });
 
     // With `--features bundle` the compiled web frontend is embedded and served,
     // so the binary ships as a single self-contained server. Without it (the
@@ -46,7 +62,7 @@ pub async fn serve(shared: Shared, listener: TcpListener) -> Result<()> {
 
 async fn handler(
     ws: WebSocketUpgrade,
-    State(shared): State<Shared>,
+    State(WebState { shared, autostart }): State<WebState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
     fn server_updates(
@@ -609,6 +625,29 @@ async fn handler(
         }
     }
 
+    /// Whether livemix starts with the session, asked of the platform.
+    ///
+    /// A server which cannot read it says so rather than saying "off": a toggle
+    /// that will not work is worse than one that is not offered, and reporting
+    /// the failure this way means a broken installation is announced once and
+    /// not once a second.
+    async fn autostart_event(autostart: Option<&Arc<autostart::Autostart>>) -> api::AutostartEvent {
+        let Some(autostart) = autostart else {
+            return api::AutostartEvent::default();
+        };
+
+        match autostart.status().await {
+            Ok(status) => api::AutostartEvent {
+                supported: status.supported,
+                enabled: status.enabled,
+            },
+            Err(error) => {
+                tracing::warn!("Failed to read autostart status: {error}");
+                api::AutostartEvent::default()
+            }
+        }
+    }
+
     /// The wire form of a plugin instance, settings and all.
     fn plugin_event(host: api::ChainHost, p: &shared::Plugin) -> api::StateEvent {
         api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
@@ -625,11 +664,16 @@ async fn handler(
         })
     }
 
-    async fn run(socket: WebSocket, client: SharedClient) -> Result<()> {
+    async fn run(
+        socket: WebSocket,
+        client: SharedClient,
+        autostart: Option<Arc<autostart::Autostart>>,
+    ) -> Result<()> {
         let mut server = axum08::server(
             socket,
             MyHandler {
                 client: client.clone(),
+                autostart: autostart.clone(),
             },
         );
 
@@ -642,6 +686,11 @@ async fn handler(
         // clock changes far too rarely to be worth a place in the event flow.
         let mut last_clock = graph_clock_event(&client);
         server.broadcast(api::StateEvent::GraphClockUpdated(last_clock.clone()))?;
+
+        // Likewise, and for the same reason it is polled below rather than
+        // pushed: nothing inside livemix knows when it changes.
+        let mut last_autostart = autostart_event(autostart.as_ref()).await;
+        server.broadcast(api::StateEvent::AutostartUpdated(last_autostart))?;
 
         server.broadcast(api::StateEvent::Started)?;
 
@@ -682,6 +731,18 @@ async fn handler(
                     if clock != last_clock {
                         last_clock = clock.clone();
                         server.broadcast(api::StateEvent::GraphClockUpdated(clock))?;
+                    }
+
+                    // Polled for two reasons at once: it is how a change made on
+                    // *another* socket reaches this one, since each socket
+                    // broadcasts only to itself, and it is the only way a change
+                    // made in the desktop's own startup settings is ever noticed.
+                    // One small read out of the config directory a second.
+                    let event = autostart_event(autostart.as_ref()).await;
+
+                    if event != last_autostart {
+                        last_autostart = event;
+                        server.broadcast(api::StateEvent::AutostartUpdated(event))?;
                     }
                 }
                 _ = client.samples_notified() => {
@@ -761,7 +822,7 @@ async fn handler(
         let future = async move {
             tracing::trace!("Connection open");
 
-            if let Err(error) = run(socket, client).await {
+            if let Err(error) = run(socket, client, autostart).await {
                 tracing::error!("Failed to broadcast volume update: {error}");
 
                 let mut source = error.source();
@@ -782,6 +843,7 @@ async fn handler(
 #[derive(Clone)]
 struct MyHandler {
     client: SharedClient,
+    autostart: Option<Arc<autostart::Autostart>>,
 }
 
 impl ws::Handler for MyHandler {
@@ -1295,6 +1357,25 @@ impl ws::Handler for MyHandler {
                 });
 
                 self.client.shared().force_quantum(quantum);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetAutostart => {
+                let Some(request) = incoming.read::<api::SetAutostartRequest>() else {
+                    return Ok(());
+                };
+
+                // Nothing is broadcast here. What was asked for is not what is
+                // true until the platform says so, and the poll in `run` is
+                // already reading that back — for every socket rather than only
+                // for the one that asked. A server with nowhere to install
+                // itself answers just the same, having already said as much in
+                // the state it reported.
+                if let Some(autostart) = &self.autostart {
+                    if let Err(error) = autostart.set(request.enabled).await {
+                        tracing::warn!("Failed to set autostart to {}: {error}", request.enabled);
+                    }
+                }
+
                 outgoing.write(api::Empty);
             }
             api::Request::AddGraphLink => {

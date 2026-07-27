@@ -9,7 +9,7 @@ mod state;
 mod ui;
 mod wheel;
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{BusId, Direction, PortId, SessionId};
@@ -29,7 +29,7 @@ use crate::ui::{
 
 use self::components::{
     Band, ClockConfigModal, DspModal, GraphLinks, Load, MeterConfig, MeterConfigModal, Mix,
-    MixConfig, MixView, NavExtra, NavLink, Routing,
+    MixConfig, MixView, NavExtra, NavLink, Routing, StartupModal,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -76,6 +76,8 @@ enum Msg {
     ToggleMeterConfig(bool),
     /// Open or close the graph clock dialog.
     ToggleClockConfig(bool),
+    /// Open or close the startup dialog.
+    ToggleStartup(bool),
     /// Change what the mixer is showing, and remember it.
     SetMixConfig(MixConfig),
     /// Unlock or lock the mixer for rearranging.
@@ -110,7 +112,6 @@ struct App {
     error: Option<RcError>,
     global: Global,
     samples: GlobalSamples,
-    queue: VecDeque<&'static str>,
     /// The active language, shared with every component through context.
     l10n: L10n,
     /// Where components send errors they cannot handle; shared through context.
@@ -139,6 +140,10 @@ struct App {
     graph: api::GraphConfig,
     /// Whether the graph clock dialog is open.
     clock_config_open: bool,
+    /// Whether the startup dialog is open. There is nothing to decode beside it:
+    /// autostart is reported by the server rather than stored, so the dialog
+    /// reads it off `Global` like the clock's readings.
+    startup_open: bool,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -223,7 +228,6 @@ impl Component for App {
             error: None,
             global: Global::new(),
             samples: GlobalSamples::new(),
-            queue: VecDeque::new(),
             l10n: L10n::new(l10n::load()),
             errors: ErrorSink::new(link.callback(Msg::Error)),
             onclearerror: link.callback(|()| Msg::ClearError),
@@ -235,6 +239,7 @@ impl Component for App {
             meter_config_open: false,
             graph: api::GraphConfig::default(),
             clock_config_open: false,
+            startup_open: false,
             mix: MixConfig::default(),
             editing: false,
             set_mix: ws::Request::default(),
@@ -270,10 +275,6 @@ impl Component for App {
                         return true;
                     }
                 };
-
-                if self.ready {
-                    self.queue.push_back(event.kind());
-                }
 
                 match event {
                     api::StateEvent::Connected => {
@@ -681,6 +682,9 @@ impl Component for App {
                     api::StateEvent::GraphClockUpdated(clock) => {
                         *self.global.clock().borrow_mut() = clock;
                     }
+                    api::StateEvent::AutostartUpdated(autostart) => {
+                        *self.global.autostart().borrow_mut() = autostart;
+                    }
                     api::StateEvent::ControlGroupCreated(api::ControlGroupCreatedEvent {
                         group_id,
                         target,
@@ -911,6 +915,14 @@ impl Component for App {
                 self.clock_config_open = open;
                 true
             }
+            Msg::ToggleStartup(open) => {
+                if self.startup_open == open {
+                    return false;
+                }
+
+                self.startup_open = open;
+                true
+            }
             Msg::SetMixConfig(mix) => {
                 if self.mix == mix {
                     return false;
@@ -979,15 +991,6 @@ impl Component for App {
                 }
 
                 false
-            }
-        }
-    }
-
-    fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        // Hook up e2e triggers for when we are done rendering.
-        if self.ready {
-            while let Some(kind) = self.queue.pop_front() {
-                crate::e2e::trigger(kind);
             }
         }
     }
@@ -1077,6 +1080,13 @@ impl Component for App {
             }
         });
 
+        let startup = self.startup_open.then(|| {
+            html! {
+                <StartupModal
+                    on_close={ctx.link().callback(|()| Msg::ToggleStartup(false))} />
+            }
+        });
+
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
@@ -1107,6 +1117,7 @@ impl Component for App {
                                     onsetlang={self.onsetlang.clone()}
                                     onmeters={ctx.link().callback(|()| Msg::ToggleMeterConfig(true))}
                                     onclock={ctx.link().callback(|()| Msg::ToggleClockConfig(true))}
+                                    onstartup={ctx.link().callback(|()| Msg::ToggleStartup(true))}
                                     session={self.session}
                                     onsetsession={ctx.link().callback(Msg::JoinSession)}
                                 />
@@ -1118,6 +1129,7 @@ impl Component for App {
                                 <WindowManager onwebsocketerror={ctx.link().callback(Msg::WebSocketError)} />
                                 {meter_config}
                                 {clock_config}
+                                {startup}
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
@@ -1147,6 +1159,9 @@ struct StatusBarProps {
     onmeters: Callback<()>,
     /// Opens the graph clock dialog, for the same reason.
     onclock: Callback<()>,
+    /// Opens the startup dialog. Absent from the bar entirely on a server that
+    /// cannot install itself, since there would be nothing behind it.
+    onstartup: Callback<()>,
     /// The session this browser is looking through. Alongside the language
     /// picker, because both are choices about this browser rather than about
     /// the mixer everyone is sharing.
@@ -1215,6 +1230,27 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         ("signal", "success", l10n.text("status-connected"))
     } else {
         ("signal-slash", "danger", l10n.text("status-disconnected"))
+    };
+
+    // Only shown where there is something behind it: a server which cannot
+    // install itself has nothing to say about starting at login. Lit when it is
+    // on, so the bar answers the question without being opened.
+    let startup = {
+        let autostart = *global.autostart().borrow();
+
+        autostart.supported.then(|| {
+            let color = autostart.enabled.then_some("primary");
+
+            html! {
+                <span
+                    class="item-inline clickable"
+                    title={l10n.text("status-startup")}
+                    onclick={props.onstartup.reform(|_: MouseEvent| ())}
+                >
+                    <span class={classes!("icon", "power", color)} />
+                </span>
+            }
+        })
     };
 
     // Cycle times and glitch counters are worth a glance, not a permanent row
@@ -1346,6 +1382,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             >
                 <span class="icon adjustments-vertical" />
             </span>
+
+            {startup}
 
             <SessionSelector current={props.session} onselect={props.onsetsession.clone()} />
 

@@ -297,6 +297,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetAutostart;
+    impl Endpoint for SetAutostart {
+        impl Request for SetAutostartRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -985,6 +991,10 @@ impl FromStr for Insertion {
             "pre-fx" => Ok(Insertion::PreFaderEffects),
             "post" => Ok(Insertion::PostFader),
             "post-fx" => Ok(Insertion::PostFaderEffects),
+            // The sentinel is what [`Insertion::short`] writes, so it has to be
+            // readable back: a row holding it would otherwise fail the load
+            // outright, which is the one thing reserving a sentinel is for.
+            "unknown" => Ok(Insertion::Unknown),
             _ => Err(()),
         }
     }
@@ -2776,6 +2786,34 @@ pub struct ForceQuantumRequest {
     pub quantum: Option<u32>,
 }
 
+/// Install or remove livemix's autostart entry.
+///
+/// Deliberately not a configuration value, for the same reason a forced quantum
+/// is not: what autostart looks like belongs to the desktop rather than to
+/// livemix, and anything else may change it. Storing a copy would only give the
+/// two something to disagree about, so it is asked for here and reported back in
+/// [`AutostartEvent`] once the platform has been made to match.
+#[derive(Debug, Encode, Decode)]
+pub struct SetAutostartRequest {
+    /// Whether livemix should start with the desktop session.
+    pub enabled: bool,
+}
+
+/// Whether livemix starts with the desktop session, as the platform currently
+/// has it.
+///
+/// Re-read rather than remembered, so a user who unticks livemix in their
+/// desktop's own startup settings sees it turn off here too.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct AutostartEvent {
+    /// Whether this server can change it at all: false on a platform with no
+    /// mechanism, and on a server which was not told how to relaunch itself.
+    /// The toggle is worth hiding rather than disabling when this is false.
+    pub supported: bool,
+    /// Whether livemix is currently set to start with the session.
+    pub enabled: bool,
+}
+
 /// What the graph clock is doing, and what the daemon's settings say it may do.
 ///
 /// Every field is optional because every one of them is something we were told
@@ -3147,6 +3185,9 @@ pub enum StateEvent {
     /// What the graph clock is doing, and what the daemon will let it do.
     #[musli(Text, name = "graph-clock-updated")]
     GraphClockUpdated(GraphClockEvent),
+    /// Whether livemix starts with the desktop session.
+    #[musli(Text, name = "autostart-updated")]
+    AutostartUpdated(AutostartEvent),
 }
 
 impl StateEvent {
@@ -3182,6 +3223,7 @@ impl StateEvent {
             StateEvent::SessionJoined(_) => "session-joined",
             StateEvent::SessionsPresence(_) => "sessions-presence",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
+            StateEvent::AutostartUpdated(_) => "autostart-updated",
         }
     }
 }

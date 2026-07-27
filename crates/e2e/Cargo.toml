@@ -10,5 +10,4 @@ thirtyfour = "0.37.4"
 tokio = { version = "1", features = ["full", "net"] }
 livemix = { path = "../livemix", features = ["bundle"] }
 anyhow = "1.0.99"
-serde_json = "1.0.143"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }

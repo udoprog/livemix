@@ -7,9 +7,14 @@
         <link data-trunk rel="copy-dir" href="/assets/"/>
         <link data-trunk rel="copy-dir" href="../../3rdparty/heroicons/optimized/24/solid" data-target-path="static/icons" />
         <link data-trunk rel="copy-dir" href="../../3rdparty/flag-icons/flags/4x3" data-target-path="static/flags" />
-        <script data-trunk src="e2e.js"></script>
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <base data-trunk-public-url />
+        <!-- The tray icon, rendered to SVG by `cargo run -p tools -- favicon`
+             and copied by the `/assets/` rule above; a `data-trunk rel="icon"`
+             would hash it into a second copy of the same file. The href is
+             relative and stated after the base so that it follows livemix
+             wherever it is mounted. -->
+        <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
         <title>livemix</title>
     </head>
 

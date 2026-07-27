@@ -804,7 +804,7 @@ impl Stream {
             Some(&value),
         )?;
 
-        tracing::info!(?quantum, "Forcing graph quantum");
+        tracing::debug!(?quantum, "Forcing graph quantum");
         Ok(true)
     }
 

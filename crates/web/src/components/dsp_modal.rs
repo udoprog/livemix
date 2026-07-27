@@ -368,8 +368,10 @@ mod tests {
         );
 
         // Exactly on the deadline is already too late: the graph has moved on.
+        // Measured at 48 frames, which is exactly 1ms — 256 frames at this rate
+        // is 5.333…ms, a deadline no whole number of nanoseconds lands on.
         assert_eq!(
-            load(5_333_333, Some(256), Some(48000)).map(Load::band),
+            load(1_000_000, Some(48), Some(48000)).map(Load::band),
             Some(Band::Over)
         );
 

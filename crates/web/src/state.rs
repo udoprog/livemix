@@ -876,6 +876,14 @@ pub(crate) struct GlobalTimings {
 /// does compute, the latency a quantum amounts to, needs two of them together.
 pub(crate) type GlobalClock = api::GraphClockEvent;
 
+/// Whether livemix starts with the desktop session, mirrored from the server.
+///
+/// Held as the wire event for the same reason the clock is: both readings come
+/// from outside livemix and neither has anything derived from it. The server
+/// re-reads it rather than remembering it, so this follows a change made in the
+/// desktop's own startup settings as readily as one made here.
+pub(crate) type GlobalAutostart = api::AutostartEvent;
+
 /// DSP health counters, mirrored from the backend as monotonic cumulative
 /// totals. "Reset" in the UI is a baseline subtraction (see [`Self::since`]),
 /// so the backend never has to be told to zero them.
@@ -945,6 +953,7 @@ struct GlobalState {
     buses: RefCell<ById<BusId, Bus>>,
     timings: RefCell<GlobalTimings>,
     clock: RefCell<GlobalClock>,
+    autostart: RefCell<GlobalAutostart>,
     control_groups: RefCell<ControlGroups>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
     external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
@@ -964,6 +973,7 @@ impl GlobalState {
             buses: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
             clock: RefCell::new(GlobalClock::default()),
+            autostart: RefCell::new(GlobalAutostart::default()),
             control_groups: RefCell::new(ControlGroups::new()),
             graph_links: RefCell::new(BTreeMap::new()),
             external_ports: RefCell::new(BTreeMap::new()),
@@ -1044,6 +1054,11 @@ impl Global {
     #[inline]
     pub(crate) fn clock(&self) -> &RefCell<GlobalClock> {
         &self.state.clock
+    }
+
+    #[inline]
+    pub(crate) fn autostart(&self) -> &RefCell<GlobalAutostart> {
+        &self.state.autostart
     }
 
     #[inline]

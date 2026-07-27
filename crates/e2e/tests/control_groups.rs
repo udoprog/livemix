@@ -17,10 +17,7 @@ async fn bus_control_groups() -> Result<()> {
         name.send_keys("stream").await?;
         save.click().await?;
 
-        driver.wait_trigger("AddBus").await?;
-
-        let names = driver.find_all_texts(".bus-name").await?;
-        assert_eq!(names, ["main", "stream"]);
+        driver.wait_texts(".bus-name", ["main", "stream"]).await?;
         Ok(())
     })
     .await?;

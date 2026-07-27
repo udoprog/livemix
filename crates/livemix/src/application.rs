@@ -2,19 +2,28 @@ use std::future::Pending;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_fuse::Fuse;
 use system::EventFd;
 use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
+use tokio::time;
 
-use crate::{AudioBackend, Config, Db, GainSampler, Shared, SpectrumSampler};
+use crate::{AudioBackend, Config, Db, GainSampler, Shared, SharedClient, SpectrumSampler};
+
+/// How often the tray is told what the DSP is doing. The same rate a connected
+/// websocket is told at, since the two are read side by side and a tray which
+/// lagged the strip beside it would look like a fault of its own.
+const SYSTRAY_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Application<F = Pending<()>> {
     config_path: Option<PathBuf>,
     listener: TcpListener,
     without_audio: bool,
+    systray: Option<systray::Handle>,
+    autostart: Option<Arc<autostart::Autostart>>,
     shutdown: F,
 }
 
@@ -26,6 +35,8 @@ impl Application {
             config_path: None,
             listener,
             without_audio: false,
+            systray: None,
+            autostart: None,
             shutdown: std::future::pending(),
         }
     }
@@ -34,6 +45,25 @@ impl Application {
     #[inline]
     pub fn with_config_path(mut self, config_path: impl AsRef<Path>) -> Self {
         self.config_path = Some(config_path.as_ref().to_owned());
+        self
+    }
+
+    /// Report what the DSP is doing to a system tray icon.
+    #[inline]
+    pub fn with_systray(mut self, systray: systray::Handle) -> Self {
+        self.systray = Some(systray);
+        self
+    }
+
+    /// Allow clients to install livemix so that it starts with the session.
+    ///
+    /// Takes a description of how to relaunch *this* server rather than working
+    /// one out, since only the caller knows which of its arguments matter.
+    /// Without one, clients are told autostart is not something this server can
+    /// change.
+    #[inline]
+    pub fn with_autostart(mut self, autostart: autostart::Autostart) -> Self {
+        self.autostart = Some(Arc::new(autostart));
         self
     }
 
@@ -63,11 +93,16 @@ where
             config_path: self.config_path,
             listener: self.listener,
             without_audio: self.without_audio,
+            systray: self.systray,
+            autostart: self.autostart,
             shutdown,
         }
     }
 
     pub async fn run(self) -> Result<()> {
+        let systray = self.systray;
+        let autostart = self.autostart;
+
         let db = match &self.config_path {
             Some(path) => {
                 tracing::info!("Using configuration database at {}", path.display());
@@ -90,7 +125,7 @@ where
         // config is only needed to seed the shared state.
         drop(config);
 
-        let mut serve = pin!(crate::web::serve(shared.clone(), self.listener));
+        let mut serve = pin!(crate::web::serve(shared.clone(), autostart, self.listener));
 
         let audio_notify = Arc::new(EventFd::new(0)?);
         audio_notify.set_nonblocking()?;
@@ -147,6 +182,11 @@ where
         let mut resampler = GainSampler::new(shared.clone());
         let mut spectrum_sampler = SpectrumSampler::new(shared.clone());
 
+        // Polled here rather than off the back of a websocket: the tray is what
+        // is watching when nothing is connected, which is exactly when nothing
+        // else is sampling the timings.
+        let mut systray_tick = time::interval(SYSTRAY_INTERVAL);
+
         loop {
             tokio::select! {
                 _ = ctrl_f.as_mut() => {
@@ -169,6 +209,11 @@ where
                 _ = resampler.work() => {
                 }
                 _ = spectrum_sampler.work() => {
+                }
+                _ = systray_tick.tick(), if systray.is_some() => {
+                    if let Some(systray) = &systray {
+                        systray.set_status(systray_status(&client));
+                    }
                 }
                 result = serve.as_mut() => {
                     tracing::info!("Web frontend shut down");
@@ -198,5 +243,31 @@ where
 
         tracing::info!("Shutting down");
         Ok(())
+    }
+}
+
+/// What the tray is told, read from the same cells the web UI's DSP dialog is
+/// served from, so that the two never disagree about how a load should be read.
+///
+/// The glitch counters are summed rather than listed: a tray answers whether
+/// anything has gone wrong, and opening it answers what.
+fn systray_status(client: &SharedClient) -> systray::Status {
+    let shared = client.shared();
+    let timings = shared.get_timings();
+    let health = &timings.health;
+
+    systray::Status {
+        load: systray::Load::new(
+            shared.graph_quantum(),
+            shared.graph_rate(),
+            timings.count,
+            timings.max,
+        ),
+        glitches: health.input_xruns
+            + health.output_xruns
+            + health.input_size_mismatch
+            + health.output_size_mismatch
+            + health.output_stalled
+            + health.output_inactive,
     }
 }

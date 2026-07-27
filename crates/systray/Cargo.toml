@@ -1,0 +1,24 @@
+[package]
+name = "systray"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.98"
+# Icons arrive as PNG, which is what an icon is committed and inspected as. Only
+# the decoder is wanted, so every other format stays out of the binary.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+tokio = { version = "1.45", features = ["rt", "sync", "macros"] }
+tracing = "0.1.41"
+webbrowser = "1.2.1"
+
+# Only the StatusNotifierItem backend talks D-Bus, and it is the only backend
+# which builds anywhere a session bus is expected.
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-dbus = "0.1.0"
+tokio-dbus-runtime = "0.1.0"
+
+# Unconditional, because build dependencies are resolved against the host and
+# `build.rs` decides for itself whether the target wants any bindings.
+[build-dependencies]
+tokio-dbus-codegen = "0.1.0"

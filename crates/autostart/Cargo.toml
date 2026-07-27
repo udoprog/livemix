@@ -1,0 +1,8 @@
+[package]
+name = "autostart"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.98"
+tokio = { version = "1.45", features = ["rt"] }

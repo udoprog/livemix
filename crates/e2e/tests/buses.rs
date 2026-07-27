@@ -15,8 +15,7 @@ async fn rename_bus() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
 
-        let names = driver.find_all_texts(BUS_NAMES).await?;
-        assert_eq!(names, ["main"]);
+        driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
         driver.find_one_by(BUS_CONFIG).await?.click().await?;
 
@@ -26,10 +25,7 @@ async fn rename_bus() -> Result<()> {
         input_name.clear().await?;
         input_name.send_keys("not main\n").await?;
 
-        driver.wait_trigger("SetBusConfig").await?;
-
-        let names = driver.find_all_texts(BUS_NAMES).await?;
-        assert_eq!(names, ["not main"]);
+        driver.wait_texts(BUS_NAMES, ["not main"]).await?;
         Ok(())
     })
     .await?;
@@ -43,8 +39,7 @@ async fn delete_bus() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
 
-        let names = driver.find_all_texts(BUS_NAMES).await?;
-        assert_eq!(names, ["main"]);
+        driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
         driver.find_one_by(BUS_CONFIG).await?.click().await?;
 
@@ -54,10 +49,7 @@ async fn delete_bus() -> Result<()> {
         let confirm = driver.find_one_by(".btn[title='Confirm']").await?;
         confirm.click().await?;
 
-        driver.wait_trigger("RemoveBus").await?;
-
-        let names = driver.find_all_texts(BUS_NAMES).await?;
-        assert!(names.is_empty());
+        driver.wait_texts(BUS_NAMES, []).await?;
         Ok(())
     })
     .await?;

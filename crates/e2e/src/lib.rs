@@ -7,7 +7,6 @@ use std::process::{ExitStatus, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::FutureExt;
-use serde_json::Value;
 use thirtyfour::prelude::*;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
@@ -131,8 +130,62 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
     Ok(())
 }
 
+/// How often a pending observation is repeated.
+///
+/// Short enough that a settled page is not held up by the wait, long enough that
+/// a page which is still moving is not asked hundreds of times about it.
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
 macro_rules! common {
     () => {
+        /// Repeat `condition` until it holds, or the wait timeout passes.
+        ///
+        /// Every look a test takes is a snapshot of a page that is still moving:
+        /// a response may not have arrived, and Yew may not have rendered what
+        /// did. The application used to announce when it was safe to look, which
+        /// put test scaffolding in production code and answered a different
+        /// question from the one being asked — *something* happened, rather than
+        /// *this* is now true. Repeating the look until it agrees needs neither.
+        pub async fn wait_until(
+            &self,
+            what: impl std::fmt::Display,
+            mut condition: impl AsyncFnMut() -> Result<bool>,
+        ) -> Result<()> {
+            let deadline = time::Instant::now() + self.wait_timeout;
+
+            loop {
+                if condition().await? {
+                    return Ok(());
+                }
+
+                if time::Instant::now() >= deadline {
+                    bail!("Timed out after {:?} waiting for {what}", self.wait_timeout);
+                }
+
+                time::sleep(POLL_INTERVAL).await;
+            }
+        }
+
+        /// Wait until the text of every node matching `by` reads `expected`.
+        ///
+        /// The assertion and the wait are the same act: what is waited for is
+        /// exactly what is being asserted, so there is nothing left to go stale
+        /// between the two.
+        pub async fn wait_texts<const N: usize>(
+            &self,
+            by: impl IntoBy,
+            expected: [&str; N],
+        ) -> Result<()> {
+            let by = by.into_by();
+
+            tracing::info!(?by, ?expected, "Waiting for texts");
+
+            self.wait_until(format_args!("{by} to read {expected:?}"), async || {
+                Ok(self.find_all_texts(by.clone()).await? == expected)
+            })
+            .await
+        }
+
         /// Find the text contents of all nodes match the given [`By`].
         #[inline]
         pub async fn find_all_texts(&self, by: impl IntoBy) -> Result<Vec<String>> {
@@ -158,25 +211,41 @@ macro_rules! common {
             self.find_one_by(By::XPath(xpath)).await
         }
 
-        /// Find an element by css.
+        /// Find the one element matching `by`, waiting for it to appear.
+        ///
+        /// Waiting only covers not being there *yet*. More than one match is a
+        /// selector that is too loose rather than a page that is behind, and no
+        /// amount of waiting makes the extras go away, so that fails at once
+        /// with the count instead of at the deadline with a timeout.
         pub async fn find_one_by(&self, by: impl IntoBy) -> Result<TestElement> {
             let by = by.into_by();
 
             tracing::info!(?by, "Finding one element");
 
-            let items = self.find_all(by.clone()).await?;
+            let deadline = time::Instant::now() + self.wait_timeout;
 
-            ensure!(
-                items.len() == 1,
-                "Expected exactly one by {by}, but got {}",
-                items.len()
-            );
+            loop {
+                let items = self.find_all(by.clone()).await?;
 
-            let Some(item) = items.into_iter().next() else {
-                bail!("Missing element by {by}")
-            };
+                ensure!(
+                    items.len() <= 1,
+                    "Expected exactly one by {by}, but got {}",
+                    items.len()
+                );
 
-            Ok(item)
+                if let Some(item) = items.into_iter().next() {
+                    return Ok(item);
+                }
+
+                if time::Instant::now() >= deadline {
+                    bail!(
+                        "Timed out after {:?} waiting for {by}",
+                        self.wait_timeout
+                    );
+                }
+
+                time::sleep(POLL_INTERVAL).await;
+            }
         }
 
         /// Find all elements matching `by`.
@@ -243,46 +312,22 @@ pub struct TestDriver {
 }
 
 impl TestDriver {
-    /// Wait for the custom event to be ready.
+    /// Wait for `page` to have rendered everything it has.
     ///
-    /// These events are specific to livemix, and are emitted explicitly by
-    /// livemix to support these tests.
-    ///
-    /// This will timeout after a configured timeout.
+    /// Read straight off the document body, which the page writes itself into
+    /// once it has drawn with the state it was given (see `web`'s `e2e` module).
+    /// An attribute rather than a script hook: it is state and not an event, so
+    /// there is no notification to be waiting on the wrong side of, and it can
+    /// be read in devtools like anything else on the page.
     pub async fn wait_page(&self, page: &str) -> Result<()> {
-        tracing::info!(page, "Waiting");
+        tracing::info!(page, "Waiting for page");
 
-        self.run_function("window.e2e.wait_page", vec![Value::from(page)])
-            .await
-    }
+        let selector = format!("body[data-page='{page}']");
 
-    /// Wait for a response of the given type to be triggered.
-    ///
-    /// These events are specific to livemix, and are emitted explicitly by
-    /// livemix to support these tests.
-    ///
-    /// This will timeout after a configured timeout.
-    pub async fn wait_trigger(&self, response: &str) -> Result<()> {
-        tracing::info!(response, "Waiting");
-
-        self.run_function("window.e2e.wait_trigger", vec![Value::from(response)])
-            .await
-    }
-
-    async fn run_function(&self, what: &str, args: Vec<Value>) -> Result<()> {
-        let script = format!("{what}(...arguments)");
-        let task = self.inner.execute_async(&script, args.clone());
-        let timeout = time::sleep(self.wait_timeout);
-
-        tokio::select! {
-            _ = timeout => {
-                Err(anyhow!("{what}({args:?}) timed out after {:?}", self.wait_timeout))
-            }
-            result = task => {
-                result?;
-                Ok(())
-            }
-        }
+        self.wait_until(format_args!("page {page}"), async || {
+            Ok(!self.find_all(By::Css(&selector)).await?.is_empty())
+        })
+        .await
     }
 
     /// Navigate to the given page.

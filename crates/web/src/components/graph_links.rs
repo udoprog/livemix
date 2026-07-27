@@ -289,7 +289,6 @@ impl GraphLinks {
         let api::Empty = packet
             .decode()
             .map_err(|error| Error::new(Message::UpdatingGraphLinks, error))?;
-        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
         Ok(())
     }
 }

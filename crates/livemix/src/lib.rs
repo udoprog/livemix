@@ -53,3 +53,8 @@ mod spectrum;
 
 mod application;
 pub use self::application::Application;
+
+/// The tray icons, which are livemix's to decide rather than `systray`'s. Public
+/// because `main` is what starts a tray, and generated because the same drawing
+/// is also the frontend's favicon.
+pub mod tray_icons;

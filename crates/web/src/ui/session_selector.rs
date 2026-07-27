@@ -308,7 +308,6 @@ impl SessionSelector {
             .decode()
             .map_err(|error| Error::new(Message::UpdatingSession, error))?;
 
-        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
         Ok(session_id)
     }
 }

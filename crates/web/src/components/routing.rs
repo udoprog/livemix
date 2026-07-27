@@ -341,7 +341,6 @@ impl Routing {
         let api::Empty = packet
             .decode()
             .map_err(|error| Error::new(Message::UpdatingRouting, error))?;
-        crate::e2e::trigger(&format!("{:?}", api::debug_id(packet.id())));
         Ok(())
     }
 }

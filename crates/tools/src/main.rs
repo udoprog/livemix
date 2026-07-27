@@ -5,6 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 
 mod generate;
+mod icon;
 
 // 3rdparty submodules and the path probed to confirm each is initialized.
 const FLAG_ICONS_DIR: &str = "3rdparty/flag-icons/flags/4x3";
@@ -24,6 +25,12 @@ const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
 // Generated, committed Sass name lists.
 const FLAGS_SCSS: &str = "crates/web/style/_flags_generated.scss";
 const ICONS_SCSS: &str = "crates/web/style/_icons_generated.scss";
+
+// The two renderings of livemix's icon: markup for the frontend's favicon, and
+// PNG for the tray, embedded into the binary by the module beside it.
+const FAVICON_SVG: &str = "crates/web/assets/favicon.svg";
+const TRAY_ICON_DIR: &str = "crates/livemix/assets/tray";
+const TRAY_ICONS_RS: &str = "crates/livemix/src/tray_icons.rs";
 
 /// Refresh the bundled datasets and the source/style files generated from them. With no
 /// subcommand it regenerates everything from the committed inputs.
@@ -46,6 +53,8 @@ enum Command {
     Iso3166,
     /// Regenerate the `locales` source module from the committed dataset.
     Locales,
+    /// Redraw livemix's icon: the tray pixmaps and the frontend's favicon.
+    Icons,
     /// Download the ISO 639-3 dataset into the bundled data file.
     DownloadLanguages,
     /// Download the ISO 3166-1 dataset into the bundled data file.
@@ -67,11 +76,13 @@ fn main() -> Result<()> {
             generate_iso3166(&root)?;
             generate_locales(&root)?;
             generate_scss(&root)?;
+            generate_icons(&root)?;
         }
         Some(Command::Scss) => generate_scss(&root)?,
         Some(Command::Iso639) => generate_iso639(&root, cli.mapping_path.as_deref())?,
         Some(Command::Iso3166) => generate_iso3166(&root)?,
         Some(Command::Locales) => generate_locales(&root)?,
+        Some(Command::Icons) => generate_icons(&root)?,
         Some(Command::DownloadLanguages) => download_languages(&root)?,
         Some(Command::DownloadCountries) => download_countries(&root)?,
         Some(Command::DownloadLocales) => download_locales(&root)?,
@@ -175,6 +186,146 @@ fn generate_locales(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Redraw livemix's icon everywhere it is used.
+///
+/// One drawing, two renderings. The tray gets a PNG per level per size, since a
+/// host wants a choice of sizes and the icon carries the level; the browser gets
+/// markup, which scales itself.
+///
+/// The favicon is drawn at `Level::Clear` rather than at whatever the DSP is
+/// doing. A tray icon is tinted because it is the only thing on screen saying
+/// so; a tab is not, and a tab going red while the page behind it already said
+/// as much would only be shouting. `Level::Clear` is the mixer's own colour, and
+/// matches `$success-color` in the stylesheet.
+fn generate_icons(root: &Path) -> Result<()> {
+    write_file(&root.join(FAVICON_SVG), &icon::svg(systray::Level::Clear))?;
+
+    let dir = root.join(TRAY_ICON_DIR);
+
+    for level in systray::Level::ALL {
+        for (size, png) in icon::pngs(level)? {
+            write_bytes(&dir.join(tray_icon_file(level, size)), &png)?;
+        }
+    }
+
+    write_file(&root.join(TRAY_ICONS_RS), &tray_icons_module())?;
+    Ok(())
+}
+
+/// Where one icon lands, relative to [`TRAY_ICON_DIR`].
+fn tray_icon_file(level: systray::Level, size: i32) -> String {
+    format!("{}-{size}.png", icon::name(level))
+}
+
+/// The module which embeds those PNGs and hands them to `systray`.
+///
+/// It carries no width or height: a PNG states its own size, and `from_png`
+/// reads it, so there is nothing here that could come to disagree with the file
+/// beside it.
+fn tray_icons_module() -> String {
+    use std::fmt::Write;
+
+    let mut o = String::new();
+
+    _ = writeln!(
+        o,
+        "//! livemix's tray icons, drawn by `cargo run -p tools -- icons`."
+    );
+    _ = writeln!(o, "//!");
+    _ = writeln!(
+        o,
+        "//! Generated; do not edit. The drawing is `crates/tools/src/icon.rs`,"
+    );
+    _ = writeln!(
+        o,
+        "//! which renders the same faders to the frontend's favicon in the same"
+    );
+    _ = writeln!(
+        o,
+        "//! pass. `systray` holds no opinion about what an icon looks like, so"
+    );
+    _ = writeln!(o, "//! this is where livemix states its own.");
+    _ = writeln!(o);
+    _ = writeln!(o, "use systray::{{Icons, Level, Pixmap}};");
+    _ = writeln!(o);
+    _ = writeln!(
+        o,
+        "/// The icon set to hand [`systray::Systray::with_icons`]."
+    );
+    _ = writeln!(o, "pub fn icons() -> Icons {{");
+    _ = writeln!(o, "    Icons::new()");
+
+    for level in systray::Level::ALL {
+        let name = icon::name(level);
+        _ = writeln!(
+            o,
+            "        .with(Level::{level:?}, decode(\"{name}\", &{}))",
+            name.to_uppercase()
+        );
+    }
+
+    _ = writeln!(o, "}}");
+    _ = writeln!(o);
+    _ = writeln!(
+        o,
+        "/// A PNG which does not decode is logged and left out rather than fatal."
+    );
+    _ = writeln!(
+        o,
+        "/// These are compiled in, so a failure is a mistake made at build time"
+    );
+    _ = writeln!(
+        o,
+        "/// and not a condition to handle; and a mixer which refused to start"
+    );
+    _ = writeln!(
+        o,
+        "/// over a picture would be the worst answer available to it."
+    );
+    _ = writeln!(
+        o,
+        "fn decode(level: &str, pngs: &[&'static [u8]]) -> Vec<Pixmap> {{"
+    );
+    _ = writeln!(o, "    pngs.iter()");
+    _ = writeln!(
+        o,
+        "        .filter_map(|png| match Pixmap::from_png(png) {{"
+    );
+    _ = writeln!(o, "            Ok(pixmap) => Some(pixmap),");
+    _ = writeln!(o, "            Err(error) => {{");
+    _ = writeln!(
+        o,
+        "                tracing::warn!(\"Tray icon for {{level}} did not decode: {{error}}\");"
+    );
+    _ = writeln!(o, "                None");
+    _ = writeln!(o, "            }}");
+    _ = writeln!(o, "        }})");
+    _ = writeln!(o, "        .collect()");
+    _ = writeln!(o, "}}");
+
+    for level in systray::Level::ALL {
+        _ = writeln!(o);
+        _ = writeln!(
+            o,
+            "static {}: [&[u8]; {}] = [",
+            icon::name(level).to_uppercase(),
+            icon::SIZES.len()
+        );
+
+        for size in icon::SIZES {
+            _ = writeln!(
+                o,
+                "    include_bytes!(\"../assets/tray/{}\"),",
+                tray_icon_file(level, size)
+            );
+        }
+
+        _ = writeln!(o, "];");
+    }
+
+    o
+}
+
 fn download_languages(root: &Path) -> Result<()> {
     write_file(&root.join(ISO639_TAB), &generate::download_table()?)
 }
@@ -193,9 +344,13 @@ fn read_input(root: &Path, relative: &str) -> Result<String> {
 }
 
 fn write_file(output: &Path, body: &str) -> Result<()> {
+    write_bytes(output, body.as_bytes())
+}
+
+fn write_bytes(output: &Path, body: &[u8]) -> Result<()> {
     // Skip rewriting unchanged content so we don't bump the mtime (which would retrigger
     // Trunk's file watcher into a rebuild loop) or create needless git churn.
-    if fs::read_to_string(output).is_ok_and(|existing| existing == body) {
+    if fs::read(output).is_ok_and(|existing| existing == body) {
         return Ok(());
     }
 

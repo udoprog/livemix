@@ -162,13 +162,29 @@ impl PeakHold {
 }
 
 /// A peak marker: the loudest value seen recently, held and then let go.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct PeakMarker {
     value: f32,
     /// Seconds since the marker was last pushed up. Accumulated rather than
     /// timestamped so the marker shares the frame clock driving the bar it sits
     /// above, and cannot drift away from it.
     held: f32,
+}
+
+impl Default for PeakMarker {
+    /// A marker that has seen nothing yet sits below anything it can be shown,
+    /// so the first level it is given is taken outright.
+    ///
+    /// Not the derived zero: these are dBFS, where zero is the *top* of the
+    /// scale, so a fresh meter would pin its marker to full scale and hold it
+    /// there — exactly the hanging marker the hold is written to avoid.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            value: f32::NEG_INFINITY,
+            held: 0.0,
+        }
+    }
 }
 
 impl PeakMarker {

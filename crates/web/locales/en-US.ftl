@@ -18,6 +18,7 @@ status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget }
 status-dsp-glitches = { $count } dropped cycles since the counters were reset. Click for details.
 status-meters = Meter settings
 status-clock = Graph clock — buffer size, sample rate and format
+status-startup = Start livemix when you log in
 
 ## Sessions (session_selector.rs, session_modal.rs)
 
@@ -203,6 +204,16 @@ clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
 clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits — pick Auto and apply to hand the graph back.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
+
+## Startup (startup_modal.rs)
+
+startup-title = Startup
+startup-enabled = Start when you log in
+startup-off = Off
+startup-on = On
+startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
+startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too — whichever of the two you use, this shows what is actually installed.
+startup-unsupported = livemix cannot install itself to start with the session on this system, so this can only be set up by hand.
 
 ## Realtime analyzer (rta.rs)
 

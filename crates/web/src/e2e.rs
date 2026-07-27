@@ -1,14 +1,28 @@
-use wasm_bindgen::prelude::*;
+//! Which page the surface is showing, published as `data-page` on the document
+//! body.
+//!
+//! This exists for the browser tests, which have to tell a page that has
+//! finished rendering from one still catching up. It is deliberately ordinary
+//! DOM state rather than a side channel into the application: there is no global
+//! object to install, nothing extra to ship to anyone who is not running the
+//! tests, and what a test reads is the same thing devtools shows.
+//!
+//! Nothing else is announced. Waiting for a *response* used to be announced here
+//! too, which put a line of test scaffolding in every request handler in the
+//! application and a string format on every websocket response. The tests retry
+//! their assertions instead, which waits on the result being asserted rather
+//! than on a proxy for it.
 
-#[wasm_bindgen]
-unsafe extern "C" {
-    // Notify that the given state is reached.
-    #[wasm_bindgen(js_namespace = e2e)]
-    pub(crate) fn page(s: &str);
+/// Record that `page` has rendered everything it has.
+pub(crate) fn page(page: &str) {
+    let Some(body) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.body())
+    else {
+        return;
+    };
 
-    // Notify that the given response has been received.
-    //
-    // This will only trigger one listener that is queued up.
-    #[wasm_bindgen(js_namespace = e2e)]
-    pub(crate) fn trigger(s: &str);
+    // Nothing in the application reads this back, so failing to write it is not
+    // worth reporting anywhere.
+    _ = body.set_attribute("data-page", page);
 }
