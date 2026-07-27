@@ -1048,6 +1048,9 @@ impl Component for App {
                     Press::Show | Press::ShowPlugin(_) | Press::ShowConfig(_) => {
                         open.insert(id);
                     }
+                    Press::Close => {
+                        open.remove(&id);
+                    }
                     // One window becomes another, in the box the first was in.
                     // The pair is remembered below so the manager can move it.
                     Press::Retarget(to) => {
@@ -1062,10 +1065,11 @@ impl Component for App {
                 };
 
                 // What this press asked to see, which is what gets brought
-                // forward. A toggle that has just put a window away asked for
-                // the opposite, so it names nothing.
+                // forward. A press that has just put a window away asked for the
+                // opposite, so it names nothing.
                 self.shown = match press {
                     Press::Retarget(to) => Some(to),
+                    Press::Close => None,
                     Press::Toggle if !open.contains(&id) => None,
                     _ => Some(id),
                 };

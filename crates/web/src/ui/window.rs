@@ -271,6 +271,13 @@ pub(crate) enum Press {
     Toggle,
     /// Open it, whatever it was doing.
     Show,
+    /// Put it away, whatever it was doing.
+    ///
+    /// Not a toggle: this is asked by things that are *finished* with a window —
+    /// its close button, or an action that consumed what it was showing — and a
+    /// toggle arriving when the window is somehow already closed would reopen
+    /// the very thing being dismissed.
+    Close,
     /// Open it on one particular effect.
     ShowPlugin(PluginId),
     /// Open the edit window on one particular strip.
@@ -380,6 +387,12 @@ impl OpenWindows {
     #[inline]
     pub(crate) fn show(&self, id: WindowId) {
         self.press.emit((id, Press::Show));
+    }
+
+    /// Put a window away. See [`Press::Close`].
+    #[inline]
+    pub(crate) fn close(&self, id: WindowId) {
+        self.press.emit((id, Press::Close));
     }
 
     /// Open the window for a host, or close it if it is already open.
@@ -2303,7 +2316,30 @@ impl WindowManager {
     /// One answer for the titlebar and the body alike; asking differently is how
     /// the buttons came to be missing from a panel plainly showing a strip.
     fn config_aim(&self) -> Option<ConfigTarget> {
-        self.config_target
+        let target = self.config_target?;
+        self.config_exists(target).then_some(target)
+    }
+
+    /// Whether what the edit window is aimed at is still in the model.
+    ///
+    /// A strip can be removed from anywhere: this window's own titlebar, the
+    /// strip's danger button, another browser entirely. What is left behind is
+    /// an aim at something that is gone — and the panel would draw a form for it
+    /// regardless, every field showing the fallback `Config::current` uses
+    /// before a target has loaded. Settings invented for a strip that no longer
+    /// exists, which is a worse answer than no form at all.
+    fn config_exists(&self, target: ConfigTarget) -> bool {
+        match target {
+            ConfigTarget::Port(id) => self.global.ports().borrow().get(&id).is_some(),
+            ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id).is_some(),
+            // A route outlives neither end of it.
+            ConfigTarget::BusInput(bus, port) => self
+                .global
+                .buses()
+                .borrow()
+                .get(&bus)
+                .is_some_and(|bus| bus.inputs.contains_key(&port)),
+        }
     }
 
     /// What a window is called in its titlebar and on its tab.
@@ -2877,6 +2913,13 @@ impl Component for WindowManager {
                         ConfigTarget::Bus(bus_id) => self.global.remove_bus(bus_id),
                         ConfigTarget::BusInput(..) => {}
                     }
+
+                    // Deleting from here is done with the window: it was open on
+                    // that strip, and what it would have left behind is an empty
+                    // panel saying to press a cog. Removing the *strip* from its
+                    // own danger button leaves the window up, because there the
+                    // window is not what the press was about.
+                    self.open_windows.close(WindowId::Config);
                 }
 
                 self.persist_layout();
@@ -3254,7 +3297,10 @@ impl Component for WindowManager {
                         self.rta_open = false;
                         self.close_rta();
                     }
-                    id => self.open_windows.toggle_window(id),
+                    // Closed, not toggled: a close button is only ever reachable
+                    // on a window that is up, and asking to toggle it is asking
+                    // for it back if that ever stops being true.
+                    id => self.open_windows.close(id),
                 }
 
                 true
