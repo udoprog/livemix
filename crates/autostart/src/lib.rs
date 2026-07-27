@@ -54,6 +54,7 @@ pub struct Autostart {
     id: String,
     name: String,
     description: String,
+    icon: Option<fn() -> Option<String>>,
     args: Vec<String>,
 }
 
@@ -70,6 +71,7 @@ impl Autostart {
             name: id.clone(),
             id,
             description: String::new(),
+            icon: None,
             args: Vec::new(),
         }
     }
@@ -83,6 +85,23 @@ impl Autostart {
     /// A one-line description, shown by desktops which have room for one.
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
+        self
+    }
+
+    /// Where to get the icon the entry names, by theme name rather than by path.
+    ///
+    /// A function rather than a name, and it may answer `None`. Whether an icon
+    /// is installed is a fact about the file system, and this crate holds no
+    /// such facts — every question it is asked goes to the platform at the time
+    /// it is asked, and this is one of them. Resolved once at construction
+    /// instead, an entry written later would name an icon that had since been
+    /// removed, or miss one installed since.
+    ///
+    /// Naming one that is not there is worse than naming none: a desktop listing
+    /// startup applications draws the broken-image placeholder rather than its
+    /// own generic icon.
+    pub fn with_icon(mut self, icon: fn() -> Option<String>) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -124,6 +143,11 @@ impl Autostart {
 
     pub(crate) fn description(&self) -> &str {
         &self.description
+    }
+
+    /// The icon to name, asked for now. See [`Self::with_icon`].
+    pub(crate) fn icon(&self) -> Option<String> {
+        self.icon?()
     }
 
     /// The full argv to install, which is this executable followed by the

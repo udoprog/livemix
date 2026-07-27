@@ -24,8 +24,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::desktop::{escape, exec};
 use crate::{Autostart, Status};
 
-/// Characters which end an argument unless it is quoted, per the Desktop Entry
-/// specification's Exec grammar.
 pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     let path = path(autostart)?;
 
@@ -131,6 +129,14 @@ fn entry(autostart: &Autostart) -> Result<String> {
     }
 
     writeln!(out, "Exec={}", exec(&argv))?;
+
+    // Only when there is one to name. An entry pointing at an icon that is not
+    // installed draws the broken-image placeholder in a startup-applications
+    // list, which is worse than the generic one an entry with no `Icon` gets.
+    if let Some(icon) = autostart.icon() {
+        writeln!(out, "Icon={}", escape(&icon))?;
+    }
+
     out.push_str("Terminal=false\n");
     // Written out explicitly so that re-enabling overwrites a `false` left
     // behind by GNOME, which disables an entry by rewriting this key rather
@@ -175,7 +181,22 @@ fn is_enabled(contents: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_enabled;
+    use super::{entry, is_enabled};
+    use crate::Autostart;
+
+    /// An entry names an icon only when there is one to name, and asks for it at
+    /// the moment it is written rather than when the `Autostart` was built.
+    #[test]
+    fn the_icon_is_named_only_when_there_is_one() {
+        let bare = Autostart::new("livemix");
+        assert!(!entry(&bare).unwrap().contains("Icon="));
+
+        let missing = Autostart::new("livemix").with_icon(|| None);
+        assert!(!entry(&missing).unwrap().contains("Icon="));
+
+        let installed = Autostart::new("livemix").with_icon(|| Some("livemix".to_owned()));
+        assert!(entry(&installed).unwrap().contains("\nIcon=livemix\n"));
+    }
 
     /// Both of the ways a desktop turns an entry off, and the case where it has
     /// left it on.

@@ -120,9 +120,15 @@ async fn run(args: Args) -> Result<()> {
     let mut app = Application::new(listener).with_config_path(&db);
 
     if let Some(args) = autostart_args(&args) {
+        // The icon is asked for when an entry is written, not now: `--install`
+        // may be run, or undone, while this is running. The two entries are
+        // separate installations — one says livemix exists, the other says to
+        // launch it at login — but there is only one icon, so the autostart
+        // entry wears it whenever it has been provided.
         app = app.with_autostart(
             Autostart::new("livemix")
                 .with_description("Low-latency PipeWire mixer")
+                .with_icon(livemix::install::installed_icon)
                 .with_args(args),
         );
     }

@@ -52,6 +52,21 @@ pub fn install() -> Result<Vec<PathBuf>> {
     Ok(vec![entry, icon])
 }
 
+/// The icon's theme name, if it is actually installed.
+///
+/// What an entry needs is the *name*, which a theme resolves; but naming one
+/// that was never installed is worse than naming none at all, since a desktop
+/// then draws the broken-image placeholder rather than its generic icon. So the
+/// question is asked of the file system, at the moment an entry is about to be
+/// written rather than once at startup — `livemix --install` may well have been
+/// run since, and this is a file anything outside the process can remove.
+///
+/// Only this module can answer it: the name and the location are its.
+pub fn installed_icon() -> Option<String> {
+    let installed = data_home().is_ok_and(|data| icon_path(&data).is_file());
+    installed.then(|| ID.to_owned())
+}
+
 /// Remove both files, reporting the ones that were actually there.
 ///
 /// A file that is already gone is not an error: `--uninstall` is a statement
