@@ -1,22 +1,54 @@
 @use 'sass:color';
 @use 'variables' as *;
 
-// Top-right dock: a right-hand grid column that holds docked panels and
-// collapses to nothing when empty.
+// A dock: a column of the workspace row that holds docked panels and collapses
+// to nothing when empty. There are two, and between them they are the
+// workspace — the right one is given a share of the viewport and the left takes
+// whatever that leaves over.
 .window-dock {
-    grid-area: dock;
-    align-self: start;
-    justify-self: end;
     position: relative;
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 0.5em;
     padding: 0.5em;
+    min-width: 0;
+    min-height: 0;
     max-width: 100vw;
-    max-height: 100%;
     overflow: auto;
     z-index: 500;
 
+    // Without a width of its own the right dock is sized by what it holds,
+    // which is the arrangement a dock that has never been dragged is in. Once
+    // dragged it is given a percentage inline, and the browser is what holds
+    // that share through a window resize.
+    // The sides are each given their own share of the viewport, inline, and
+    // neither is ever defined in terms of the other. The centre takes what they
+    // leave over, which is what makes it the surface rather than a panel.
+    &-left,
+    &-right {
+        flex: 0 0 auto;
+    }
+
+    &-center {
+        flex: 1 1 0;
+    }
+
+    // Panels share the height of the dock they are in; one that has been given a
+    // height of its own keeps it (set inline), and the dock scrolls when the
+    // heights it is holding do not fit.
+    > .window {
+        flex: 1 1 auto;
+        min-height: 6rem;
+
+        &.window-minimized {
+            flex: 0 0 auto;
+            min-height: 0;
+        }
+    }
+
+    // On the edge each side dock shares with the centre: the left dock's is on
+    // its right, the right dock's on its left.
     &-resize {
         position: absolute;
         inset: 0 auto 0 0;
@@ -24,39 +56,72 @@
         z-index: 3;
         cursor: ew-resize;
 
-        &:hover {
-            background: rgba($primary-color, 0.22);
+        // The edge draws itself only while it is being pointed at or moved.
+        // Without the docks' borders there is nothing to say an edge can be
+        // dragged at all, and a line standing permanently down every one of them
+        // would be the chrome that was just taken away.
+        &::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 50%;
+            border-left: 2px dotted rgba($light-text-color, 0.4);
+            opacity: 0;
+        }
+
+        &:hover::before {
+            opacity: 1;
         }
     }
 
-    &-dragging {
+    &-left &-resize {
+        inset: 0 0 0 auto;
+    }
+
+    // Held visible for the length of the drag: the catcher that captures the
+    // pointer is over the whole viewport, so nothing is hovering the handle any
+    // more once the edge is actually moving.
+    &-resizing &-resize::before {
+        opacity: 1;
+    }
+
+    // The dock a drag is currently offering to put the window in.
+    &-targeted {
         min-width: min(20rem, calc(100vw - 1rem));
         min-height: 5rem;
         outline: 1px dashed rgba($primary-color, 0.55);
         outline-offset: -0.5em;
     }
 
+    // Tall enough to be aimed at rather than merely noticed: a hairline between
+    // two panels is a target the pointer has to already be exactly on, and a
+    // drop that misses puts the window somewhere it was not being dropped.
     &-drop-slot {
-        flex: 0 0 0.3rem;
+        flex: 0 0 2rem;
         width: 100%;
+        border: 1px dashed $primary-color;
         border-radius: $border-radius;
-        background: $primary-color;
+        background: rgba($primary-color, 0.3);
         box-shadow: 0 0 0.5rem rgba($primary-color, 0.75);
         pointer-events: none;
     }
 }
 
 .window {
+    // Relative so a docked window's bottom-edge handle has something to be
+    // positioned against; a floating one is fixed and brings its own.
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
     background: $input-background;
-    border: 1px solid $table-border;
-    border-radius: $border-radius;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     overflow: hidden;
 
+    // Chrome is for windows that are over something. A docked panel is not: it
+    // is set into the surface, and a border and a tinted titlebar around every
+    // one of them only draws boxes around the parts of one screen.
     &-floating {
         // Positioned against the viewport; left/top are set inline as the user
         // drags. Sits above the dock and page content.
@@ -65,6 +130,14 @@
         min-height: 12rem;
         max-width: 100vw;
         max-height: 100vh;
+        border: 1px solid $table-border;
+        border-radius: $border-radius;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+
+        > .window-title {
+            background: color.scale($input-background, $lightness: -25%);
+            border-bottom: 1px solid $table-border;
+        }
     }
 
     &-dragging {
@@ -87,8 +160,6 @@
     align-items: center;
     gap: 0.5em;
     padding: 0.25em 0.5em;
-    background: color.scale($input-background, $lightness: -25%);
-    border-bottom: 1px solid $table-border;
     font-weight: bold;
     user-select: none;
     cursor: grab;
@@ -124,8 +195,20 @@
         opacity: 1;
         background: rgba(255, 255, 255, 0.1);
     }
+
+    // A titlebar button that is not an action but a state: the mixer's Edit
+    // stays lit for as long as the surface is unlocked, which is the only thing
+    // saying that it is.
+    &.active {
+        opacity: 1;
+        background: rgba($primary-color, 0.35);
+        --icon-color: #{$light-text-color};
+    }
 }
 
+// A window's own edges say what they do with the cursor alone. Only the docks
+// draw themselves, because only they divide the screen: a window edge sits at
+// the boundary of something already visible, where a dock's is the boundary.
 .window-resize-handle {
     position: absolute;
     z-index: 2;

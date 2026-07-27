@@ -16,7 +16,6 @@ status-dsp-open = DSP cycle times and health — click for details
 status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
 status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has — the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
 status-dsp-glitches = { $count } dropped cycles since the counters were reset. Click for details.
-status-settings = Settings — meters, graph clock and startup
 status-clock = Buffer size — click to pick one, which is applied to the graph straight away
 status-clock-at = Buffer size, currently { $frames } — click to pick another, which is applied to the graph straight away
 
@@ -75,19 +74,8 @@ dsp-health-output-inactive-hint = An output port took no part in the cycle becau
 
 ## Mixer (mix.rs, including its toolbar)
 
-mix-show = Show:
-mix-show-inputs = Inputs
-mix-show-inputs-hint = Show the input ports
-mix-show-outputs = Outputs
-mix-show-outputs-hint = Show the output ports
-mix-show-buses = Buses
-mix-show-buses-hint = Show the buses
-mix-edit = Edit
 mix-edit-hint = Unlock the surface: add, remove and drag strips into place
 mix-editing-hint = Lock the surface again
-mix-page-size = Per page:
-mix-page-size-hint = How many strips a group shows at a time
-mix-page-all = All
 mix-page-previous = Previous strips — page { $page } of { $pages }
 mix-page-next = More strips — page { $page } of { $pages }
 mix-group-buses = Buses
@@ -215,6 +203,31 @@ startup-enabled-hint = Installs livemix into your desktop's startup applications
 startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too — whichever of the two you use, this shows what is actually installed.
 startup-unsupported = livemix cannot install itself to start with the session on this system, so this can only be set up by hand.
 
+## Mixer settings (settings.rs)
+
+mixer-title = Mixer
+mixer-settings-hint = What the mixer is showing — which strips, and how many of each at a time
+mixer-hint = Which groups of strips are on the surface, and how many of each it shows at a time. Every group is independent, so the mixer can be narrowed to exactly what is being worked on. This belongs to the session rather than to the machine: two people on one mixer are expected to be looking at different parts of it.
+mixer-hidden = Hidden
+mixer-shown = Shown
+mixer-inputs = Input ports
+mixer-inputs-hint = The strips for ports carrying audio into livemix
+mixer-buses = Buses
+mixer-buses-hint = The strips for the mixes livemix makes
+mixer-outputs = Output ports
+mixer-outputs-hint = The strips for ports carrying audio out of livemix
+mixer-page-size = Per page
+mixer-page-size-hint = How many strips a group shows at a time. Turning to another page leaves every other group where it is.
+mixer-page-all = All
+
+## Layout (settings.rs)
+
+layout-title = Layout
+layout-hint = How the surface is arranged — which windows are open, where they are docked and how big they are — is set by moving the windows themselves, and is remembered per session. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
+layout-reset = Reset the layout
+layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
+layout-reset-action = Reset
+
 ## Realtime analyzer (rta.rs)
 
 rta-waiting = Waiting for audio…
@@ -291,6 +304,7 @@ eq-remove-band = Remove this band
 
 ## Window manager (ui/window.rs)
 
+window-mix = Mix
 window-rta = RTA
 window-settings = Settings
 window-fx-port = FX · { $direction } · { $name }
@@ -301,6 +315,7 @@ window-minimize = Minimize
 window-expand = Expand
 window-close = Close
 window-resize-dock = Resize dock
+window-resize-height = Drag to change this panel's height
 
 ## Routing and graph pages (routing.rs, graph_links.rs)
 

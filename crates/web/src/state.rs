@@ -1867,6 +1867,12 @@ impl Global {
 
         stored.borrow_mut().insert(key.to_owned(), payload.clone());
 
+        // Announced as well as stored, for the same reason it is stored at all:
+        // nothing is coming back to announce it. Whoever keeps one of these
+        // settings decoded is watching this topic, so leaving it out is the
+        // surface that made the change being the one place it does not reach.
+        self.config_changed(Change::One(key.to_owned()));
+
         self.send(
             Message::UpdatingConfig,
             api::SetConfigRequest {

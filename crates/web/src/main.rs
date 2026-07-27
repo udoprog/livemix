@@ -22,13 +22,13 @@ use yew_router::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
-use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, use_changes};
+use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, Listener, use_changes};
 use crate::ui::{
     ContextMenu, ErrorBox, LanguageSelector, OpenWindows, SessionSelector, WindowId, WindowManager,
 };
 
 use self::components::{
-    Band, ClockStatus, DspModal, GraphLinks, Load, MeterConfig, Mix, MixConfig, MixView, NavExtra,
+    Band, ClockStatus, DspModal, GraphLinks, Load, MeterConfig, MixConfig, MixView, NavExtra,
     NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
@@ -73,6 +73,10 @@ enum Msg {
     ToggleWindow((WindowId, Option<api::PluginId>)),
     /// Replace the open windows with the set restored from the layout.
     SetOpenWindows(Rc<BTreeSet<WindowId>>),
+    /// An application-level setting moved, from wherever. Which one is not
+    /// worth distinguishing: the three kept decoded here are read back out of
+    /// the model together.
+    ConfigChanged,
     /// Change what the mixer is showing, and remember it.
     SetMixConfig(MixConfig),
     /// Unlock or lock the mixer for rearranging.
@@ -195,6 +199,10 @@ struct App {
     output_samples: ws::Listener,
     #[allow(dead_code)]
     spectra: ws::Listener,
+    /// Watches the application settings this component keeps decoded. Held
+    /// because dropping a listener is how you stop watching.
+    #[allow(dead_code)]
+    config: Listener<Change<String>>,
     open: bool,
     ready: bool,
     bump_when_ready: bool,
@@ -250,6 +258,50 @@ impl App {
         self.global.join_session(session_id);
     }
 
+    /// Re-read the application settings this component keeps decoded, reporting
+    /// whether any of them moved.
+    ///
+    /// Decoded once here rather than in each of the dozens of meters, in the
+    /// mixer, and in the pages that edit them. Read back out of the model rather
+    /// than off whatever announced the change, because a change this client made
+    /// is never reported back to it — the server stamps every report with the
+    /// channel that caused it and a client drops its own. A local write and
+    /// somebody else's therefore have to arrive by the same door, or the surface
+    /// that made one of them is the only place it never reaches.
+    fn reload_configs(&mut self) -> bool {
+        let (meters, graph) = {
+            let configs = self.global.configs().borrow();
+
+            (
+                configs
+                    .get(MeterConfig::KEY)
+                    .and_then(|payload| MeterConfig::decode(payload))
+                    .unwrap_or_default(),
+                configs
+                    .get(api::GraphConfig::KEY)
+                    .and_then(|payload| api::GraphConfig::decode(payload))
+                    .unwrap_or_default(),
+            )
+        };
+
+        // Which strips are on show is one person's view of a mixer everyone is
+        // sharing, so it is the one of the three kept per session.
+        let mix = self
+            .global
+            .session_configs()
+            .borrow()
+            .get(MixConfig::KEY)
+            .and_then(|payload| MixConfig::decode(payload))
+            .unwrap_or_default();
+
+        let changed = self.meters != meters || self.graph != graph || self.mix != mix;
+
+        self.meters = meters;
+        self.graph = graph;
+        self.mix = mix;
+        changed
+    }
+
     /// Close a host's editor when that host no longer exists.
     fn close_plugin_window(&mut self, host: api::ChainHost) {
         let mut open = (*self.open_windows).clone();
@@ -294,6 +346,14 @@ impl Component for App {
         // failure rather than handing the plumbing back to whoever asked.
         let errors = ErrorSink::new(link.callback(Msg::Error));
 
+        let global = Global::new(errors.clone());
+
+        // A change this client made is never reported back to it, so a local
+        // write announces itself on this topic instead. Without it the settings
+        // decoded here would only ever move on somebody else's edit, and the
+        // surface that made the change would be the one place it did not reach.
+        let config = global.on_config(link.callback(|_| Msg::ConfigChanged));
+
         Self {
             service,
             open_channel: ws::Request::default(),
@@ -301,11 +361,12 @@ impl Component for App {
             state_update,
             output_samples,
             spectra,
+            config,
             open: matches!(state_current, ws::State::Open),
             ready: false,
             bump_when_ready: false,
             error: None,
-            global: Global::new(errors.clone()),
+            global,
             samples: GlobalSamples::new(),
             l10n: L10n::new(l10n::load()),
             errors,
@@ -627,27 +688,6 @@ impl Component for App {
                         payload,
                         scope,
                     }) => {
-                        // Meter settings are read by every meter on screen, so
-                        // they are decoded once here and passed down as a value
-                        // rather than re-parsed per meter per frame. A payload
-                        // this build cannot read leaves the defaults in place.
-                        if key == MeterConfig::KEY {
-                            self.meters = MeterConfig::decode(&payload).unwrap_or_default();
-                        }
-
-                        // Likewise read once here rather than in the mixer: it is
-                        // a stored setting, and this is where stored settings are
-                        // decoded and handed down.
-                        if key == MixConfig::KEY {
-                            self.mix = MixConfig::decode(&payload).unwrap_or_default();
-                        }
-
-                        // The one setting the server acts on as well, which is
-                        // why its shape is defined in `api` rather than here.
-                        if key == api::GraphConfig::KEY {
-                            self.graph = api::GraphConfig::decode(&payload).unwrap_or_default();
-                        }
-
                         // Kept apart so that leaving a session can drop
                         // everything it was showing without having to know
                         // which of the settings were its.
@@ -662,6 +702,11 @@ impl Component for App {
                                     .insert(key, payload);
                             }
                         }
+
+                        // Read back out of the store rather than off the event,
+                        // so a change reported from elsewhere and one made here
+                        // land by the same door. See `reload_configs`.
+                        _ = self.reload_configs();
                     }
                     api::StateEvent::SessionUpdated(api::SessionUpdatedEvent { session_id }) => {
                         // Its name and colours follow as their own events, so a
@@ -1025,6 +1070,7 @@ impl Component for App {
                 self.open_windows = open;
                 true
             }
+            Msg::ConfigChanged => self.reload_configs(),
             Msg::SetMixConfig(mix) => {
                 if self.mix == mix {
                     return false;
@@ -1083,17 +1129,13 @@ impl Component for App {
             let onwebsocketerror = onwebsocketerror.clone();
             let l10n = l10n.clone();
 
-            match route {
-                Route::Mix => {
-                    html! {
-                        <Mix {ready} {onwebsocketerror} />
-                    }
-                }
-                Route::MixBus { bus_id } => {
-                    html! {
-                        <Mix {ready} bus={bus_id} {onwebsocketerror} />
-                    }
-                }
+            // The mixer is a window rather than a page: it is docked, moved and
+            // popped out like everything else on the surface, so the window
+            // manager renders it and the route only says which mixer it is
+            // showing. There is no `main` at all on those routes — an empty one
+            // would still be a column between the two docks.
+            let content = match route {
+                Route::Mix | Route::MixBus { .. } => return html!(),
                 Route::Routing => html! {
                     <Routing {ready} {onwebsocketerror} />
                 },
@@ -1123,7 +1165,9 @@ impl Component for App {
                         <div id="content" class="page banner danger">{l10n.text("not-found")}</div>
                     }
                 }
-            }
+            };
+
+            html! { <main>{content}</main> }
         });
 
         let open_windows = OpenWindows::new(
@@ -1173,17 +1217,19 @@ impl Component for App {
                                     onsetsession={ctx.link().callback(Msg::JoinSession)}
                                 />
 
-                                <main>
-                                    <Switch<Route> render={switch} />
-                                </main>
-
+                                // The routed page sits between the two docks, so
+                                // it is handed to the manager rather than placed
+                                // beside it: the workspace is one row, and what
+                                // shares it has to be laid out together.
                                 <WindowManager
                                     meters={self.meters}
                                     graph={self.graph}
                                     session={self.session}
                                     {ready}
                                     onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}
-                                />
+                                >
+                                    <Switch<Route> render={switch} />
+                                </WindowManager>
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
@@ -1227,7 +1273,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // watches the sessions itself.
     use_changes(|on| global.on_timings(on));
     use_changes(|on| global.on_clock(on));
-    let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
 
     // Whether the error detail popover is open. Starts closed on every new error:
     // an error is worth showing, not worth interrupting for.
@@ -1285,16 +1330,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         ("signal", "success", l10n.text("status-connected"))
     } else {
         ("signal-slash", "danger", l10n.text("status-disconnected"))
-    };
-
-    // The settings are a window rather than a dialog, so the button that opens
-    // it also closes it, and is lit while it is up: it is a thing on screen
-    // being toggled, not a thing being summoned.
-    let settings_open = windows.is_settings_open();
-
-    let on_settings = {
-        let windows = windows.clone();
-        Callback::from(move |_: MouseEvent| windows.toggle_settings())
     };
 
     // Cycle times and glitch counters are worth a glance, not a permanent row
@@ -1414,18 +1449,15 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
             {dsp}
 
-            <span
-                class="item-inline clickable"
-                title={l10n.text("status-settings")}
-                aria-pressed={settings_open.to_string()}
-                onclick={on_settings}
-            >
-                <span class={classes!("icon", "cog-6-tooth", settings_open.then_some("primary"))} />
+            // Pushed to the far end of the bar: which session this browser is
+            // looking through and which language it is reading are choices about
+            // this browser, not readings from the running system, so they are
+            // kept away from the indicators that are.
+            <span class="status-end">
+                <SessionSelector current={props.session} onselect={props.onsetsession.clone()} />
+
+                <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
             </span>
-
-            <SessionSelector current={props.session} onselect={props.onsetsession.clone()} />
-
-            <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
         </status>
     }
 }

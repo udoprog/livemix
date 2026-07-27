@@ -1,18 +1,26 @@
-//! A small window manager for the top-right of the app, modelled on the X32's
+//! A small window manager for the app's workspace, modelled on the X32's
 //! on-screen display area.
 //!
-//! [`WindowManager`] hosts a set of panels that live *docked* in a top-right
-//! region and can be *popped out* into a floating, draggable window (and popped
-//! back in), or minimized into a title at its dock position. Which panels exist
-//! is derived from application state, the RTA is shown whenever any channel has
-//! analysis enabled, and plugin windows are opened by their strip, while
-//! geometry, placement, minimize state, and stacking order are persisted as the
-//! mixer layout.
+//! [`WindowManager`] hosts a set of panels that live *docked* in one of two
+//! docks, or are *popped out* into a floating, draggable window (and popped back
+//! in), or minimized into a title at their dock position. Which panels exist is
+//! derived from application state — the mixer is shown on the mix routes, the
+//! RTA whenever any channel has analysis enabled, and plugin windows are opened
+//! by their strip — while geometry, placement, minimize state, and stacking
+//! order are persisted as the mixer layout.
+//!
+//! The two docks are one decision, not two: the right dock is given a share of
+//! the viewport and the left takes whatever that leaves over, so between them
+//! they are the workspace. Storing that share as a percentage rather than as
+//! pixels is what keeps it a share — the browser holds the invariant through a
+//! window resize without anything here being told about it.
 //!
 //! Dragging reuses the full-viewport "catcher" idiom already used by the
 //! context and control-group menus: while a drag is in progress a transparent
 //! overlay captures `mousemove`/`mouseup`, so no manual event-listener
-//! lifecycle is needed.
+//! lifecycle is needed. The one listener this does keep is on the browser
+//! window's own resize, because a floating window is placed against a viewport
+//! that can shrink out from under it.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -21,18 +29,30 @@ use std::rc::Rc;
 use api::{BusId, ChainHost, PluginId, PortId, SessionId};
 use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
+use yew_router::history::Location;
+use yew_router::scope_ext::{LocationHandle, RouterScopeExt};
 
-use crate::components::{Attack, MeterConfig, Plugins, Release, Rta, Settings, SettingsTab};
+use crate::Route;
+use crate::components::{
+    Attack, MeterConfig, Mix, MixView, Plugins, Release, Rta, Settings, SettingsTab,
+};
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
+///
+/// The order of the variants is the order windows break ties in, both for
+/// stacking and for their position in a dock, so the mixer leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum WindowId {
+    /// The mixing surface itself.
+    Mix,
     /// The realtime analyzer.
     Rta,
     /// The plugin chains of one host.
@@ -41,13 +61,90 @@ pub(crate) enum WindowId {
     Settings,
 }
 
+/// Which of the three docks a window lives in when it is not floating.
+///
+/// The sides are given a share of the viewport each and hold panels; the centre
+/// takes everything they leave over and is where the mixer lives, which is what
+/// makes it the surface rather than a panel beside one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DockSide {
+    Left,
+    Center,
+    #[default]
+    Right,
+}
+
+impl DockSide {
+    /// In the order they are laid out across the workspace.
+    const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
+
+    /// The order a drag is offered them in. The sides are asked first, so the
+    /// corner where a side's strip meets the centre's edge band belongs to the
+    /// side: the strip is a region aimed at, the band is one passed through on
+    /// the way to it.
+    const HIT_ORDER: [Self; 3] = [Self::Left, Self::Right, Self::Center];
+
+    /// The class that places this dock in the workspace row.
+    fn class(self) -> &'static str {
+        match self {
+            DockSide::Left => "window-dock-left",
+            DockSide::Center => "window-dock-center",
+            DockSide::Right => "window-dock-right",
+        }
+    }
+
+    /// Where this dock keeps its stored width, if it has one. The centre has
+    /// none: it is what the sides leave over, and a number of its own would be
+    /// a second answer to a question already settled.
+    fn width_index(self) -> Option<usize> {
+        match self {
+            DockSide::Left => Some(0),
+            DockSide::Center => None,
+            DockSide::Right => Some(1),
+        }
+    }
+
+    /// Whether a drag at this point over the workspace is asking to be docked
+    /// here, given how far in from this dock's edge `band` reaches.
+    ///
+    /// Measured against the workspace rather than against the dock's own box, so
+    /// that a dock which is not on screen can still be aimed at without a drag
+    /// having to make three empty docks appear first.
+    ///
+    /// What the bands are for is a *deadzone*: the docks are the entire
+    /// workspace, so a drop offered wherever the pointer happened to be made
+    /// undocking by dragging impossible — a window came out of a dock and was
+    /// immediately over the region that would put it straight back. The centre
+    /// provides that deadzone by claiming only its top and bottom edges, which
+    /// leaves the whole middle of the screen free to drag through. That is why
+    /// the sides do not need to be narrow: each takes the entire strip it
+    /// occupies, so a window is dropped into one by pulling it roughly over
+    /// where it is going rather than all the way to the edge of the screen.
+    fn contains_pointer(self, rect: &web_sys::DomRect, x: f64, y: f64, band: f64) -> bool {
+        if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() {
+            return false;
+        }
+
+        match self {
+            DockSide::Left => x <= rect.left() + band,
+            DockSide::Right => x >= rect.right() - band,
+            DockSide::Center => y <= rect.top() + band || y >= rect.bottom() - band,
+        }
+    }
+}
+
 const LAYOUT_KEY: &str = "layout";
 
 /// Where the windows are is the clearest thing a session owns: joining one is
 /// meant to put the surface back the way that session left it.
 const LAYOUT_SCOPE: api::ConfigScope = api::ConfigScope::Session;
 
-const LAYOUT_VERSION: u32 = 1;
+/// Bumped when a stored layout would be read wrongly rather than merely
+/// incompletely. Version 2 is where the dock's width stopped being a pixel
+/// count and became a share of the viewport: a `600` read as a percentage is
+/// not a smaller dock, it is the whole screen.
+const LAYOUT_VERSION: u32 = 2;
 
 /// Which of the deliberately-opened windows are open, and how to open one.
 ///
@@ -153,9 +250,62 @@ impl OpenWindows {
 }
 
 impl WindowId {
+    /// Where a window starts life, and the box it is given the first time it is
+    /// popped out. A settings page is paragraphs of explanation where an
+    /// analyzer is a graph, so one size for all of them is wrong for at least
+    /// one of them.
+    fn default_ui(self) -> WinUi {
+        let (width, height) = match self {
+            WindowId::Settings => (768.0, 672.0),
+            WindowId::Mix => (1024.0, 720.0),
+            WindowId::Rta | WindowId::Plugins(_) => (672.0, 608.0),
+        };
+
+        WinUi {
+            dock: self.default_dock(),
+            width,
+            height,
+            dock_height: self.dock_height_hint(),
+            ..WinUi::default()
+        }
+    }
+
+    /// The dock a window opens in. The mixer is the surface rather than a panel
+    /// beside it, so it takes the centre, which is everything the sides leave
+    /// over.
+    fn default_dock(self) -> DockSide {
+        match self {
+            WindowId::Mix => DockSide::Center,
+            _ => DockSide::Right,
+        }
+    }
+
+    /// The height a window is given when it first appears in a dock.
+    ///
+    /// A panel opening into a share of whatever its neighbours were using is a
+    /// panel whose size is decided by what else happens to be open, so each
+    /// says what it needs instead. The mixer is the exception and answers
+    /// `None`: it is the surface, and in the centre it takes the room.
+    fn dock_height_hint(self) -> Option<f64> {
+        match self {
+            WindowId::Mix => None,
+            WindowId::Settings => Some(560.0),
+            WindowId::Rta => Some(440.0),
+            WindowId::Plugins(_) => Some(520.0),
+        }
+    }
+
+    /// Whether the window offers a close button. The mixer does not: it is on
+    /// screen because the route says so, and a button that put it away would be
+    /// offering a state the address bar would immediately contradict.
+    fn closable(self) -> bool {
+        !matches!(self, WindowId::Mix)
+    }
+
     /// The title shown in the window's titlebar.
     fn title(self, global: &Global, l10n: &L10n) -> String {
         match self {
+            WindowId::Mix => l10n.text("window-mix"),
             WindowId::Rta => l10n.text("window-rta"),
             WindowId::Settings => l10n.text("window-settings"),
             WindowId::Plugins(ChainHost::Port { id }) => {
@@ -183,14 +333,27 @@ impl WindowId {
 struct WinUi {
     /// Whether the window is popped out into a floating box (vs docked).
     floating: bool,
+    /// Which dock the window sits in, and which one its minimized title sits
+    /// in. Kept while floating so that docking it again puts it back where it
+    /// came from.
+    dock: DockSide,
     /// The floating box's top-left in viewport pixels. Only meaningful while
-    /// `floating`; seeded from the docked rect on pop-out.
+    /// `floating`; a window that has never been placed is centred on pop-out.
     x: f64,
     y: f64,
     /// Floating dimensions are application state rather than native CSS resize
     /// state, so moving or rerendering a window cannot reset them.
     width: f64,
     height: f64,
+    /// Whether `width`/`height` were chosen by hand. Until they are, a pop-out
+    /// is sized from the window's own hint, which is what lets the settings
+    /// pages open wider than an analyzer without either of them ever forgetting
+    /// a size that was set deliberately.
+    sized: bool,
+    /// An explicit height for the window while docked. `None` leaves it sharing
+    /// the dock with its neighbours, which is the arrangement a dock that has
+    /// never been adjusted is in.
+    dock_height: Option<f64>,
     /// Whether only this window's title is shown in the dock.
     minimized: bool,
     /// Position among windows in the dock, including minimized titles. This is
@@ -204,10 +367,13 @@ impl Default for WinUi {
     fn default() -> Self {
         Self {
             floating: false,
+            dock: DockSide::Right,
             x: 96.0,
             y: 96.0,
             width: 672.0,
             height: 608.0,
+            sized: false,
+            dock_height: None,
             minimized: false,
             dock_order: 0,
             z: 0,
@@ -223,10 +389,13 @@ struct StoredLayout {
     rta_attack: Attack,
     #[serde(default)]
     rta_release: Release,
-    /// Explicit dock width after the user has resized it. Older layouts retain
-    /// the content-sized dock by leaving this absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    dock_width: Option<f64>,
+    /// Each side dock's share of the viewport, as a percentage. Independent of
+    /// each other: the centre is what they leave over, so neither side is ever
+    /// defined in terms of the other.
+    #[serde(default = "default_dock_percent")]
+    left_dock_percent: f64,
+    #[serde(default = "default_dock_percent")]
+    right_dock_percent: f64,
     /// The settings page on show. Here rather than in the settings window
     /// itself because a session is meant to put the surface back exactly as it
     /// was left, and because two clients in one session should be reading the
@@ -239,6 +408,7 @@ struct StoredLayout {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum StoredWindowKind {
+    Mix,
     Rta,
     PortPlugins,
     BusPlugins,
@@ -251,16 +421,23 @@ struct StoredWindow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     /// Whether a window that is opened by a press is open. The RTA's presence
-    /// remains derived from whether any mixer strip has analysis enabled, so it
-    /// is the one window this says nothing about.
+    /// remains derived from whether any mixer strip has analysis enabled and
+    /// the mixer's from the route, so those two are the windows this says
+    /// nothing about.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
     floating: bool,
+    #[serde(default)]
+    dock: DockSide,
     minimized: bool,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dock_height: Option<f64>,
     #[serde(default)]
     dock_order: u32,
     z: u32,
@@ -269,6 +446,7 @@ struct StoredWindow {
 impl StoredWindow {
     fn from_ui(id: WindowId, ui: WinUi, open: bool) -> Self {
         let (kind, id) = match id {
+            WindowId::Mix => (StoredWindowKind::Mix, None),
             WindowId::Rta => (StoredWindowKind::Rta, None),
             WindowId::Settings => (StoredWindowKind::Settings, None),
             WindowId::Plugins(ChainHost::Port { id }) => {
@@ -284,11 +462,14 @@ impl StoredWindow {
             id,
             open,
             floating: ui.floating,
+            dock: ui.dock,
             minimized: ui.minimized,
             x: ui.x,
             y: ui.y,
             width: ui.width,
             height: ui.height,
+            sized: ui.sized,
+            dock_height: ui.dock_height,
             dock_order: ui.dock_order,
             z: ui.z,
         }
@@ -297,6 +478,7 @@ impl StoredWindow {
     fn into_ui(self) -> Option<(WindowId, WinUi, bool)> {
         let open = self.open;
         let id = match self.kind {
+            StoredWindowKind::Mix => WindowId::Mix,
             StoredWindowKind::Rta => WindowId::Rta,
             StoredWindowKind::Settings => WindowId::Settings,
             StoredWindowKind::PortPlugins => {
@@ -309,41 +491,60 @@ impl StoredWindow {
             }
         };
 
-        let (viewport_width, viewport_height) = viewport_size();
-        let width = finite_or(self.width, WinUi::default().width)
-            .max(MIN_FLOATING_WIDTH)
-            .min(viewport_width.max(1.0));
-        let height = finite_or(self.height, WinUi::default().height)
-            .max(MIN_FLOATING_HEIGHT)
-            .min(viewport_height.max(1.0));
+        let default = id.default_ui();
+        let viewport = viewport_size();
 
         Some((
             id,
-            WinUi {
-                floating: self.floating,
-                minimized: self.minimized,
-                x: finite_or(self.x, 0.0).clamp(0.0, (viewport_width - width).max(0.0)),
-                y: finite_or(self.y, 0.0).clamp(0.0, (viewport_height - height).max(0.0)),
-                width,
-                height,
-                dock_order: self.dock_order,
-                z: self.z,
-            },
+            contained(
+                WinUi {
+                    floating: self.floating,
+                    dock: self.dock,
+                    minimized: self.minimized,
+                    x: finite_or(self.x, default.x),
+                    y: finite_or(self.y, default.y),
+                    width: finite_or(self.width, default.width),
+                    height: finite_or(self.height, default.height),
+                    sized: self.sized,
+                    dock_height: self.dock_height.filter(|height| height.is_finite()).map(
+                        |height| height.clamp(MIN_DOCK_HEIGHT, viewport.1.max(MIN_DOCK_HEIGHT)),
+                    ),
+                    dock_order: self.dock_order,
+                    z: self.z,
+                },
+                viewport,
+            ),
             open,
         ))
     }
 }
 
 /// A layout as it is applied. Its default is the surface as it ships, which is
-/// what a session that has never been arranged is showing.
-#[derive(Debug, Default, PartialEq)]
+/// what a session that has never been arranged is showing, and what the reset
+/// button puts back.
+#[derive(Debug, PartialEq)]
 struct DecodedLayout {
     windows: HashMap<WindowId, WinUi>,
     open: BTreeSet<WindowId>,
     rta_attack: Attack,
     rta_release: Release,
-    dock_width: Option<f64>,
+    /// The share of the viewport each side dock has, indexed by
+    /// [`DockSide::width_index`].
+    dock_widths: [f64; 2],
     settings_tab: SettingsTab,
+}
+
+impl Default for DecodedLayout {
+    fn default() -> Self {
+        Self {
+            windows: HashMap::new(),
+            open: BTreeSet::new(),
+            rta_attack: Attack::default(),
+            rta_release: Release::default(),
+            dock_widths: [DEFAULT_DOCK_PERCENT; 2],
+            settings_tab: SettingsTab::default(),
+        }
+    }
 }
 
 /// An in-progress titlebar drag.
@@ -402,32 +603,121 @@ struct Resize {
     start_ui: WinUi,
 }
 
-/// An in-progress drag of the dock's left edge.
+/// An in-progress drag of a side dock's inner edge.
 #[derive(Debug, Clone, Copy)]
 struct DockResize {
+    side: DockSide,
     start_x: f64,
-    start_width: f64,
+    /// The share of the viewport the dock had when the drag began, so the whole
+    /// gesture is measured against one number rather than accumulating.
+    start_percent: f64,
+}
+
+/// An in-progress drag of a docked window's bottom edge.
+#[derive(Debug, Clone, Copy)]
+struct DockHeightResize {
+    id: WindowId,
+    start_y: f64,
+    start_height: f64,
 }
 
 const MIN_FLOATING_WIDTH: f64 = 352.0;
 const MIN_FLOATING_HEIGHT: f64 = 192.0;
 const MIN_DOCK_WIDTH: f64 = 320.0;
+const MIN_DOCK_HEIGHT: f64 = 120.0;
 const MIN_MAIN_WIDTH: f64 = 240.0;
 const DRAG_THRESHOLD: f64 = 3.0;
+
+/// The share of the viewport a side dock has before anyone drags it. An
+/// explicit share from the outset rather than a dock sized by what it holds:
+/// content sizing means opening a second panel moves the first one's edge, and
+/// the surface beside it, for no reason the person opening it asked for.
+const DEFAULT_DOCK_PERCENT: f64 = 20.0;
+
+fn default_dock_percent() -> f64 {
+    DEFAULT_DOCK_PERCENT
+}
+
+/// How far in from its edge the centre offers itself as a drop, and the floor
+/// under a side dock's own strip. See [`DockSide::contains_pointer`].
+const DOCK_EDGE: f64 = 36.0;
 
 #[inline]
 fn finite_or(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value } else { fallback }
 }
 
-/// Resize from the dock's left edge, leaving useful mixer space whenever the
-/// viewport is wide enough to hold both minimums.
-fn resized_dock(start_width: f64, dx: f64, viewport_width: f64) -> f64 {
-    let maximum = (viewport_width - MIN_MAIN_WIDTH)
-        .max(1.0)
-        .min(viewport_width.max(1.0));
-    let minimum = MIN_DOCK_WIDTH.min(maximum);
-    (start_width - dx).clamp(minimum, maximum)
+/// A side dock's share of the viewport after dragging its inner edge by `dx`.
+///
+/// A percentage rather than a pixel width because that is the invariant: the
+/// dock is a share of the screen, and a share is what survives the browser
+/// window being resized without anything here having to notice. The bounds are
+/// still expressed in pixels, since what makes a dock too narrow to use is a
+/// number of pixels and not a fraction of however wide the screen happens to
+/// be.
+///
+/// The two sides are held apart: each has its own handle and its own number,
+/// and dragging one says nothing about the other. What gives way is the centre.
+fn resized_dock(side: DockSide, start_percent: f64, dx: f64, viewport_width: f64) -> f64 {
+    let width = viewport_width.max(1.0);
+    let maximum = ((width - MIN_MAIN_WIDTH) / width * 100.0).clamp(1.0, 100.0);
+    let minimum = (MIN_DOCK_WIDTH / width * 100.0).min(maximum);
+
+    // The left dock's handle is on its right edge and the right dock's on its
+    // left, so the same drag grows one and shrinks the other.
+    let moved = match side {
+        DockSide::Left => dx,
+        DockSide::Center | DockSide::Right => -dx,
+    };
+
+    (start_percent + moved / width * 100.0).clamp(minimum, maximum)
+}
+
+/// A docked window's height after dragging its bottom edge by `dy`. The dock
+/// scrolls, so the only ceiling is the viewport it is drawn in.
+fn resized_dock_height(start_height: f64, dy: f64, viewport_height: f64) -> f64 {
+    let maximum = viewport_height.max(MIN_DOCK_HEIGHT);
+    (start_height + dy).clamp(MIN_DOCK_HEIGHT, maximum)
+}
+
+/// Bring a floating window back inside the viewport.
+///
+/// A floating window is positioned against the viewport, and the titlebar is
+/// the only thing that can move it, so a browser window narrowed under one
+/// leaves it off the edge with no way back: not hidden, but permanently
+/// unreachable. Applied on load and on every resize, so shrinking the window
+/// gathers the floating panels in rather than losing them.
+fn contained(mut ui: WinUi, viewport: (f64, f64)) -> WinUi {
+    let (viewport_width, viewport_height) = viewport;
+    let width = viewport_width.max(1.0);
+    let height = viewport_height.max(1.0);
+
+    ui.width = ui.width.clamp(MIN_FLOATING_WIDTH.min(width), width);
+    ui.height = ui.height.clamp(MIN_FLOATING_HEIGHT.min(height), height);
+    ui.x = ui.x.clamp(0.0, (width - ui.width).max(0.0));
+    ui.y = ui.y.clamp(0.0, (height - ui.height).max(0.0));
+    ui
+}
+
+/// Centre a window on the viewport at the size it asks for.
+///
+/// Popping out leaves a window where the dock had it otherwise, which is both
+/// the wrong shape and still over the panel it was sharing the column with. The
+/// middle of the screen is the one place that is neither, and it is where a
+/// window that has just been asked for should be looked for.
+fn centered(mut ui: WinUi, hint: (f64, f64), viewport: (f64, f64)) -> WinUi {
+    if !ui.sized {
+        ui.width = hint.0;
+        ui.height = hint.1;
+    }
+
+    ui.floating = true;
+    ui.minimized = false;
+
+    let mut ui = contained(ui, viewport);
+    ui.x = ((viewport.0 - ui.width) / 2.0).max(0.0);
+    ui.y = ((viewport.1 - ui.height) / 2.0).max(0.0);
+    ui
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -473,17 +763,21 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
     }
 
     let viewport_width = viewport_size().0;
-    let dock_width = layout
-        .dock_width
-        .filter(|width| width.is_finite())
-        .map(|width| resized_dock(width, 0.0, viewport_width));
+    let dock_widths = [
+        (DockSide::Left, layout.left_dock_percent),
+        (DockSide::Right, layout.right_dock_percent),
+    ]
+    .map(|(side, percent)| {
+        let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
+        resized_dock(side, percent, 0.0, viewport_width)
+    });
 
     Some(DecodedLayout {
         windows,
         open,
         rta_attack: layout.rta_attack,
         rta_release: layout.rta_release,
-        dock_width,
+        dock_widths,
         settings_tab: layout.settings_tab,
     })
 }
@@ -493,7 +787,7 @@ fn encode_layout(
     open: &BTreeSet<WindowId>,
     rta_attack: Attack,
     rta_release: Release,
-    dock_width: Option<f64>,
+    dock_widths: [f64; 2],
     settings_tab: SettingsTab,
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
@@ -508,7 +802,7 @@ fn encode_layout(
         open.iter()
             .copied()
             .filter(|id| !windows.contains_key(id))
-            .map(|id| (id, WinUi::default())),
+            .map(|id| (id, id.default_ui())),
     );
     entries.sort_by_key(|(id, _)| *id);
 
@@ -516,25 +810,34 @@ fn encode_layout(
         version: LAYOUT_VERSION,
         rta_attack,
         rta_release,
-        dock_width,
+        left_dock_percent: dock_widths[0],
+        right_dock_percent: dock_widths[1],
         settings_tab,
         windows: entries
             .into_iter()
             .map(|(id, ui)| {
-                // The analyzer is the one window whose presence is derived, so
-                // it is never recorded as open however it was last left.
-                let is_open = id != WindowId::Rta && open.contains(&id);
+                // The analyzer and the mixer are the windows whose presence is
+                // derived — from what is being analyzed and from the route — so
+                // neither is ever recorded as open however it was last left.
+                let is_open = !derived_presence(id) && open.contains(&id);
                 StoredWindow::from_ui(id, ui, is_open)
             })
             .collect(),
     })
 }
 
+/// Whether a window is on screen because something else says so, rather than
+/// because it was opened. Such a window's presence is never stored: the layout
+/// would be answering a question that is not its to answer.
+fn derived_presence(id: WindowId) -> bool {
+    matches!(id, WindowId::Rta | WindowId::Mix)
+}
+
 /// Put `id` after every known window and compact existing z values so repeated
 /// clicks cannot grow the CSS z-index without bound.
 fn bring_to_front(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> bool {
     let before = windows.clone();
-    let selected = windows.remove(&id).unwrap_or_default();
+    let selected = windows.remove(&id).unwrap_or_else(|| id.default_ui());
     let mut ordered = windows
         .iter()
         .map(|(&window_id, ui)| (window_id, ui.z))
@@ -566,10 +869,20 @@ fn sort_for_render(windows: &mut [(WindowId, WinUi)]) {
     windows.sort_by_key(|(id, ui)| (ui.dock_order, *id));
 }
 
-/// Put `id` at `index` and compact the order of every window represented in the
-/// dock. `docked` must contain the other dock residents in their current order.
+/// The entry for `id`, created from the window's own defaults rather than from
+/// one shared default: which dock a window belongs in and how big it wants to
+/// be are properties of the window, and a map entry conjured without them would
+/// put the mixer in the panel dock.
+fn entry(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> &mut WinUi {
+    windows.entry(id).or_insert_with(|| id.default_ui())
+}
+
+/// Put `id` at `index` in `side` and compact the order of every window
+/// represented in that dock. `docked` must contain the other residents of that
+/// dock in their current order.
 fn order_in_dock(
     windows: &mut HashMap<WindowId, WinUi>,
+    side: DockSide,
     mut docked: Vec<WindowId>,
     id: WindowId,
     index: usize,
@@ -579,20 +892,22 @@ fn order_in_dock(
     docked.insert(index, id);
 
     for (dock_order, window_id) in docked.into_iter().enumerate() {
-        let ui = windows.entry(window_id).or_default();
+        let ui = entry(windows, window_id);
+        ui.dock = side;
         ui.dock_order = dock_order as u32;
     }
 }
 
-/// Dock `id` at `index` and expand it there.
+/// Dock `id` at `index` in `side` and expand it there.
 fn dock_window_at(
     windows: &mut HashMap<WindowId, WinUi>,
+    side: DockSide,
     docked: Vec<WindowId>,
     id: WindowId,
     index: usize,
 ) {
-    order_in_dock(windows, docked, id, index);
-    let ui = windows.entry(id).or_default();
+    order_in_dock(windows, side, docked, id, index);
+    let ui = entry(windows, id);
     ui.floating = false;
     ui.minimized = false;
 }
@@ -609,6 +924,10 @@ fn dock_insertion_index(pointer_y: f64, midpoints: &[f64]) -> usize {
 
 fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
     let mut ui = start;
+    // From here the window's size is the user's answer, not the hint's, so a
+    // later dock-and-pop-out cycle brings this box back rather than the one the
+    // window would have asked for.
+    ui.sized = true;
     let (viewport_width, viewport_height) = viewport;
 
     if edges.left {
@@ -636,7 +955,18 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     /// Something this component reads moved.
     Changed,
+    /// The address changed, which is what says whether the mixer is on screen
+    /// and which mixer it is.
+    RouteChanged,
+    /// The browser window was resized, so a floating window may now be outside
+    /// it.
+    ViewportResized,
     SetOpenWindows(OpenWindows),
+    SetMixView(MixView),
+    /// Unlock or lock the mixing surface, from the mixer's own titlebar.
+    SetEditing(bool),
+    /// Show the settings, on the page describing whichever window asked.
+    OpenSettings(SettingsTab),
     /// Persist which settings page is on show, so that everyone in the session
     /// is looking at the one that was picked.
     SetSettingsTab(SettingsTab),
@@ -665,12 +995,20 @@ pub(crate) enum Msg {
     ResizeMove(MouseEvent),
     /// Finish the active resize.
     ResizeEnd,
-    /// Begin resizing the dock from its left edge.
-    DockResizeStart(MouseEvent),
+    /// Begin resizing a side dock from its inner edge.
+    DockResizeStart(DockSide, MouseEvent),
+    /// Put the whole arrangement back to what it ships as.
+    ResetLayout,
     /// Update the dock width during an edge drag.
     DockResizeMove(MouseEvent),
     /// Finish resizing the dock and persist its width.
     DockResizeEnd,
+    /// Begin resizing a docked window from its bottom edge.
+    DockHeightStart(WindowId, MouseEvent),
+    /// Update the docked window's height during an edge drag.
+    DockHeightMove(MouseEvent),
+    /// Finish resizing a docked window and persist its height.
+    DockHeightEnd,
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
@@ -702,6 +1040,19 @@ pub(crate) struct Props {
     pub(crate) ready: bool,
     #[prop_or_default]
     pub(crate) onwebsocketerror: Callback<ws::Error>,
+    /// The routed page, rendered between the two docks. Handed in rather than
+    /// switched on here so that the manager stays the frame the workspace is
+    /// arranged in and nothing more.
+    #[prop_or_default]
+    pub(crate) children: Html,
+}
+
+/// The listener on the browser window's own resize.
+///
+/// Held only so it outlives the registration; dropping it detaches the callback
+/// from the closure the browser is holding.
+struct ViewportListener {
+    resize: Closure<dyn FnMut()>,
 }
 
 pub(crate) struct WindowManager {
@@ -721,24 +1072,38 @@ pub(crate) struct WindowManager {
     _errors_handle: ContextHandle<ErrorSink>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
+    /// Whether the mixer is unlocked, which its titlebar offers. Held here
+    /// rather than inside the mixer because a window's chrome is drawn by the
+    /// manager, and this is one of the buttons on it.
+    view: MixView,
+    _view_handle: ContextHandle<MixView>,
     /// Which settings page is on show, stored in the layout so that it is the
     /// session's choice rather than this browser's.
     settings_tab: SettingsTab,
+    /// Where the address bar is, which is what says whether the mixer window is
+    /// present and which bus it is showing. Watched here rather than handed in,
+    /// because the manager is rendered outside the switch that knows.
+    route: Option<Route>,
+    _route_handle: Option<LocationHandle>,
+    /// Held for as long as the manager is on screen; see [`ViewportListener`].
+    viewport_listener: Option<ViewportListener>,
     /// Placement state per window, created lazily on first interaction.
     windows: HashMap<WindowId, WinUi>,
-    /// DOM roots used to seed a docked window's floating geometry.
+    /// DOM roots used to measure a window's docked box.
     window_refs: RefCell<HashMap<WindowId, NodeRef>>,
-    /// The dock DOM root, used to hit-test title drags.
-    dock_ref: NodeRef,
-    /// User-selected dock width. `None` retains the original content-sized
-    /// behavior until the resize handle is used.
-    dock_width: Option<f64>,
+    /// The workspace row, which is what a title drag is hit-tested against. The
+    /// docks themselves are not: an empty one is not on screen, and it still has
+    /// to be possible to aim at.
+    row_ref: NodeRef,
+    /// Each side dock's share of the viewport, indexed by
+    /// [`DockSide::width_index`].
+    dock_widths: [f64; 2],
     /// Last layout payload loaded or sent, to avoid replaying our own update.
     layout_payload: Option<String>,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
-    /// Insertion position offered by the dock during the current drag.
-    dock_target: Option<usize>,
+    /// Dock and insertion position offered during the current drag.
+    dock_target: Option<(DockSide, usize)>,
     /// Display ballistics shared with the main RTA and stored in the layout.
     rta_attack: Attack,
     rta_release: Release,
@@ -755,6 +1120,8 @@ pub(crate) struct WindowManager {
     resize: Option<Resize>,
     /// The current dock-width resize, if any.
     dock_resize: Option<DockResize>,
+    /// The current docked-height resize, if any.
+    dock_height_resize: Option<DockHeightResize>,
 }
 
 impl WindowManager {
@@ -771,13 +1138,31 @@ impl WindowManager {
                 .any(|b| b.analyze || b.inputs.values().any(|i| i.enabled && i.analyze))
     }
 
-    /// The placement for a window, or the default (docked) if untouched.
+    /// Which mixer the route is asking for, if it is asking for one at all:
+    /// the whole surface, or the strips feeding one bus.
+    fn mix_bus(&self) -> Option<Option<BusId>> {
+        match self.route {
+            Some(Route::Mix) => Some(None),
+            Some(Route::MixBus { bus_id }) => Some(Some(bus_id)),
+            _ => None,
+        }
+    }
+
+    /// The placement for a window, or the window's own default if untouched.
     fn ui(&self, id: WindowId) -> WinUi {
-        self.windows.get(&id).copied().unwrap_or_default()
+        self.windows
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| id.default_ui())
     }
 
     fn window_ref(&self, id: WindowId) -> NodeRef {
         self.window_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    /// The share of the viewport a dock is drawn at, if it has one of its own.
+    fn dock_width(&self, side: DockSide) -> Option<f64> {
+        Some(self.dock_widths[side.width_index()?])
     }
 
     /// Every window currently represented by application state, in stable dock
@@ -785,9 +1170,10 @@ impl WindowManager {
     /// again.
     fn present_windows(&self) -> Vec<(WindowId, WinUi)> {
         let present = self
-            .rta_open
-            .then_some(WindowId::Rta)
+            .mix_bus()
+            .map(|_| WindowId::Mix)
             .into_iter()
+            .chain(self.rta_open.then_some(WindowId::Rta))
             .chain(self.open_windows.iter());
 
         let mut present = present.map(|id| (id, self.ui(id))).collect::<Vec<_>>();
@@ -795,29 +1181,39 @@ impl WindowManager {
         present
     }
 
-    /// Windows currently represented in the dock, optionally omitting the
+    /// Windows currently represented in one dock, optionally omitting the
     /// window being dragged. A minimized floating window lives here until it is
     /// restored to its saved floating geometry.
-    fn docked_window_ids(&self, exclude: Option<WindowId>) -> Vec<WindowId> {
+    fn docked_window_ids(&self, side: DockSide, exclude: Option<WindowId>) -> Vec<WindowId> {
         self.present_windows()
             .into_iter()
             .filter_map(|(id, ui)| {
-                ((!ui.floating || ui.minimized) && Some(id) != exclude).then_some(id)
+                (ui.dock == side && (!ui.floating || ui.minimized) && Some(id) != exclude)
+                    .then_some(id)
             })
             .collect()
     }
 
-    /// Return the dock insertion position under the viewport point, if any.
-    fn dock_target_at(&self, dragged: WindowId, x: f64, y: f64) -> Option<usize> {
-        let dock = self.dock_ref.cast::<HtmlElement>()?;
-        let rect = dock.get_bounding_client_rect();
+    /// Return the dock and insertion position under the viewport point, if any.
+    fn dock_target_at(&self, dragged: WindowId, x: f64, y: f64) -> Option<(DockSide, usize)> {
+        let row = self.row_ref.cast::<HtmlElement>()?;
+        let rect = row.get_bounding_client_rect();
 
-        if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() {
-            return None;
-        }
+        let side = DockSide::HIT_ORDER.into_iter().find(|side| {
+            // A side dock is aimed at over the whole strip it occupies; the
+            // centre only over an edge, which is what leaves the middle of the
+            // screen free to drag through. Never less than `DOCK_EDGE`, so a
+            // dock dragged down to nothing can still be dropped into.
+            let band = match side.width_index() {
+                Some(index) => (rect.width() * self.dock_widths[index] / 100.0).max(DOCK_EDGE),
+                None => DOCK_EDGE,
+            };
+
+            side.contains_pointer(&rect, x, y, band)
+        })?;
 
         let midpoints = self
-            .docked_window_ids(Some(dragged))
+            .docked_window_ids(side, Some(dragged))
             .into_iter()
             .filter_map(|id| {
                 self.window_ref(id).cast::<HtmlElement>().map(|window| {
@@ -827,44 +1223,74 @@ impl WindowManager {
             })
             .collect::<Vec<_>>();
 
-        Some(dock_insertion_index(y, &midpoints))
+        Some((side, dock_insertion_index(y, &midpoints)))
     }
 
-    /// Seed a docked window's floating top-left from its current DOM box.
-    fn undock_geometry(&self, id: WindowId, mut ui: WinUi, keep_size: bool) -> WinUi {
-        if let Some(el) = self.window_ref(id).cast::<HtmlElement>() {
-            let rect = el.get_bounding_client_rect();
-            ui.x = rect.left();
-            ui.y = rect.top();
+    /// The size a window asks for when it is popped out.
+    ///
+    /// Its own default, floored by the box the dock is currently giving it: the
+    /// docked box is a real measurement of what the content is working with, so
+    /// a panel that has been given room in the dock keeps it, but only ever as a
+    /// floor — the dock decides that width and clips that height, so it is not
+    /// an answer on its own.
+    fn float_size_hint(&self, id: WindowId) -> (f64, f64) {
+        let default = id.default_ui();
 
-            if !keep_size {
-                ui.width = rect.width().max(MIN_FLOATING_WIDTH);
-                ui.height = rect.height().max(MIN_FLOATING_HEIGHT);
-            }
-        }
+        let Some(el) = self.window_ref(id).cast::<HtmlElement>() else {
+            return (default.width, default.height);
+        };
 
-        ui.floating = true;
-        ui
+        let rect = el.get_bounding_client_rect();
+
+        (
+            default.width.max(rect.width()),
+            default.height.max(rect.height()),
+        )
     }
 
-    /// Give a previously untouched docked window real geometry before another
-    /// interaction (focus or minimize) makes it a persisted entry.
+    /// Pop a window out into the middle of the screen at the size it asks for.
+    fn float_geometry(&self, id: WindowId, ui: WinUi) -> WinUi {
+        centered(ui, self.float_size_hint(id), viewport_size())
+    }
+
+    /// Give a previously untouched docked window an entry of its own before
+    /// another interaction (focus or minimize) makes it a persisted one.
     fn remember_docked_geometry(&mut self, id: WindowId) -> bool {
         if self.windows.contains_key(&id) {
             return false;
         }
 
-        let mut ui = self.undock_geometry(id, WinUi::default(), false);
-        ui.floating = false;
-        self.windows.insert(id, ui);
+        self.windows.insert(id, id.default_ui());
         true
+    }
+
+    /// Bring every floating window back inside the viewport, reporting whether
+    /// anything had to move.
+    fn contain_floating(&mut self) -> bool {
+        let viewport = viewport_size();
+        let mut moved = false;
+
+        for ui in self.windows.values_mut() {
+            if !ui.floating {
+                continue;
+            }
+
+            let contained = contained(*ui, viewport);
+
+            if contained != *ui {
+                *ui = contained;
+                moved = true;
+            }
+        }
+
+        moved
     }
 
     fn apply_layout(&mut self, layout: DecodedLayout) {
         self.windows = layout.windows;
         self.rta_attack = layout.rta_attack;
         self.rta_release = layout.rta_release;
-        self.dock_width = layout.dock_width;
+        self.dock_widths = layout.dock_widths;
         self.settings_tab = layout.settings_tab;
         self.open_windows.set_open(layout.open);
     }
@@ -906,12 +1332,22 @@ impl WindowManager {
     }
 
     fn persist_layout(&mut self) {
+        let open = self.open_windows.open_windows().clone();
+        self.write_layout(&open);
+    }
+
+    /// Write the layout with an explicit set of open windows.
+    ///
+    /// Only the reset needs to say which: closing every window is announced to
+    /// the app and comes back a moment later, so reading the set held here would
+    /// store the arrangement that is being discarded.
+    fn write_layout(&mut self, open: &BTreeSet<WindowId>) {
         let payload = match encode_layout(
             &self.windows,
-            self.open_windows.open_windows(),
+            open,
             self.rta_attack,
             self.rta_release,
-            self.dock_width,
+            self.dock_widths,
             self.settings_tab,
         ) {
             Ok(payload) => payload,
@@ -936,6 +1372,17 @@ impl WindowManager {
         let on_drag_start = link.callback(move |e: MouseEvent| Msg::DragStart(id, e));
 
         let body = match id {
+            WindowId::Mix => {
+                let bus = self.mix_bus().flatten();
+
+                html! {
+                    <Mix
+                        ready={ctx.props().ready}
+                        {bus}
+                        onwebsocketerror={ctx.props().onwebsocketerror.clone()}
+                    />
+                }
+            }
             WindowId::Rta => html! {
                 <Rta
                     attack={Some(self.rta_attack)}
@@ -950,6 +1397,7 @@ impl WindowManager {
                     meters={ctx.props().meters}
                     graph={ctx.props().graph}
                     ontab={link.callback(Msg::SetSettingsTab)}
+                    onresetlayout={link.callback(|()| Msg::ResetLayout)}
                 />
             },
             WindowId::Plugins(host) => {
@@ -975,8 +1423,22 @@ impl WindowManager {
                 .collect::<Html>()
         });
 
+        // A docked window is only ever given a height: its width is the dock's
+        // to decide, so there is one edge to drag and it is the bottom one.
+        let dock_height_handle = (!ui.floating).then(|| {
+            let onmousedown = link.callback(move |e: MouseEvent| Msg::DockHeightStart(id, e));
+
+            html! {
+                <div
+                    class="window-resize-handle window-resize-south"
+                    title={self.l10n.text("window-resize-height")}
+                    {onmousedown}
+                />
+            }
+        });
+
         let dragging = self.drag.is_some_and(|drag| drag.id == id) && ui.floating;
-        let (class, style, node_ref) = if ui.floating {
+        let (class, style) = if ui.floating {
             (
                 classes!(
                     "window",
@@ -991,16 +1453,24 @@ impl WindowManager {
                     ui.height,
                     600 + ui.z.min(399)
                 )),
-                self.window_ref(id),
             )
         } else {
-            (classes!("window"), None, self.window_ref(id))
+            // Without a height of its own a docked window shares the dock with
+            // its neighbours; with one it keeps it and the dock scrolls.
+            (
+                classes!("window"),
+                ui.dock_height
+                    .map(|height| format!("flex: 0 0 {height}px; height: {height}px;")),
+            )
         };
 
+        // The dock is the top corner of the screen, so docking is a move up and
+        // out to it and popping out is a move down into the middle of the
+        // workspace. The arrow says which of the two the press does.
         let toggle_icon = if ui.floating {
-            "icon arrow-down-left"
-        } else {
             "icon arrow-up-right"
+        } else {
+            "icon arrow-down-left"
         };
         let toggle_title = self.l10n.text(if ui.floating {
             "window-dock"
@@ -1008,14 +1478,23 @@ impl WindowManager {
             "window-float"
         });
 
+        let close = id.closable().then(|| {
+            html! {
+                <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
+                    <span class="icon x-mark" />
+                </span>
+            }
+        });
+
         html! {
-            <div {class} style={style} ref={node_ref} onmousedown={on_focus}>
+            <div {class} style={style} ref={self.window_ref(id)} onmousedown={on_focus}>
                 <div class="window-title" onmousedown={on_drag_start}>
                     <span class="window-title-text">{id.title(&self.global, &self.l10n)}</span>
                     <span
                         class="window-actions"
                         onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                     >
+                        {self.window_tools(ctx, id)}
                         <span
                             class="window-btn"
                             title={toggle_title}
@@ -1024,14 +1503,51 @@ impl WindowManager {
                         <span class="window-btn" title={self.l10n.text("window-minimize")} onclick={on_minimize}>
                             <span class="icon minus" />
                         </span>
-                        <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
-                            <span class="icon x-mark" />
-                        </span>
+                        {close}
                     </span>
                 </div>
                 <div class="window-body">{body}</div>
                 {resize_handles}
+                {dock_height_handle}
             </div>
+        }
+    }
+
+    /// The buttons a particular window puts in its own titlebar, before the
+    /// dock/minimize/close set every window has.
+    ///
+    /// The mixer's toolbar used to be a row across the top of the surface,
+    /// costing it that much height for good. What is left of it is the one
+    /// decision made while mixing rather than once — unlocking the surface —
+    /// and a cog onto the page holding the rest.
+    fn window_tools(&self, ctx: &Context<Self>, id: WindowId) -> Html {
+        if id != WindowId::Mix {
+            return html!();
+        }
+
+        let link = ctx.link();
+        let editing = self.view.editing();
+
+        html! {
+            <>
+                <span
+                    class={classes!("window-btn", editing.then_some("active"))}
+                    title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
+                    aria-pressed={editing.to_string()}
+                    data-test="mix-edit"
+                    onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(!editing))}
+                >
+                    <span class="icon pencil-square" />
+                </span>
+                <span
+                    class="window-btn"
+                    title={self.l10n.text("mixer-settings-hint")}
+                    data-test="mix-settings"
+                    onclick={link.callback(|_: MouseEvent| Msg::OpenSettings(SettingsTab::Mixer))}
+                >
+                    <span class="icon cog-6-tooth" />
+                </span>
+            </>
         }
     }
 
@@ -1039,6 +1555,14 @@ impl WindowManager {
     fn render_minimized(&self, ctx: &Context<Self>, id: WindowId) -> Html {
         let on_restore = ctx.link().callback(move |_| Msg::Restore(id));
         let on_close = ctx.link().callback(move |_| Msg::Close(id));
+
+        let close = id.closable().then(|| {
+            html! {
+                <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
+                    <span class="icon x-mark" />
+                </span>
+            }
+        });
 
         html! {
             <div class="window window-minimized" ref={self.window_ref(id)}>
@@ -1053,9 +1577,7 @@ impl WindowManager {
                         }>
                             <span class="icon plus" />
                         </span>
-                        <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
-                            <span class="icon x-mark" />
-                        </span>
+                        {close}
                     </span>
                 </div>
             </div>
@@ -1133,6 +1655,15 @@ impl Component for WindowManager {
             .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
             .expect("missing open windows");
 
+        let (view, _view_handle) = ctx
+            .link()
+            .context::<MixView>(ctx.link().callback(Msg::SetMixView))
+            .expect("missing mix view");
+
+        let route = link.route::<Route>();
+        let _route_handle =
+            link.add_location_listener(link.callback(|_: Location| Msg::RouteChanged));
+
         let mut manager = Self {
             global,
             _global_handle,
@@ -1145,11 +1676,16 @@ impl Component for WindowManager {
             _errors_handle,
             open_windows,
             _open_windows_handle,
+            view,
+            _view_handle,
             settings_tab: SettingsTab::default(),
+            route,
+            _route_handle,
+            viewport_listener: None,
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
-            dock_ref: NodeRef::default(),
-            dock_width: None,
+            row_ref: NodeRef::default(),
+            dock_widths: [DEFAULT_DOCK_PERCENT; 2],
             layout_payload: None,
             drag: None,
             dock_target: None,
@@ -1159,9 +1695,40 @@ impl Component for WindowManager {
             rta_was_active: false,
             resize: None,
             dock_resize: None,
+            dock_height_resize: None,
         };
         manager.load_layout();
         manager
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
+        if !first_render {
+            return;
+        }
+
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+
+        let link = ctx.link().clone();
+        let resize = Closure::<dyn FnMut()>::new(move || {
+            link.send_message(Msg::ViewportResized);
+        });
+
+        _ = window.add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
+        self.viewport_listener = Some(ViewportListener { resize });
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        let (Some(listener), Some(window)) = (self.viewport_listener.take(), web_sys::window())
+        else {
+            return;
+        };
+
+        _ = window.remove_event_listener_with_callback(
+            "resize",
+            listener.resize.as_ref().unchecked_ref(),
+        );
     }
 
     /// The two moments the surface is put back rather than merely kept up to
@@ -1194,11 +1761,48 @@ impl Component for WindowManager {
         true
     }
 
-    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
+            }
+            Msg::RouteChanged => {
+                let route = ctx.link().route::<Route>();
+
+                if self.route == route {
+                    return false;
+                }
+
+                self.route = route;
+                true
+            }
+            // Not persisted, deliberately. A drag of the browser's own edge is a
+            // continuous stream of these, and one database write per frame of it
+            // would be the cost of a correction that is free anyway: the moved
+            // geometry is in `windows`, so the next thing that does persist
+            // carries it, and a layout is re-contained on load regardless.
+            Msg::ViewportResized => {
+                let mut changed = self.contain_floating();
+
+                // Each stored share still holds, but what it comes out as in
+                // pixels may no longer be a dock that can be used.
+                let viewport_width = viewport_size().0;
+
+                for side in DockSide::ALL {
+                    let Some(index) = side.width_index() else {
+                        continue;
+                    };
+
+                    let held = resized_dock(side, self.dock_widths[index], 0.0, viewport_width);
+
+                    if held != self.dock_widths[index] {
+                        self.dock_widths[index] = held;
+                        changed = true;
+                    }
+                }
+
+                changed
             }
             Msg::Changed => {
                 // Something starting to be analyzed brings the panel up. It is
@@ -1229,14 +1833,36 @@ impl Component for WindowManager {
 
                 if should_persist {
                     for id in new_windows {
-                        let docked = self.docked_window_ids(Some(id));
+                        let side = id.default_dock();
+                        let docked = self.docked_window_ids(side, Some(id));
                         let index = docked.len();
-                        dock_window_at(&mut self.windows, docked, id, index);
+                        dock_window_at(&mut self.windows, side, docked, id, index);
                     }
 
                     self.persist_layout();
                 }
 
+                true
+            }
+            Msg::SetMixView(view) => {
+                self.view = view;
+                true
+            }
+            Msg::SetEditing(editing) => {
+                self.view.set_editing(editing);
+                false
+            }
+            // Opens rather than toggles: a press that names the page to show
+            // has asked to see it, and a settings window already up on another
+            // page is not an answer to that.
+            Msg::OpenSettings(tab) => {
+                self.settings_tab = tab;
+
+                if !self.open_windows.is_settings_open() {
+                    self.open_windows.toggle_settings();
+                }
+
+                self.persist_layout();
                 true
             }
             Msg::SetSettingsTab(tab) => {
@@ -1249,21 +1875,18 @@ impl Component for WindowManager {
                 true
             }
             Msg::ToggleFloat(id) => {
-                let known = self.windows.contains_key(&id);
-                let mut ui = self.ui(id);
+                let ui = self.ui(id);
 
                 if !ui.floating {
-                    // Popping out starts in the docked box's current position.
-                    // Once a window has its own size, later dock/pop-out cycles
-                    // retain it.
-                    ui = self.undock_geometry(id, ui, known);
+                    let ui = self.float_geometry(id, ui);
                     self.windows.insert(id, ui);
                 } else {
                     // The dock button has no pointer position to target, so put
-                    // the window after the existing expanded docked windows.
-                    let docked = self.docked_window_ids(Some(id));
+                    // the window after the existing expanded windows of the dock
+                    // it came out of.
+                    let docked = self.docked_window_ids(ui.dock, Some(id));
                     let index = docked.len();
-                    dock_window_at(&mut self.windows, docked, id, index);
+                    dock_window_at(&mut self.windows, ui.dock, docked, id, index);
                 }
 
                 bring_to_front(&mut self.windows, id);
@@ -1283,12 +1906,13 @@ impl Component for WindowManager {
                 let mut ui = self.ui(id);
 
                 // A floating window has no current dock position. Put its
-                // minimized title after the existing dock residents, while
-                // retaining its floating geometry for restoration.
+                // minimized title after the existing residents of the dock it
+                // belongs to, while retaining its floating geometry for
+                // restoration.
                 if ui.floating {
-                    let docked = self.docked_window_ids(Some(id));
+                    let docked = self.docked_window_ids(ui.dock, Some(id));
                     let index = docked.len();
-                    order_in_dock(&mut self.windows, docked, id, index);
+                    order_in_dock(&mut self.windows, ui.dock, docked, id, index);
                     ui = self.ui(id);
                 }
 
@@ -1331,6 +1955,7 @@ impl Component for WindowManager {
                 e.prevent_default();
                 self.resize = None;
                 self.dock_resize = None;
+                self.dock_height_resize = None;
                 self.dock_target = None;
                 bring_to_front(&mut self.windows, id);
 
@@ -1372,7 +1997,9 @@ impl Component for WindowManager {
                         return false;
                     }
 
-                    ui = self.undock_geometry(drag.id, ui, true);
+                    // Dragged out rather than pressed out, so the pointer says
+                    // where it goes and only the size comes from the window.
+                    ui = self.float_geometry(drag.id, ui);
                 }
 
                 let (viewport_width, viewport_height) = viewport_size();
@@ -1394,9 +2021,9 @@ impl Component for WindowManager {
                 let dock_target = self.dock_target.take();
 
                 if let Some(drag) = drag {
-                    if allow_dock && let Some(index) = dock_target {
-                        let docked = self.docked_window_ids(Some(drag.id));
-                        dock_window_at(&mut self.windows, docked, drag.id, index);
+                    if allow_dock && let Some((side, index)) = dock_target {
+                        let docked = self.docked_window_ids(side, Some(drag.id));
+                        dock_window_at(&mut self.windows, side, docked, drag.id, index);
                     }
 
                     self.persist_layout();
@@ -1415,6 +2042,7 @@ impl Component for WindowManager {
                 e.stop_propagation();
                 self.drag = None;
                 self.dock_resize = None;
+                self.dock_height_resize = None;
                 self.dock_target = None;
                 bring_to_front(&mut self.windows, id);
                 let ui = self.ui(id);
@@ -1449,8 +2077,8 @@ impl Component for WindowManager {
                 }
                 was.is_some()
             }
-            Msg::DockResizeStart(e) => {
-                let Some(dock) = self.dock_ref.cast::<HtmlElement>() else {
+            Msg::DockResizeStart(side, e) => {
+                let Some(start_percent) = self.dock_width(side) else {
                     return false;
                 };
 
@@ -1458,10 +2086,13 @@ impl Component for WindowManager {
                 e.stop_propagation();
                 self.drag = None;
                 self.resize = None;
+                self.dock_height_resize = None;
                 self.dock_target = None;
+
                 self.dock_resize = Some(DockResize {
+                    side,
                     start_x: e.client_x() as f64,
-                    start_width: dock.get_bounding_client_rect().width(),
+                    start_percent,
                 });
                 true
             }
@@ -1470,15 +2101,81 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                self.dock_width = Some(resized_dock(
-                    resize.start_width,
+                let Some(index) = resize.side.width_index() else {
+                    return false;
+                };
+
+                self.dock_widths[index] = resized_dock(
+                    resize.side,
+                    resize.start_percent,
                     e.client_x() as f64 - resize.start_x,
                     viewport_size().0,
-                ));
+                );
+                true
+            }
+            // Every window closed, every dock back to its share, every panel
+            // back to its own height. The analyzer and the mixer survive it,
+            // because neither is open by anybody's choice.
+            Msg::ResetLayout => {
+                let layout = DecodedLayout::default();
+                let open = layout.open.clone();
+                self.apply_layout(layout);
+                self.write_layout(&open);
                 true
             }
             Msg::DockResizeEnd => {
                 let was = self.dock_resize.take();
+                if was.is_some() {
+                    self.persist_layout();
+                }
+                was.is_some()
+            }
+            Msg::DockHeightStart(id, e) => {
+                if self.ui(id).floating {
+                    return false;
+                }
+
+                e.prevent_default();
+                e.stop_propagation();
+                self.drag = None;
+                self.resize = None;
+                self.dock_resize = None;
+                self.dock_target = None;
+                self.remember_docked_geometry(id);
+
+                // Measured rather than read back, so the first drag of a window
+                // that has been sharing the dock starts from the height it is
+                // actually showing.
+                let start_height = self
+                    .window_ref(id)
+                    .cast::<HtmlElement>()
+                    .map(|el| el.get_bounding_client_rect().height())
+                    .or(self.ui(id).dock_height)
+                    .unwrap_or(MIN_DOCK_HEIGHT);
+
+                self.dock_height_resize = Some(DockHeightResize {
+                    id,
+                    start_y: e.client_y() as f64,
+                    start_height,
+                });
+                true
+            }
+            Msg::DockHeightMove(e) => {
+                let Some(resize) = self.dock_height_resize else {
+                    return false;
+                };
+
+                let mut ui = self.ui(resize.id);
+                ui.dock_height = Some(resized_dock_height(
+                    resize.start_height,
+                    e.client_y() as f64 - resize.start_y,
+                    viewport_size().1,
+                ));
+                self.windows.insert(resize.id, ui);
+                true
+            }
+            Msg::DockHeightEnd => {
+                let was = self.dock_height_resize.take();
                 if was.is_some() {
                     self.persist_layout();
                 }
@@ -1507,24 +2204,29 @@ impl Component for WindowManager {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        // Determine which windows are present, then split by placement.
-        // Minimized titles remain in the dock sequence at their saved order.
-        let mut docked = Vec::new();
+        // Determine which windows are present, then split by placement. A
+        // minimized title stays in the sequence of the dock it belongs to, at
+        // its saved order.
+        // One bucket per dock, in the order [`DockSide::ALL`] is written.
+        let mut docked: [Vec<Html>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         let mut floating = Vec::new();
 
         for (id, ui) in self.present_windows() {
-            if ui.minimized {
-                docked.push((id, self.render_minimized(ctx, id)));
+            let node = if ui.minimized {
+                self.render_minimized(ctx, id)
+            } else {
+                self.render_window(ctx, id, ui)
+            };
+
+            if ui.floating && !ui.minimized {
+                floating.push(node);
                 continue;
             }
 
-            let ui = self.ui(id);
-            let node = self.render_window(ctx, id, ui);
-
-            if ui.floating {
-                floating.push(node);
-            } else {
-                docked.push((id, node));
+            match ui.dock {
+                DockSide::Left => docked[0].push(node),
+                DockSide::Center => docked[1].push(node),
+                DockSide::Right => docked[2].push(node),
             }
         }
 
@@ -1551,67 +2253,115 @@ impl Component for WindowManager {
                     onmouseleave={ctx.link().callback(|_| Msg::ResizeEnd)}
                 />
             })
+        } else if self.dock_resize.is_some() {
+            Some(html! {
+                <div
+                    class="window-drag-catcher window-resizing-west"
+                    onmousemove={ctx.link().callback(Msg::DockResizeMove)}
+                    onmouseup={ctx.link().callback(|_| Msg::DockResizeEnd)}
+                    onmouseleave={ctx.link().callback(|_| Msg::DockResizeEnd)}
+                />
+            })
         } else {
-            self.dock_resize.map(|_| {
+            self.dock_height_resize.map(|_| {
                 html! {
                     <div
-                        class="window-drag-catcher window-resizing-west"
-                        onmousemove={ctx.link().callback(Msg::DockResizeMove)}
-                        onmouseup={ctx.link().callback(|_| Msg::DockResizeEnd)}
-                        onmouseleave={ctx.link().callback(|_| Msg::DockResizeEnd)}
+                        class="window-drag-catcher window-resizing-south"
+                        onmousemove={ctx.link().callback(Msg::DockHeightMove)}
+                        onmouseup={ctx.link().callback(|_| Msg::DockHeightEnd)}
+                        onmouseleave={ctx.link().callback(|_| Msg::DockHeightEnd)}
                     />
                 }
             })
         };
 
-        let docked_count = docked.len();
-        let mut docked_nodes = Vec::with_capacity(docked_count + 1);
-        for (index, (_, node)) in docked.into_iter().enumerate() {
-            if self.dock_target == Some(index) {
-                docked_nodes.push(html! { <div class="window-dock-drop-slot" /> });
+        let mut docks = docked.into_iter().zip(DockSide::ALL).map(|(nodes, side)| {
+            let occupied = !nodes.is_empty();
+            let targeted = self.dock_target.is_some_and(|(target, _)| target == side);
+            let resizing = self.dock_resize.is_some_and(|resize| resize.side == side);
+            let count = nodes.len();
+            let mut with_slots = Vec::with_capacity(count + 1);
+
+            for (index, node) in nodes.into_iter().enumerate() {
+                if self.dock_target == Some((side, index)) {
+                    with_slots.push(html! { <div class="window-dock-drop-slot" /> });
+                }
+
+                with_slots.push(node);
             }
-            docked_nodes.push(node);
-        }
 
-        if self.dock_target == Some(docked_count) {
-            docked_nodes.push(html! { <div class="window-dock-drop-slot" /> });
-        }
+            if self.dock_target == Some((side, count)) {
+                with_slots.push(html! { <div class="window-dock-drop-slot" /> });
+            }
 
-        let dock_dragging = self.drag.is_some_and(|drag| self.ui(drag.id).floating);
-        let dock_style = self.dock_width.map(|width| format!("width: {width}px;"));
-        let on_dock_resize = ctx
-            .link()
-            .callback(|event: MouseEvent| Msg::DockResizeStart(event));
-
-        // Render the dock when it holds any windows; otherwise its grid column
-        // collapses and the mixer reclaims the width. A title drag keeps an
-        // empty dock available as a drop target.
-        let dock = (!docked_nodes.is_empty() || dock_dragging).then(|| {
-            html! {
-                <div
-                    class={classes!(
-                        "window-dock",
-                        dock_dragging.then_some("window-dock-dragging")
-                    )}
-                    style={dock_style}
-                    ref={self.dock_ref.clone()}
-                >
+            // A handle per side dock, each setting only its own share. The
+            // centre has none: it is what the sides leave over, so its edges are
+            // already being dragged whenever theirs are.
+            let resize = side.width_index().is_some().then(|| {
+                html! {
                     <div
                         class="window-dock-resize"
                         title={self.l10n.text("window-resize-dock")}
-                        onmousedown={on_dock_resize}
+                        onmousedown={ctx.link().callback(move |e: MouseEvent| {
+                            Msg::DockResizeStart(side, e)
+                        })}
                     />
-                    { for docked_nodes }
-                </div>
-            }
+                }
+            });
+
+            // A share of the viewport rather than a pixel width, so the browser
+            // holds the proportion through a window resize on its own. The
+            // centre is given none and takes what is left.
+            let style = self
+                .dock_width(side)
+                .map(|percent| format!("flex: 0 0 {percent}%; width: {percent}%;"));
+
+            // Render a dock when it holds any windows, or when a drag is asking
+            // to put one there; otherwise it collapses and what is beside it
+            // reclaims the width. Which dock a drag is offering is worked out
+            // from the workspace, not from the docks, so an absent one does not
+            // have to be standing there to be aimed at.
+            (occupied || targeted).then(|| {
+                html! {
+                    <div
+                        class={classes!(
+                            "window-dock",
+                            side.class(),
+                            targeted.then_some("window-dock-targeted"),
+                            resizing.then_some("window-dock-resizing")
+                        )}
+                        style={style}
+                    >
+                        {resize}
+                        { for with_slots }
+                    </div>
+                }
+            })
         });
 
+        let left = docks.next().flatten();
+        let center = docks.next().flatten();
+        let right = docks.next().flatten();
+
         html! {
-            <>
-                { dock }
+            <div class="workspace-row" ref={self.row_ref.clone()}>
+                { left }
+                // The centre is a region rather than a dock that comes and goes.
+                // Both sides are a fixed share of the row, so with nothing
+                // holding the middle open the right dock has nothing pushing it
+                // right and slides across the screen — which happens exactly
+                // when the last window is dragged out of the centre, moving the
+                // drop target out from under a drag already in progress. The
+                // wrapper is always here, so what the sides leave over is always
+                // where it was, occupied or not.
+                <div class="workspace-center">
+                    { center }
+                    { ctx.props().children.clone() }
+                </div>
+                { right }
                 { for floating }
                 { catcher }
-            </>
+            </div>
         }
     }
 }
@@ -1623,9 +2373,9 @@ mod tests {
     use api::{ChainHost, PortId};
 
     use super::{
-        Attack, Release, ResizeEdges, SettingsTab, WinUi, WindowId, bring_to_front, decode_layout,
-        dock_insertion_index, dock_window_at, encode_layout, order_in_dock, resized, resized_dock,
-        sort_for_render,
+        Attack, DecodedLayout, DockSide, Release, ResizeEdges, SettingsTab, WinUi, WindowId,
+        bring_to_front, centered, contained, decode_layout, dock_insertion_index, dock_window_at,
+        encode_layout, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
     };
 
     fn window() -> WinUi {
@@ -1662,7 +2412,7 @@ mod tests {
             &open,
             Attack::Slow,
             Release::Fast,
-            Some(512.0),
+            [32.0, 18.0],
             SettingsTab::Graph,
         )
         .unwrap();
@@ -1672,8 +2422,37 @@ mod tests {
         assert_eq!(decoded.open, open);
         assert_eq!(decoded.rta_attack, Attack::Slow);
         assert_eq!(decoded.rta_release, Release::Fast);
-        assert_eq!(decoded.dock_width, Some(512.0));
+        assert_eq!(decoded.dock_widths, [32.0, 18.0]);
         assert_eq!(decoded.settings_tab, SettingsTab::Graph);
+    }
+
+    /// Which dock a window is in, an explicit docked height, and a size that was
+    /// chosen by hand are all things the surface would be putting back wrongly
+    /// rather than merely incompletely if they did not survive a round trip.
+    #[test]
+    fn layout_roundtrips_dock_side_docked_height_and_a_hand_set_size() {
+        let windows = HashMap::from([(
+            WindowId::Mix,
+            WinUi {
+                floating: false,
+                dock: DockSide::Left,
+                dock_height: Some(420.0),
+                sized: true,
+                ..window()
+            },
+        )]);
+
+        let payload = encode_layout(
+            &windows,
+            &BTreeSet::new(),
+            Attack::default(),
+            Release::default(),
+            [super::DEFAULT_DOCK_PERCENT; 2],
+            SettingsTab::default(),
+        )
+        .unwrap();
+
+        assert_eq!(decode_layout(&payload).unwrap().windows, windows);
     }
 
     #[test]
@@ -1686,15 +2465,58 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
-            None,
+            [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
 
-        assert_eq!(decoded.windows[&WindowId::Plugins(host)], WinUi::default());
-        assert_eq!(decoded.windows[&WindowId::Settings], WinUi::default());
+        assert_eq!(
+            decoded.windows[&WindowId::Plugins(host)],
+            WindowId::Plugins(host).default_ui()
+        );
+        assert_eq!(
+            decoded.windows[&WindowId::Settings],
+            WindowId::Settings.default_ui()
+        );
         assert_eq!(decoded.open, open);
+    }
+
+    /// The mixer is on screen because the route says so, so a layout recording
+    /// it as open would be answering for the address bar.
+    #[test]
+    fn the_mixer_is_never_recorded_as_open() {
+        let open = BTreeSet::from([WindowId::Mix]);
+
+        let payload = encode_layout(
+            &HashMap::from([(WindowId::Mix, window())]),
+            &open,
+            Attack::default(),
+            Release::default(),
+            [super::DEFAULT_DOCK_PERCENT; 2],
+            SettingsTab::default(),
+        )
+        .unwrap();
+
+        assert!(decode_layout(&payload).unwrap().open.is_empty());
+    }
+
+    /// The mixer is the surface rather than a panel beside it, so it opens in
+    /// the dock that takes what the sides leave over — and, being the surface,
+    /// with no height of its own to keep it from filling that dock.
+    #[test]
+    fn the_mixer_starts_in_the_centre_dock_and_everything_else_at_the_side() {
+        assert_eq!(WindowId::Mix.default_ui().dock, DockSide::Center);
+        assert_eq!(WindowId::Mix.default_ui().dock_height, None);
+
+        for id in [WindowId::Rta, WindowId::Settings] {
+            assert_eq!(id.default_ui().dock, DockSide::Right);
+            assert!(
+                id.default_ui().dock_height.is_some(),
+                "a panel opens at the height it asks for, not at a share of \
+                 whatever its neighbours happen to be using"
+            );
+        }
     }
 
     /// The analyzer is up whenever something is being analyzed, so a layout
@@ -1709,7 +2531,7 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
-            None,
+            [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
         )
         .unwrap();
@@ -1717,22 +2539,123 @@ mod tests {
         assert!(decode_layout(&payload).unwrap().open.is_empty());
     }
 
+    /// A dock that has never been dragged is a fixed share of the screen rather
+    /// than one sized by what it holds, so opening a second panel into it never
+    /// moves the surface beside it.
     #[test]
-    fn old_layouts_use_the_original_rta_ballistics_and_first_settings_page() {
-        let decoded = decode_layout(r#"{"version":1,"windows":[]}"#).unwrap();
+    fn layouts_without_the_extras_use_the_defaults_for_everything_they_omit() {
+        let decoded = decode_layout(r#"{"version":2,"windows":[]}"#).unwrap();
 
         assert_eq!(decoded.rta_attack, Attack::Fast);
         assert_eq!(decoded.rta_release, Release::Medium);
-        assert_eq!(decoded.dock_width, None);
+        assert_eq!(decoded.dock_widths, [super::DEFAULT_DOCK_PERCENT; 2]);
         assert_eq!(decoded.settings_tab, SettingsTab::Meters);
+        assert_eq!(decoded, DecodedLayout::default());
+    }
+
+    /// A dock width stored in pixels would read as a percentage, and a `600`
+    /// read that way is the whole screen rather than a slightly different dock.
+    #[test]
+    fn a_layout_from_before_the_dock_became_a_share_is_not_read() {
+        assert!(decode_layout(r#"{"version":1,"windows":[],"dock_width":600.0}"#).is_none());
+    }
+
+    /// Each side dock has its own handle on the edge it shares with the centre,
+    /// so the same drag grows one where it would shrink the other, and neither
+    /// number says anything about the other's.
+    #[test]
+    fn each_side_dock_tracks_its_own_inner_edge() {
+        // A drag of a tenth of the screen moves the share by ten points.
+        assert_eq!(resized_dock(DockSide::Left, 30.0, 192.0, 1920.0), 40.0);
+        assert_eq!(resized_dock(DockSide::Left, 30.0, -192.0, 1920.0), 20.0);
+        assert_eq!(resized_dock(DockSide::Right, 30.0, -192.0, 1920.0), 40.0);
+        assert_eq!(resized_dock(DockSide::Right, 30.0, 192.0, 1920.0), 20.0);
     }
 
     #[test]
-    fn dock_resize_tracks_its_left_edge_and_keeps_mixer_space() {
-        assert_eq!(resized_dock(600.0, -100.0, 1920.0), 700.0);
-        assert_eq!(resized_dock(600.0, 100.0, 1920.0), 500.0);
-        assert_eq!(resized_dock(600.0, 1000.0, 1920.0), 320.0);
-        assert_eq!(resized_dock(600.0, -2000.0, 1920.0), 1680.0);
+    fn a_dock_is_never_too_narrow_to_use_nor_wide_enough_to_take_the_workspace() {
+        assert_eq!(
+            resized_dock(DockSide::Right, 30.0, 1920.0, 1920.0),
+            320.0 / 1920.0 * 100.0
+        );
+        assert_eq!(
+            resized_dock(DockSide::Right, 30.0, -1920.0, 1920.0),
+            (1920.0 - 240.0) / 1920.0 * 100.0
+        );
+    }
+
+    /// The share is the stored quantity, so the same number means a narrower
+    /// dock on a narrower screen without anything having to be recalculated —
+    /// only the pixel bounds are re-checked.
+    #[test]
+    fn a_stored_share_survives_a_resize_and_only_the_bounds_are_re_applied() {
+        assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1920.0), 30.0);
+        assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1280.0), 30.0);
+        assert_eq!(
+            resized_dock(DockSide::Right, 30.0, 0.0, 800.0),
+            320.0 / 800.0 * 100.0
+        );
+    }
+
+    #[test]
+    fn a_docked_window_is_given_a_height_from_its_bottom_edge() {
+        assert_eq!(resized_dock_height(300.0, 120.0, 1080.0), 420.0);
+        assert_eq!(
+            resized_dock_height(300.0, -1000.0, 1080.0),
+            super::MIN_DOCK_HEIGHT
+        );
+        assert_eq!(resized_dock_height(300.0, 5000.0, 1080.0), 1080.0);
+    }
+
+    /// A floating window is placed against the viewport, and its titlebar is the
+    /// only thing that can move it, so one left off the edge by a resize is not
+    /// merely hidden — it can never be reached again.
+    #[test]
+    fn shrinking_the_viewport_pushes_a_floating_window_back_into_it() {
+        let ui = contained(
+            WinUi {
+                floating: true,
+                x: 1500.0,
+                y: 900.0,
+                width: 600.0,
+                height: 400.0,
+                ..WinUi::default()
+            },
+            (800.0, 600.0),
+        );
+
+        assert_eq!((ui.x, ui.y), (200.0, 200.0));
+        assert_eq!((ui.width, ui.height), (600.0, 400.0));
+
+        // A viewport smaller than the window takes the window with it.
+        let ui = contained(ui, (400.0, 300.0));
+        assert_eq!((ui.x, ui.y), (0.0, 0.0));
+        assert_eq!((ui.width, ui.height), (400.0, 300.0));
+    }
+
+    /// Popping out puts a window in the middle of the screen at the size it asks
+    /// for — but never over a size that was set by hand.
+    #[test]
+    fn popping_out_centres_the_window_and_uses_its_hint_until_one_is_set_by_hand() {
+        let ui = centered(WinUi::default(), (800.0, 600.0), (1920.0, 1080.0));
+
+        assert_eq!((ui.width, ui.height), (800.0, 600.0));
+        assert_eq!((ui.x, ui.y), (560.0, 240.0));
+        assert!(ui.floating);
+
+        let ui = centered(
+            WinUi {
+                sized: true,
+                width: 500.0,
+                height: 300.0,
+                ..WinUi::default()
+            },
+            (800.0, 600.0),
+            (1920.0, 1080.0),
+        );
+
+        assert_eq!((ui.width, ui.height), (500.0, 300.0));
+        assert_eq!((ui.x, ui.y), (710.0, 390.0));
     }
 
     #[test]
@@ -1805,7 +2728,7 @@ mod tests {
             (minimized, floating),
         ]);
 
-        order_in_dock(&mut windows, vec![first], minimized, 1);
+        order_in_dock(&mut windows, DockSide::Right, vec![first], minimized, 1);
 
         assert_eq!(windows[&first].dock_order, 0);
         assert_eq!(windows[&minimized].dock_order, 1);
@@ -1850,12 +2773,30 @@ mod tests {
             ),
         ]);
 
-        dock_window_at(&mut windows, vec![first, last], inserted, 1);
+        dock_window_at(
+            &mut windows,
+            DockSide::Right,
+            vec![first, last],
+            inserted,
+            1,
+        );
 
         assert_eq!(windows[&first].dock_order, 0);
         assert_eq!(windows[&inserted].dock_order, 1);
         assert_eq!(windows[&last].dock_order, 2);
         assert!(!windows[&inserted].floating);
+    }
+
+    /// Dropping into the other dock is a move, not a copy: the window is what
+    /// carries which dock it is in, so the drop has to write it.
+    #[test]
+    fn dropping_into_a_dock_moves_the_window_to_that_side() {
+        let mut windows = HashMap::from([(WindowId::Rta, window())]);
+
+        dock_window_at(&mut windows, DockSide::Left, Vec::new(), WindowId::Rta, 0);
+
+        assert_eq!(windows[&WindowId::Rta].dock, DockSide::Left);
+        assert!(!windows[&WindowId::Rta].floating);
     }
 
     #[test]

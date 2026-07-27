@@ -9,8 +9,7 @@ use yew::virtual_dom::VList;
 
 use crate::Global;
 use crate::components::{
-    ChainSlot, ConfigModal, ConfigTarget, MixConfig, MixView, PAGE_ALL, PAGE_SIZES, Reorder,
-    SampleSource, Slider,
+    ChainSlot, ConfigModal, ConfigTarget, MixView, Reorder, SampleSource, Slider,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -73,12 +72,6 @@ pub(crate) enum Msg {
     ReorderPlugin(ChainHost, PluginId, Insertion, u32),
     /// Show or hide the sources feeding one bus.
     ToggleBusInputs(BusId),
-    /// Unlock or lock the surface for rearranging.
-    SetEditing(bool),
-    /// Change which groups of strips are on show.
-    SetConfig(MixConfig),
-    /// Change how many strips a group shows at a time.
-    SetPageSize(usize),
     /// Turn one group to another page of its strips.
     SetPage(Group, usize),
     UpdateState(ControlTarget, MixPortState),
@@ -221,6 +214,16 @@ impl Component for Mix {
                 true
             }
             Msg::SetMixView(view) => {
+                // Every group starts again from the top when the page size
+                // changes: the strip that was in front of you is on a different
+                // page now, and there is no sensible page to be on if it is not
+                // the first. Hiding a group is not that — the strips have not
+                // moved, only the groups around them — so it leaves the pages
+                // alone.
+                if view.config().page_size != self.view.config().page_size {
+                    self.pages.clear();
+                }
+
                 self.view = view;
                 true
             }
@@ -244,29 +247,6 @@ impl Component for Mix {
                 self.global
                     .reorder_plugin(host, plugin_id, insertion, position);
                 false
-            }
-            Msg::SetEditing(editing) => {
-                self.view.set_editing(editing);
-                false
-            }
-            // Hiding a group leaves whatever page each of the others was on
-            // alone: the strips have not moved, only the groups around them.
-            Msg::SetConfig(config) => {
-                self.view.set_config(config);
-                false
-            }
-            Msg::SetPageSize(page_size) => {
-                let config = self.view.config();
-
-                // Every group starts again from the top: the strip that was in
-                // front of you is on a different page now, and there is no
-                // sensible page to be on if it is not the first.
-                self.pages.clear();
-                self.view.set_config(MixConfig {
-                    page_size,
-                    ..config
-                });
-                true
             }
             Msg::SetPage(group, page) => {
                 if self.pages.insert(group, page) == Some(page) {
@@ -752,84 +732,12 @@ impl Component for Mix {
             }
         });
 
-        let onedit = ctx
-            .link()
-            .callback(move |_: MouseEvent| Msg::SetEditing(!editing));
-
-        // Which groups are on show sits with the rest of what shapes the surface,
-        // next to the strips it hides rather than in the status bar across the
-        // window from them.
-        let show = |label: &str, title: &str, active: bool, next: MixConfig| {
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetConfig(next));
-
-            html! {
-                <button
-                    class={classes!("btn", "btn-primary", active.then_some("active"))}
-                    title={self.l10n.text(title)}
-                    {onclick}
-                >
-                    {self.l10n.text(label)}
-                </button>
-            }
-        };
-
-        let page_sizes = PAGE_SIZES.iter().map(|&size| {
-            let label = if size == PAGE_ALL {
-                self.l10n.text("mix-page-all")
-            } else {
-                size.to_string()
-            };
-
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetPageSize(size));
-
-            html! {
-                <button
-                    class={classes!("btn", (config.page_size == size).then_some("active"))}
-                    {onclick}
-                >
-                    {label}
-                </button>
-            }
-        });
-
+        // Nothing but strips. Unlocking the surface is the mixer's titlebar's
+        // to offer, and which groups are on show and how many at a time are the
+        // mixer settings page's: those are decided once and then left alone, and
+        // a toolbar holding them cost the surface a row of its height for good.
         html! {
             <workspace>
-                // Three groups rather than one long bar: unlocking the surface,
-                // choosing which groups of strips are on it, and choosing how many
-                // of each are shown at a time are three separate decisions.
-                <div class="mix-toolbar">
-                    <button
-                        class={classes!("btn", "btn-primary", editing.then_some("active"))}
-                        title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
-                        data-test="mix-edit"
-                        onclick={onedit}
-                    >
-                        <span class="icon pencil-square" />
-                        <span>{self.l10n.text("mix-edit")}</span>
-                    </button>
-
-                    <div class="btn-group">
-                        <span class="btn btn-input disabled">{self.l10n.text("mix-show")}</span>
-                        {show("mix-show-inputs", "mix-show-inputs-hint", config.show_inputs, MixConfig { show_inputs: !config.show_inputs, ..config })}
-                        {show("mix-show-buses", "mix-show-buses-hint", config.show_buses, MixConfig { show_buses: !config.show_buses, ..config })}
-                        {show("mix-show-outputs", "mix-show-outputs-hint", config.show_outputs, MixConfig { show_outputs: !config.show_outputs, ..config })}
-                    </div>
-
-                    <div class="btn-group">
-                        <span
-                            class="btn btn-input disabled"
-                            title={self.l10n.text("mix-page-size-hint")}
-                        >
-                            {self.l10n.text("mix-page-size")}
-                        </span>
-                        {for page_sizes}
-                    </div>
-                </div>
-
                 <groups>
                     {inner}
                 </groups>

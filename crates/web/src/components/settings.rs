@@ -30,6 +30,7 @@ use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::MeterConfig;
+use crate::components::mix_view::{MixConfig, MixView, PAGE_ALL, PAGE_SIZES};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
@@ -49,20 +50,34 @@ pub(crate) enum SettingsTab {
     Meters,
     /// What livemix asks of the PipeWire graph clock.
     Graph,
+    /// Which strips the mixer is showing, and how many of each at a time.
+    Mixer,
     /// Whether livemix starts with the desktop session.
     Startup,
+    /// How the surface itself is arranged. Nothing to set, only the one thing
+    /// to undo: an arrangement is made by moving windows, not by filling in a
+    /// form, so the page for it is where you go to give that up.
+    Layout,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 3] = [Self::Meters, Self::Graph, Self::Startup];
+    const ALL: [Self; 5] = [
+        Self::Meters,
+        Self::Mixer,
+        Self::Graph,
+        Self::Startup,
+        Self::Layout,
+    ];
 
     /// The message this page is named by. A key rather than the name itself:
     /// it is read off a tab in whatever language the surface is in.
     fn label(self) -> &'static str {
         match self {
             Self::Meters => "meters-title",
+            Self::Mixer => "mixer-title",
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
+            Self::Layout => "layout-title",
         }
     }
 
@@ -71,8 +86,10 @@ impl SettingsTab {
     fn icon(self) -> &'static str {
         match self {
             Self::Meters => "adjustments-vertical",
+            Self::Mixer => "adjustments-horizontal",
             Self::Graph => "clock",
             Self::Startup => "power",
+            Self::Layout => "squares-2x2",
         }
     }
 }
@@ -81,9 +98,12 @@ pub(crate) enum Msg {
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
+    SetMixView(MixView),
     /// Show another page. Nothing moves here: it is the layout that decides,
     /// and it comes back as a prop.
     Pick(SettingsTab),
+    /// Change which strips the mixer shows, or how many of each at a time.
+    SetMix(MixConfig),
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
@@ -95,6 +115,9 @@ pub(crate) enum Msg {
     /// Write the graph's forced quantum now, or release it with `None`.
     Force(Option<u32>),
     SetAutostart(bool),
+    /// Put the surface back the way it ships. Nothing happens here: the layout
+    /// belongs to the window manager, and this only asks.
+    ResetLayout,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -106,6 +129,9 @@ pub(crate) struct Props {
     /// What livemix wants of the clock, as stored.
     pub(crate) graph: GraphConfig,
     pub(crate) ontab: Callback<SettingsTab>,
+    /// Ask for the whole arrangement of windows to be put back to what it ships
+    /// as. Owned by the window manager, like the page on show is.
+    pub(crate) onresetlayout: Callback<()>,
 }
 
 pub(crate) struct Settings {
@@ -117,6 +143,11 @@ pub(crate) struct Settings {
     _autostart: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    /// What the mixer is showing. Read from context rather than passed down,
+    /// because it is owned above both this window and the mixer it describes —
+    /// the two are looking at one thing from either side.
+    view: MixView,
+    _view_handle: ContextHandle<MixView>,
     /// One handle per thing that can be in flight, so that two settings changed
     /// in one gesture are never each other's cancelled request. Applying a
     /// quantum and storing one is the case that made this necessary, and the
@@ -144,6 +175,11 @@ impl Component for Settings {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let (view, _view_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetMixView))
+            .expect_throw("missing mix view");
+
         Self {
             global,
             _global_handle,
@@ -151,6 +187,8 @@ impl Component for Settings {
             _autostart,
             l10n,
             _l10n_handle,
+            view,
+            _view_handle,
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
         }
@@ -165,8 +203,16 @@ impl Component for Settings {
                 self.l10n = l10n;
                 true
             }
+            Msg::SetMixView(view) => {
+                self.view = view;
+                true
+            }
             Msg::Pick(tab) => {
                 props.ontab.emit(tab);
+                false
+            }
+            Msg::SetMix(config) => {
+                self.view.set_config(config);
                 false
             }
             Msg::SetAttack(attack) => self.store_meters(
@@ -231,6 +277,10 @@ impl Component for Settings {
                 self.global.set_autostart(enabled);
                 false
             }
+            Msg::ResetLayout => {
+                props.onresetlayout.emit(());
+                false
+            }
         }
     }
 
@@ -260,7 +310,9 @@ impl Component for Settings {
         let page = match current {
             SettingsTab::Meters => self.meters_page(ctx),
             SettingsTab::Graph => self.graph_page(ctx),
+            SettingsTab::Mixer => self.mixer_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
+            SettingsTab::Layout => self.layout_page(ctx),
         };
 
         html! {
@@ -466,6 +518,109 @@ impl Settings {
                             link.callback(|()| Msg::SetAutostart(true)),
                         )}
                     </div>
+                })}
+            </div>
+        }
+    }
+
+    /// Which strips the mixer is showing, and how many of each at a time.
+    ///
+    /// These were a toolbar across the top of the mixer, which cost the surface
+    /// a row of its height permanently to hold three decisions that are made
+    /// once and then left alone. The mixer's titlebar keeps the one that is not
+    /// — unlocking it — and everything else is here, a cog away.
+    fn mixer_page(&self, ctx: &Context<Self>) -> Html {
+        let config = self.view.config();
+        let link = ctx.link();
+
+        let group = |label: &str, hint: &str, shown: bool, off: MixConfig, on: MixConfig| {
+            self.field(
+                label,
+                hint,
+                html! {
+                    <div class="form-toggle-group">
+                        {self.choice(
+                            self.l10n.text("mixer-hidden"),
+                            !shown,
+                            link.callback(move |()| Msg::SetMix(off)),
+                        )}
+                        {self.choice(
+                            self.l10n.text("mixer-shown"),
+                            shown,
+                            link.callback(move |()| Msg::SetMix(on)),
+                        )}
+                    </div>
+                },
+            )
+        };
+
+        let sizes = PAGE_SIZES.iter().map(|&size| {
+            let label = if size == PAGE_ALL {
+                self.l10n.text("mixer-page-all")
+            } else {
+                size.to_string()
+            };
+
+            let next = MixConfig {
+                page_size: size,
+                ..config
+            };
+
+            self.choice(
+                label,
+                config.page_size == size,
+                link.callback(move |()| Msg::SetMix(next)),
+            )
+        });
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("mixer-hint")}</span>
+
+                {group(
+                    "mixer-inputs", "mixer-inputs-hint", config.show_inputs,
+                    MixConfig { show_inputs: false, ..config },
+                    MixConfig { show_inputs: true, ..config },
+                )}
+                {group(
+                    "mixer-buses", "mixer-buses-hint", config.show_buses,
+                    MixConfig { show_buses: false, ..config },
+                    MixConfig { show_buses: true, ..config },
+                )}
+                {group(
+                    "mixer-outputs", "mixer-outputs-hint", config.show_outputs,
+                    MixConfig { show_outputs: false, ..config },
+                    MixConfig { show_outputs: true, ..config },
+                )}
+
+                {self.field("mixer-page-size", "mixer-page-size-hint", html! {
+                    <div class="form-toggle-group">{ for sizes }</div>
+                })}
+            </div>
+        }
+    }
+
+    /// How the surface is arranged, which is not set here — it is set by moving
+    /// windows about. What this page offers is the one thing moving windows
+    /// cannot do, which is to give the whole arrangement up at once.
+    ///
+    /// The settings window is itself part of that arrangement, so a reset takes
+    /// this page off the screen with everything else. That is the confirmation.
+    fn layout_page(&self, ctx: &Context<Self>) -> Html {
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("layout-hint")}</span>
+
+                {self.field("layout-reset", "layout-reset-hint", html! {
+                    <button
+                        type="button"
+                        class="btn btn-danger"
+                        data-test="layout-reset"
+                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ResetLayout)}
+                    >
+                        <span class="icon arrow-path" />
+                        <span>{self.l10n.text("layout-reset-action")}</span>
+                    </button>
                 })}
             </div>
         }
