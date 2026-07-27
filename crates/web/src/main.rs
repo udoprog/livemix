@@ -27,7 +27,9 @@ use crate::ui::{
     WindowId, WindowManager,
 };
 
-use self::components::{Band, ClockStatus, DspModal, Load, MeterConfig, MixConfig, MixView};
+use self::components::{
+    Band, ClockStatus, ConfigTarget, DspModal, Load, MeterConfig, MixConfig, MixView,
+};
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
 enum Msg {
@@ -200,6 +202,9 @@ struct App {
     /// The effect a window was last opened onto, from a double-click on the
     /// strip that owns it.
     plugin_focus: Option<(api::ChainHost, api::PluginId)>,
+    /// The strip the edit window was last pointed at. There is one such window,
+    /// so this is one target rather than one per host.
+    config_target: Option<ConfigTarget>,
     /// How every meter behaves, decoded once here rather than in each of the
     /// dozens of meters on screen, and handed down through context.
     meters: MeterConfig,
@@ -348,6 +353,7 @@ impl Component for App {
             open_windows: Rc::new(BTreeSet::new()),
             open_windows_revision: 0,
             plugin_focus: None,
+            config_target: None,
             meters: MeterConfig::default(),
             graph: api::GraphConfig::default(),
             mix: MixConfig::default(),
@@ -1028,7 +1034,7 @@ impl Component for App {
                     }
                     // A press that names what to look at has asked to see it, so
                     // it opens the window rather than toggling one shut.
-                    Press::Show | Press::ShowPlugin(_) => {
+                    Press::Show | Press::ShowPlugin(_) | Press::ShowConfig(_) => {
                         open.insert(id);
                     }
                 }
@@ -1039,6 +1045,15 @@ impl Component for App {
                     }
                     _ => None,
                 };
+
+                // Unlike the plugin focus this is *not* cleared by the next
+                // press elsewhere. There is one edit window and it stays aimed
+                // where it was put; the window manager writes the same target
+                // into the layout, and clearing this on every other press would
+                // have the two disagree for as long as the window stayed up.
+                if let Press::ShowConfig(target) = press {
+                    self.config_target = Some(target);
+                }
 
                 self.open_windows = Rc::new(open);
                 self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
@@ -1107,6 +1122,7 @@ impl Component for App {
             self.open_windows.clone(),
             self.open_windows_revision,
             self.plugin_focus,
+            self.config_target,
             ctx.link().callback(Msg::PressWindow),
             ctx.link().callback(Msg::SetOpenWindows),
         );

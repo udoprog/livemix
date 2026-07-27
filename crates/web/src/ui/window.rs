@@ -41,8 +41,8 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, GraphLinks, MeterConfig, Mix, MixView, Plugins, Release, Routing, Rta, Settings,
-    SettingsTab,
+    Attack, Config, ConfigTarget, GraphLinks, MeterConfig, Mix, MixView, Plugins, Release, Routing,
+    Rta, Settings, SettingsTab,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -73,6 +73,13 @@ pub(crate) enum WindowId {
     Graph(Direction),
     /// Everything about livemix that is a setting rather than a mix.
     Settings,
+    /// What one strip *is*: its name, its layout, its colours, where it meters.
+    ///
+    /// One window whatever it is pointed at, like the analyzer and unlike the
+    /// plugin chains: the strip it is editing is a thing it is shown, not a
+    /// thing it is. Two of them would be two answers to "what is being edited",
+    /// and the press that opens it always names one.
+    Config,
 }
 
 /// Which part of the graph one routing window is showing.
@@ -234,6 +241,8 @@ pub(crate) enum Press {
     Show,
     /// Open it on one particular effect.
     ShowPlugin(PluginId),
+    /// Open the edit window on one particular strip.
+    ShowConfig(ConfigTarget),
 }
 
 /// Which of the deliberately-opened windows are open, and how to open one.
@@ -253,6 +262,9 @@ pub(crate) struct OpenWindows {
     /// straight onto the effect that was double-clicked rather than onto
     /// whichever the editor would have picked.
     focus: Option<(ChainHost, PluginId)>,
+    /// The strip the edit window was last asked to work on. The same idea as
+    /// `focus`, for the window there is only one of.
+    config: Option<ConfigTarget>,
     press: Callback<(WindowId, Press)>,
     set: Callback<Rc<BTreeSet<WindowId>>>,
 }
@@ -262,6 +274,7 @@ impl OpenWindows {
         open: Rc<BTreeSet<WindowId>>,
         revision: u64,
         focus: Option<(ChainHost, PluginId)>,
+        config: Option<ConfigTarget>,
         press: Callback<(WindowId, Press)>,
         set: Callback<Rc<BTreeSet<WindowId>>>,
     ) -> Self {
@@ -269,6 +282,7 @@ impl OpenWindows {
             open,
             revision,
             focus,
+            config,
             press,
             set,
         }
@@ -303,6 +317,23 @@ impl OpenWindows {
     #[inline]
     pub(crate) fn show_routing(&self, filter: RoutingFilter) {
         self.show(WindowId::Routing(filter));
+    }
+
+    /// Aim the edit window at one strip, opening it if it is not up.
+    ///
+    /// Opens rather than toggles, like every press that names what to look at:
+    /// pressing the cog on a *different* strip while the window is up is asking
+    /// to edit that one, not asking for the window to go away.
+    #[inline]
+    pub(crate) fn edit(&self, target: ConfigTarget) {
+        self.press
+            .emit((WindowId::Config, Press::ShowConfig(target)));
+    }
+
+    /// The strip the edit window was last asked to work on.
+    #[inline]
+    fn config_of(&self) -> Option<ConfigTarget> {
+        self.config
     }
 
     /// Show the settings, or put them away if they are already up.
@@ -365,6 +396,7 @@ impl WindowId {
     fn default_ui(self) -> WinUi {
         let (width, height) = match self {
             WindowId::Settings => (768.0, 672.0),
+            WindowId::Config => (520.0, 640.0),
             WindowId::Mix => (1024.0, 720.0),
             WindowId::Routing(_) | WindowId::Graph(_) => (1024.0, 640.0),
             WindowId::Rta | WindowId::Plugins(_) => (672.0, 608.0),
@@ -409,6 +441,7 @@ impl WindowId {
         match self {
             WindowId::Mix => None,
             WindowId::Settings => Some(560.0),
+            WindowId::Config => Some(560.0),
             WindowId::Rta => Some(440.0),
             WindowId::Plugins(_) => Some(520.0),
             WindowId::Routing(_) | WindowId::Graph(_) => Some(560.0),
@@ -424,6 +457,7 @@ impl WindowId {
         match self {
             WindowId::Mix => "adjustments-vertical",
             WindowId::Rta => "chart-bar",
+            WindowId::Config => "pencil-square",
             WindowId::Plugins(_) => "puzzle-piece",
             WindowId::Routing(_) => "arrows-right-left",
             WindowId::Graph(Direction::Input) => "arrow-right-on-rectangle",
@@ -449,6 +483,7 @@ impl WindowId {
             WindowId::Mix => l10n.text("window-mix"),
             WindowId::Rta => l10n.text("window-rta"),
             WindowId::Settings => l10n.text("window-settings"),
+            WindowId::Config => l10n.text("window-config"),
             WindowId::Graph(Direction::Input) => l10n.text("window-graph-inputs"),
             WindowId::Graph(Direction::Output) => l10n.text("window-graph-outputs"),
             WindowId::Routing(filter) => {
@@ -588,7 +623,55 @@ struct StoredLayout {
     /// same page as each other.
     #[serde(default)]
     settings_tab: SettingsTab,
+    /// The strip the edit window is aimed at. A layout-level field rather than
+    /// one on the window, because there is one edit window — the same reason
+    /// `settings_tab` is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    config_target: Option<StoredConfigTarget>,
     windows: Vec<StoredWindow>,
+}
+
+/// The edit window's aim, as stored.
+///
+/// A kind and up to two identifiers rather than one string, for the same reason
+/// [`StoredFilter`] is shaped that way: what is being edited is named by what it
+/// is, and a route is named by both ends of it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum StoredConfigTarget {
+    Port { port: String },
+    Bus { bus: String },
+    BusInput { bus: String, port: String },
+}
+
+impl StoredConfigTarget {
+    fn from_target(target: ConfigTarget) -> Self {
+        match target {
+            ConfigTarget::Port(port) => Self::Port {
+                port: port.to_string(),
+            },
+            ConfigTarget::Bus(bus) => Self::Bus {
+                bus: bus.to_string(),
+            },
+            ConfigTarget::BusInput(bus, port) => Self::BusInput {
+                bus: bus.to_string(),
+                port: port.to_string(),
+            },
+        }
+    }
+
+    /// An identifier that no longer parses is dropped rather than failing the
+    /// load; see [`StoredFilter::into_filter`]. The window then opens aimed at
+    /// nothing, which it already has to be able to do.
+    fn into_target(self) -> Option<ConfigTarget> {
+        Some(match self {
+            Self::Port { port } => ConfigTarget::Port(port.parse().ok()?),
+            Self::Bus { bus } => ConfigTarget::Bus(bus.parse().ok()?),
+            Self::BusInput { bus, port } => {
+                ConfigTarget::BusInput(bus.parse().ok()?, port.parse().ok()?)
+            }
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -602,6 +685,7 @@ enum StoredWindowKind {
     GraphInputs,
     GraphOutputs,
     Settings,
+    Config,
 }
 
 /// A routing window's filter, as stored.
@@ -684,6 +768,7 @@ impl StoredWindow {
             WindowId::Mix => (StoredWindowKind::Mix, None),
             WindowId::Rta => (StoredWindowKind::Rta, None),
             WindowId::Settings => (StoredWindowKind::Settings, None),
+            WindowId::Config => (StoredWindowKind::Config, None),
             WindowId::Graph(Direction::Input) => (StoredWindowKind::GraphInputs, None),
             WindowId::Graph(Direction::Output) => (StoredWindowKind::GraphOutputs, None),
             WindowId::Routing(routing) => {
@@ -725,6 +810,7 @@ impl StoredWindow {
             StoredWindowKind::Mix => WindowId::Mix,
             StoredWindowKind::Rta => WindowId::Rta,
             StoredWindowKind::Settings => WindowId::Settings,
+            StoredWindowKind::Config => WindowId::Config,
             StoredWindowKind::GraphInputs => WindowId::Graph(Direction::Input),
             StoredWindowKind::GraphOutputs => WindowId::Graph(Direction::Output),
             StoredWindowKind::Routing => {
@@ -787,6 +873,7 @@ struct DecodedLayout {
     /// [`DockSide::width_index`].
     dock_widths: [f64; 2],
     settings_tab: SettingsTab,
+    config_target: Option<ConfigTarget>,
 }
 
 impl Default for DecodedLayout {
@@ -798,6 +885,7 @@ impl Default for DecodedLayout {
             rta_release: Release::default(),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
             settings_tab: SettingsTab::default(),
+            config_target: None,
         }
     }
 }
@@ -1090,6 +1178,9 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
         rta_release: layout.rta_release,
         dock_widths,
         settings_tab: layout.settings_tab,
+        config_target: layout
+            .config_target
+            .and_then(StoredConfigTarget::into_target),
     })
 }
 
@@ -1100,6 +1191,7 @@ fn encode_layout(
     rta_release: Release,
     dock_widths: [f64; 2],
     settings_tab: SettingsTab,
+    config_target: Option<ConfigTarget>,
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
@@ -1124,6 +1216,7 @@ fn encode_layout(
         left_dock_percent: dock_widths[0],
         right_dock_percent: dock_widths[1],
         settings_tab,
+        config_target: config_target.map(StoredConfigTarget::from_target),
         windows: entries
             .into_iter()
             .map(|(id, ui)| {
@@ -1284,6 +1377,8 @@ pub(crate) enum Msg {
     SetSettingsTab(SettingsTab),
     /// Remember which effect a host's plugin window is editing.
     SelectPlugin(ChainHost, Option<PluginId>),
+    /// Point the edit window at a strip, or at nothing.
+    AimConfig(Option<ConfigTarget>),
     /// Toggle a window between docked and floating.
     ToggleFloat(WindowId),
     /// Put a window above the other floating windows.
@@ -1392,6 +1487,10 @@ pub(crate) struct WindowManager {
     /// Which settings page is on show, stored in the layout so that it is the
     /// session's choice rather than this browser's.
     settings_tab: SettingsTab,
+    /// Which strip the one edit window is aimed at. Stored in the layout for the
+    /// same reason as the settings page: it is what that window is *showing*,
+    /// and a session is meant to put the surface back as it was left.
+    config_target: Option<ConfigTarget>,
     /// Held for as long as the manager is on screen; see [`ViewportListener`].
     viewport_listener: Option<ViewportListener>,
     /// Placement state per window, created lazily on first interaction.
@@ -1677,6 +1776,7 @@ impl WindowManager {
         self.rta_release = layout.rta_release;
         self.dock_widths = layout.dock_widths;
         self.settings_tab = layout.settings_tab;
+        self.config_target = layout.config_target;
         self.open_windows.set_open(layout.open);
     }
 
@@ -1734,6 +1834,7 @@ impl WindowManager {
             self.rta_release,
             self.dock_widths,
             self.settings_tab,
+            self.config_target,
         ) {
             Ok(payload) => payload,
             Err(error) => {
@@ -1807,6 +1908,20 @@ impl WindowManager {
                 let onselect = link.callback(move |plugin| Msg::SelectPlugin(host, plugin));
                 html! { <Plugins {host} {focus} {onselect} /> }
             }
+            // One window aimed at one strip at a time. It can be open with
+            // nothing to show — the layout puts it back before anything has
+            // been pressed, and whatever it was aimed at may since have been
+            // removed — so it says so rather than rendering a form over
+            // nothing.
+            WindowId::Config => match self.open_windows.config_of().or(self.config_target) {
+                Some(target) => {
+                    let onremoved = link.callback(|()| Msg::AimConfig(None));
+                    html! { <Config {target} {onremoved} /> }
+                }
+                None => html! {
+                    <p class="config-empty">{self.l10n.text("config-empty")}</p>
+                },
+            },
         };
 
         let resize_handles = ui.floating.then(|| {
@@ -2100,6 +2215,7 @@ impl Component for WindowManager {
             view,
             _view_handle,
             settings_tab: SettingsTab::default(),
+            config_target: None,
             viewport_listener: None,
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
@@ -2283,6 +2399,15 @@ impl Component for WindowManager {
                 }
 
                 self.settings_tab = tab;
+                self.persist_layout();
+                true
+            }
+            Msg::AimConfig(target) => {
+                if self.config_target == target {
+                    return false;
+                }
+
+                self.config_target = target;
                 self.persist_layout();
                 true
             }
@@ -2966,10 +3091,10 @@ mod tests {
     use api::{BusId, ChainHost, Direction, PluginId, PortId};
 
     use super::{
-        Attack, DecodedLayout, DockSide, Release, ResizeEdges, RoutingFilter, SettingsTab, WinUi,
-        WindowId, bring_to_front, centered, contained, decode_layout, dock_insertion_index,
-        dock_window_at, docked_height, encode_layout, order_in_dock, resized, resized_dock,
-        resized_dock_height, sort_for_render,
+        Attack, ConfigTarget, DecodedLayout, DockSide, Release, ResizeEdges, RoutingFilter,
+        SettingsTab, WinUi, WindowId, bring_to_front, centered, contained, decode_layout,
+        dock_insertion_index, dock_window_at, docked_height, encode_layout, order_in_dock, resized,
+        resized_dock, resized_dock_height, sort_for_render,
     };
 
     fn window() -> WinUi {
@@ -3011,6 +3136,7 @@ mod tests {
             Release::Fast,
             [32.0, 18.0],
             SettingsTab::Graph,
+            None,
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
@@ -3021,6 +3147,29 @@ mod tests {
         assert_eq!(decoded.rta_release, Release::Fast);
         assert_eq!(decoded.dock_widths, [32.0, 18.0]);
         assert_eq!(decoded.settings_tab, SettingsTab::Graph);
+    }
+
+    /// There is one edit window, so what it is aimed at is the layout's to
+    /// remember — a session that put it up on a strip should find it there.
+    #[test]
+    fn layout_roundtrips_what_the_edit_window_is_aimed_at() {
+        let target = ConfigTarget::BusInput(BusId::new(3), PortId::new(9));
+
+        let payload = encode_layout(
+            &HashMap::new(),
+            &BTreeSet::from([WindowId::Config]),
+            Attack::default(),
+            Release::default(),
+            [super::DEFAULT_DOCK_PERCENT; 2],
+            SettingsTab::default(),
+            Some(target),
+        )
+        .unwrap();
+
+        let decoded = decode_layout(&payload).unwrap();
+
+        assert_eq!(decoded.config_target, Some(target));
+        assert!(decoded.open.contains(&WindowId::Config));
     }
 
     /// Which dock a window is in, an explicit docked height, and a size that was
@@ -3046,6 +3195,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
         )
         .unwrap();
 
@@ -3064,6 +3214,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
@@ -3092,6 +3243,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
         )
         .unwrap();
 
@@ -3119,6 +3271,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
         )
         .unwrap();
 
@@ -3181,6 +3334,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
         )
         .unwrap();
 

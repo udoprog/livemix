@@ -1,0 +1,22 @@
+@use 'variables' as *;
+
+// The edit window has only these two pieces of its own. Everything else in it is
+// the shared form grid, which is the point: what a strip *is* is a list of
+// fields, and it was only ever a dialog because there was nowhere to put it.
+
+// What kind of thing is being edited. The titlebar names the window, which is
+// one window whatever it is pointed at; this names what it is pointed at now,
+// and is the string the dialog used to carry as its title.
+.config-heading {
+    margin: 0 0 0.6rem;
+    color: $heading-color;
+}
+
+// Open with nothing to show: the layout puts the window back before anything has
+// been pressed, and whatever it was aimed at may since have been removed. It
+// says which press fills it rather than standing empty, because an empty panel
+// reads as one that is broken.
+.config-empty {
+    margin: 0;
+    color: $hint-color;
+}

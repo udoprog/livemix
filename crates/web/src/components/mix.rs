@@ -8,9 +8,7 @@ use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::Global;
-use crate::components::{
-    ChainSlot, ConfigModal, ConfigTarget, MixView, Reorder, SampleSource, Slider,
-};
+use crate::components::{ChainSlot, ConfigTarget, MixView, Reorder, SampleSource, Slider};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::OpenWindows;
@@ -83,7 +81,6 @@ pub(crate) enum Msg {
     SetBusAnalyze(BusId, bool),
     SetBusInputAnalyze(BusId, PortId, bool),
     OpenConfig(ConfigTarget),
-    CloseConfig,
     /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction),
     /// Add a bus, with a default configuration.
@@ -120,7 +117,6 @@ pub(crate) struct Mix {
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    config_target: Option<ConfigTarget>,
     /// The buses whose sources are shown. A bus in here always shows its own strip
     /// too: the routes feeding a bus are meaningless without the fader they all
     /// pass through.
@@ -184,7 +180,6 @@ impl Component for Mix {
             _view_handle,
             l10n,
             _l10n_handle,
-            config_target: None,
             // A `/mix/:bus_id` link opens with that bus's routes already shown,
             // which is the only thing naming a bus in the URL can usefully mean.
             show_bus_inputs: ctx.props().bus.into_iter().collect(),
@@ -301,12 +296,11 @@ impl Component for Mix {
                 false
             }
             Msg::OpenConfig(target) => {
-                self.config_target = Some(target);
-                true
-            }
-            Msg::CloseConfig => {
-                self.config_target = None;
-                true
+                // The editor is a window of the surface now, not a dialog this
+                // component puts up over itself: one of them, aimed at whatever
+                // was last pressed, and it stays where it was docked.
+                self.open_windows.edit(target);
+                false
             }
             // The server names what it creates: it is what knows which names are
             // already taken. Everything else about a new port or bus is set
@@ -724,14 +718,6 @@ impl Component for Mix {
 
         inner.extend(direction_sliders(Direction::Output));
 
-        let config_modal = self.config_target.map(|target| {
-            let on_close = ctx.link().callback(|_| Msg::CloseConfig);
-
-            html! {
-                <ConfigModal {target} {on_close} />
-            }
-        });
-
         // Nothing but strips. Unlocking the surface is the mixer's titlebar's
         // to offer, and which groups are on show and how many at a time are the
         // mixer settings page's: those are decided once and then left alone, and
@@ -741,8 +727,6 @@ impl Component for Mix {
                 <groups>
                     {inner}
                 </groups>
-
-                {config_modal}
             </workspace>
         }
     }

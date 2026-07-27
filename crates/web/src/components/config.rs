@@ -6,15 +6,15 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ButtonLink, ChannelSelect, ColorInput, ControlGroups, KindSelect, Modal};
+use crate::components::{ButtonLink, ChannelSelect, ColorInput, ControlGroups, KindSelect};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows, RoutingFilter};
 use crate::{Global, gain};
 
-/// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
+/// What a [`Config`] configures. Reused wherever a bus link or a port is
 /// referenced, so any view can open the same dialog.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConfigTarget {
     /// An input or output port.
     Port(PortId),
@@ -62,11 +62,16 @@ pub(crate) enum Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
+    /// The strip being edited. Which one that is belongs to the window, not to
+    /// this: there is one edit window and it is pointed at things.
     pub(crate) target: ConfigTarget,
-    pub(crate) on_close: Callback<()>,
+    /// The target was deleted from here, so there is nothing left to edit and
+    /// whoever is holding the window's aim should let go of it.
+    #[prop_or_default]
+    pub(crate) onremoved: Callback<()>,
 }
 
-pub(crate) struct ConfigModal {
+pub(crate) struct Config {
     global: Global,
     _global_handle: ContextHandle<Global>,
     /// What this component watches. Held because dropping a
@@ -86,7 +91,7 @@ pub(crate) struct ConfigModal {
     arm_remove: bool,
 }
 
-impl Component for ConfigModal {
+impl Component for Config {
     type Message = Msg;
     type Properties = Props;
 
@@ -147,8 +152,11 @@ impl Component for ConfigModal {
             // were asked for, and the window that answers is somewhere else on
             // screen entirely.
             Msg::ShowRoutes(filter) => {
+                // Nothing closes here any more. This was a dialog covering the
+                // strip whose routes were being asked for; as a panel it is
+                // beside them, and putting it away would be taking away what
+                // the routes were opened from.
                 self.open_windows.show_routing(filter);
-                ctx.props().on_close.emit(());
                 false
             }
             Msg::Changed => {
@@ -420,7 +428,11 @@ impl Component for ConfigModal {
         let actions = identity.as_ref().map(|id| self.actions(ctx, id));
 
         html! {
-            <Modal title={title} on_close={ctx.props().on_close.clone()}>
+            <>
+                // What kind of thing is being edited. The titlebar says the
+                // window is the editor; this says what it is currently aimed at,
+                // which used to be the dialog's own title.
+                <h5 class="config-heading">{title}</h5>
                 <div class="form">
                     {actions}
                     {identity_fields}
@@ -447,7 +459,7 @@ impl Component for ConfigModal {
                         <ControlGroups target={ctx.props().target.control_target()} />
                     </div>
                 </div>
-            </Modal>
+            </>
         }
     }
 }
@@ -473,7 +485,7 @@ struct PortIdentity {
     direction: Direction,
 }
 
-impl ConfigModal {
+impl Config {
     /// The target's identity as the model currently holds it.
     ///
     /// A route through a bus has none: it is not a thing in its own right, only
@@ -645,9 +657,9 @@ impl ConfigModal {
             _ => return,
         }
 
-        // It is gone as far as this dialog is concerned; there is nothing left
-        // for it to configure.
-        ctx.props().on_close.emit(());
+        // It is gone as far as this panel is concerned; there is nothing left
+        // for it to configure, so the window stops being aimed at it.
+        ctx.props().onremoved.emit(());
     }
 }
 
@@ -665,7 +677,7 @@ struct Current {
     trim: Option<f32>,
 }
 
-impl ConfigModal {
+impl Config {
     /// Look up the dialog title and the target's current settings.
     fn current(&self, ctx: &Context<Self>) -> Current {
         match ctx.props().target {

@@ -44,8 +44,8 @@ pub(crate) use self::control_groups::{ControlGroupMembers, ControlGroups};
 mod modal;
 pub(crate) use self::modal::Modal;
 
-mod config_modal;
-pub(crate) use self::config_modal::{ConfigModal, ConfigTarget};
+mod config;
+pub(crate) use self::config::{Config, ConfigTarget};
 
 mod clock;
 pub(crate) use self::clock::ClockStatus;
