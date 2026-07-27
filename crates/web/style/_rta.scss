@@ -136,6 +136,12 @@
     transform: translateX(4px);
 }
 
+// The mirror of it at the other end: the last mark sits at or near the right
+// edge, so a label centred on it hangs outside the plot.
+.rta-frequency-label-end {
+    transform: translateX(calc(-100% - 4px));
+}
+
 .rta-bar {
     opacity: 0.82;
 }

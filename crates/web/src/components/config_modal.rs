@@ -46,9 +46,6 @@ pub(crate) enum Msg {
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
-    /// The name field took focus. From here it is the typist's, not the
-    /// model's.
-    FocusName,
     /// A keystroke in the name field. Held as a draft until it is committed.
     EditName(String),
     /// Commit whatever the name field holds, on blur or on enter.
@@ -84,12 +81,6 @@ pub(crate) struct ConfigModal {
     /// whole surface is restated on any change, so a field driven straight from
     /// the model would be rewritten mid-word.
     name: Option<String>,
-    /// Whether the name field has focus. While it does, nothing writes to it:
-    /// holding a draft is not enough on its own, because the first keystroke of
-    /// a rename is preceded by clearing the field, and a redraw arriving in that
-    /// gap — a timings tick, a meter frame, anything — puts the stored name back
-    /// under the caret for the rest of it to be typed onto the end of.
-    editing_name: bool,
     /// Whether the remove button is armed. Removing a port takes its routes and
     /// its plugin chain with it, so it asks first.
     arm_remove: bool,
@@ -128,7 +119,6 @@ impl Component for ConfigModal {
             open_windows,
             _open_windows_handle,
             name: None,
-            editing_name: false,
             arm_remove: false,
         }
     }
@@ -137,7 +127,6 @@ impl Component for ConfigModal {
         // Nothing typed against one target carries over to another.
         if ctx.props().target != old.target {
             self.name = None;
-            self.editing_name = false;
             self.arm_remove = false;
         }
 
@@ -197,19 +186,19 @@ impl Component for ConfigModal {
 
                 false
             }
-            Msg::FocusName => {
-                self.editing_name = true;
-                false
-            }
             Msg::EditName(name) => {
                 self.name = Some(name);
-                // The field is uncontrolled while it is being typed in; redrawing
-                // it would only move the caret.
+                // No redraw: the field already holds this, being where it came
+                // from, and the rest of the dialog says nothing about it.
                 false
             }
             Msg::CommitName => {
-                self.editing_name = false;
                 self.commit_name(ctx);
+                // The draft is given up once it has been sent, so the field goes
+                // back to following the model — which now holds the committed
+                // name, applied locally on the way out. Keeping it would mean a
+                // rename arriving from another client never reached the field.
+                self.name = None;
                 false
             }
             Msg::SetKind(kind) => {
@@ -306,11 +295,17 @@ impl Component for ConfigModal {
         // a channel layout that this dialog is now the only place to set. A
         // route through a bus is neither, and has none of this.
         let identity_fields = identity.clone().map(|id| {
-            // Omitted entirely while the field is being typed in, so that a
-            // redraw leaves what is in it alone. Yew only writes the attribute
-            // it is given, so an absent one is the field keeping whatever it
-            // holds.
-            let name = (!self.editing_name).then(|| self.name.clone().unwrap_or(id.name));
+            // The draft while there is one, the model's name otherwise — but
+            // *always* a value, never an absent one.
+            //
+            // Omitting it while typing looks like it should leave the field
+            // alone, and does not: Yew's `Value::apply_diff` writes an empty
+            // string when a value it had goes away, so every redraw arriving
+            // mid-word wiped the field and left only what had been typed since
+            // the last one. Given a value it compares against the DOM first and
+            // writes nothing when they already agree, which is the whole of what
+            // "leave the field alone" needed to be.
+            let name = self.name.clone().unwrap_or(id.name);
             let is_port = id.port.is_some();
 
             let oninput = ctx.link().callback(|e: InputEvent| {
@@ -318,7 +313,6 @@ impl Component for ConfigModal {
                 Msg::EditName(input.value())
             });
 
-            let onfocus = ctx.link().callback(|_: FocusEvent| Msg::FocusName);
             let onblur = ctx.link().callback(|_: FocusEvent| Msg::CommitName);
 
             let onkeydown = ctx.link().batch_callback(|e: KeyboardEvent| {
@@ -400,7 +394,6 @@ impl Component for ConfigModal {
                             type="text"
                             value={name}
                             {oninput}
-                            {onfocus}
                             {onblur}
                             {onkeydown} />
                     </div>

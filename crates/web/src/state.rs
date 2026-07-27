@@ -1564,6 +1564,20 @@ impl Global {
         from_port: PortId,
         channels: ChannelMap,
     ) {
+        // Applied here as it goes; see `set_port_analyze`. A crosspoint in the
+        // matrix is a control whose whole appearance is the value it is setting,
+        // so one that does not reach this copy is a cell that will not toggle.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .and_then(|bus| bus.inputs.get_mut(&from_port))
+            .is_some_and(|input| set(&mut input.channels, Some(channels)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingRouting,
             api::SetBusInputChannelsRequest {
@@ -1582,6 +1596,18 @@ impl Global {
         to_port: PortId,
         channels: ChannelMap,
     ) {
+        // See `set_bus_input_channels`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .and_then(|bus| bus.outputs.get_mut(&to_port))
+            .is_some_and(|output| set(&mut output.channels, Some(channels)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingRouting,
             api::SetBusOutputChannelsRequest {
@@ -1735,6 +1761,20 @@ impl Global {
     /// Set an input port's trim.
     #[inline]
     pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
+        // Applied here as it goes; see `set_port_analyze`. Knob-rate, so this
+        // copy is what the control reads back while it is being dragged — the
+        // server coalesces a burst into one re-broadcast, and that one is
+        // attributed to us and dropped like any other.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.trim, Some(trim)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetPortTrimRequest { port_id, trim },
@@ -1744,6 +1784,17 @@ impl Global {
     /// Set a port's balance.
     #[inline]
     pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
+        // See `set_port_trim`.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.balance, Some(balance)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetPortBalanceRequest { port_id, balance },
@@ -1753,6 +1804,17 @@ impl Global {
     /// Set a bus's balance.
     #[inline]
     pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
+        // See `set_port_trim`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .is_some_and(|bus| set(&mut bus.balance, Some(balance)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetBusBalanceRequest { bus_id, balance },
@@ -1762,6 +1824,18 @@ impl Global {
     /// Set the balance of one source feeding a bus.
     #[inline]
     pub(crate) fn set_bus_input_balance(&self, bus_id: BusId, from_port: PortId, balance: f32) {
+        // See `set_port_trim`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .and_then(|bus| bus.inputs.get_mut(&from_port))
+            .is_some_and(|input| set(&mut input.balance, Some(balance)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetBusInputBalanceRequest {
@@ -1879,6 +1953,19 @@ impl Global {
     /// Where a port's meter taps its signal.
     #[inline]
     pub(crate) fn set_port_meter(&self, port_id: PortId, meter: Insertion) {
+        // Applied here as it goes; see `set_port_analyze`. This one also decides
+        // where the analyzer reads from, the meter and the spectrum sharing one
+        // tap, so a change that never reached this copy would move neither.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.meter, Some(meter)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingPort,
             api::SetPortMeterRequest { port_id, meter },
@@ -1888,6 +1975,17 @@ impl Global {
     /// Where a bus's meter taps its signal.
     #[inline]
     pub(crate) fn set_bus_meter(&self, bus_id: BusId, meter: Insertion) {
+        // See `set_port_meter`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .is_some_and(|bus| set(&mut bus.meter, Some(meter)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingBus,
             api::SetBusMeterRequest { bus_id, meter },
@@ -1897,6 +1995,18 @@ impl Global {
     /// Where the meter of one source feeding a bus taps its signal.
     #[inline]
     pub(crate) fn set_bus_input_meter(&self, bus_id: BusId, from_port: PortId, meter: Insertion) {
+        // See `set_port_meter`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .and_then(|bus| bus.inputs.get_mut(&from_port))
+            .is_some_and(|input| set(&mut input.meter, Some(meter)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingBus,
             api::SetBusInputMeterRequest {
@@ -1915,6 +2025,18 @@ impl Global {
         from_port: PortId,
         insertion: Insertion,
     ) {
+        // See `set_port_meter`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .and_then(|bus| bus.inputs.get_mut(&from_port))
+            .is_some_and(|input| set(&mut input.insertion, Some(insertion)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingBus,
             api::SetBusInputInsertionRequest {
@@ -1974,6 +2096,19 @@ impl Global {
     /// Set a port's channel layout.
     #[inline]
     pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
+        // Applied here as it goes; see `set_port_analyze`. What the layout took
+        // with it — the routes that no longer have a channel to land on — is the
+        // server's to work out, and arrives as its own events.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.kind, Some(kind)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingPort,
             api::SetPortKindRequest { port_id, kind },
@@ -1983,6 +2118,17 @@ impl Global {
     /// Set a bus's channel layout.
     #[inline]
     pub(crate) fn set_bus_kind(&self, bus_id: BusId, kind: Kind) {
+        // See `set_port_kind`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .is_some_and(|bus| set(&mut bus.kind, Some(kind)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingBus,
             api::SetBusKindRequest { bus_id, kind },

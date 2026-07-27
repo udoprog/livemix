@@ -89,6 +89,14 @@ fn db_lines(ceiling: f64, floor: f64) -> Vec<f64> {
 /// Frequency gridlines/labels (Hz), drawn only where they fall within range.
 const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
 
+/// How far across the plot a frequency mark has to be before its label is hung
+/// from the right edge instead of centred on the mark.
+///
+/// A little short of the edge itself, because what has to fit is half a label
+/// rather than none of one, and the plot is measured in its own units here where
+/// the text is measured in pixels.
+const LABEL_EDGE_FRACTION: f64 = 0.94;
+
 /// Every analyzer trace's displayed levels, moved under the shared ballistics.
 ///
 /// The analyzer's span is its whole dB range, so "Slow" here covers the same
@@ -669,25 +677,47 @@ impl Component for Rta {
             }
         });
 
-        // Frequency gridlines, only for marks within range.
-        let freq_grid = FREQ_LINES
-        .iter()
-        .filter(|&&f| f < f_max)
-        .map(|&f| {
-            let x = x_of(f);
-            html! { <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
-        })
-        .collect::<Html>();
+        // Frequency marks within range. Collected rather than filtered twice
+        // because the labels need to know which of them is the last one.
+        let freqs = FREQ_LINES
+            .iter()
+            .copied()
+            .filter(|&f| f < f_max)
+            .collect::<Vec<_>>();
 
-        let freq_labels = FREQ_LINES.iter().filter(|&&f| f < f_max).map(|&f| {
+        let freq_grid = freqs
+            .iter()
+            .map(|&f| {
+                let x = x_of(f);
+                html! { <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
+            })
+            .collect::<Html>();
+
+        let freq_labels = freqs.iter().map(|&f| {
             let x = x_of(f);
+
+            // A label at either end is pulled inside rather than centred on its
+            // own mark. Half of one hanging past the edge is not merely untidy:
+            // these are absolutely positioned, so a box past the edge is
+            // scrollable overflow, and the panel grows a horizontal scrollbar
+            // over a few pixels of text.
+            //
+            // Decided by where the mark is, not by it being the last one. The
+            // top mark is 20 kHz and the plot reaches Nyquist, so the last mark
+            // is against the edge at the usual rates and well inside it at the
+            // ones that do not get that far — and a label pulled in from a mark
+            // that had room is a label no longer over the line it names.
+            let edge = if f == 0.0 {
+                Some("rta-frequency-label-start")
+            } else if x / VB_W >= LABEL_EDGE_FRACTION {
+                Some("rta-frequency-label-end")
+            } else {
+                None
+            };
+
             html! {
                 <span
-                    class={classes!(
-                        "rta-axis-label",
-                        "rta-frequency-label",
-                        (f == 0.0).then_some("rta-frequency-label-start"),
-                    )}
+                    class={classes!("rta-axis-label", "rta-frequency-label", edge)}
                     style={format!("left: {}%", x / VB_W * 100.0)}
                 >
                     {fmt_freq(f)}

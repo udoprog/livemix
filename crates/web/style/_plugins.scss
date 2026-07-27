@@ -503,10 +503,18 @@
     text-align: center;
 }
 
+// Input level across, output level up, at the same scale on both — which is the
+// only reason the plot can be read at a glance: unity is the diagonal, and a
+// ratio is a slope against it. A box of any other shape tilts that diagonal, so
+// the square is held by the element's own aspect rather than left to whatever
+// width the column happens to give it. The cap is on the width for the same
+// reason: capping the height instead leaves the width free and the box stops
+// being square at exactly the sizes the cap was for.
 .transfer-plot {
     display: block;
+    aspect-ratio: 1;
     width: 100%;
-    max-height: 15rem;
+    max-width: 15rem;
     background: color.scale($input-background, $lightness: -40%);
     border-radius: $border-radius;
 }
