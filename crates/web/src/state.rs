@@ -1,13 +1,133 @@
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::Hash;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+use yew::prelude::*;
+
+use crate::error::{Error, ErrorSink, Message};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
     ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
     PluginLevels, PortId, SampleTarget, SessionId, Style,
 };
+// Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
+// above are unrelated: one is this browser's connection, the other is a channel
+// of audio. Both are always written with their prefix here for that reason.
+use musli_web::web03::prelude::*;
+
+/// What moved in one part of the model.
+///
+/// A notification names what changed where naming it is cheap, and says plainly
+/// when it cannot: a reconnect drops the whole model and restates it, and there
+/// is no one identifier that means that. Spelled out rather than smuggled
+/// through as a reserved identifier, so a reader that acts on the name cannot
+/// mistake "everything" for a port that does not exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change<T> {
+    /// One of them, named.
+    One(T),
+    /// All of them, because everything was dropped or restated at once.
+    All,
+}
+
+/// The listeners watching one part of the model.
+///
+/// One implementation for every part of it: what differs between them is only
+/// what a notification carries — a port identifier, a host, or nothing at all
+/// where knowing that it moved is the whole of it. A component is told what
+/// changed and reads the change back out of the model, rather than being handed
+/// a copy, so nothing here has to know what anybody wanted it for.
+pub(crate) struct Topic<T> {
+    listeners: RefCell<HashMap<u64, Callback<T>>>,
+    next: Cell<u64>,
+}
+
+impl<T> Topic<T> {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            listeners: RefCell::new(HashMap::new()),
+            next: Cell::new(0),
+        })
+    }
+
+    /// Watch this part of the model until the returned listener is dropped.
+    fn listen(self: &Rc<Self>, callback: Callback<T>) -> Listener<T> {
+        let key = self.next.get();
+        self.next.set(key.wrapping_add(1));
+        self.listeners.borrow_mut().insert(key, callback);
+
+        Listener {
+            topic: Rc::downgrade(self),
+            key,
+        }
+    }
+
+    /// Tell everyone watching that it moved.
+    fn emit(&self, value: T)
+    where
+        T: Clone,
+    {
+        // Taken out from under the borrow first: a component is free to drop a
+        // listener, or take another, in response to being told.
+        let listeners = self
+            .listeners
+            .borrow()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for listener in listeners {
+            listener.emit(value.clone());
+        }
+    }
+}
+
+/// A registration with a [`Topic`], which ends when this is dropped.
+///
+/// Held by whoever is watching, exactly as a `ContextHandle` is, so that a
+/// component going away stops being told about a model that outlives it.
+pub(crate) struct Listener<T> {
+    topic: Weak<Topic<T>>,
+    key: u64,
+}
+
+impl<T> Drop for Listener<T> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(topic) = self.topic.upgrade() {
+            topic.listeners.borrow_mut().remove(&self.key);
+        }
+    }
+}
+
+/// Redraw a function component whenever the part of the model it subscribes to
+/// moves.
+///
+/// A struct component holds its [`Listener`] in a field, which is what keeps it
+/// watching. A function component has no fields, so the listener is kept in hook
+/// storage for as long as the component is mounted and the redraw is a forced
+/// update. Called once per part being watched:
+///
+/// ```ignore
+/// use_changes(|on| global.on_timings(on));
+/// use_changes(|on| global.on_clock(on));
+/// ```
+#[hook]
+pub(crate) fn use_changes<T, F>(subscribe: F)
+where
+    T: 'static,
+    F: FnOnce(Callback<T>) -> Listener<T>,
+{
+    let redraw = use_force_update();
+
+    // Held by the hook rather than by this binding: dropping a listener is how
+    // you stop watching, and the binding goes at the end of the render.
+    let _listener = use_memo((), move |()| {
+        subscribe(Callback::from(move |_: T| redraw.force_update()))
+    });
+}
 
 /// Replace a field with a decoded value, reporting whether it changed anything.
 ///
@@ -938,7 +1058,8 @@ impl GlobalTimings {
     }
 }
 
-#[derive(Debug)]
+/// Deliberately not `Debug`: it now holds the socket and the requests in flight
+/// over it, neither of which has a useful rendering or wants one.
 struct GlobalState {
     configs: RefCell<BTreeMap<String, String>>,
     /// The settings of the session this client has joined, kept apart from the
@@ -959,12 +1080,125 @@ struct GlobalState {
     external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
     runtime_links: RefCell<Vec<RuntimeLink>>,
     plugins: RefCell<Plugins>,
+    /// The socket every request is made over, and with it the channel naming
+    /// this browser to the server for as long as it stays connected. That name
+    /// comes back on everything the server reports, which is what lets this
+    /// client recognise its own work.
+    ///
+    /// Kept here rather than beside the model because no request builder ever
+    /// leaves the model: a mutation is built and sent inside one call, so the
+    /// borrow never outlives it.
+    channel: RefCell<ws::Channel>,
+    /// Requests asked for before there was a channel to send them over, in the
+    /// order they were asked for.
+    ///
+    /// A channel is allocated by the server, so there is a round trip between
+    /// the socket coming up and this client having a name — and the server
+    /// starts announcing state the moment it accepts the connection, which puts
+    /// the first request this client makes inside that gap. They wait here
+    /// rather than going out over the bare socket, because a request sent
+    /// without a channel comes back unattributed and would be applied here a
+    /// second time. Waiting costs a round trip; the alternative costs the one
+    /// guarantee the channel exists for.
+    pending: RefCell<VecDeque<Box<dyn FnOnce(&Rc<GlobalState>)>>>,
+    /// What can be watched, one part of the model at a time.
+    ///
+    /// Split this finely because the alternative was one counter for all of it,
+    /// and a timings tick once a second then re-rendered every mixer strip on
+    /// screen. What a notification carries is whatever makes the reader's job
+    /// easy — the port that moved, the host whose chain changed — and nothing
+    /// where there is nothing useful to say.
+    ports_changed: Rc<Topic<Change<PortId>>>,
+    order_changed: Rc<Topic<()>>,
+    buses_changed: Rc<Topic<Change<BusId>>>,
+    plugins_changed: Rc<Topic<Change<ChainHost>>>,
+    graph_changed: Rc<Topic<()>>,
+    control_groups_changed: Rc<Topic<()>>,
+    sessions_changed: Rc<Topic<()>>,
+    /// One application-level setting, named so a reader can ignore the rest.
+    config_changed: Rc<Topic<Change<String>>>,
+    clock_changed: Rc<Topic<()>>,
+    autostart_changed: Rc<Topic<()>>,
+    timings_changed: Rc<Topic<()>>,
+    /// A new connection, and with it a new channel. Anything holding a
+    /// registration with the server has to ask for it again.
+    connection_changed: Rc<Topic<()>>,
+    /// Requests still waiting on a reply, held because dropping the handle
+    /// cancels it. Each removes itself as it answers.
+    requests: RefCell<HashMap<u64, ws::Request>>,
+    next_request: Cell<u64>,
+    /// Where a failed request is reported. Held here so that a component asking
+    /// the model to change something does not also have to carry the plumbing
+    /// for being told it did not work.
+    errors: ErrorSink,
 }
 
 impl GlobalState {
+    /// Put one request on the wire, over the channel that must already be open.
+    ///
+    /// Takes the state by `Rc` rather than `&self` because a deferred request is
+    /// a closure outliving the call that made it, and this is what it runs.
+    fn dispatch<T>(state: &Rc<GlobalState>, message: Message, body: T)
+    where
+        T: musli_web::api::Request,
+    {
+        let key = state.next_request.get();
+        state.next_request.set(key.wrapping_add(1));
+
+        let weak = Rc::downgrade(state);
+
+        let request = state
+            .channel
+            .borrow()
+            .request()
+            .body(body)
+            .on_raw_packet(Callback::from(
+                move |result: Result<ws::RawPacket, ws::Error>| {
+                    let Some(state) = weak.upgrade() else {
+                        return;
+                    };
+
+                    state.requests.borrow_mut().remove(&key);
+
+                    // Both halves are a failure of the same thing: a reply that
+                    // never came, and one that came back saying no.
+                    let failed = result.and_then(|packet| packet.decode::<api::Empty>());
+
+                    if let Err(error) = failed {
+                        state.errors.emit(Error::new(message, error));
+                    }
+                },
+            ))
+            .send();
+
+        // Dropping the handle cancels the reply, so it is held until one comes.
+        // A send over a socket that is not up answers before there is anything
+        // to hold, which is why this asks rather than assuming.
+        if request.is_pending() {
+            state.requests.borrow_mut().insert(key, request);
+        }
+    }
+
     #[inline]
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(errors: ErrorSink) -> Self {
         Self {
+            channel: RefCell::new(ws::Channel::default()),
+            pending: RefCell::new(VecDeque::new()),
+            ports_changed: Topic::new(),
+            order_changed: Topic::new(),
+            buses_changed: Topic::new(),
+            plugins_changed: Topic::new(),
+            graph_changed: Topic::new(),
+            control_groups_changed: Topic::new(),
+            sessions_changed: Topic::new(),
+            config_changed: Topic::new(),
+            clock_changed: Topic::new(),
+            autostart_changed: Topic::new(),
+            timings_changed: Topic::new(),
+            connection_changed: Topic::new(),
+            requests: RefCell::new(HashMap::new()),
+            next_request: Cell::new(0),
+            errors,
             configs: RefCell::new(BTreeMap::new()),
             session_configs: RefCell::new(BTreeMap::new()),
             sessions: RefCell::new(BTreeMap::new()),
@@ -983,24 +1217,836 @@ impl GlobalState {
     }
 }
 
+/// The model, and the only way anything changes it.
+///
+/// Every mutation is a method here rather than a request a component builds for
+/// itself, which is what makes it possible to tell a change this client made
+/// from one that arrived: the model performed the local half itself, and the
+/// server reports the remote half stamped with the channel below. A component
+/// that could reach the socket directly would be a change the model never saw.
 #[derive(Clone)]
 pub(crate) struct Global {
     state: Rc<GlobalState>,
-    version: u64,
 }
 
 impl Global {
     #[inline]
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(errors: ErrorSink) -> Self {
         Self {
-            state: Rc::new(GlobalState::new()),
-            version: 0,
+            state: Rc::new(GlobalState::new(errors)),
         }
     }
 
+    /// Point the model at a freshly opened channel.
+    ///
+    /// A channel is opened per connection, so this happens again on every
+    /// reconnect and never carries the same identifier twice. The epoch moves
+    /// with it, since that is the only thing anything holding a registration
+    /// with the server can watch to know it has to ask again.
+    pub(crate) fn set_channel(&mut self, channel: ws::Channel) {
+        let open = channel.id() != ws::ChannelId::NONE;
+        *self.state.channel.borrow_mut() = channel;
+
+        // Taken out from under the borrow before any of it runs, because sending
+        // is what these do and a send is free to ask for another.
+        let waiting = self
+            .state
+            .pending
+            .borrow_mut()
+            .drain(..)
+            .collect::<Vec<_>>();
+
+        if open {
+            // In the order they were asked for, and before anything sent after
+            // this, so deferring changes when a request goes out and nothing
+            // about the order they arrive in.
+            for send in waiting {
+                send(&self.state);
+            }
+
+            // Said after the queue has gone out, so anything re-registering in
+            // response is behind whatever was already asked for.
+            self.state.connection_changed.emit(());
+        }
+
+        // Otherwise the channel has gone rather than arrived, and `waiting` is
+        // dropped here: the connection those requests belonged to is over, and
+        // everything the server holds is restated on the way back.
+    }
+
+    /// The channel naming this browser, or [`ws::ChannelId::NONE`] before one
+    /// has been opened.
+    ///
+    /// Read to recognise the server reporting a change this client asked for.
     #[inline]
-    pub(crate) fn bump(&mut self) {
-        self.version = self.version.wrapping_add(1);
+    pub(crate) fn channel(&self) -> ws::ChannelId {
+        self.state.channel.borrow().id()
+    }
+
+    /// Watch one port changing, by identifier. Covers a port appearing, being
+    /// reconfigured, and going away.
+    #[inline]
+    pub(crate) fn on_ports(&self, callback: Callback<Change<PortId>>) -> Listener<Change<PortId>> {
+        self.state.ports_changed.listen(callback)
+    }
+
+    /// Watch strips being reordered, ports or buses. Moves all of them at once
+    /// and so names none.
+    #[inline]
+    pub(crate) fn on_order(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.order_changed.listen(callback)
+    }
+
+    /// Watch one bus changing, by identifier. Covers its own settings and the
+    /// routes into and out of it.
+    #[inline]
+    pub(crate) fn on_buses(&self, callback: Callback<Change<BusId>>) -> Listener<Change<BusId>> {
+        self.state.buses_changed.listen(callback)
+    }
+
+    /// Watch one host's plugin chain changing.
+    #[inline]
+    pub(crate) fn on_plugins(
+        &self,
+        callback: Callback<Change<ChainHost>>,
+    ) -> Listener<Change<ChainHost>> {
+        self.state.plugins_changed.listen(callback)
+    }
+
+    /// Watch the graph outside livemix: links, the ports they reach, and which
+    /// of them are live.
+    #[inline]
+    pub(crate) fn on_graph(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.graph_changed.listen(callback)
+    }
+
+    /// Watch control group membership.
+    #[inline]
+    pub(crate) fn on_control_groups(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.control_groups_changed.listen(callback)
+    }
+
+    /// Watch the sessions there are, who is in them, and which one this client
+    /// is looking through.
+    #[inline]
+    pub(crate) fn on_sessions(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.sessions_changed.listen(callback)
+    }
+
+    /// Watch application-level settings. The key is carried so a reader waiting
+    /// on one of them can ignore the rest.
+    #[inline]
+    pub(crate) fn on_config(&self, callback: Callback<Change<String>>) -> Listener<Change<String>> {
+        self.state.config_changed.listen(callback)
+    }
+
+    /// Watch what the graph clock reports.
+    #[inline]
+    pub(crate) fn on_clock(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.clock_changed.listen(callback)
+    }
+
+    /// Watch whether livemix starts with the desktop session.
+    #[inline]
+    pub(crate) fn on_autostart(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.autostart_changed.listen(callback)
+    }
+
+    /// Watch for the connection being remade. What the server knows about
+    /// this client went with the old one.
+    #[inline]
+    pub(crate) fn on_connection(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.connection_changed.listen(callback)
+    }
+
+    /// Watch the DSP's cycle timings and glitch counters.
+    #[inline]
+    pub(crate) fn on_timings(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.timings_changed.listen(callback)
+    }
+
+    /// Report that one port moved.
+    #[inline]
+    pub(crate) fn port_changed(&self, change: Change<PortId>) {
+        self.state.ports_changed.emit(change);
+    }
+
+    /// Report that the ports were reordered.
+    #[inline]
+    pub(crate) fn order_changed(&self) {
+        self.state.order_changed.emit(());
+    }
+
+    /// Report that one bus moved.
+    #[inline]
+    pub(crate) fn bus_changed(&self, change: Change<BusId>) {
+        self.state.buses_changed.emit(change);
+    }
+
+    /// Report that one host's chain moved.
+    #[inline]
+    pub(crate) fn plugins_changed(&self, change: Change<ChainHost>) {
+        self.state.plugins_changed.emit(change);
+    }
+
+    /// Report that the graph outside livemix moved.
+    #[inline]
+    pub(crate) fn graph_changed(&self) {
+        self.state.graph_changed.emit(());
+    }
+
+    /// Report that control group membership moved.
+    #[inline]
+    pub(crate) fn control_groups_changed(&self) {
+        self.state.control_groups_changed.emit(());
+    }
+
+    /// Report that the sessions moved.
+    #[inline]
+    pub(crate) fn sessions_changed(&self) {
+        self.state.sessions_changed.emit(());
+    }
+
+    /// Report that one application-level setting moved.
+    #[inline]
+    pub(crate) fn config_changed(&self, change: Change<String>) {
+        self.state.config_changed.emit(change);
+    }
+
+    /// Report that the graph clock moved.
+    #[inline]
+    pub(crate) fn clock_changed(&self) {
+        self.state.clock_changed.emit(());
+    }
+
+    /// Report that autostart moved.
+    #[inline]
+    pub(crate) fn autostart_changed(&self) {
+        self.state.autostart_changed.emit(());
+    }
+
+    /// Report that the timings moved.
+    #[inline]
+    pub(crate) fn timings_changed(&self) {
+        self.state.timings_changed.emit(());
+    }
+
+    /// Do something over the channel, now or as soon as there is one.
+    ///
+    /// Everything that reaches the server goes through here, so nothing this
+    /// client asks for can be sent unattributed, and nothing can be lost for
+    /// having been asked too early.
+    fn when_open<F>(&self, send: F)
+    where
+        F: FnOnce(&Rc<GlobalState>) + 'static,
+    {
+        if self.state.channel.borrow().id() == ws::ChannelId::NONE {
+            self.state.pending.borrow_mut().push_back(Box::new(send));
+            return;
+        }
+
+        send(&self.state);
+    }
+
+    /// Send one request over this browser's channel.
+    ///
+    /// Private on purpose. Everything a component can ask for is a named method
+    /// below, so that changing the model and telling the server about it cannot
+    /// come apart, and so that the model always knows a change is in flight.
+    ///
+    /// `message` is what a failure is reported as. Carried per mutation rather
+    /// than reported as one flat "request failed", because what somebody was
+    /// doing when it broke is most of what makes the report worth showing.
+    fn send<T>(&self, message: Message, body: T)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| GlobalState::dispatch(state, message, body));
+    }
+
+    /// Put a target into a group of its own.
+    #[inline]
+    pub(crate) fn create_control_group(&self, target: ControlTarget) {
+        self.send(
+            Message::UpdatingControlGroups,
+            api::CreateControlGroupRequest { target },
+        );
+    }
+
+    /// Assign a target to a group, or take it back out.
+    #[inline]
+    pub(crate) fn update_control_group(
+        &self,
+        group_id: ControlGroupId,
+        target: ControlTarget,
+        action: api::ControlGroupAction,
+    ) {
+        self.send(
+            Message::UpdatingControlGroups,
+            api::UpdateControlGroupRequest {
+                group_id,
+                target,
+                action,
+            },
+        );
+    }
+
+    /// Take a target out of every group it is in.
+    #[inline]
+    pub(crate) fn remove_control_group(&self, target: ControlTarget) {
+        self.send(
+            Message::UpdatingControlGroups,
+            api::RemoveControlGroupRequest { target },
+        );
+    }
+
+    /// Reassign which of a source's channels feed which of a bus's.
+    #[inline]
+    pub(crate) fn set_bus_input_channels(
+        &self,
+        bus_id: BusId,
+        from_port: PortId,
+        channels: ChannelMap,
+    ) {
+        self.send(
+            Message::UpdatingRouting,
+            api::SetBusInputChannelsRequest {
+                bus_id,
+                from_port,
+                channels,
+            },
+        );
+    }
+
+    /// Reassign which of a bus's channels are delivered to which of a port's.
+    #[inline]
+    pub(crate) fn set_bus_output_channels(
+        &self,
+        bus_id: BusId,
+        to_port: PortId,
+        channels: ChannelMap,
+    ) {
+        self.send(
+            Message::UpdatingRouting,
+            api::SetBusOutputChannelsRequest {
+                bus_id,
+                to_port,
+                channels,
+            },
+        );
+    }
+
+    /// Link one of livemix's ports to a port out in the graph.
+    ///
+    /// Takes its names owned, unlike the wire type it builds: a request that may
+    /// have to wait for a channel cannot be one that borrows from the caller.
+    pub(crate) fn add_graph_link(
+        &self,
+        port: PortId,
+        channel: u32,
+        node_name: String,
+        port_name: String,
+        object_path: Option<String>,
+    ) {
+        self.when_open(move |state| {
+            GlobalState::dispatch(
+                state,
+                Message::UpdatingGraphLinks,
+                api::AddGraphLinkRequest {
+                    port,
+                    channel,
+                    node_name: &node_name,
+                    port_name: &port_name,
+                    object_path: object_path.as_deref(),
+                },
+            );
+        });
+    }
+
+    /// Drop a link to a port out in the graph.
+    #[inline]
+    pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::RemoveGraphLinkRequest { id },
+        );
+    }
+
+    /// Put an effect into a host's chain, on one side of its fader.
+    #[inline]
+    pub(crate) fn add_plugin(&self, host: ChainHost, kind: PluginKind, insertion: Insertion) {
+        self.send(
+            Message::UpdatingPlugins,
+            api::AddPluginRequest {
+                host,
+                kind,
+                insertion,
+            },
+        );
+    }
+
+    /// Take an effect out of a host's chain.
+    #[inline]
+    pub(crate) fn remove_plugin(&self, host: ChainHost, plugin_id: PluginId) {
+        self.send(
+            Message::UpdatingPlugins,
+            api::RemovePluginRequest { host, plugin_id },
+        );
+    }
+
+    /// Move an effect within its chain, possibly across the fader.
+    #[inline]
+    pub(crate) fn reorder_plugin(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        insertion: Insertion,
+        position: u32,
+    ) {
+        self.send(
+            Message::UpdatingPlugins,
+            api::ReorderPluginRequest {
+                host,
+                plugin_id,
+                insertion,
+                position,
+            },
+        );
+    }
+
+    /// Engage or bypass one effect.
+    #[inline]
+    pub(crate) fn set_plugin_enabled(&self, host: ChainHost, plugin_id: PluginId, enabled: bool) {
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginEnabledRequest {
+                host,
+                plugin_id,
+                enabled,
+            },
+        );
+    }
+
+    /// Move a fader, or mute or solo what it carries.
+    #[inline]
+    pub(crate) fn update_state(&self, target: ControlTarget, gain: f32, mute: bool, solo: bool) {
+        self.send(
+            Message::UpdatingMix,
+            api::UpdateStateRequest {
+                target,
+                gain,
+                mute,
+                solo,
+            },
+        );
+    }
+
+    /// Set an input port's trim.
+    #[inline]
+    pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortTrimRequest { port_id, trim },
+        );
+    }
+
+    /// Set a port's balance.
+    #[inline]
+    pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortBalanceRequest { port_id, balance },
+        );
+    }
+
+    /// Set a bus's balance.
+    #[inline]
+    pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetBusBalanceRequest { bus_id, balance },
+        );
+    }
+
+    /// Set the balance of one source feeding a bus.
+    #[inline]
+    pub(crate) fn set_bus_input_balance(&self, bus_id: BusId, from_port: PortId, balance: f32) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetBusInputBalanceRequest {
+                bus_id,
+                from_port,
+                balance,
+            },
+        );
+    }
+
+    /// Turn a port's analyzer on or off.
+    #[inline]
+    pub(crate) fn set_port_analyze(&self, port_id: PortId, analyze: bool) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortAnalyzeRequest { port_id, analyze },
+        );
+    }
+
+    /// Turn a bus's analyzer on or off.
+    #[inline]
+    pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetBusAnalyzeRequest { bus_id, analyze },
+        );
+    }
+
+    /// Turn the analyzer of one source feeding a bus on or off.
+    #[inline]
+    pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, from_port: PortId, analyze: bool) {
+        self.send(
+            Message::UpdatingMix,
+            api::SetBusInputAnalyzeRequest {
+                bus_id,
+                from_port,
+                analyze,
+            },
+        );
+    }
+
+    /// Add a port. The server names it: it is what knows which names are taken.
+    #[inline]
+    pub(crate) fn add_port(&self, direction: Direction, kind: Kind) {
+        self.send(
+            Message::UpdatingMix,
+            api::AddPortRequest { direction, kind },
+        );
+    }
+
+    /// Add a bus, likewise named by the server.
+    #[inline]
+    pub(crate) fn add_bus(&self, kind: Kind) {
+        self.send(Message::UpdatingMix, api::AddBusRequest { kind });
+    }
+
+    /// Move a port by a signed number of places within its own group.
+    #[inline]
+    pub(crate) fn reorder_port(&self, direction: Direction, port_id: PortId, delta: i32) {
+        self.send(
+            Message::UpdatingMix,
+            api::ReorderPortRequest {
+                direction,
+                port_id,
+                delta,
+            },
+        );
+    }
+
+    /// Move a bus by a signed number of places.
+    #[inline]
+    pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
+        self.send(
+            Message::UpdatingMix,
+            api::ReorderBusRequest { bus_id, delta },
+        );
+    }
+
+    /// Where a port's meter taps its signal.
+    #[inline]
+    pub(crate) fn set_port_meter(&self, port_id: PortId, meter: Insertion) {
+        self.send(
+            Message::UpdatingPort,
+            api::SetPortMeterRequest { port_id, meter },
+        );
+    }
+
+    /// Where a bus's meter taps its signal.
+    #[inline]
+    pub(crate) fn set_bus_meter(&self, bus_id: BusId, meter: Insertion) {
+        self.send(
+            Message::UpdatingBus,
+            api::SetBusMeterRequest { bus_id, meter },
+        );
+    }
+
+    /// Where the meter of one source feeding a bus taps its signal.
+    #[inline]
+    pub(crate) fn set_bus_input_meter(&self, bus_id: BusId, from_port: PortId, meter: Insertion) {
+        self.send(
+            Message::UpdatingBus,
+            api::SetBusInputMeterRequest {
+                bus_id,
+                from_port,
+                meter,
+            },
+        );
+    }
+
+    /// Where one source feeding a bus is taken from.
+    #[inline]
+    pub(crate) fn set_bus_input_insertion(
+        &self,
+        bus_id: BusId,
+        from_port: PortId,
+        insertion: Insertion,
+    ) {
+        self.send(
+            Message::UpdatingBus,
+            api::SetBusInputInsertionRequest {
+                bus_id,
+                from_port,
+                insertion,
+            },
+        );
+    }
+
+    /// Store one of a port's configuration values.
+    #[inline]
+    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: ConfigValue) {
+        self.send(
+            Message::UpdatingPort,
+            api::SetPortConfigRequest {
+                port_id,
+                key,
+                value,
+            },
+        );
+    }
+
+    /// Store one of a bus's configuration values.
+    #[inline]
+    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: ConfigValue) {
+        self.send(
+            Message::UpdatingBus,
+            api::SetBusConfigRequest { bus_id, key, value },
+        );
+    }
+
+    /// Set a port's channel layout.
+    #[inline]
+    pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
+        self.send(
+            Message::UpdatingPort,
+            api::SetPortKindRequest { port_id, kind },
+        );
+    }
+
+    /// Set a bus's channel layout.
+    #[inline]
+    pub(crate) fn set_bus_kind(&self, bus_id: BusId, kind: Kind) {
+        self.send(
+            Message::UpdatingBus,
+            api::SetBusKindRequest { bus_id, kind },
+        );
+    }
+
+    /// Remove a port.
+    #[inline]
+    pub(crate) fn remove_port(&self, direction: Direction, port_id: PortId) {
+        self.send(
+            Message::UpdatingPort,
+            api::RemovePortRequest { direction, port_id },
+        );
+    }
+
+    /// Remove a bus, and with it everything routed through it.
+    #[inline]
+    pub(crate) fn remove_bus(&self, bus_id: BusId) {
+        self.send(Message::UpdatingBus, api::RemoveBusRequest { bus_id });
+    }
+
+    /// Store one application-level setting, for the machine or for the session
+    /// this client has joined.
+    ///
+    /// Applied here as it goes, because the server does not report a change back
+    /// to whoever made it: this copy is the only one that will ever hold it
+    /// until something else writes the same key or the connection is remade.
+    pub(crate) fn set_config(&self, key: &str, payload: String, scope: api::ConfigScope) {
+        let stored = match scope {
+            api::ConfigScope::Global => self.configs(),
+            api::ConfigScope::Session => self.session_configs(),
+        };
+
+        stored.borrow_mut().insert(key.to_owned(), payload.clone());
+
+        self.send(
+            Message::UpdatingConfig,
+            api::SetConfigRequest {
+                key: key.to_owned(),
+                payload,
+                scope,
+            },
+        );
+    }
+
+    /// Write the graph's forced quantum now, or release it with `None`.
+    ///
+    /// Not a setting: this moves the graph for every application sharing it, and
+    /// nothing about it is stored.
+    #[inline]
+    pub(crate) fn force_quantum(&self, quantum: Option<u32>) {
+        self.send(
+            Message::ForcingQuantum,
+            api::ForceQuantumRequest { quantum },
+        );
+    }
+
+    /// State what one rendered analyzer needs of the backend.
+    #[inline]
+    pub(crate) fn set_analyzer_setting(
+        &self,
+        view_id: u32,
+        target: Option<SampleTarget>,
+        key: &'static str,
+        value: ConfigValue,
+    ) {
+        self.send(
+            Message::UpdatingConfig,
+            api::SetAnalyzerSettingRequest {
+                view_id,
+                target,
+                key,
+                value,
+            },
+        );
+    }
+
+    /// Say that a rendered analyzer has gone.
+    #[inline]
+    pub(crate) fn remove_analyzer_view(&self, view_id: u32) {
+        self.send(
+            Message::UpdatingConfig,
+            api::RemoveAnalyzerViewRequest { view_id },
+        );
+    }
+
+    /// Remove a session. Whoever was in it is moved to the default one.
+    #[inline]
+    pub(crate) fn remove_session(&self, session_id: SessionId) {
+        self.send(
+            Message::UpdatingSession,
+            api::RemoveSessionRequest { session_id },
+        );
+    }
+
+    /// Store one of a session's configuration values: its name, or a colour.
+    #[inline]
+    pub(crate) fn set_session_config(
+        &self,
+        session_id: SessionId,
+        key: ConfigKey,
+        value: ConfigValue,
+    ) {
+        self.send(
+            Message::UpdatingSession,
+            api::SetSessionConfigRequest {
+                session_id,
+                key,
+                value,
+            },
+        );
+    }
+
+    /// Ask to look through a session.
+    ///
+    /// Nothing moves here. The server decides which session this client is
+    /// actually in, which is what makes a remembered session that no longer
+    /// exists land on the default one rather than on nothing at all.
+    #[inline]
+    pub(crate) fn join_session(&self, session_id: SessionId) {
+        self.send(
+            Message::UpdatingSession,
+            api::JoinSessionRequest { session_id },
+        );
+    }
+
+    /// Make a session, and hand back which one it turned out to be.
+    ///
+    /// The only mutation with an answer worth waiting for: the server picks a
+    /// name that is not already taken, and the identifier is not something the
+    /// caller could work out from the events that follow.
+    pub(crate) fn add_session(&self, on_added: Callback<SessionId>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::AddSessionRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        let added = result
+                            .and_then(|packet| packet.decode::<api::AddSessionResponse>())
+                            .map(|response| response.session_id);
+
+                        match added {
+                            Ok(session_id) => on_added.emit(session_id),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::UpdatingSession, error)),
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Ask to start with the desktop session, or to stop.
+    ///
+    /// What is true afterwards is what the platform reports back on the poll,
+    /// not what was asked for here.
+    #[inline]
+    pub(crate) fn set_autostart(&self, enabled: bool) {
+        self.send(
+            Message::UpdatingConfig,
+            api::SetAutostartRequest { enabled },
+        );
+    }
+
+    /// Store one of an effect's parameters, applying it here as it goes.
+    ///
+    /// The local write is the point. A gesture is often several edits computed
+    /// from what the one before it left behind — removing a band is a whole
+    /// band's worth of writes and then the new count — and reading the server's
+    /// copy between them would give the state before any of it. An unchanged
+    /// setting is never broadcast, so a second removal computed from a stale
+    /// copy would re-send a count the server already holds and hear nothing
+    /// back, leaving a band on screen that had been asked away.
+    ///
+    /// What is stored is what the server stores: it normalizes through the same
+    /// descriptor, so its report replaces this with an identical value.
+    pub(crate) fn set_plugin_setting(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        key: &'static str,
+        value: ConfigValue,
+    ) {
+        if let Some(plugin) = self.plugins().borrow_mut().get_mut(host, plugin_id) {
+            plugin.settings.insert(key.to_owned(), value.clone());
+        }
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginSettingRequest {
+                host,
+                plugin_id,
+                key,
+                value,
+            },
+        );
     }
 
     #[inline]
@@ -1087,9 +2133,13 @@ impl Global {
     }
 }
 
+/// The model never changes identity, so handing it down as context never
+/// re-renders anything. What a component reacts to is a [`Listener`] on the part
+/// of it that component actually reads — the whole point of there being no
+/// version to compare.
 impl PartialEq<Global> for Global {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.version == other.version
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }

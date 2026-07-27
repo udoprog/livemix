@@ -727,7 +727,9 @@ impl Bridge {
         // handled.
         let mut attach: Vec<ChainHost> = Vec::new();
 
-        while let Some(ev) = client.next() {
+        // Where a change came from is only of interest to the sockets, which use
+        // it to recognise their own work. The backend applies everything.
+        while let Some((_, ev)) = client.next() {
             tracing::trace!(?ev, "Processing client event");
 
             match ev {

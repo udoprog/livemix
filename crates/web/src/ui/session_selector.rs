@@ -8,18 +8,17 @@
 //! showing where you actually are rather than where you last clicked.
 
 use api::SessionId;
-use musli_web::web03::prelude::*;
 use yew::prelude::*;
 
 use crate::components::SessionModal;
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::state::Listener;
 use crate::state::{Global, Session};
 use crate::ui::ContextMenu;
 
 pub(crate) enum Msg {
-    SetWs(ws::Handle),
-    SetGlobal(Global),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
     /// Open or close the dropdown.
     Toggle(bool),
@@ -27,7 +26,8 @@ pub(crate) enum Msg {
     Join(SessionId),
     /// Make a session. What comes back is joined and opened for naming.
     Add,
-    AddResponse(Result<ws::RawPacket, ws::Error>),
+    /// A session was made, and is the one now being joined and named.
+    Added(SessionId),
     /// Open the settings dialog on a session, or close it.
     Configure(Option<SessionId>),
 }
@@ -40,15 +40,13 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct SessionSelector {
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _sessions: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
-    request: ws::Request,
     open: bool,
     /// Which session the settings dialog is open on. Not necessarily the one
     /// this client is in: every session is editable from the picker.
@@ -61,36 +59,24 @@ impl Component for SessionSelector {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context::<ws::Handle>(ctx.link().callback(Msg::SetWs))
-            .expect("missing websocket handle");
-
         let (global, _global_handle) = ctx
             .link()
-            .context::<Global>(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect("missing global");
+
+        let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
             .context::<L10n>(ctx.link().callback(Msg::SetL10n))
             .expect("missing l10n");
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect("missing error sink");
-
         Self {
-            ws,
-            _ws_handle,
             global,
             _global_handle,
+            _sessions,
             l10n,
             _l10n_handle,
-            errors,
-            _errors_handle,
-            request: ws::Request::default(),
             open: false,
             configuring: None,
             anchor: NodeRef::default(),
@@ -99,13 +85,7 @@ impl Component for SessionSelector {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
-            Msg::SetGlobal(global) => {
-                self.global = global;
-
+            Msg::Changed => {
                 // A session removed by someone else takes its dialog with it.
                 if let Some(session_id) = self.configuring
                     && !self.global.sessions().borrow().contains_key(&session_id)
@@ -129,24 +109,10 @@ impl Component for SessionSelector {
                 true
             }
             Msg::Add => {
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::AddSessionRequest)
-                    .on_raw_packet(ctx.link().callback(Msg::AddResponse))
-                    .send();
-
+                self.global.add_session(ctx.link().callback(Msg::Added));
                 false
             }
-            Msg::AddResponse(response) => {
-                let session_id = match self.try_add(response) {
-                    Ok(session_id) => session_id,
-                    Err(error) => {
-                        self.errors.emit(error);
-                        return false;
-                    }
-                };
-
+            Msg::Added(session_id) => {
                 // A new session is empty and unnamed, so joining it and opening
                 // it for naming is the whole of what asking for one meant.
                 self.open = false;
@@ -299,15 +265,5 @@ impl SessionSelector {
                 <span>{count.to_string()}</span>
             </span>
         }
-    }
-
-    fn try_add(&self, response: Result<ws::RawPacket, ws::Error>) -> Result<SessionId, Error> {
-        let packet = response.map_err(|error| Error::new(Message::UpdatingSession, error))?;
-
-        let api::AddSessionResponse { session_id } = packet
-            .decode()
-            .map_err(|error| Error::new(Message::UpdatingSession, error))?;
-
-        Ok(session_id)
     }
 }

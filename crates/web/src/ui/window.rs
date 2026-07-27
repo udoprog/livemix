@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{ChainHost, PluginId, SessionId};
+use api::{BusId, ChainHost, PluginId, PortId, SessionId};
 use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
 use web_sys::{HtmlElement, MouseEvent};
@@ -27,7 +27,7 @@ use yew::prelude::*;
 use crate::components::{Attack, MeterConfig, Plugins, Release, Rta, Settings, SettingsTab};
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
-use crate::state::Global;
+use crate::state::{Change, Global, Listener};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
@@ -634,8 +634,8 @@ fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    SetWs(ws::Handle),
-    SetGlobal(Global),
+    /// Something this component reads moved.
+    Changed,
     SetOpenWindows(OpenWindows),
     /// Persist which settings page is on show, so that everyone in the session
     /// is looking at the one that was picked.
@@ -675,10 +675,6 @@ pub(crate) enum Msg {
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
     WebSocketError(ws::Error),
-    /// Reply to an RTA close request.
-    CloseResponse(Result<ws::RawPacket, ws::Error>),
-    /// Reply to a persisted layout update.
-    LayoutResponse(Result<ws::RawPacket, ws::Error>),
 }
 
 impl From<ws::Error> for Msg {
@@ -709,10 +705,16 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct WindowManager {
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What this component watches. The strips because a window is titled after
+    /// its host and the analyzer's presence is derived from them, and the
+    /// settings because the layout is one of them.
+    ///
+    /// Held because dropping a listener is how you stop watching.
+    _ports: Listener<Change<PortId>>,
+    _buses: Listener<Change<BusId>>,
+    _config: Listener<Change<String>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
@@ -733,10 +735,6 @@ pub(crate) struct WindowManager {
     dock_width: Option<f64>,
     /// Last layout payload loaded or sent, to avoid replaying our own update.
     layout_payload: Option<String>,
-    /// Whether that payload is one written here that has not been seen coming
-    /// back yet. While it has not, the session still holds the layout it is
-    /// about to replace, and that is not something to follow.
-    layout_written: bool,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
     /// Insertion position offered by the dock during the current drag.
@@ -757,11 +755,6 @@ pub(crate) struct WindowManager {
     resize: Option<Resize>,
     /// The current dock-width resize, if any.
     dock_resize: Option<DockResize>,
-    /// Retains the in-flight "disable analysis" requests issued on close so
-    /// they are not cancelled before the server replies.
-    close_reqs: Vec<ws::Request>,
-    /// Retains the latest in-flight layout request.
-    layout_req: ws::Request,
 }
 
 impl WindowManager {
@@ -890,28 +883,18 @@ impl WindowManager {
         // has no layout to announce at all, so an absence is never an answer:
         // acting on one closes whatever is open on no evidence. What it does
         // mean is that the last payload no longer stands, so an identical one
-        // arriving next is applied rather than mistaken for our own update.
-        // Putting the surface back to what it ships as is a session change, and
-        // `changed` is where that is seen.
+        // arriving next is applied rather than skipped as unchanged. Putting the
+        // surface back to what it ships as is a session change, and `changed` is
+        // where that is seen.
         let Some(payload) = payload else {
             self.layout_payload = None;
-            self.layout_written = false;
             return;
         };
 
-        // Our own update, come back. The session holds it now, so there is
-        // nothing outstanding and nothing to apply: this is already the surface.
+        // Already the surface. A layout written here was applied to the model as
+        // it went and never comes back, so reaching this with an unchanged
+        // payload means nothing has moved — not that our own write is in flight.
         if self.layout_payload.as_deref() == Some(payload.as_str()) {
-            self.layout_written = false;
-            return;
-        }
-
-        // This runs on every state event, not only on a layout change, so it is
-        // reached constantly in the moment between writing a layout and hearing
-        // it back. What is here until then is the layout the write is replacing:
-        // applying it would undo the press that caused the write, and a window
-        // just opened would close again on whatever update arrived next.
-        if self.layout_written {
             return;
         }
 
@@ -922,7 +905,7 @@ impl WindowManager {
         self.layout_payload = Some(payload);
     }
 
-    fn persist_layout(&mut self, ctx: &Context<Self>) {
+    fn persist_layout(&mut self) {
         let payload = match encode_layout(
             &self.windows,
             self.open_windows.open_windows(),
@@ -939,17 +922,7 @@ impl WindowManager {
         };
 
         self.layout_payload = Some(payload.clone());
-        self.layout_written = true;
-        self.layout_req = self
-            .ws
-            .request()
-            .body(api::SetConfigRequest {
-                key: LAYOUT_KEY.to_owned(),
-                payload,
-                scope: LAYOUT_SCOPE,
-            })
-            .on_raw_packet(ctx.link().callback(Msg::LayoutResponse))
-            .send();
+        self.global.set_config(LAYOUT_KEY, payload, LAYOUT_SCOPE);
     }
 
     /// Render one window (docked or floating) with its chrome and body.
@@ -1090,9 +1063,7 @@ impl WindowManager {
     }
 
     /// Disable analysis on every currently-analyzed target.
-    fn close_rta(&mut self, ctx: &Context<Self>) {
-        self.close_reqs.clear();
-
+    fn close_rta(&mut self) {
         // Snapshot the ids first so the borrows are released before we send.
         let mut port_ids = Vec::new();
         let mut bus_ids = Vec::new();
@@ -1119,43 +1090,15 @@ impl WindowManager {
         }
 
         for port_id in port_ids {
-            let request = self
-                .ws
-                .request()
-                .body(api::SetPortAnalyzeRequest {
-                    port_id,
-                    analyze: false,
-                })
-                .on_raw_packet(ctx.link().callback(Msg::CloseResponse))
-                .send();
-            self.close_reqs.push(request);
+            self.global.set_port_analyze(port_id, false);
         }
 
         for bus_id in bus_ids {
-            let request = self
-                .ws
-                .request()
-                .body(api::SetBusAnalyzeRequest {
-                    bus_id,
-                    analyze: false,
-                })
-                .on_raw_packet(ctx.link().callback(Msg::CloseResponse))
-                .send();
-            self.close_reqs.push(request);
+            self.global.set_bus_analyze(bus_id, false);
         }
 
         for (bus_id, from_port) in bus_input_ids {
-            let request = self
-                .ws
-                .request()
-                .body(api::SetBusInputAnalyzeRequest {
-                    bus_id,
-                    from_port,
-                    analyze: false,
-                })
-                .on_raw_packet(ctx.link().callback(Msg::CloseResponse))
-                .send();
-            self.close_reqs.push(request);
+            self.global.set_bus_input_analyze(bus_id, from_port, false);
         }
     }
 }
@@ -1165,15 +1108,15 @@ impl Component for WindowManager {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context::<ws::Handle>(ctx.link().callback(Msg::SetWs))
-            .expect("missing ws handle");
-
         let (global, _global_handle) = ctx
             .link()
-            .context::<Global>(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect("missing global");
+
+        let link = ctx.link();
+        let _ports = global.on_ports(link.callback(|_| Msg::Changed));
+        let _buses = global.on_buses(link.callback(|_| Msg::Changed));
+        let _config = global.on_config(link.callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -1191,10 +1134,11 @@ impl Component for WindowManager {
             .expect("missing open windows");
 
         let mut manager = Self {
-            ws,
-            _ws_handle,
             global,
             _global_handle,
+            _ports,
+            _buses,
+            _config,
             l10n,
             _l10n_handle,
             errors,
@@ -1207,7 +1151,6 @@ impl Component for WindowManager {
             dock_ref: NodeRef::default(),
             dock_width: None,
             layout_payload: None,
-            layout_written: false,
             drag: None,
             dock_target: None,
             rta_attack: Attack::default(),
@@ -1216,8 +1159,6 @@ impl Component for WindowManager {
             rta_was_active: false,
             resize: None,
             dock_resize: None,
-            close_reqs: Vec::new(),
-            layout_req: ws::Request::default(),
         };
         manager.load_layout();
         manager
@@ -1236,7 +1177,6 @@ impl Component for WindowManager {
         // re-announcement as an echo and leaves the surface empty.
         if !ctx.props().ready {
             self.layout_payload = None;
-            self.layout_written = false;
             return true;
         }
 
@@ -1248,26 +1188,19 @@ impl Component for WindowManager {
         if ctx.props().session != old.session {
             self.apply_layout(DecodedLayout::default());
             self.layout_payload = None;
-            self.layout_written = false;
         }
 
         self.load_layout();
         true
     }
 
-    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                false
-            }
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
             }
-            Msg::SetGlobal(global) => {
-                self.global = global;
-
+            Msg::Changed => {
                 // Something starting to be analyzed brings the panel up. It is
                 // the transition that opens it, not the state: the panel is
                 // closed by turning its sources off, and the updates carrying
@@ -1301,7 +1234,7 @@ impl Component for WindowManager {
                         dock_window_at(&mut self.windows, docked, id, index);
                     }
 
-                    self.persist_layout(ctx);
+                    self.persist_layout();
                 }
 
                 true
@@ -1312,7 +1245,7 @@ impl Component for WindowManager {
                 }
 
                 self.settings_tab = tab;
-                self.persist_layout(ctx);
+                self.persist_layout();
                 true
             }
             Msg::ToggleFloat(id) => {
@@ -1334,14 +1267,14 @@ impl Component for WindowManager {
                 }
 
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout(ctx);
+                self.persist_layout();
                 true
             }
             Msg::Focus(id) => {
                 let remembered = self.remember_docked_geometry(id);
                 let changed = bring_to_front(&mut self.windows, id) || remembered;
                 if changed {
-                    self.persist_layout(ctx);
+                    self.persist_layout();
                 }
                 changed
             }
@@ -1362,7 +1295,7 @@ impl Component for WindowManager {
                 ui.minimized = true;
                 self.windows.insert(id, ui);
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout(ctx);
+                self.persist_layout();
                 true
             }
             Msg::Restore(id) => {
@@ -1370,7 +1303,7 @@ impl Component for WindowManager {
                 ui.minimized = false;
                 self.windows.insert(id, ui);
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout(ctx);
+                self.persist_layout();
                 true
             }
             Msg::SetRtaAttack(attack) => {
@@ -1379,7 +1312,7 @@ impl Component for WindowManager {
                 }
 
                 self.rta_attack = attack;
-                self.persist_layout(ctx);
+                self.persist_layout();
                 true
             }
             Msg::SetRtaRelease(release) => {
@@ -1388,7 +1321,7 @@ impl Component for WindowManager {
                 }
 
                 self.rta_release = release;
-                self.persist_layout(ctx);
+                self.persist_layout();
                 true
             }
             Msg::DragStart(id, e) => {
@@ -1466,7 +1399,7 @@ impl Component for WindowManager {
                         dock_window_at(&mut self.windows, docked, drag.id, index);
                     }
 
-                    self.persist_layout(ctx);
+                    self.persist_layout();
                 }
 
                 drag.is_some()
@@ -1512,7 +1445,7 @@ impl Component for WindowManager {
             Msg::ResizeEnd => {
                 let was = self.resize.take();
                 if was.is_some() {
-                    self.persist_layout(ctx);
+                    self.persist_layout();
                 }
                 was.is_some()
             }
@@ -1547,7 +1480,7 @@ impl Component for WindowManager {
             Msg::DockResizeEnd => {
                 let was = self.dock_resize.take();
                 if was.is_some() {
-                    self.persist_layout(ctx);
+                    self.persist_layout();
                 }
                 was.is_some()
             }
@@ -1559,7 +1492,7 @@ impl Component for WindowManager {
                     // when the last of those requests comes back.
                     WindowId::Rta => {
                         self.rta_open = false;
-                        self.close_rta(ctx);
+                        self.close_rta();
                     }
                     id => self.open_windows.toggle_window(id),
                 }
@@ -1569,28 +1502,6 @@ impl Component for WindowManager {
             Msg::WebSocketError(error) => {
                 self.errors.emit(Error::from(error));
                 false
-            }
-            Msg::CloseResponse(response) => {
-                match self.decode_empty(response, Message::ClosingRta) {
-                    Ok(()) => false,
-                    Err(error) => {
-                        self.errors.emit(error);
-                        false
-                    }
-                }
-            }
-            Msg::LayoutResponse(response) => {
-                match self.decode_empty(response, Message::SavingLayout) {
-                    Ok(()) => false,
-                    Err(error) => {
-                        // A write that never landed is never coming back, so the
-                        // surface stops waiting for it. Otherwise one failed save
-                        // leaves it ignoring the session for good.
-                        self.layout_written = false;
-                        self.errors.emit(error);
-                        false
-                    }
-                }
             }
         }
     }
@@ -1702,20 +1613,6 @@ impl Component for WindowManager {
                 { catcher }
             </>
         }
-    }
-}
-
-impl WindowManager {
-    fn decode_empty(
-        &self,
-        response: Result<ws::RawPacket, ws::Error>,
-        message: Message,
-    ) -> Result<(), Error> {
-        let packet = response.map_err(|error| Error::new(message.clone(), error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(message, error))?;
-        Ok(())
     }
 }
 

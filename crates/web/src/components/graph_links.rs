@@ -7,8 +7,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{LineMeter, Toggle};
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::L10n;
+use crate::state::{Change, Listener};
 
 /// A row in a matrix: an external port endpoint. `(node.name identity, node
 /// display label, port.name, object.path)`.
@@ -25,9 +25,8 @@ type LinkLookup = HashMap<(PortId, u32, String, String), GraphLinkId>;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    SetWs(ws::Handle),
-    SetGlobal(Global),
-    OnResponse(Result<ws::RawPacket, ws::Error>),
+    /// Something this component reads moved.
+    Changed,
     AddLink {
         port: PortId,
         channel: u32,
@@ -51,15 +50,14 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct GraphLinks {
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _ports: Listener<Change<PortId>>,
+    _graph: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
-    request: ws::Request,
     /// The external node group (by `node.name`) whose live links are expanded.
     selected: Option<String>,
 }
@@ -70,36 +68,26 @@ impl Component for GraphLinks {
 
     #[inline]
     fn create(ctx: &Context<Self>) -> Self {
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
-
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
+
+        let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
-            ws,
-            _ws_handle,
             global,
             _global_handle,
+            _ports,
+            _graph,
             l10n,
             _l10n_handle,
-            errors,
-            _errors_handle,
-            request: ws::Request::default(),
             selected: None,
         }
     }
@@ -110,20 +98,13 @@ impl Component for GraphLinks {
     }
 
     #[inline]
-    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
             }
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
+            Msg::Changed => true,
             Msg::ToggleNode(node_name) => {
                 self.selected = if self.selected.as_deref() == Some(node_name.as_str()) {
                     None
@@ -133,13 +114,6 @@ impl Component for GraphLinks {
 
                 true
             }
-            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
-                Ok(()) => false,
-                Err(error) => {
-                    self.errors.emit(error);
-                    false
-                }
-            },
             Msg::AddLink {
                 port,
                 channel,
@@ -147,29 +121,13 @@ impl Component for GraphLinks {
                 port_name,
                 object_path,
             } => {
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::AddGraphLinkRequest {
-                        port,
-                        channel,
-                        node_name: &node_name,
-                        port_name: &port_name,
-                        object_path: object_path.as_deref(),
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
+                self.global
+                    .add_graph_link(port, channel, node_name, port_name, object_path);
 
                 true
             }
             Msg::RemoveLink(id) => {
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::RemoveGraphLinkRequest { id })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.remove_graph_link(id);
                 true
             }
         }
@@ -277,19 +235,6 @@ impl Component for GraphLinks {
             self.selected.as_deref(),
             detail.as_ref(),
         )
-    }
-}
-
-impl GraphLinks {
-    fn try_update(&self, msg: Msg) -> Result<(), Error> {
-        let Msg::OnResponse(response) = msg else {
-            unreachable!("only response messages are fallible")
-        };
-        let packet = response.map_err(|error| Error::new(Message::UpdatingGraphLinks, error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(Message::UpdatingGraphLinks, error))?;
-        Ok(())
     }
 }
 

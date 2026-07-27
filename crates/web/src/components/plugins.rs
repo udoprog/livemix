@@ -4,11 +4,8 @@
 //! rather than written out per plugin, so a parameter cannot exist in the audio
 //! engine without appearing here, or appear here without existing there.
 
-use std::collections::VecDeque;
-
 use api::{ChainHost, Insertion, PluginId, PluginKind, SampleTarget};
 use dsp::{ParamDesc, Unit, eq};
-use musli_web::web03::prelude::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Document, Element, EventTarget, HtmlElement, HtmlInputElement};
@@ -16,9 +13,9 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Section};
 use crate::components::plugin_curve;
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::Plugin;
+use crate::state::{Change, Listener};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -33,13 +30,6 @@ const NOTCH: Notch = Notch::new(5);
 
 /// One notch on a count, which counts whole things and so steps by one of them.
 const COUNT_NOTCH: Notch = Notch::new(1);
-
-/// How many parameter edits may be in flight before the oldest is forgotten.
-///
-/// One gesture can be several edits, a dragged band moves in frequency and gain
-/// at once, and creating one writes a whole band's worth, and a forgotten
-/// handle takes with it the error its response might have carried.
-const PENDING_SETTINGS: usize = 8;
 
 /// Existing application icon which best describes each built-in effect.
 fn plugin_icon(kind: PluginKind) -> &'static str {
@@ -87,11 +77,10 @@ struct Listeners {
 }
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
     SetSamples(GlobalSamples),
-    SetWs(ws::Handle),
-    OnResponse(Result<ws::RawPacket, ws::Error>),
     Select(PluginId),
     Add(PluginKind, Insertion),
     Remove(PluginId),
@@ -134,19 +123,13 @@ pub(crate) struct Props {
 pub(crate) struct Plugins {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _plugins: Listener<Change<ChainHost>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
-    /// Structural edits, add, remove, reorder, bypass.
-    request: ws::Request,
-    /// Parameter edits, kept apart so a knob drag never cancels a pending
-    /// structural change (dropping a request cancels it).
-    settings: VecDeque<ws::Request>,
     /// Which slot's controls are on screen.
     selected: Option<PluginId>,
     /// The slot currently being placed in the signal-flow chain.
@@ -172,8 +155,10 @@ impl Component for Plugins {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
+
+        let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -185,29 +170,14 @@ impl Component for Plugins {
             .context(ctx.link().callback(Msg::SetSamples))
             .expect_throw("missing global samples");
 
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
-
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
             global,
             _global_handle,
+            _plugins,
             l10n,
             _l10n_handle,
             samples,
             _samples_handle,
-            ws,
-            _ws_handle,
-            errors,
-            _errors_handle,
-            request: ws::Request::default(),
-            settings: VecDeque::new(),
             selected: ctx.props().focus,
             dragging: None,
             drop_target: None,
@@ -296,10 +266,7 @@ impl Component for Plugins {
         let host = ctx.props().host;
 
         match msg {
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
+            Msg::Changed => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -308,17 +275,6 @@ impl Component for Plugins {
                 self.samples = samples;
                 true
             }
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
-            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
-                Ok(()) => false,
-                Err(error) => {
-                    self.errors.emit(error);
-                    false
-                }
-            },
             Msg::Select(plugin_id) => {
                 // A section is a position inside one plugin; carrying it over
                 // to another would start its panel on a band it may not have.
@@ -331,17 +287,7 @@ impl Component for Plugins {
                 true
             }
             Msg::Add(kind, insertion) => {
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::AddPluginRequest {
-                        host,
-                        kind,
-                        insertion,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.add_plugin(host, kind, insertion);
                 true
             }
             Msg::Remove(plugin_id) => {
@@ -349,13 +295,7 @@ impl Component for Plugins {
                     self.selected = None;
                 }
 
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::RemovePluginRequest { host, plugin_id })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.remove_plugin(host, plugin_id);
                 true
             }
             Msg::BeginDrag(plugin_id) => {
@@ -396,31 +336,12 @@ impl Component for Plugins {
                 };
                 self.drop_target = None;
 
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::ReorderPluginRequest {
-                        host,
-                        plugin_id,
-                        insertion,
-                        position,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global
+                    .reorder_plugin(host, plugin_id, insertion, position);
                 true
             }
             Msg::SetEnabled(plugin_id, enabled) => {
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::SetPluginEnabledRequest {
-                        host,
-                        plugin_id,
-                        enabled,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
+                self.global.set_plugin_enabled(host, plugin_id, enabled);
                 true
             }
             Msg::SetParam(plugin_id, param, value) => {
@@ -596,17 +517,6 @@ impl Component for Plugins {
 }
 
 impl Plugins {
-    fn try_update(&self, msg: Msg) -> Result<(), Error> {
-        let Msg::OnResponse(response) = msg else {
-            unreachable!("only response messages are fallible")
-        };
-        let packet = response.map_err(|error| Error::new(Message::UpdatingPlugins, error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(Message::UpdatingPlugins, error))?;
-        Ok(())
-    }
-
     /// One plugin of a host's chain, as the server last described it.
     ///
     /// Copied out rather than borrowed: what it is read for is deciding what to
@@ -671,21 +581,10 @@ impl Plugins {
         true
     }
 
-    /// Send one parameter edit, and apply it here as it goes.
+    /// Send one parameter edit.
     ///
-    /// The handle joins a short queue rather than replacing the last one, so a
-    /// gesture that moves two parameters at once has both of them answered for.
-    ///
-    /// The value is stored locally as well because a gesture is often several
-    /// edits computed from what the one before it left behind, removing a band
-    /// is a whole band's worth of writes and then the new count. Reading the
-    /// server's copy between them would give the state before any of it, so a
-    /// second removal would re-send a count the server already holds. An
-    /// unchanged setting is not broadcast, which is exactly why such a removal
-    /// used to leave a band on screen that had been asked away.
-    ///
-    /// What is stored is what the server stores: it normalizes through the same
-    /// descriptor, so its echo replaces this with an identical value.
+    /// Which value a control means is this component's to know — the descriptor
+    /// encodes it — and what happens to it afterwards is the model's.
     fn set_param(
         &mut self,
         ctx: &Context<Self>,
@@ -694,29 +593,9 @@ impl Plugins {
         value: f32,
     ) {
         let host = ctx.props().host;
-        let value = param.encode(value);
 
-        if let Some(plugin) = self.global.plugins().borrow_mut().get_mut(host, plugin_id) {
-            plugin.settings.insert(param.key.to_owned(), value.clone());
-        }
-
-        let request = self
-            .ws
-            .request()
-            .body(api::SetPluginSettingRequest {
-                host,
-                plugin_id,
-                key: param.key,
-                value,
-            })
-            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-            .send();
-
-        self.settings.push_back(request);
-
-        while self.settings.len() > PENDING_SETTINGS {
-            self.settings.pop_front();
-        }
+        self.global
+            .set_plugin_setting(host, plugin_id, param.key, param.encode(value));
     }
 }
 

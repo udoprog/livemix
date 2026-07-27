@@ -15,8 +15,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{ChainHost, ConfigValue, SampleTarget};
-use musli_web::web03::prelude::*;
+use api::{BusId, ChainHost, ConfigValue, PortId, SampleTarget};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Element, MouseEvent, ResizeObserver};
@@ -24,8 +23,8 @@ use yew::prelude::*;
 
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::state::{Change, Listener};
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -139,15 +138,17 @@ fn bands_for_width(width: f64) -> usize {
 }
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
+    /// Something this component reads moved.
+    Changed,
+    /// The connection was remade, so the analyzer view has to be
+    /// registered with the server again.
+    Reconnected,
     SetL10n(L10n),
     SetSamples(GlobalSamples),
-    SetWs(ws::Handle),
     Hover(Option<f64>),
     SetAttack(Attack),
     SetRelease(Release),
     Resize(f64),
-    AnalyzerResponse(Result<ws::RawPacket, ws::Error>),
     /// Drop one source from the analyzer, by turning its own toggle off.
     RemoveSource(SampleTarget),
 }
@@ -199,14 +200,16 @@ pub(crate) struct Props {
 pub(crate) struct Rta {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What this component watches. Held because dropping a listener is how you
+    /// stop watching.
+    _ports: Listener<Change<PortId>>,
+    _buses: Listener<Change<BusId>>,
+    _plugins: Listener<Change<ChainHost>>,
+    _connection: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
     hover: Option<f64>,
     svg_ref: NodeRef,
     attack: Attack,
@@ -215,9 +218,6 @@ pub(crate) struct Rta {
     view_id: u32,
     requested_bands: usize,
     registered: bool,
-    setting: ws::Request,
-    /// The in-flight request turning one source's analyzer off.
-    remove: ws::Request,
     resize_observer: Option<ResizeObserver>,
     resize_callback: Option<Closure<dyn FnMut()>>,
 }
@@ -229,8 +229,18 @@ impl Component for Rta {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
+
+        // The analyzer draws what is being analyzed and the equalizer curves
+        // shaping it, so it watches the strips that carry an analyzer toggle and
+        // the chains behind them.
+        let link = ctx.link();
+        let _ports = global.on_ports(link.callback(|_| Msg::Changed));
+        let _buses = global.on_buses(link.callback(|_| Msg::Changed));
+        let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
+        let _connection = global.on_connection(link.callback(|()| Msg::Reconnected));
+
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
@@ -239,26 +249,17 @@ impl Component for Rta {
             .link()
             .context(ctx.link().callback(Msg::SetSamples))
             .expect_throw("missing global samples");
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
             global,
             _global_handle,
+            _ports,
+            _buses,
+            _plugins,
+            _connection,
             l10n,
             _l10n_handle,
             samples,
             _samples_handle,
-            ws,
-            _ws_handle,
-            errors,
-            _errors_handle,
             hover: None,
             svg_ref: NodeRef::default(),
             attack: ctx.props().attack.unwrap_or_default(),
@@ -267,8 +268,6 @@ impl Component for Rta {
             view_id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
             registered: false,
-            setting: ws::Request::default(),
-            remove: ws::Request::default(),
             resize_observer: None,
             resize_callback: None,
         }
@@ -276,11 +275,10 @@ impl Component for Rta {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetGlobal(global) => self.global = global,
-            Msg::SetL10n(l10n) => self.l10n = l10n,
-            Msg::SetSamples(samples) => self.samples = samples,
-            Msg::SetWs(ws) => {
-                self.ws = ws;
+            Msg::Changed => {}
+            Msg::Reconnected => {
+                // What this view registered with the server went with the old
+                // connection, so it has to be asked for again.
                 self.registered = false;
 
                 if let Some(element) = self.svg_ref.cast::<Element>() {
@@ -288,6 +286,8 @@ impl Component for Rta {
                         .send_message(Msg::Resize(element.get_bounding_client_rect().width()));
                 }
             }
+            Msg::SetL10n(l10n) => self.l10n = l10n,
+            Msg::SetSamples(samples) => self.samples = samples,
             Msg::Hover(hover) => self.hover = hover,
             Msg::SetAttack(attack) => {
                 if self.attack == attack {
@@ -314,65 +314,24 @@ impl Component for Rta {
 
                 self.requested_bands = bands;
                 self.registered = true;
-                self.setting = self
-                    .ws
-                    .request()
-                    .body(api::SetAnalyzerSettingRequest {
-                        view_id: self.view_id,
-                        target: ctx.props().target,
-                        key: "bands",
-                        value: ConfigValue::Int(bands as i64),
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::AnalyzerResponse))
-                    .send();
+                self.global.set_analyzer_setting(
+                    self.view_id,
+                    ctx.props().target,
+                    "bands",
+                    ConfigValue::Int(bands as i64),
+                );
                 return false;
             }
             Msg::RemoveSource(target) => {
                 // A source leaves the analyzer the same way it joined it: by its
                 // own toggle. Nothing here is analyzer-only state, so the strip
                 // the source belongs to stays in step without being told.
-                let on_response = ctx.link().callback(Msg::AnalyzerResponse);
-                let request = self.ws.request();
-
-                self.remove = match target {
-                    SampleTarget::Port { id } => request
-                        .body(api::SetPortAnalyzeRequest {
-                            port_id: id,
-                            analyze: false,
-                        })
-                        .on_raw_packet(on_response)
-                        .send(),
-                    SampleTarget::Bus { id } => request
-                        .body(api::SetBusAnalyzeRequest {
-                            bus_id: id,
-                            analyze: false,
-                        })
-                        .on_raw_packet(on_response)
-                        .send(),
-                    SampleTarget::BusInput { bus, port } => request
-                        .body(api::SetBusInputAnalyzeRequest {
-                            bus_id: bus,
-                            from_port: port,
-                            analyze: false,
-                        })
-                        .on_raw_packet(on_response)
-                        .send(),
-                };
-
-                return false;
-            }
-            Msg::AnalyzerResponse(response) => {
-                let result = response
-                    .map_err(|error| Error::new(Message::UpdatingConfig, error))
-                    .and_then(|packet| {
-                        let api::Empty = packet
-                            .decode()
-                            .map_err(|error| Error::new(Message::UpdatingConfig, error))?;
-                        Ok(())
-                    });
-
-                if let Err(error) = result {
-                    self.errors.emit(error);
+                match target {
+                    SampleTarget::Port { id } => self.global.set_port_analyze(id, false),
+                    SampleTarget::Bus { id } => self.global.set_bus_analyze(id, false),
+                    SampleTarget::BusInput { bus, port } => {
+                        self.global.set_bus_input_analyze(bus, port, false)
+                    }
                 }
 
                 return false;
@@ -438,16 +397,10 @@ impl Component for Rta {
             observer.disconnect();
         }
 
-        // Sending is synchronous; dropping the returned handle only discards
-        // the response callback while this component is going away.
-        _ = self
-            .ws
-            .request()
-            .body(api::RemoveAnalyzerViewRequest {
-                view_id: self.view_id,
-            })
-            .on_raw_packet(Callback::noop())
-            .send();
+        // Sending is synchronous, and the model outlives this component, so the
+        // reply is still accounted for even though nothing here is left to hear
+        // it.
+        self.global.remove_analyzer_view(self.view_id);
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {

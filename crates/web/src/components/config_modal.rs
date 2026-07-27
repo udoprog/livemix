@@ -2,14 +2,13 @@ use api::{
     BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, Direction, Insertion, Kind,
     PortId, Style,
 };
-use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{ButtonLink, ChannelSelect, ColorInput, ControlGroups, KindSelect, Modal};
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::state::{Change, Listener};
 use crate::ui::Help;
 use crate::{Global, Route, gain};
 
@@ -38,10 +37,9 @@ impl ConfigTarget {
 }
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
-    SetWs(ws::Handle),
-    OnResponse(Result<ws::RawPacket, ws::Error>),
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
@@ -68,13 +66,12 @@ pub(crate) struct Props {
 pub(crate) struct ConfigModal {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _ports: Listener<Change<PortId>>,
+    _buses: Listener<Change<BusId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
-    request: ws::Request,
     /// The name being typed, held until the server is showing it back. The
     /// whole surface is restated on any change, so a field driven straight from
     /// the model would be rewritten mid-word.
@@ -91,33 +88,24 @@ impl Component for ConfigModal {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
+        let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
+
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
             global,
             _global_handle,
-            ws,
-            _ws_handle,
+            _ports,
+            _buses,
             l10n,
             _l10n_handle,
-            errors,
-            _errors_handle,
-            request: ws::Request::default(),
             name: None,
             arm_remove: false,
         }
@@ -139,9 +127,7 @@ impl Component for ConfigModal {
                 self.l10n = l10n;
                 true
             }
-            Msg::SetGlobal(global) => {
-                self.global = global;
-
+            Msg::Changed => {
                 // Let go of the typed name once the server is showing it, so
                 // the field goes back to following the model.
                 if self.name.is_some() && self.name == self.identity(ctx).map(|id| id.name) {
@@ -150,72 +136,28 @@ impl Component for ConfigModal {
 
                 true
             }
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
-            Msg::OnResponse(response) => match self.try_update(ctx, Msg::OnResponse(response)) {
-                Ok(()) => false,
-                Err(error) => {
-                    self.errors.emit(error);
-                    false
-                }
-            },
             Msg::SetMeter(meter) => {
-                self.request = match ctx.props().target {
-                    ConfigTarget::Port(port_id) => self
-                        .ws
-                        .request()
-                        .body(api::SetPortMeterRequest { port_id, meter })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send(),
-                    ConfigTarget::BusInput(bus_id, from_port) => self
-                        .ws
-                        .request()
-                        .body(api::SetBusInputMeterRequest {
-                            bus_id,
-                            from_port,
-                            meter,
-                        })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send(),
-                    ConfigTarget::Bus(bus_id) => self
-                        .ws
-                        .request()
-                        .body(api::SetBusMeterRequest { bus_id, meter })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send(),
-                };
+                match ctx.props().target {
+                    ConfigTarget::Port(port_id) => self.global.set_port_meter(port_id, meter),
+                    ConfigTarget::BusInput(bus_id, from_port) => {
+                        self.global.set_bus_input_meter(bus_id, from_port, meter)
+                    }
+                    ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
+                }
 
                 false
             }
             Msg::SetTrim(knob) => {
                 if let ConfigTarget::Port(port_id) = ctx.props().target {
-                    self.request = self
-                        .ws
-                        .request()
-                        .body(api::SetPortTrimRequest {
-                            port_id,
-                            trim: gain::trim_to_gain(knob),
-                        })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send();
+                    self.global.set_port_trim(port_id, gain::trim_to_gain(knob));
                 }
 
                 false
             }
             Msg::SetInsertion(insertion) => {
                 if let ConfigTarget::BusInput(bus_id, from_port) = ctx.props().target {
-                    self.request = self
-                        .ws
-                        .request()
-                        .body(api::SetBusInputInsertionRequest {
-                            bus_id,
-                            from_port,
-                            insertion,
-                        })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send();
+                    self.global
+                        .set_bus_input_insertion(bus_id, from_port, insertion);
                 }
 
                 false
@@ -625,31 +567,15 @@ impl ConfigModal {
     /// Each key travels on its own, so changing a colour says only that the
     /// colour changed rather than restating everything the target is.
     fn set_config(&mut self, ctx: &Context<Self>, field: ConfigField, value: String) {
-        let request = self.ws.request();
-        let on_response = ctx.link().callback(Msg::OnResponse);
         let value = ConfigValue::Text(value);
 
-        self.request = match ctx.props().target {
-            ConfigTarget::Port(port_id) => request
-                .body(api::SetPortConfigRequest {
-                    port_id,
-                    key: field.key(),
-                    value,
-                })
-                .on_raw_packet(on_response)
-                .send(),
-            ConfigTarget::Bus(bus_id) => request
-                .body(api::SetBusConfigRequest {
-                    bus_id,
-                    key: field.key(),
-                    value,
-                })
-                .on_raw_packet(on_response)
-                .send(),
+        match ctx.props().target {
+            ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
+            ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),
             // A route through a bus is neither, and has no configuration of its
             // own to set.
-            ConfigTarget::BusInput(..) => return,
-        };
+            ConfigTarget::BusInput(..) => (),
+        }
     }
 
     /// Commit whatever the name field holds, if it says anything new.
@@ -664,68 +590,28 @@ impl ConfigModal {
     /// Set the target's channel layout, which is a column rather than a
     /// configuration value.
     fn set_kind(&mut self, ctx: &Context<Self>, kind: Kind) {
-        let request = self.ws.request();
-        let on_response = ctx.link().callback(Msg::OnResponse);
-
-        self.request = match ctx.props().target {
-            ConfigTarget::Port(port_id) => request
-                .body(api::SetPortKindRequest { port_id, kind })
-                .on_raw_packet(on_response)
-                .send(),
-            ConfigTarget::Bus(bus_id) => request
-                .body(api::SetBusKindRequest { bus_id, kind })
-                .on_raw_packet(on_response)
-                .send(),
-            ConfigTarget::BusInput(..) => return,
-        };
+        match ctx.props().target {
+            ConfigTarget::Port(port_id) => self.global.set_port_kind(port_id, kind),
+            ConfigTarget::Bus(bus_id) => self.global.set_bus_kind(bus_id, kind),
+            ConfigTarget::BusInput(..) => (),
+        }
     }
 
     /// Delete whatever the dialog is open on.
     fn remove(&mut self, ctx: &Context<Self>) {
-        let request = self.ws.request();
-        let on_response = ctx.link().callback(Msg::OnResponse);
         let port = self.identity(ctx).and_then(|id| id.port);
 
-        self.request = match (ctx.props().target, port) {
-            (ConfigTarget::Port(port_id), Some(port)) => request
-                .body(api::RemovePortRequest {
-                    direction: port.direction,
-                    port_id,
-                })
-                .on_raw_packet(on_response)
-                .send(),
-            (ConfigTarget::Bus(bus_id), _) => request
-                .body(api::RemoveBusRequest { bus_id })
-                .on_raw_packet(on_response)
-                .send(),
+        match (ctx.props().target, port) {
+            (ConfigTarget::Port(port_id), Some(port)) => {
+                self.global.remove_port(port.direction, port_id)
+            }
+            (ConfigTarget::Bus(bus_id), _) => self.global.remove_bus(bus_id),
             _ => return,
-        };
+        }
 
         // It is gone as far as this dialog is concerned; there is nothing left
         // for it to configure.
         ctx.props().on_close.emit(());
-    }
-
-    fn try_update(&self, ctx: &Context<Self>, msg: Msg) -> Result<(), Error> {
-        let Msg::OnResponse(response) = msg else {
-            unreachable!("only response messages are fallible")
-        };
-
-        // Since this dialog took over what the ports and buses pages used to
-        // do, a request it sends against one of those is a change to the thing
-        // itself, its name, its layout or its colour, and says so when it fails.
-        // A route through a bus is the only target that is purely configuration.
-        let message = match ctx.props().target {
-            ConfigTarget::Port(..) => Message::UpdatingPort,
-            ConfigTarget::Bus(..) => Message::UpdatingBus,
-            ConfigTarget::BusInput(..) => Message::UpdatingConfig,
-        };
-
-        let packet = response.map_err(|error| Error::new(message, error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(message, error))?;
-        Ok(())
     }
 }
 

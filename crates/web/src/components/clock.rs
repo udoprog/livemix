@@ -17,13 +17,12 @@
 //! the settings window.
 
 use api::{GraphClockEvent, GraphConfig};
-use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::state::Listener;
 use crate::ui::ContextMenu;
 
 /// The latency a quantum amounts to at a rate, to two decimals of a
@@ -154,15 +153,13 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 }
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
-    SetWs(ws::Handle),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
     /// Open or close the buffer size menu.
     ToggleSizes(bool),
     /// Run at this size, or `None` to leave the graph to negotiate its own.
     Pick(Option<u32>),
-    Saved(Result<ws::RawPacket, ws::Error>),
-    Forced(Result<ws::RawPacket, ws::Error>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -176,16 +173,13 @@ pub(crate) struct Props {
 pub(crate) struct ClockStatus {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
     /// Kept apart so a stored setting and an applied quantum are never each
     /// other's cancelled request: picking a size here does both at once.
-    set_config: ws::Request,
-    force: ws::Request,
     sizes_open: bool,
     anchor: NodeRef,
 }
@@ -197,35 +191,22 @@ impl Component for ClockStatus {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
+        let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
             global,
             _global_handle,
-            ws,
-            _ws_handle,
+            _clock,
             l10n,
             _l10n_handle,
-            errors,
-            _errors_handle,
-            set_config: ws::Request::default(),
-            force: ws::Request::default(),
             sizes_open: false,
             anchor: NodeRef::default(),
         }
@@ -233,14 +214,7 @@ impl Component for ClockStatus {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
+            Msg::Changed => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -265,16 +239,8 @@ impl Component for ClockStatus {
                     // user error, and sending nothing is better than sending
                     // something unreadable back to every client.
                     if let Ok(payload) = (GraphConfig { quantum, ..config }).encode() {
-                        self.set_config = self
-                            .ws
-                            .request()
-                            .body(api::SetConfigRequest {
-                                key: GraphConfig::KEY.to_owned(),
-                                payload,
-                                scope: GraphConfig::SCOPE,
-                            })
-                            .on_raw_packet(ctx.link().callback(Msg::Saved))
-                            .send();
+                        self.global
+                            .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
                     }
                 }
 
@@ -284,23 +250,10 @@ impl Component for ClockStatus {
                 // setting still stands, and enforcement will impose it if the
                 // daemon ever allows it.
                 if self.global.clock().borrow().writable {
-                    self.force = self
-                        .ws
-                        .request()
-                        .body(api::ForceQuantumRequest { quantum })
-                        .on_raw_packet(ctx.link().callback(Msg::Forced))
-                        .send();
+                    self.global.force_quantum(quantum);
                 }
 
                 true
-            }
-            Msg::Saved(response) => {
-                self.report(response, Message::UpdatingConfig);
-                false
-            }
-            Msg::Forced(response) => {
-                self.report(response, Message::ForcingQuantum);
-                false
             }
         }
     }
@@ -355,28 +308,6 @@ impl Component for ClockStatus {
                 {menu}
             </>
         }
-    }
-}
-
-impl ClockStatus {
-    /// Surface whatever came back from a request, which for these is only ever
-    /// the acknowledgement or the reason there is none.
-    fn report(&self, response: Result<ws::RawPacket, ws::Error>, message: Message) {
-        if let Err(error) = self.try_ack(response, message) {
-            self.errors.emit(error);
-        }
-    }
-
-    fn try_ack(
-        &self,
-        response: Result<ws::RawPacket, ws::Error>,
-        message: Message,
-    ) -> Result<(), Error> {
-        let packet = response.map_err(|error| Error::new(message.clone(), error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(message, error))?;
-        Ok(())
     }
 }
 

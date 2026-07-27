@@ -22,7 +22,6 @@
 use std::mem;
 
 use api::GraphConfig;
-use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -31,9 +30,9 @@ use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::MeterConfig;
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
+use crate::state::Listener;
 use crate::ui::Help;
 
 /// Which page of the settings window is showing.
@@ -79,15 +78,12 @@ impl SettingsTab {
 }
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
-    SetWs(ws::Handle),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
     /// Show another page. Nothing moves here: it is the layout that decides,
     /// and it comes back as a prop.
     Pick(SettingsTab),
-    ConfigSaved(Result<ws::RawPacket, ws::Error>),
-    Forced(Result<ws::RawPacket, ws::Error>),
-    AutostartSet(Result<ws::RawPacket, ws::Error>),
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
@@ -115,20 +111,16 @@ pub(crate) struct Props {
 pub(crate) struct Settings {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _clock: Listener<()>,
+    _autostart: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
     /// One handle per thing that can be in flight, so that two settings changed
     /// in one gesture are never each other's cancelled request. Applying a
     /// quantum and storing one is the case that made this necessary, and the
     /// window only makes it easier to do two at once.
-    set_meters: ws::Request,
-    set_graph: ws::Request,
-    force: ws::Request,
-    set_autostart: ws::Request,
     /// Whether the buffer size menu is open, and the button it hangs off.
     sizes_open: bool,
     sizes_anchor: NodeRef,
@@ -141,37 +133,24 @@ impl Component for Settings {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
+        let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
+        let _autostart = global.on_autostart(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
             global,
             _global_handle,
-            ws,
-            _ws_handle,
+            _clock,
+            _autostart,
             l10n,
             _l10n_handle,
-            errors,
-            _errors_handle,
-            set_meters: ws::Request::default(),
-            set_graph: ws::Request::default(),
-            force: ws::Request::default(),
-            set_autostart: ws::Request::default(),
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
         }
@@ -181,32 +160,13 @@ impl Component for Settings {
         let props = ctx.props();
 
         match msg {
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
+            Msg::Changed => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
             }
             Msg::Pick(tab) => {
                 props.ontab.emit(tab);
-                false
-            }
-            Msg::ConfigSaved(response) => {
-                self.report(response, Message::UpdatingConfig);
-                false
-            }
-            Msg::Forced(response) => {
-                self.report(response, Message::ForcingQuantum);
-                false
-            }
-            Msg::AutostartSet(response) => {
-                self.report(response, Message::UpdatingConfig);
                 false
             }
             Msg::SetAttack(attack) => self.store_meters(
@@ -260,13 +220,7 @@ impl Component for Settings {
                 },
             ),
             Msg::Force(quantum) => {
-                self.force = self
-                    .ws
-                    .request()
-                    .body(api::ForceQuantumRequest { quantum })
-                    .on_raw_packet(ctx.link().callback(Msg::Forced))
-                    .send();
-
+                self.global.force_quantum(quantum);
                 false
             }
             Msg::SetAutostart(enabled) => {
@@ -274,13 +228,7 @@ impl Component for Settings {
                     return false;
                 }
 
-                self.set_autostart = self
-                    .ws
-                    .request()
-                    .body(api::SetAutostartRequest { enabled })
-                    .on_raw_packet(ctx.link().callback(Msg::AutostartSet))
-                    .send();
-
+                self.global.set_autostart(enabled);
                 false
             }
         }
@@ -598,16 +546,8 @@ impl Settings {
             return false;
         };
 
-        self.set_meters = self
-            .ws
-            .request()
-            .body(api::SetConfigRequest {
-                key: MeterConfig::KEY.to_owned(),
-                payload,
-                scope: MeterConfig::SCOPE,
-            })
-            .on_raw_packet(ctx.link().callback(Msg::ConfigSaved))
-            .send();
+        self.global
+            .set_config(MeterConfig::KEY, payload, MeterConfig::SCOPE);
 
         false
     }
@@ -623,38 +563,10 @@ impl Settings {
             return false;
         };
 
-        self.set_graph = self
-            .ws
-            .request()
-            .body(api::SetConfigRequest {
-                key: GraphConfig::KEY.to_owned(),
-                payload,
-                scope: GraphConfig::SCOPE,
-            })
-            .on_raw_packet(ctx.link().callback(Msg::ConfigSaved))
-            .send();
+        self.global
+            .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
 
         false
-    }
-
-    /// Surface whatever came back from a request, which for these is only ever
-    /// the acknowledgement or the reason there is none.
-    fn report(&self, response: Result<ws::RawPacket, ws::Error>, message: Message) {
-        if let Err(error) = self.try_ack(response, message) {
-            self.errors.emit(error);
-        }
-    }
-
-    fn try_ack(
-        &self,
-        response: Result<ws::RawPacket, ws::Error>,
-        message: Message,
-    ) -> Result<(), Error> {
-        let packet = response.map_err(|error| Error::new(message.clone(), error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(message, error))?;
-        Ok(())
     }
 }
 

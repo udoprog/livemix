@@ -7,6 +7,7 @@ use api::{
     BusId, ChainHost, ConfigKey, ControlGroupId, ControlTarget, GraphLinkId, MeterLevels, PluginId,
     PortId, SampleTarget, SessionId,
 };
+use musli_web::api::ChannelId;
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -144,8 +145,9 @@ pub(super) struct Inner {
     shared: Arc<shared::Inner>,
     // How to notify the specific client.
     notify: ClientNotify,
-    // Queue of client events.
-    queue: Mutex<VecDeque<ClientEvent>>,
+    // Queue of client events, each with where the change that caused it came
+    // from. See [`Inner::send`].
+    queue: Mutex<VecDeque<(ChannelId, ClientEvent)>>,
     // The session this client is looking at, or `None` for a client that never
     // looks at anything: the audio backend and persistence both drain the same
     // queue but are in no session, which is what keeps them out of the count
@@ -166,10 +168,17 @@ pub(super) struct Inner {
 }
 
 impl Inner {
-    /// Send a client event.
+    /// Send a client event, attributed to the channel whose request caused it.
+    ///
+    /// `origin` is [`ChannelId::NONE`] for anything livemix decided by itself —
+    /// a port appearing in the graph, the audio backend reporting, persistence —
+    /// and everyone hears those. A change a client asked for carries that
+    /// client's channel, which is what lets the socket it came in on recognise
+    /// its own work rather than every client having to tell its own changes
+    /// apart by comparing values.
     #[inline]
-    pub(crate) fn send(&self, event: ClientEvent) {
-        self.queue.lock().push_back(event);
+    pub(crate) fn send(&self, origin: ChannelId, event: ClientEvent) {
+        self.queue.lock().push_back((origin, event));
         self.notify.notify();
     }
 
@@ -245,8 +254,11 @@ impl Drop for Inner {
         // Leaving is the other half of joining: a client that goes away has to
         // stop being counted, and the picker everyone else is looking at says
         // so. Notified after the removal, so the count no longer sees us.
+        // Attributed to nobody: a client that has gone is in no position to have
+        // already applied this, and everyone still here needs it.
         if joined {
-            self.shared.notify(ClientEvent::SessionPresenceChanged);
+            self.shared
+                .notify(ChannelId::NONE, ClientEvent::SessionPresenceChanged);
         }
     }
 }
@@ -313,64 +325,69 @@ impl SharedClient {
 
         let mut queue = self.inner.queue.lock();
 
+        // A restate of what is already true rather than a report of a change, so
+        // none of it is attributed to a client: whoever is connecting needs all
+        // of it regardless of who last touched any of it.
+        let mut push = |event| queue.push_back((ChannelId::NONE, event));
+
         for key in shared.config().lock().keys() {
-            queue.push_back(ClientEvent::ConfigChanged(key.clone()));
+            push(ClientEvent::ConfigChanged(key.clone()));
         }
 
         // Every session is listed by every client, whichever one it is in: the
         // picker offers all of them. What a session is *showing* is not sent
         // here, only to whoever joins it.
         for (&session_id, session) in shared.sessions().lock().iter() {
-            queue.push_back(ClientEvent::SessionUpdated(session_id));
+            push(ClientEvent::SessionUpdated(session_id));
 
             for field in api::ConfigField::SESSION {
                 if session.config(field).is_some() {
-                    queue.push_back(ClientEvent::SessionConfigChanged(session_id, field.key()));
+                    push(ClientEvent::SessionConfigChanged(session_id, field.key()));
                 }
             }
         }
 
-        queue.push_back(ClientEvent::SessionPresenceChanged);
+        push(ClientEvent::SessionPresenceChanged);
 
         for port in shared.ports().lock().values() {
-            queue.push_back(ClientEvent::PortUpdated(port.id));
+            push(ClientEvent::PortUpdated(port.id));
         }
 
         for bus in shared.buses().lock().values() {
-            queue.push_back(ClientEvent::BusUpdated(bus.id));
+            push(ClientEvent::BusUpdated(bus.id));
 
             for &port in bus.inputs.keys() {
-                queue.push_back(ClientEvent::BusInputUpdated(bus.id, port));
+                push(ClientEvent::BusInputUpdated(bus.id, port));
             }
 
             for &port in bus.outputs.keys() {
-                queue.push_back(ClientEvent::BusOutputUpdated(bus.id, port));
+                push(ClientEvent::BusOutputUpdated(bus.id, port));
             }
         }
 
         for (&group_id, group) in shared.control_groups().read().groups.iter() {
             for &target in &group.targets {
-                queue.push_back(ClientEvent::ControlTargetAssigned(group_id, target));
+                push(ClientEvent::ControlTargetAssigned(group_id, target));
             }
         }
 
         for &id in shared.graph_links().lock().keys() {
-            queue.push_back(ClientEvent::GraphLinkUpdated(id));
+            push(ClientEvent::GraphLinkUpdated(id));
         }
 
         for port in shared.external_ports().lock().values() {
-            queue.push_back(ClientEvent::ExternalPortDiscovered(port.clone()));
+            push(ClientEvent::ExternalPortDiscovered(port.clone()));
         }
 
         if !shared.runtime_links().lock().is_empty() {
-            queue.push_back(ClientEvent::RuntimeLinksChanged);
+            push(ClientEvent::RuntimeLinksChanged);
         }
 
         // Existing chains need the same structural event as a newly changed
         // chain. In particular, a freshly connected web client starts with an
         // empty plugin store and can only populate it from these events.
         for &host in shared.plugins().lock().keys() {
-            queue.push_back(ClientEvent::PluginsChanged(host));
+            push(ClientEvent::PluginsChanged(host));
         }
 
         // Analyzer requirements are live rather than persisted, but a newly
@@ -378,7 +395,7 @@ impl SharedClient {
         // it can apply later deltas correctly.
         for (&(client_id, view_id), view) in shared.analyzer_views().lock().iter() {
             for (key, value) in &view.settings {
-                queue.push_back(ClientEvent::AnalyzerSettingChanged {
+                push(ClientEvent::AnalyzerSettingChanged {
                     client_id,
                     view_id,
                     target: view.target,
@@ -389,9 +406,10 @@ impl SharedClient {
         }
     }
 
-    /// Get the next event for the client.
+    /// Get the next event for the client, and the channel whose request caused
+    /// it. See [`Inner::send`].
     #[inline]
-    pub(crate) fn next(&self) -> Option<ClientEvent> {
+    pub(crate) fn next(&self) -> Option<(ChannelId, ClientEvent)> {
         self.inner.queue.lock().pop_front()
     }
 
@@ -402,10 +420,25 @@ impl SharedClient {
         self.inner.take_state_dirty()
     }
 
-    /// Get the full shared state.
+    /// Get the full shared state, for a change livemix is making by itself.
+    ///
+    /// Everything mutated through this is reported to every client, including
+    /// this one. That is what the audio backend, persistence, and anything
+    /// reacting to the graph want: nobody asked for it, so there is nobody to
+    /// attribute it to.
     #[inline]
     pub(crate) fn shared(&self) -> SharedState<'_> {
-        SharedState::new(&self.inner.shared)
+        SharedState::new(&self.inner.shared, ChannelId::NONE)
+    }
+
+    /// Get the full shared state for acting on a request that arrived over
+    /// `origin`.
+    ///
+    /// Everything mutated through it is reported with that channel attached, so
+    /// the socket the request came in on can recognise the change as its own.
+    #[inline]
+    pub(crate) fn shared_from(&self, origin: ChannelId) -> SharedState<'_> {
+        SharedState::new(&self.inner.shared, origin)
     }
 
     /// Get the index of the client.
@@ -424,9 +457,13 @@ impl SharedClient {
     /// Only a command addressed to one client belongs here; everything that
     /// merely reports a change goes through the shared state so that every
     /// client hears the same thing.
+    ///
+    /// Never attributed to a channel, however it came to be queued. This is not
+    /// a report of a change that a client has already made for itself, it is
+    /// something that client is waiting to be told — so it has to arrive.
     #[inline]
     pub(crate) fn send(&self, event: ClientEvent) {
-        self.inner.send(event);
+        self.inner.send(ChannelId::NONE, event);
     }
 
     /// Join a session, reporting whether this moved the client.
@@ -493,7 +530,9 @@ mod tests {
         let client = shared.notify_client();
         client.initialize();
 
-        let events = std::iter::from_fn(|| client.next()).collect::<Vec<_>>();
+        let events = std::iter::from_fn(|| client.next())
+            .map(|(_, event)| event)
+            .collect::<Vec<_>>();
         let bus = events
             .iter()
             .position(|event| matches!(event, ClientEvent::BusUpdated(id) if *id == bus_id))
@@ -522,7 +561,7 @@ mod tests {
         let observer = shared.notify_client();
         observer.initialize();
 
-        assert!(std::iter::from_fn(|| observer.next()).any(|event| {
+        assert!(std::iter::from_fn(|| observer.next()).any(|(_, event)| {
             matches!(
                 event,
                 ClientEvent::AnalyzerSettingChanged {

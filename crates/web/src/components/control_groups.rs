@@ -11,20 +11,20 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use api::{ControlGroupId, ControlTarget};
+use api::{BusId, ControlGroupId, ControlTarget, PortId};
 use musli_web::web03::prelude::*;
 use yew::prelude::*;
 
-use crate::error::{Error, ErrorSink, Message};
+use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
+use crate::state::{Change, Listener, use_changes};
 
 pub(crate) enum Msg {
-    SetWs(ws::Handle),
-    SetGlobal(Global),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
     WebSocketError(ws::Error),
-    OnResponse(Result<ws::RawPacket, ws::Error>),
     Assign(GroupSelect),
 }
 
@@ -52,17 +52,17 @@ pub(crate) struct Props {
 /// The assignment editor: every control group there is, which of them this
 /// target belongs to, and the two buttons that make and unmake them.
 pub(crate) struct ControlGroups {
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _groups: Listener<()>,
+    _ports: Listener<Change<PortId>>,
+    _buses: Listener<Change<BusId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
-    create_control_group: ws::Request,
-    update_control_group: ws::Request,
-    remove_control_group: ws::Request,
 }
 
 impl Component for ControlGroups {
@@ -71,15 +71,14 @@ impl Component for ControlGroups {
 
     #[inline]
     fn create(ctx: &Context<Self>) -> Self {
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context::<ws::Handle>(ctx.link().callback(Msg::SetWs))
-            .expect("missing websocket handle");
-
         let (global, _global_handle) = ctx
             .link()
-            .context::<Global>(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect("missing global");
+
+        let _groups = global.on_control_groups(ctx.link().callback(|()| Msg::Changed));
+        let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -92,31 +91,22 @@ impl Component for ControlGroups {
             .expect("missing error sink");
 
         Self {
-            ws,
-            _ws_handle,
             global,
             _global_handle,
+            _groups,
+            _ports,
+            _buses,
             l10n,
             _l10n_handle,
             errors,
             _errors_handle,
-            create_control_group: ws::Request::default(),
-            update_control_group: ws::Request::default(),
-            remove_control_group: ws::Request::default(),
         }
     }
 
     #[inline]
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                false
-            }
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
+            Msg::Changed => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -125,45 +115,15 @@ impl Component for ControlGroups {
                 self.errors.emit(Error::from(error));
                 false
             }
-            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
-                Ok(()) => false,
-                Err(error) => {
-                    self.errors.emit(error);
-                    false
-                }
-            },
             Msg::Assign(group_select) => {
                 let target = ctx.props().target;
 
                 match group_select {
-                    GroupSelect::New => {
-                        self.create_control_group = self
-                            .ws
-                            .request()
-                            .body(api::CreateControlGroupRequest { target })
-                            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                            .send();
-                    }
+                    GroupSelect::New => self.global.create_control_group(target),
                     GroupSelect::Toggle(group_id, action) => {
-                        self.update_control_group = self
-                            .ws
-                            .request()
-                            .body(api::UpdateControlGroupRequest {
-                                group_id,
-                                target,
-                                action,
-                            })
-                            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                            .send();
+                        self.global.update_control_group(group_id, target, action)
                     }
-                    GroupSelect::RemoveAll => {
-                        self.remove_control_group = self
-                            .ws
-                            .request()
-                            .body(api::RemoveControlGroupRequest { target })
-                            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                            .send();
-                    }
+                    GroupSelect::RemoveAll => self.global.remove_control_group(target),
                 }
 
                 true
@@ -267,6 +227,11 @@ pub(crate) struct MembersProps {
 #[function_component]
 pub(crate) fn ControlGroupMembers(props: &MembersProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
+
+    // Group membership, and the strips whose names are read out of it.
+    use_changes(|on| global.on_control_groups(on));
+    use_changes(|on| global.on_ports(on));
+    use_changes(|on| global.on_buses(on));
     let l10n = use_context::<L10n>().expect("missing l10n");
     let control_groups = global.control_groups();
     let groups = control_groups.borrow();
@@ -299,19 +264,6 @@ pub(crate) fn ControlGroupMembers(props: &MembersProps) -> Html {
         <control-group class="control-group-members">
             { for rows }
         </control-group>
-    }
-}
-
-impl ControlGroups {
-    fn try_update(&self, msg: Msg) -> Result<(), Error> {
-        let Msg::OnResponse(response) = msg else {
-            unreachable!("only response messages are fallible")
-        };
-        let packet = response.map_err(|error| Error::new(Message::UpdatingControlGroups, error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(Message::UpdatingControlGroups, error))?;
-        Ok(())
     }
 }
 

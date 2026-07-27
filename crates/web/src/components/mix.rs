@@ -12,8 +12,8 @@ use crate::components::{
     ChainSlot, ConfigModal, ConfigTarget, MixConfig, MixView, PAGE_ALL, PAGE_SIZES, Reorder,
     SampleSource, Slider,
 };
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::state::{Change, Listener};
 use crate::ui::OpenWindows;
 
 /// A strip whose position on the surface is its own to choose, and so can be
@@ -58,8 +58,9 @@ pub(crate) struct MixPortState {
 }
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
-    SetWs(ws::Handle),
+    /// Something the mixer draws moved. Which one is not worth distinguishing
+    /// here: every strip is rebuilt from the model on each render anyway.
+    Redraw,
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     SetL10n(L10n),
@@ -70,7 +71,6 @@ pub(crate) enum Msg {
     SetPluginEnabled(ChainHost, PluginId, bool),
     /// Move one effect within its chain, from the strip it sits on.
     ReorderPlugin(ChainHost, PluginId, Insertion, u32),
-    OnResponse(Result<ws::RawPacket, ws::Error>),
     /// Show or hide the sources feeding one bus.
     ToggleBusInputs(BusId),
     /// Unlock or lock the surface for rearranging.
@@ -113,10 +113,12 @@ pub(crate) struct Props {
 pub(crate) struct Mix {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
+    /// What this component is watching. Held because dropping a listener is how
+    /// you stop watching.
+    _ports: Listener<Change<PortId>>,
+    _order: Listener<()>,
+    _buses: Listener<Change<BusId>>,
+    _plugins: Listener<Change<ChainHost>>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
     /// What to show and whether the surface is unlocked. Owned above the mixer
@@ -125,10 +127,6 @@ pub(crate) struct Mix {
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    update_state: ws::Request,
-    set_trim: ws::Request,
-    set_balance: ws::Request,
-    set_analyze: ws::Request,
     config_target: Option<ConfigTarget>,
     /// The buses whose sources are shown. A bus in here always shows its own strip
     /// too: the routes feeding a bus are meaningless without the fader they all
@@ -137,11 +135,6 @@ pub(crate) struct Mix {
     /// Which page each group is turned to. Not remembered anywhere: a page is
     /// where you happen to be looking, not a setting.
     pages: BTreeMap<Group, usize>,
-    set_plugin_enabled: ws::Request,
-    reorder_plugin: ws::Request,
-    add_port: ws::Request,
-    add_bus: ws::Request,
-    reorder: ws::Request,
     /// The strip being dragged, and the one it is currently over. A drop moves
     /// the first into the second's place.
     drag: Option<Strip>,
@@ -156,17 +149,19 @@ impl Component for Mix {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
+        // The mixer draws strips, so it watches the strips: a port or a bus
+        // moving, them being reordered, and the chains whose enabled count each
+        // strip shows. Nothing else in the model redraws it — a timings tick, a
+        // graph link, another session being renamed all used to.
+        let link = ctx.link();
+
+        let _ports = global.on_ports(link.callback(|_| Msg::Redraw));
+        let _order = global.on_order(link.callback(|()| Msg::Redraw));
+        let _buses = global.on_buses(link.callback(|_| Msg::Redraw));
+        let _plugins = global.on_plugins(link.callback(|_| Msg::Redraw));
 
         let (open_windows, _open_windows_handle) = ctx
             .link()
@@ -186,30 +181,21 @@ impl Component for Mix {
         Self {
             global,
             _global_handle,
-            ws,
-            _ws_handle,
-            errors,
-            _errors_handle,
+            _ports,
+            _order,
+            _buses,
+            _plugins,
             open_windows,
             _open_windows_handle,
             view,
             _view_handle,
             l10n,
             _l10n_handle,
-            update_state: ws::Request::default(),
-            set_trim: ws::Request::default(),
-            set_balance: ws::Request::default(),
-            set_analyze: ws::Request::default(),
             config_target: None,
             // A `/mix/:bus_id` link opens with that bus's routes already shown,
             // which is the only thing naming a bus in the URL can usefully mean.
             show_bus_inputs: ctx.props().bus.into_iter().collect(),
             pages: BTreeMap::new(),
-            set_plugin_enabled: ws::Request::default(),
-            reorder_plugin: ws::Request::default(),
-            add_port: ws::Request::default(),
-            add_bus: ws::Request::default(),
-            reorder: ws::Request::default(),
             drag: None,
             over: None,
         }
@@ -227,16 +213,9 @@ impl Component for Mix {
     }
 
     #[inline]
-    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetGlobal(global) => {
-                self.global = global;
-                true
-            }
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
+            Msg::Redraw => true,
             Msg::SetOpenWindows(open_windows) => {
                 self.open_windows = open_windows;
                 true
@@ -258,41 +237,14 @@ impl Component for Mix {
                 false
             }
             Msg::SetPluginEnabled(host, plugin_id, enabled) => {
-                self.set_plugin_enabled = self
-                    .ws
-                    .request()
-                    .body(api::SetPluginEnabledRequest {
-                        host,
-                        plugin_id,
-                        enabled,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.set_plugin_enabled(host, plugin_id, enabled);
                 false
             }
             Msg::ReorderPlugin(host, plugin_id, insertion, position) => {
-                self.reorder_plugin = self
-                    .ws
-                    .request()
-                    .body(api::ReorderPluginRequest {
-                        host,
-                        plugin_id,
-                        insertion,
-                        position,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global
+                    .reorder_plugin(host, plugin_id, insertion, position);
                 false
             }
-            Msg::OnResponse(response) => match self.try_update(Msg::OnResponse(response)) {
-                Ok(()) => false,
-                Err(error) => {
-                    self.errors.emit(error);
-                    false
-                }
-            },
             Msg::SetEditing(editing) => {
                 self.view.set_editing(editing);
                 false
@@ -334,112 +286,38 @@ impl Component for Mix {
             // already moved its own control, and everything the surface draws
             // from the model follows when the change comes back.
             Msg::UpdateState(target, state) => {
-                let req = api::UpdateStateRequest {
-                    target,
-                    gain: state.gain,
-                    mute: state.mute,
-                    solo: state.solo,
-                };
-
-                self.update_state = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global
+                    .update_state(target, state.gain, state.mute, state.solo);
                 false
             }
             Msg::SetPortTrim(port_id, trim) => {
-                let req = api::SetPortTrimRequest { port_id, trim };
-
-                self.set_trim = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.set_port_trim(port_id, trim);
                 false
             }
             Msg::SetPortBalance(port_id, balance) => {
-                let req = api::SetPortBalanceRequest { port_id, balance };
-
-                self.set_balance = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.set_port_balance(port_id, balance);
                 false
             }
             Msg::SetBusBalance(bus_id, balance) => {
-                let req = api::SetBusBalanceRequest { bus_id, balance };
-
-                self.set_balance = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.set_bus_balance(bus_id, balance);
                 false
             }
             Msg::SetBusInputBalance(bus_id, from_port, balance) => {
-                let req = api::SetBusInputBalanceRequest {
-                    bus_id,
-                    from_port,
-                    balance,
-                };
-
-                self.set_balance = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global
+                    .set_bus_input_balance(bus_id, from_port, balance);
                 false
             }
             Msg::SetPortAnalyze(port_id, analyze) => {
-                let req = api::SetPortAnalyzeRequest { port_id, analyze };
-
-                self.set_analyze = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.set_port_analyze(port_id, analyze);
                 false
             }
             Msg::SetBusAnalyze(bus_id, analyze) => {
-                let req = api::SetBusAnalyzeRequest { bus_id, analyze };
-
-                self.set_analyze = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.set_bus_analyze(bus_id, analyze);
                 false
             }
             Msg::SetBusInputAnalyze(bus_id, from_port, analyze) => {
-                let req = api::SetBusInputAnalyzeRequest {
-                    bus_id,
-                    from_port,
-                    analyze,
-                };
-
-                self.set_analyze = self
-                    .ws
-                    .request()
-                    .body(req)
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global
+                    .set_bus_input_analyze(bus_id, from_port, analyze);
                 false
             }
             Msg::OpenConfig(target) => {
@@ -454,30 +332,13 @@ impl Component for Mix {
             // already taken. Everything else about a new port or bus is set
             // afterwards, from its own strip.
             Msg::AddPort(direction) => {
-                self.add_port = self
-                    .ws
-                    .request()
-                    .body(api::AddPortRequest {
-                        direction,
-                        kind: Kind::Mono,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                self.global.add_port(direction, Kind::Mono);
                 false
             }
             Msg::AddBus => {
-                self.add_bus = self
-                    .ws
-                    .request()
-                    .body(api::AddBusRequest {
-                        // A bus is a mix, and a mix is stereo unless there is a
-                        // reason for it not to be.
-                        kind: Kind::Stereo,
-                    })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
-
+                // A bus is a mix, and a mix is stereo unless there is a reason
+                // for it not to be.
+                self.global.add_bus(Kind::Stereo);
                 false
             }
             Msg::DragStart(strip) => {
@@ -516,24 +377,12 @@ impl Component for Mix {
                     return true;
                 };
 
-                self.reorder = match source {
-                    Strip::Port(direction, port_id) => self
-                        .ws
-                        .request()
-                        .body(api::ReorderPortRequest {
-                            direction,
-                            port_id,
-                            delta,
-                        })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send(),
-                    Strip::Bus(bus_id) => self
-                        .ws
-                        .request()
-                        .body(api::ReorderBusRequest { bus_id, delta })
-                        .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                        .send(),
-                };
+                match source {
+                    Strip::Port(direction, port_id) => {
+                        self.global.reorder_port(direction, port_id, delta)
+                    }
+                    Strip::Bus(bus_id) => self.global.reorder_bus(bus_id, delta),
+                }
 
                 true
             }
@@ -1141,16 +990,5 @@ impl Mix {
         } else {
             Reorder::Idle
         })
-    }
-
-    fn try_update(&self, msg: Msg) -> Result<(), Error> {
-        let Msg::OnResponse(response) = msg else {
-            unreachable!("only response messages are fallible")
-        };
-        let packet = response.map_err(|error| Error::new(Message::UpdatingMix, error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(Message::UpdatingMix, error))?;
-        Ok(())
     }
 }

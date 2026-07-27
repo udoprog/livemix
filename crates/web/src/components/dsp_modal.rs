@@ -14,7 +14,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::Modal;
 use crate::l10n::{L10n, args};
-use crate::state::{GlobalClock, GlobalHealth, GlobalTimings};
+use crate::state::{GlobalClock, GlobalHealth, GlobalTimings, use_changes};
 use crate::ui::Help;
 
 /// Where a cycle time falls against the time a cycle has. The status bar colours
@@ -136,6 +136,10 @@ pub(crate) struct Props {
 pub(crate) fn dsp_modal(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
     let global = use_context::<Global>().expect("missing global");
+
+    // The readings this is made of, and nothing else.
+    use_changes(|on| global.on_timings(on));
+    use_changes(|on| global.on_clock(on));
 
     let timings = global.timings().borrow();
     let clock = global.clock().borrow();

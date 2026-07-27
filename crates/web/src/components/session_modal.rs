@@ -8,22 +8,20 @@
 //! managed, and you cannot join one to name it if it is somebody else's.
 
 use api::{Color, ConfigField, ConfigValue, SessionId};
-use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{ColorInput, Modal};
-use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
+use crate::state::Listener;
 use crate::ui::Help;
 
 pub(crate) enum Msg {
-    SetGlobal(Global),
-    SetWs(ws::Handle),
+    /// Something this component reads moved.
+    Changed,
     SetL10n(L10n),
-    OnResponse(Result<ws::RawPacket, ws::Error>),
     /// A keystroke in the name field. Held as a draft until it is committed.
     EditName(String),
     /// Commit whatever the name field holds, on blur or on enter.
@@ -44,13 +42,11 @@ pub(crate) struct Props {
 pub(crate) struct SessionModal {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    ws: ws::Handle,
-    _ws_handle: ContextHandle<ws::Handle>,
+    /// What this component watches. Held because dropping a
+    /// listener is how you stop watching.
+    _sessions: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
-    request: ws::Request,
     /// The name being typed, held until the server is showing it back. See
     /// [`ConfigModal`](super::ConfigModal): the surface is restated in bulk, so
     /// a field driven straight from the model would be rewritten mid-word.
@@ -65,34 +61,22 @@ impl Component for SessionModal {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetGlobal))
+            .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        let (ws, _ws_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetWs))
-            .expect_throw("missing ws");
+        let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
-
         Self {
             global,
             _global_handle,
-            ws,
-            _ws_handle,
+            _sessions,
             l10n,
             _l10n_handle,
-            errors,
-            _errors_handle,
-            request: ws::Request::default(),
             name: None,
             arm_remove: false,
         }
@@ -110,9 +94,7 @@ impl Component for SessionModal {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::SetGlobal(global) => {
-                self.global = global;
-
+            Msg::Changed => {
                 // Let go of the typed name once the server is showing it.
                 if self.name.is_some() && self.name == self.name_of(ctx) {
                     self.name = None;
@@ -120,20 +102,9 @@ impl Component for SessionModal {
 
                 true
             }
-            Msg::SetWs(ws) => {
-                self.ws = ws;
-                true
-            }
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
-            }
-            Msg::OnResponse(response) => {
-                if let Err(error) = self.try_update(response) {
-                    self.errors.emit(error);
-                }
-
-                false
             }
             Msg::EditName(name) => {
                 self.name = Some(name);
@@ -164,12 +135,7 @@ impl Component for SessionModal {
                 let session_id = ctx.props().session_id;
                 self.arm_remove = false;
 
-                self.request = self
-                    .ws
-                    .request()
-                    .body(api::RemoveSessionRequest { session_id })
-                    .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-                    .send();
+                self.global.remove_session(session_id);
 
                 // Whoever is in it, including possibly us, is moved to the
                 // default session by the server, so there is nothing to do here
@@ -356,23 +322,10 @@ impl SessionModal {
     /// Store one configuration value against the session. Each key travels on
     /// its own, so changing a colour says only that the colour changed.
     fn set_config(&mut self, ctx: &Context<Self>, field: ConfigField, value: String) {
-        self.request = self
-            .ws
-            .request()
-            .body(api::SetSessionConfigRequest {
-                session_id: ctx.props().session_id,
-                key: field.key(),
-                value: ConfigValue::Text(value),
-            })
-            .on_raw_packet(ctx.link().callback(Msg::OnResponse))
-            .send();
-    }
-
-    fn try_update(&self, response: Result<ws::RawPacket, ws::Error>) -> Result<(), Error> {
-        let packet = response.map_err(|error| Error::new(Message::UpdatingSession, error))?;
-        let api::Empty = packet
-            .decode()
-            .map_err(|error| Error::new(Message::UpdatingSession, error))?;
-        Ok(())
+        self.global.set_session_config(
+            ctx.props().session_id,
+            field.key(),
+            ConfigValue::Text(value),
+        );
     }
 }

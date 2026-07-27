@@ -345,7 +345,6 @@ err-updating-bus = Updating bus
 err-updating-routing = Updating routing
 err-updating-graph-links = Updating graph links
 err-updating-control-groups = Updating control groups
-err-closing-rta = Closing realtime analyzer
 err-saving-layout = Saving mixer layout
 err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum

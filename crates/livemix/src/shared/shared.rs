@@ -11,6 +11,7 @@ use api::{
     ControlTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
     PluginKind, PortId, SampleTarget, SessionId, Style,
 };
+use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
 
@@ -260,10 +261,11 @@ impl Shared {
         })
     }
 
-    /// Get a reference to the shared state.
+    /// Get a reference to the shared state, for a change livemix is making by
+    /// itself. See [`SharedClient::shared`].
     #[inline]
     pub(crate) fn shared(&self) -> SharedState<'_> {
-        SharedState { inner: &self.inner }
+        SharedState::new(&self.inner, ChannelId::NONE)
     }
 
     /// Set up a new client.
@@ -292,12 +294,25 @@ impl Shared {
 /// Accessor for full shared state.
 pub struct SharedState<'a> {
     inner: &'a Inner,
+    /// The channel whose request is being acted on, or [`ChannelId::NONE`] for a
+    /// change livemix is making by itself. Every event this reports carries it.
+    origin: ChannelId,
 }
 
 impl<'a> SharedState<'a> {
     #[inline]
-    pub(super) fn new(inner: &'a Inner) -> Self {
-        Self { inner }
+    pub(super) fn new(inner: &'a Inner, origin: ChannelId) -> Self {
+        Self { inner, origin }
+    }
+
+    /// Report a change to every client, attributed to whoever asked for it.
+    ///
+    /// The one way anything in here reports a change, so that attribution is not
+    /// something a mutator can forget: the origin is decided once, where the
+    /// state was reached for, rather than passed down through fifty callers.
+    #[inline]
+    fn notify(&self, event: ClientEvent) {
+        self.inner.notify(self.origin, event);
     }
 
     /// Get application-level JSON configuration.
@@ -388,7 +403,7 @@ impl<'a> SharedState<'a> {
             config.insert(key.clone(), payload);
         }
 
-        self.inner.notify(ClientEvent::ConfigChanged(key));
+        self.notify(ClientEvent::ConfigChanged(key));
     }
 
     /// Create a session, and return what it was given as an identifier.
@@ -419,11 +434,10 @@ impl<'a> SharedState<'a> {
             );
         }
 
-        self.inner.notify(ClientEvent::SessionUpdated(session_id));
+        self.notify(ClientEvent::SessionUpdated(session_id));
 
         for field in ConfigField::SESSION {
-            self.inner
-                .notify(ClientEvent::SessionConfigChanged(session_id, field.key()));
+            self.notify(ClientEvent::SessionConfigChanged(session_id, field.key()));
         }
 
         session_id
@@ -448,8 +462,7 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        self.inner
-            .notify(ClientEvent::SessionConfigChanged(session_id, key));
+        self.notify(ClientEvent::SessionConfigChanged(session_id, key));
     }
 
     /// Remove a session and everything it was showing.
@@ -468,7 +481,7 @@ impl<'a> SharedState<'a> {
         }
 
         self.inner.session_config.lock().remove(&session_id);
-        self.inner.notify(ClientEvent::SessionRemoved(session_id));
+        self.notify(ClientEvent::SessionRemoved(session_id));
     }
 
     /// Store one of a session's application-level JSON settings.
@@ -491,8 +504,7 @@ impl<'a> SharedState<'a> {
             settings.insert(key.clone(), payload);
         }
 
-        self.inner
-            .notify(ClientEvent::SessionSettingChanged(session_id, key));
+        self.notify(ClientEvent::SessionSettingChanged(session_id, key));
     }
 
     /// How many clients are in each session, counting only those that have
@@ -521,7 +533,7 @@ impl<'a> SharedState<'a> {
     /// Tell every client that the population of the sessions has changed.
     #[inline]
     pub(crate) fn notify_session_presence(&self) {
-        self.inner.notify(ClientEvent::SessionPresenceChanged);
+        self.notify(ClientEvent::SessionPresenceChanged);
     }
 
     /// Replace the live link set, notifying observers if it changed.
@@ -536,7 +548,7 @@ impl<'a> SharedState<'a> {
             *runtime_links = links;
         }
 
-        self.inner.notify(ClientEvent::RuntimeLinksChanged);
+        self.notify(ClientEvent::RuntimeLinksChanged);
     }
 
     /// Lock and return information on input ports.
@@ -643,7 +655,7 @@ impl<'a> SharedState<'a> {
     /// button behind it. `None` releases the graph.
     #[inline]
     pub(crate) fn force_quantum(&self, quantum: Option<u32>) {
-        self.inner.notify(ClientEvent::ForceQuantum(quantum));
+        self.notify(ClientEvent::ForceQuantum(quantum));
     }
 
     /// Set the volume for a port.
@@ -733,14 +745,13 @@ impl<'a> SharedState<'a> {
         );
 
         drop(ports);
-        self.inner.notify(ClientEvent::PortUpdated(port_id));
+        self.notify(ClientEvent::PortUpdated(port_id));
 
         // The name, channel and colours are configuration rather than columns,
         // so they are stated as such, the same way a later edit to any of them
         // will be.
         for field in ConfigField::PORT {
-            self.inner
-                .notify(ClientEvent::PortConfigChanged(port_id, field.key()));
+            self.notify(ClientEvent::PortConfigChanged(port_id, field.key()));
         }
     }
 
@@ -758,8 +769,7 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        self.inner
-            .notify(ClientEvent::PortConfigChanged(port_id, key));
+        self.notify(ClientEvent::PortConfigChanged(port_id, key));
     }
 
     /// Set a port's channel layout.
@@ -784,7 +794,7 @@ impl<'a> SharedState<'a> {
 
         if ports.remove(&port_id).is_some() {
             drop(ports);
-            self.inner.notify(ClientEvent::PortRemoved(port_id));
+            self.notify(ClientEvent::PortRemoved(port_id));
 
             // Cascade: drop any graph links that referenced this port so shared
             // state stays consistent with the database cascade.
@@ -804,7 +814,7 @@ impl<'a> SharedState<'a> {
             };
 
             for id in removed {
-                self.inner.notify(ClientEvent::GraphLinkRemoved(id));
+                self.notify(ClientEvent::GraphLinkRemoved(id));
             }
 
             // Cascade into every bus that routed the port, mirroring the
@@ -848,7 +858,7 @@ impl<'a> SharedState<'a> {
             port.kind.channels()
         };
 
-        self.inner.notify(ClientEvent::PortUpdated(port_id));
+        self.notify(ClientEvent::PortUpdated(port_id));
 
         // Narrowing a port (stereo -> mono) drops channels that graph links may
         // still be attached to, so those links go with them rather than
@@ -870,7 +880,7 @@ impl<'a> SharedState<'a> {
         };
 
         for id in removed {
-            self.inner.notify(ClientEvent::GraphLinkRemoved(id));
+            self.notify(ClientEvent::GraphLinkRemoved(id));
         }
     }
 
@@ -891,7 +901,7 @@ impl<'a> SharedState<'a> {
 
         port.analyze = analyze;
         drop(ports);
-        self.inner.notify(ClientEvent::PortUpdated(port_id));
+        self.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Enable or disable spectrum analysis for one source feeding a bus.
@@ -930,7 +940,7 @@ impl<'a> SharedState<'a> {
 
         bus.analyze = analyze;
         drop(buses);
-        self.inner.notify(ClientEvent::BusUpdated(bus_id));
+        self.notify(ClientEvent::BusUpdated(bus_id));
     }
 
     /// Set where a port's meter (and analyzer) taps its signal.
@@ -950,7 +960,7 @@ impl<'a> SharedState<'a> {
 
         port.meter_insertion = meter;
         drop(ports);
-        self.inner.notify(ClientEvent::PortUpdated(port_id));
+        self.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Set the input trim of a port.
@@ -1104,7 +1114,7 @@ impl<'a> SharedState<'a> {
         }
 
         if changed {
-            self.inner.notify(ClientEvent::PortsReordered);
+            self.notify(ClientEvent::PortsReordered);
         }
     }
 
@@ -1124,11 +1134,10 @@ impl<'a> SharedState<'a> {
         buses.insert(bus_id, Bus::new(bus_id, order, name, kind));
 
         drop(buses);
-        self.inner.notify(ClientEvent::BusUpdated(bus_id));
+        self.notify(ClientEvent::BusUpdated(bus_id));
 
         for field in ConfigField::BUS {
-            self.inner
-                .notify(ClientEvent::BusConfigChanged(bus_id, field.key()));
+            self.notify(ClientEvent::BusConfigChanged(bus_id, field.key()));
         }
     }
 
@@ -1146,8 +1155,7 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        self.inner
-            .notify(ClientEvent::BusConfigChanged(bus_id, key));
+        self.notify(ClientEvent::BusConfigChanged(bus_id, key));
     }
 
     /// Set a bus's channel layout: how wide the mix is.
@@ -1166,7 +1174,7 @@ impl<'a> SharedState<'a> {
             bus.kind = kind;
         }
 
-        self.inner.notify(ClientEvent::BusUpdated(bus_id));
+        self.notify(ClientEvent::BusUpdated(bus_id));
     }
 
     /// Remove the given bus.
@@ -1175,7 +1183,7 @@ impl<'a> SharedState<'a> {
 
         if buses.remove(&bus_id).is_some() {
             drop(buses);
-            self.inner.notify(ClientEvent::BusRemoved(bus_id));
+            self.notify(ClientEvent::BusRemoved(bus_id));
             self.drop_chain(ChainHost::Bus { id: bus_id });
         }
     }
@@ -1217,7 +1225,7 @@ impl<'a> SharedState<'a> {
         }
 
         if changed {
-            self.inner.notify(ClientEvent::BusesReordered);
+            self.notify(ClientEvent::BusesReordered);
         }
     }
 
@@ -1246,8 +1254,7 @@ impl<'a> SharedState<'a> {
         // needs the event: a full notify.
         data.control.store(data.state);
 
-        self.inner
-            .notify(ClientEvent::BusInputUpdated(bus_id, port));
+        self.notify(ClientEvent::BusInputUpdated(bus_id, port));
     }
 
     /// Set where a bus input's meter (and analyzer) taps its signal.
@@ -1322,8 +1329,7 @@ impl<'a> SharedState<'a> {
             bus.outputs.insert(port, BusOutput { channels });
         }
 
-        self.inner
-            .notify(ClientEvent::BusOutputUpdated(bus_id, port));
+        self.notify(ClientEvent::BusOutputUpdated(bus_id, port));
     }
 
     /// Set where a bus's meter (and analyzer) taps its signal.
@@ -1340,7 +1346,7 @@ impl<'a> SharedState<'a> {
 
         bus.meter_insertion = meter;
         drop(buses);
-        self.inner.notify(ClientEvent::BusUpdated(bus_id));
+        self.notify(ClientEvent::BusUpdated(bus_id));
     }
 
     /// Whether the port or bus a chain would hang off actually exists.
@@ -1367,7 +1373,7 @@ impl<'a> SharedState<'a> {
             chain.push(Plugin::new(PluginId::random(), kind, insertion, order));
         }
 
-        self.inner.notify(ClientEvent::PluginsChanged(host));
+        self.notify(ClientEvent::PluginsChanged(host));
     }
 
     /// Remove a plugin, and with it everything stored for it.
@@ -1389,9 +1395,8 @@ impl<'a> SharedState<'a> {
 
         // The removal has to land before the chain is re-stated, or persistence
         // would write the row back out after deleting it.
-        self.inner
-            .notify(ClientEvent::PluginRemoved(host, plugin_id));
-        self.inner.notify(ClientEvent::PluginsChanged(host));
+        self.notify(ClientEvent::PluginRemoved(host, plugin_id));
+        self.notify(ClientEvent::PluginsChanged(host));
     }
 
     /// Place a plugin in an exact visible gap, possibly across the fader.
@@ -1413,7 +1418,7 @@ impl<'a> SharedState<'a> {
         };
 
         if changed {
-            self.inner.notify(ClientEvent::PluginsChanged(host));
+            self.notify(ClientEvent::PluginsChanged(host));
         }
     }
 
@@ -1436,7 +1441,7 @@ impl<'a> SharedState<'a> {
             plugin.enabled = enabled;
         }
 
-        self.inner.notify(ClientEvent::PluginsChanged(host));
+        self.notify(ClientEvent::PluginsChanged(host));
     }
 
     /// Move a plugin between a host's pre-fader and post-fader chains.
@@ -1463,7 +1468,7 @@ impl<'a> SharedState<'a> {
             plugin.insertion = insertion;
         }
 
-        self.inner.notify(ClientEvent::PluginsChanged(host));
+        self.notify(ClientEvent::PluginsChanged(host));
     }
 
     /// Set one of a plugin's settings.
@@ -1501,7 +1506,7 @@ impl<'a> SharedState<'a> {
             (key, value)
         };
 
-        self.inner.notify(ClientEvent::PluginSettingChanged {
+        self.notify(ClientEvent::PluginSettingChanged {
             host,
             plugin_id,
             key,
@@ -1540,7 +1545,7 @@ impl<'a> SharedState<'a> {
             view.settings.insert(key.clone(), value.clone());
         }
 
-        self.inner.notify(ClientEvent::AnalyzerSettingChanged {
+        self.notify(ClientEvent::AnalyzerSettingChanged {
             client_id,
             view_id,
             target,
@@ -1561,8 +1566,7 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        self.inner
-            .notify(ClientEvent::AnalyzerViewRemoved { client_id, view_id });
+        self.notify(ClientEvent::AnalyzerViewRemoved { client_id, view_id });
     }
 
     /// Create a new control group with the given target in it.
@@ -1580,8 +1584,7 @@ impl<'a> SharedState<'a> {
         if group.targets.insert(target) {
             control_groups.rebuild_all_assignments();
 
-            self.inner
-                .notify(ClientEvent::ControlTargetAssigned(group_id, target));
+            self.notify(ClientEvent::ControlTargetAssigned(group_id, target));
         }
     }
 
@@ -1605,8 +1608,7 @@ impl<'a> SharedState<'a> {
         if changed {
             control_groups.rebuild_all_assignments();
 
-            self.inner
-                .notify(ClientEvent::ControlTargetUnassigned(group_id, target));
+            self.notify(ClientEvent::ControlTargetUnassigned(group_id, target));
         }
     }
 
@@ -1622,7 +1624,7 @@ impl<'a> SharedState<'a> {
 
         if changed {
             control_groups.groups.retain(|_, g| !g.targets.is_empty());
-            self.inner.notify(ClientEvent::ControlTargetRemoved(target));
+            self.notify(ClientEvent::ControlTargetRemoved(target));
         }
     }
 
@@ -1667,13 +1669,13 @@ impl<'a> SharedState<'a> {
             },
         );
 
-        self.inner.notify(ClientEvent::GraphLinkUpdated(id));
+        self.notify(ClientEvent::GraphLinkUpdated(id));
     }
 
     /// Remove a persistent graph link.
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
         if self.inner.graph_links.lock().remove(&id).is_some() {
-            self.inner.notify(ClientEvent::GraphLinkRemoved(id));
+            self.notify(ClientEvent::GraphLinkRemoved(id));
         }
     }
 
@@ -1692,7 +1694,7 @@ impl<'a> SharedState<'a> {
         };
 
         if changed {
-            self.inner.notify(ClientEvent::GraphLinkUpdated(id));
+            self.notify(ClientEvent::GraphLinkUpdated(id));
         }
     }
 
@@ -1710,7 +1712,7 @@ impl<'a> SharedState<'a> {
             external_ports.insert(key, port.clone());
         }
 
-        self.inner.notify(ClientEvent::ExternalPortDiscovered(port));
+        self.notify(ClientEvent::ExternalPortDiscovered(port));
     }
 
     /// Record that an external port disappeared from the graph.
@@ -1720,7 +1722,7 @@ impl<'a> SharedState<'a> {
         let removed = self.inner.external_ports.lock().remove(&key);
 
         if let Some(port) = removed {
-            self.inner.notify(ClientEvent::ExternalPortRemoved(port));
+            self.notify(ClientEvent::ExternalPortRemoved(port));
         }
     }
 }
@@ -1791,21 +1793,26 @@ impl Inner {
             ids
         };
 
+        // A client that has gone asked for none of this, so it is attributed to
+        // nobody and everyone still here is told.
         for view_id in removed {
-            self.notify(ClientEvent::AnalyzerViewRemoved {
-                client_id: index,
-                view_id,
-            });
+            self.notify(
+                ChannelId::NONE,
+                ClientEvent::AnalyzerViewRemoved {
+                    client_id: index,
+                    view_id,
+                },
+            );
         }
     }
 
-    pub(super) fn notify(&self, event: ClientEvent) {
+    pub(super) fn notify(&self, origin: ChannelId, event: ClientEvent) {
         for (_, client) in self.clients.lock().iter() {
             let Some(inner) = client.upgrade() else {
                 continue;
             };
 
-            inner.send(event.clone());
+            inner.send(origin, event.clone());
         }
     }
 

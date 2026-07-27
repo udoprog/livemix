@@ -22,7 +22,7 @@ use yew_router::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
-use crate::state::{Entry, GlobalHealth, GlobalTimings};
+use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, use_changes};
 use crate::ui::{
     ContextMenu, ErrorBox, LanguageSelector, OpenWindows, SessionSelector, WindowId, WindowManager,
 };
@@ -77,11 +77,12 @@ enum Msg {
     SetMixConfig(MixConfig),
     /// Unlock or lock the mixer for rearranging.
     SetEditing(bool),
-    MixConfigSaved(Result<ws::RawPacket, ws::Error>),
     /// Ask to look through another session. What comes back is a
     /// `SessionJoined`, which is what actually moves this client.
     JoinSession(SessionId),
-    SessionJoinSent(Result<ws::RawPacket, ws::Error>),
+    /// A channel was opened, naming this browser to the server for as long as
+    /// this connection lasts.
+    ChannelOpen(Result<ws::Channel, ws::Error>),
 }
 
 impl From<ws::Error> for Msg {
@@ -91,8 +92,101 @@ impl From<ws::Error> for Msg {
     }
 }
 
+/// Which part of the model an event touches.
+///
+/// Worked out from the event before it is consumed applying it, so that the
+/// arms below stay about applying it and there is one place to look when adding
+/// an event. What this decides is who gets woken: the alternative was one
+/// counter for the whole model, where a timings tick once a second re-rendered
+/// every mixer strip on screen.
+enum Changed {
+    /// Everything, because everything was just dropped or restated.
+    Everything,
+    Port(Change<PortId>),
+    /// Strips reordered, ports or buses: all of them move at once.
+    Order,
+    Bus(Change<BusId>),
+    Plugins(Change<api::ChainHost>),
+    /// The graph outside livemix: links, the ports they reach, which are live.
+    Graph,
+    ControlGroups,
+    Sessions,
+    Config(Change<String>),
+    Clock,
+    Autostart,
+    Timings,
+}
+
+impl Changed {
+    fn of(event: &api::StateEvent) -> Self {
+        match event {
+            api::StateEvent::Connected | api::StateEvent::Started => Changed::Everything,
+            api::StateEvent::PortUpdated(e) => Changed::Port(Change::One(e.port_id)),
+            api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
+            api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
+            api::StateEvent::BusUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusRemoved(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusConfigUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusInputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusOutputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::PortsOrdered(..) | api::StateEvent::BusesOrdered(..) => Changed::Order,
+            api::StateEvent::PluginUpdated(e) => Changed::Plugins(Change::One(e.host)),
+            api::StateEvent::PluginRemoved(e) => Changed::Plugins(Change::One(e.host)),
+            api::StateEvent::ConfigUpdated(e) => Changed::Config(Change::One(e.key.clone())),
+            api::StateEvent::SessionUpdated(..)
+            | api::StateEvent::SessionConfigUpdated(..)
+            | api::StateEvent::SessionRemoved(..)
+            | api::StateEvent::SessionJoined(..)
+            | api::StateEvent::SessionsPresence(..) => Changed::Sessions,
+            api::StateEvent::ControlGroupCreated(..)
+            | api::StateEvent::ControlGroupUpdated(..)
+            | api::StateEvent::ControlTargetRemoved(..) => Changed::ControlGroups,
+            api::StateEvent::GraphLinkUpdated(..)
+            | api::StateEvent::GraphLinkRemoved(..)
+            | api::StateEvent::ExternalPortDiscovered(..)
+            | api::StateEvent::ExternalPortRemoved(..)
+            | api::StateEvent::RuntimeLinksUpdated(..) => Changed::Graph,
+            api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
+            api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
+            api::StateEvent::TimingsUpdated(..) => Changed::Timings,
+        }
+    }
+
+    /// Wake whoever is watching the part that moved.
+    fn emit(self, global: &Global) {
+        match self {
+            Changed::Everything => {
+                global.port_changed(Change::All);
+                global.order_changed();
+                global.bus_changed(Change::All);
+                global.plugins_changed(Change::All);
+                global.graph_changed();
+                global.control_groups_changed();
+                global.sessions_changed();
+                global.config_changed(Change::All);
+                global.clock_changed();
+                global.autostart_changed();
+                global.timings_changed();
+            }
+            Changed::Port(change) => global.port_changed(change),
+            Changed::Order => global.order_changed(),
+            Changed::Bus(change) => global.bus_changed(change),
+            Changed::Plugins(change) => global.plugins_changed(change),
+            Changed::Graph => global.graph_changed(),
+            Changed::ControlGroups => global.control_groups_changed(),
+            Changed::Sessions => global.sessions_changed(),
+            Changed::Config(change) => global.config_changed(change),
+            Changed::Clock => global.clock_changed(),
+            Changed::Autostart => global.autostart_changed(),
+            Changed::Timings => global.timings_changed(),
+        }
+    }
+}
+
 struct App {
     service: ws::Service,
+    /// Retains the in-flight request that opens this connection's channel.
+    open_channel: ws::Request,
     #[allow(dead_code)]
     state_listener: ws::StateListener,
     #[allow(dead_code)]
@@ -140,12 +234,10 @@ struct App {
     /// persisted: a mode that outlives the session it was needed in is a mode
     /// nobody remembers turning on.
     editing: bool,
-    set_mix: ws::Request,
     /// The session this browser is looking through. Remembered locally and
     /// asked for on every connect; the server is what confirms it, so this only
     /// moves when a `SessionJoined` says it has.
     session: SessionId,
-    join_session: ws::Request,
 }
 
 impl App {
@@ -154,14 +246,8 @@ impl App {
     /// Nothing moves here: the server decides what this client is actually in,
     /// which is what makes a remembered session that no longer exists land on
     /// the default one rather than on nothing at all.
-    fn join(&mut self, ctx: &Context<Self>, session_id: SessionId) {
-        self.join_session = self
-            .service
-            .handle()
-            .request()
-            .body(api::JoinSessionRequest { session_id })
-            .on_raw_packet(ctx.link().callback(Msg::SessionJoinSent))
-            .send();
+    fn join(&mut self, session_id: SessionId) {
+        self.global.join_session(session_id);
     }
 
     /// Close a host's editor when that host no longer exists.
@@ -204,8 +290,13 @@ impl Component for App {
 
         let link = ctx.link();
 
+        // Made before the model, which holds it: a mutation reports its own
+        // failure rather than handing the plumbing back to whoever asked.
+        let errors = ErrorSink::new(link.callback(Msg::Error));
+
         Self {
             service,
+            open_channel: ws::Request::default(),
             state_listener,
             state_update,
             output_samples,
@@ -214,10 +305,10 @@ impl Component for App {
             ready: false,
             bump_when_ready: false,
             error: None,
-            global: Global::new(),
+            global: Global::new(errors.clone()),
             samples: GlobalSamples::new(),
             l10n: L10n::new(l10n::load()),
-            errors: ErrorSink::new(link.callback(Msg::Error)),
+            errors,
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
             open_windows: Rc::new(BTreeSet::new()),
@@ -227,9 +318,7 @@ impl Component for App {
             graph: api::GraphConfig::default(),
             mix: MixConfig::default(),
             editing: false,
-            set_mix: ws::Request::default(),
             session: session::load(),
-            join_session: ws::Request::default(),
         }
     }
 
@@ -246,6 +335,34 @@ impl Component for App {
                     self.ready = false;
                 }
 
+                // A channel belongs to one connection, so it is asked for as
+                // soon as there is a connection to ask over and let go of the
+                // moment there is not. Requests made before one is open are
+                // attributed to nobody, which is the safe direction to fail in:
+                // what they change is reported back here like anyone else's
+                // change rather than being taken for ours and dropped.
+                if self.open {
+                    self.open_channel = self
+                        .service
+                        .handle()
+                        .channel()
+                        .on_open(ctx.link().callback(Msg::ChannelOpen))
+                        .send();
+                } else {
+                    self.global.set_channel(ws::Channel::default());
+                }
+
+                true
+            }
+            Msg::ChannelOpen(Err(error)) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::ChannelOpen(Ok(channel)) => {
+                // Carried in the model rather than kept here, because the model
+                // is what every component already holds and requests are about
+                // to be made through it.
+                self.global.set_channel(channel);
                 true
             }
             Msg::StateUpdate(Err(error)) => {
@@ -253,6 +370,20 @@ impl Component for App {
                 true
             }
             Msg::StateUpdate(Ok(packet)) => {
+                // A change this client asked for is one it already made for
+                // itself, and the server stamps what it reports with the channel
+                // that caused it. Dropping our own is what stops a report that
+                // was in flight before the change from being applied over the
+                // top of it — the whole reason the model owns every mutation.
+                //
+                // Only ever true once a channel is open, so anything sent before
+                // that is reported back like anyone else's work and applied.
+                let channel = self.global.channel();
+
+                if channel != ws::ChannelId::NONE && packet.channel() == channel {
+                    return false;
+                }
+
                 let event = match packet.decode_event() {
                     Ok(event) => event,
                     Err(error) => {
@@ -260,6 +391,11 @@ impl Component for App {
                         return true;
                     }
                 };
+
+                // Decided before the event is consumed below, and emitted after
+                // it has been applied, so a component woken by it reads a model
+                // that already holds the change.
+                let changed = Changed::of(&event);
 
                 match event {
                     api::StateEvent::Connected => {
@@ -283,13 +419,17 @@ impl Component for App {
                         // Nothing about a session is sent until one is asked
                         // for, so this is what makes the surface appear at all,
                         // on a first connect and on every reconnect alike.
-                        self.join(ctx, self.session);
+                        self.join(self.session);
                     }
                     api::StateEvent::Started => {
                         self.ready = true;
 
+                        // Everything that arrived before this was applied to the
+                        // model without waking anybody, because nothing should
+                        // redraw against a half-stated model. `Started` reports
+                        // as every part having changed, which is what puts the
+                        // surface up.
                         if self.bump_when_ready {
-                            self.global.bump();
                             self.samples.bump();
                         }
                     }
@@ -769,15 +909,17 @@ impl Component for App {
                     }
                 }
 
-                // Indicates that interior state has been changed.
+                // The model has been changed above; this is what wakes whoever
+                // reads the part of it that moved. Nothing is woken before the
+                // server has finished stating everything.
 
                 if self.ready {
-                    self.global.bump();
-                    true
-                } else {
-                    self.bump_when_ready = true;
-                    false
+                    changed.emit(&self.global);
                 }
+
+                // Rendering is a listener's business now, so this message never
+                // redraws the app on its own account.
+                false
             }
             Msg::OutputSamples(Err(error)) => {
                 self.error = Some(RcError::from(Error::from(error)));
@@ -896,17 +1038,8 @@ impl Component for App {
                 // show is one person's view of a mixer everyone is sharing.
                 match mix.encode() {
                     Ok(payload) => {
-                        self.set_mix = self
-                            .service
-                            .handle()
-                            .request()
-                            .body(api::SetConfigRequest {
-                                key: MixConfig::KEY.to_owned(),
-                                payload,
-                                scope: MixConfig::SCOPE,
-                            })
-                            .on_raw_packet(ctx.link().callback(Msg::MixConfigSaved))
-                            .send();
+                        self.global
+                            .set_config(MixConfig::KEY, payload, MixConfig::SCOPE);
                     }
                     Err(error) => {
                         self.error =
@@ -924,14 +1057,6 @@ impl Component for App {
                 self.editing = editing;
                 true
             }
-            Msg::MixConfigSaved(response) => {
-                if let Err(error) = response {
-                    self.error = Some(RcError::from(Error::from(error)));
-                    return true;
-                }
-
-                false
-            }
             Msg::JoinSession(session_id) => {
                 if self.session == session_id {
                     return false;
@@ -941,15 +1066,7 @@ impl Component for App {
                 // reload lands where you asked to be even if the answer has not
                 // arrived yet. What is actually shown still waits for it.
                 session::store(session_id);
-                self.join(ctx, session_id);
-                false
-            }
-            Msg::SessionJoinSent(response) => {
-                if let Err(error) = response {
-                    self.error = Some(RcError::from(Error::from(error)));
-                    return true;
-                }
-
+                self.join(session_id);
                 false
             }
         }
@@ -1028,7 +1145,6 @@ impl Component for App {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<MeterConfig> context={self.meters}>
-                    <ContextProvider<ws::Handle> context={self.service.handle()}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<MixView> context={mix_view}>
@@ -1074,7 +1190,6 @@ impl Component for App {
                     </ContextProvider<MixView>>
                     </ContextProvider<OpenWindows>>
                     </ContextProvider<ErrorSink>>
-                    </ContextProvider<ws::Handle>>
                     </ContextProvider<MeterConfig>>
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
@@ -1106,6 +1221,12 @@ struct StatusBarProps {
 fn StatusBar(props: &StatusBarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
     let global = use_context::<Global>().expect("Expected global in context");
+
+    // The status bar reads the DSP load and the clock it is judged against.
+    // Autostart is no longer shown here, and the session picker beside it
+    // watches the sessions itself.
+    use_changes(|on| global.on_timings(on));
+    use_changes(|on| global.on_clock(on));
     let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
 
     // Whether the error detail popover is open. Starts closed on every new error:

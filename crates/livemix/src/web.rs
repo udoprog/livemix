@@ -7,6 +7,7 @@ use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::any;
+use musli_web::api::ChannelId;
 use musli_web::axum08;
 use musli_web::ws;
 use tokio::net::TcpListener;
@@ -26,6 +27,12 @@ pub(crate) struct WebState {
     /// told how to relaunch itself. Autostart is then reported as something
     /// this server cannot change, which is the truth.
     autostart: Option<Arc<autostart::Autostart>>,
+    /// Channel identifiers, allocated across every socket rather than per
+    /// socket. A channel names one browser for as long as it is connected, which
+    /// is what lets a change be reported with where it came from — and so lets
+    /// the client that made it recognise its own work instead of every client
+    /// having to tell its changes from everyone else's by comparing values.
+    channels: ws::Channels,
 }
 
 pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
@@ -42,7 +49,14 @@ pub async fn serve(
         .allow_origin(AllowOrigin::any())
         .allow_methods(AllowMethods::any());
 
-    let router = common_routes(Router::new(), WebState { shared, autostart });
+    let router = common_routes(
+        Router::new(),
+        WebState {
+            shared,
+            autostart,
+            channels: ws::Channels::default(),
+        },
+    );
 
     // With `--features bundle` the compiled web frontend is embedded and served,
     // so the binary ships as a single self-contained server. Without it (the
@@ -60,9 +74,43 @@ pub async fn serve(
     Ok(())
 }
 
+/// The socket, bound to the origin of the change currently being reported.
+///
+/// [`ws::Server::broadcast_in`] takes the origin per call, which would make
+/// attributing a change something every arm of the drain has to remember, and
+/// one arm forgetting is a client fighting its own edit. Binding it once instead
+/// means an arm cannot forget, including an arm written later.
+struct Reporting<'a> {
+    server: &'a mut ws::Server<axum08::AxumServer, MyHandler>,
+    origin: ChannelId,
+}
+
+impl Reporting<'_> {
+    /// Report a change, attributed to whoever asked for it.
+    #[inline]
+    fn broadcast<T>(&mut self, event: T) -> Result<(), ws::Error>
+    where
+        T: musli_web::api::Event,
+    {
+        self.server.broadcast_in(event, self.origin)
+    }
+
+    /// The socket itself, for the one thing the drain does that is not a report
+    /// of a change: putting this client into a session states what that session
+    /// is showing, and the client it is stated to is waiting to be told.
+    #[inline]
+    fn socket(&mut self) -> &mut ws::Server<axum08::AxumServer, MyHandler> {
+        &mut *self.server
+    }
+}
+
 async fn handler(
     ws: WebSocketUpgrade,
-    State(WebState { shared, autostart }): State<WebState>,
+    State(WebState {
+        shared,
+        autostart,
+        channels,
+    }): State<WebState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
     fn server_updates(
@@ -71,7 +119,16 @@ async fn handler(
     ) -> Result<()> {
         let shared = client.shared();
 
-        while let Some(ev) = client.next() {
+        while let Some((origin, ev)) = client.next() {
+            // Everything the drain reports is a change somebody may have asked
+            // for, so it all leaves carrying the channel it came from. Bound to
+            // the socket rather than passed per call so that no arm can report a
+            // change as if livemix had decided it by itself.
+            let server = &mut Reporting {
+                server: &mut *server,
+                origin,
+            };
+
             match ev {
                 ClientEvent::ConfigChanged(key) => {
                     let config = shared.config().lock();
@@ -129,7 +186,7 @@ async fn handler(
                     // gone has to be looking somewhere, so they land on the one
                     // session that is always there.
                     if client.session() == Some(session_id) {
-                        join_session(server, client, api::SessionId::DEFAULT)?;
+                        join_session(server.socket(), client, api::SessionId::DEFAULT)?;
                     }
                 }
                 ClientEvent::SessionSettingChanged(session_id, key) => {
@@ -158,7 +215,7 @@ async fn handler(
                     ))?;
                 }
                 ClientEvent::JoinSession(session_id) => {
-                    join_session(server, client, session_id)?;
+                    join_session(server.socket(), client, session_id)?;
                 }
                 ClientEvent::PortUpdated(port_id) => {
                     let ports = shared.shared_ports();
@@ -668,14 +725,20 @@ async fn handler(
         socket: WebSocket,
         client: SharedClient,
         autostart: Option<Arc<autostart::Autostart>>,
+        channels: ws::Channels,
     ) -> Result<()> {
+        // Channels are allocated across every socket rather than per socket, so
+        // an identifier names one browser for the whole server. Without that a
+        // change made on one socket could be attributed to a channel that some
+        // other socket had handed out the same number for.
         let mut server = axum08::server(
             socket,
             MyHandler {
                 client: client.clone(),
                 autostart: autostart.clone(),
             },
-        );
+        )
+        .with_channel_allocator(channels);
 
         client.initialize();
         server.broadcast(api::StateEvent::Connected)?;
@@ -822,7 +885,7 @@ async fn handler(
         let future = async move {
             tracing::trace!("Connection open");
 
-            if let Err(error) = run(socket, client, autostart).await {
+            if let Err(error) = run(socket, client, autostart, channels).await {
                 tracing::error!("Failed to broadcast volume update: {error}");
 
                 let mut source = error.source();
@@ -856,15 +919,20 @@ impl ws::Handler for MyHandler {
         incoming: &mut ws::Incoming<'_>,
         outgoing: &mut ws::Outgoing<'_>,
     ) -> Self::Response {
+        // Every change below was asked for by whoever is on the other end of
+        // this socket, so all of it is reported with their channel attached.
+        // Reached for once here rather than per arm: an arm that reached for the
+        // state plainly would be reporting a client's own edit back to it as if
+        // livemix had decided it, which is the thing that fights their surface.
+        let shared = self.client.shared_from(incoming.channel());
+
         match id {
             api::Request::AddPort => {
                 let Some(request) = incoming.read::<api::AddPortRequest>() else {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .add_port(request.direction, request.kind);
+                shared.add_port(request.direction, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::SetPortConfig => {
@@ -872,9 +940,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_port_config(request.port_id, request.key, request.value);
+                shared.set_port_config(request.port_id, request.key, request.value);
                 outgoing.write(api::Empty);
             }
             api::Request::SetPortKind => {
@@ -882,9 +948,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_port_kind(request.port_id, request.kind);
+                shared.set_port_kind(request.port_id, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::RemovePort => {
@@ -892,7 +956,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().remove_port(request.port_id);
+                shared.remove_port(request.port_id);
                 outgoing.write(api::Empty);
             }
             api::Request::ReorderPort => {
@@ -900,9 +964,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .reorder_port(request.port_id, request.delta);
+                shared.reorder_port(request.port_id, request.delta);
                 outgoing.write(api::Empty);
             }
             api::Request::AddBus => {
@@ -910,7 +972,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().add_bus(request.kind);
+                shared.add_bus(request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::SetBusConfig => {
@@ -918,9 +980,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_bus_config(request.bus_id, request.key, request.value);
+                shared.set_bus_config(request.bus_id, request.key, request.value);
                 outgoing.write(api::Empty);
             }
             api::Request::SetBusKind => {
@@ -928,9 +988,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_bus_kind(request.bus_id, request.kind);
+                shared.set_bus_kind(request.bus_id, request.kind);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveBus => {
@@ -938,7 +996,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().remove_bus(request.bus_id);
+                shared.remove_bus(request.bus_id);
                 outgoing.write(api::Empty);
             }
             api::Request::ReorderBus => {
@@ -946,9 +1004,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .reorder_bus(request.bus_id, request.delta);
+                shared.reorder_bus(request.bus_id, request.delta);
                 outgoing.write(api::Empty);
             }
             api::Request::UpdateState => {
@@ -956,13 +1012,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .update_state(request.target, move |state| {
-                        state.gain = request.gain;
-                        state.mute = request.mute;
-                        state.solo = request.solo;
-                    });
+                shared.update_state(request.target, move |state| {
+                    state.gain = request.gain;
+                    state.mute = request.mute;
+                    state.solo = request.solo;
+                });
 
                 outgoing.write(api::Empty);
             }
@@ -971,9 +1025,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_port_analyze(request.port_id, request.analyze);
+                shared.set_port_analyze(request.port_id, request.analyze);
 
                 outgoing.write(api::Empty);
             }
@@ -982,9 +1034,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_bus_analyze(request.bus_id, request.analyze);
+                shared.set_bus_analyze(request.bus_id, request.analyze);
 
                 outgoing.write(api::Empty);
             }
@@ -993,9 +1043,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_port_meter_insertion(request.port_id, request.meter);
+                shared.set_port_meter_insertion(request.port_id, request.meter);
 
                 outgoing.write(api::Empty);
             }
@@ -1004,9 +1052,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_port_trim(request.port_id, request.trim);
+                shared.set_port_trim(request.port_id, request.trim);
 
                 outgoing.write(api::Empty);
             }
@@ -1015,9 +1061,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_port_balance(request.port_id, request.balance);
+                shared.set_port_balance(request.port_id, request.balance);
 
                 outgoing.write(api::Empty);
             }
@@ -1026,11 +1070,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_bus_input_analyze(
-                    request.bus_id,
-                    request.from_port,
-                    request.analyze,
-                );
+                shared.set_bus_input_analyze(request.bus_id, request.from_port, request.analyze);
 
                 outgoing.write(api::Empty);
             }
@@ -1039,9 +1079,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_bus_balance(request.bus_id, request.balance);
+                shared.set_bus_balance(request.bus_id, request.balance);
 
                 outgoing.write(api::Empty);
             }
@@ -1050,11 +1088,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_bus_input_balance(
-                    request.bus_id,
-                    request.from_port,
-                    request.balance,
-                );
+                shared.set_bus_input_balance(request.bus_id, request.from_port, request.balance);
 
                 outgoing.write(api::Empty);
             }
@@ -1066,7 +1100,7 @@ impl ws::Handler for MyHandler {
                 // A route has no chain of its own for a tap to sit after, so its
                 // meter only has the two fader-relative points; anything else is
                 // narrowed to the side of the fader it named.
-                self.client.shared().set_bus_input_meter_insertion(
+                shared.set_bus_input_meter_insertion(
                     request.bus_id,
                     request.from_port,
                     request.meter.to_chain(),
@@ -1079,7 +1113,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_bus_input_insertion(
+                shared.set_bus_input_insertion(
                     request.bus_id,
                     request.from_port,
                     request.insertion,
@@ -1092,11 +1126,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_bus_input_channels(
-                    request.bus_id,
-                    request.from_port,
-                    request.channels,
-                );
+                shared.set_bus_input_channels(request.bus_id, request.from_port, request.channels);
 
                 outgoing.write(api::Empty);
             }
@@ -1105,11 +1135,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_bus_output_channels(
-                    request.bus_id,
-                    request.to_port,
-                    request.channels,
-                );
+                shared.set_bus_output_channels(request.bus_id, request.to_port, request.channels);
 
                 outgoing.write(api::Empty);
             }
@@ -1118,9 +1144,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_bus_meter_insertion(request.bus_id, request.meter);
+                shared.set_bus_meter_insertion(request.bus_id, request.meter);
 
                 outgoing.write(api::Empty);
             }
@@ -1129,11 +1153,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().add_plugin(
-                    request.host,
-                    request.kind,
-                    request.insertion.to_chain(),
-                );
+                shared.add_plugin(request.host, request.kind, request.insertion.to_chain());
 
                 outgoing.write(api::Empty);
             }
@@ -1142,9 +1162,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .remove_plugin(request.host, request.plugin_id);
+                shared.remove_plugin(request.host, request.plugin_id);
 
                 outgoing.write(api::Empty);
             }
@@ -1153,7 +1171,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().reorder_plugin(
+                shared.reorder_plugin(
                     request.host,
                     request.plugin_id,
                     request.insertion.to_chain(),
@@ -1167,11 +1185,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_plugin_enabled(
-                    request.host,
-                    request.plugin_id,
-                    request.enabled,
-                );
+                shared.set_plugin_enabled(request.host, request.plugin_id, request.enabled);
 
                 outgoing.write(api::Empty);
             }
@@ -1183,7 +1197,7 @@ impl ws::Handler for MyHandler {
                 // A plugin is in one of the host's two chains; the points that
                 // describe a tap relative to a chain do not name a chain to be
                 // in, so they are narrowed to the side of the fader they sit on.
-                self.client.shared().set_plugin_insertion(
+                shared.set_plugin_insertion(
                     request.host,
                     request.plugin_id,
                     request.insertion.to_chain(),
@@ -1196,7 +1210,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_plugin_setting(
+                shared.set_plugin_setting(
                     request.host,
                     request.plugin_id,
                     request.key,
@@ -1210,7 +1224,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_analyzer_setting(
+                shared.set_analyzer_setting(
                     self.client.index(),
                     request.view_id,
                     request.target,
@@ -1225,9 +1239,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .remove_analyzer_view(self.client.index(), request.view_id);
+                shared.remove_analyzer_view(self.client.index(), request.view_id);
 
                 outgoing.write(api::Empty);
             }
@@ -1236,7 +1248,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().create_control_group(request.target);
+                shared.create_control_group(request.target);
                 outgoing.write(api::Empty);
             }
             api::Request::UpdateControlGroup => {
@@ -1246,14 +1258,10 @@ impl ws::Handler for MyHandler {
 
                 match request.action {
                     api::ControlGroupAction::Assign => {
-                        self.client
-                            .shared()
-                            .assign_to_control_group(request.group_id, request.target);
+                        shared.assign_to_control_group(request.group_id, request.target);
                     }
                     api::ControlGroupAction::Unassign => {
-                        self.client
-                            .shared()
-                            .unassign_from_control_group(request.group_id, request.target);
+                        shared.unassign_from_control_group(request.group_id, request.target);
                     }
                 }
 
@@ -1264,9 +1272,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .remove_from_all_control_groups(request.target);
+                shared.remove_from_all_control_groups(request.target);
 
                 outgoing.write(api::Empty);
             }
@@ -1280,9 +1286,7 @@ impl ws::Handler for MyHandler {
                 if serde_json::from_str::<serde_json::Value>(&request.payload).is_ok() {
                     match request.scope {
                         api::ConfigScope::Global => {
-                            self.client
-                                .shared()
-                                .set_config(request.key, request.payload);
+                            shared.set_config(request.key, request.payload);
                         }
                         // Written to the session this socket is in rather than
                         // to one it names: a client can only ever rearrange the
@@ -1290,7 +1294,7 @@ impl ws::Handler for MyHandler {
                         // nothing has nowhere to put it.
                         api::ConfigScope::Session => {
                             if let Some(session_id) = self.client.session() {
-                                self.client.shared().set_session_setting(
+                                shared.set_session_setting(
                                     session_id,
                                     request.key,
                                     request.payload,
@@ -1307,7 +1311,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let session_id = self.client.shared().add_session();
+                let session_id = shared.add_session();
                 outgoing.write(api::AddSessionResponse { session_id });
             }
             api::Request::SetSessionConfig => {
@@ -1315,11 +1319,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().set_session_config(
-                    request.session_id,
-                    request.key,
-                    request.value,
-                );
+                shared.set_session_config(request.session_id, request.key, request.value);
 
                 outgoing.write(api::Empty);
             }
@@ -1328,7 +1328,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().remove_session(request.session_id);
+                shared.remove_session(request.session_id);
                 outgoing.write(api::Empty);
             }
             api::Request::JoinSession => {
@@ -1356,7 +1356,7 @@ impl ws::Handler for MyHandler {
                     quantum.clamp(api::GraphConfig::MIN_QUANTUM, api::GraphConfig::MAX_QUANTUM)
                 });
 
-                self.client.shared().force_quantum(quantum);
+                shared.force_quantum(quantum);
                 outgoing.write(api::Empty);
             }
             api::Request::SetAutostart => {
@@ -1383,7 +1383,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().add_graph_link(
+                shared.add_graph_link(
                     request.port,
                     request.channel,
                     request.node_name,
@@ -1397,7 +1397,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client.shared().remove_graph_link(request.id);
+                shared.remove_graph_link(request.id);
                 outgoing.write(api::Empty);
             }
             api::Request::SetGraphLinkEnabled => {
@@ -1405,9 +1405,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                self.client
-                    .shared()
-                    .set_graph_link_enabled(request.id, request.enabled);
+                shared.set_graph_link_enabled(request.id, request.enabled);
                 outgoing.write(api::Empty);
             }
             api::Request::Unknown(_) => {}

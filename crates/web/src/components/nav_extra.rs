@@ -2,6 +2,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::l10n::{L10n, args};
+use crate::state::use_changes;
 use crate::{Global, Route};
 
 #[derive(Properties, Clone, PartialEq)]
@@ -11,6 +12,11 @@ pub(crate) struct NavExtraProps;
 pub(crate) fn nav_link(NavExtraProps: &NavExtraProps) -> Html {
     let route = use_route().unwrap_or(Route::Mix);
     let global = use_context::<Global>().expect("missing global");
+
+    // Only the strips: this is a breadcrumb naming the port or bus being
+    // routed, and nothing else in the model can change what it says.
+    use_changes(|on| global.on_ports(on));
+    use_changes(|on| global.on_buses(on));
     let l10n = use_context::<L10n>().expect("missing l10n");
 
     match route {

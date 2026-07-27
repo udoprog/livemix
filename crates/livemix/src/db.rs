@@ -675,7 +675,9 @@ impl Db {
         let state = client.shared();
         let mut ops = Vec::new();
 
-        while let Some(ev) = client.next() {
+        // Persistence writes down every change whoever made it, so the channel
+        // it came from says nothing it needs.
+        while let Some((_, ev)) = client.next() {
             match ev {
                 ClientEvent::PortUpdated(id) => {
                     let ports = state.shared_ports();
