@@ -1,13 +1,6 @@
 # English (en-US) — the source language and the fallback for any key a
 # translation is missing. Keys are grouped by the component that uses them.
 
-## Navigation (main.rs)
-
-nav-mix = Mix
-nav-routing = Routing
-nav-inputs = Inputs
-nav-outputs = Outputs
-
 ## Status bar (main.rs)
 
 status-connected = Connected
@@ -16,6 +9,10 @@ status-dsp-open = DSP cycle times and health — click for details
 status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
 status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has — the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
 status-dsp-glitches = { $count } dropped cycles since the counters were reset. Click for details.
+status-settings = Settings — meters, the mixer, the graph clock and startup
+status-routing = Routing — how the ports and buses are wired to each other
+status-graph-inputs = Inputs — what the rest of the graph sends into livemix
+status-graph-outputs = Outputs — where livemix sends what it has mixed
 status-clock = Buffer size — click to pick one, which is applied to the graph straight away
 status-clock-at = Buffer size, currently { $frames } — click to pick another, which is applied to the graph straight away
 
@@ -237,12 +234,6 @@ rta-unnamed-port = Channel
 rta-unnamed-bus = Bus
 rta-hover = Hover a band for levels
 
-## Navigation breadcrumbs (nav_extra.rs)
-
-nav-port-routing = Routing for { $direction } port: { $name }
-nav-bus-routing = Routing for bus: { $name }
-nav-not-found = Not Found
-
 ## Strip settings dialog (config_modal.rs)
 
 config-noun-port = port
@@ -306,27 +297,32 @@ eq-remove-band = Remove this band
 
 window-mix = Mix
 window-rta = RTA
+window-routing = Routing
+window-routing-port = Routing · { $direction } · { $name }
+window-routing-bus = Routing · { $name }
+window-graph-inputs = Inputs
+window-graph-outputs = Outputs
 window-settings = Settings
 window-fx-port = FX · { $direction } · { $name }
 window-fx-bus = FX · { $name }
 window-dock = Dock
 window-float = Pop out
+window-maximize = Fill the workspace
+window-restore = Put it back where it was
 window-minimize = Minimize
 window-expand = Expand
 window-close = Close
 window-resize-dock = Resize dock
 window-resize-height = Drag to change this panel's height
 
-## Routing and graph pages (routing.rs, graph_links.rs)
+## Routing and graph windows (routing.rs, graph_links.rs)
 
 routing-in = in
 routing-out = out
-routing-only = Only show all routes related to `{ $name }`
-routing-only-bus = Only show routes for bus
+routing-only = Open a window showing only the routes related to `{ $name }`
+routing-only-bus = Open a window showing only the routes for this bus
 routing-stereo = stereo
 routing-stereo-hint = This bus mixes two channels
-graph-inputs = Inputs — capture from external outputs
-graph-outputs = Outputs — send to external inputs
 graph-no-links = No live links
 graph-no-ports = No ports available
 
@@ -339,10 +335,6 @@ toggle-disconnected = Click to connect
 
 toolbar-error = Error
 dismiss = Dismiss
-
-## Not found page (main.rs)
-
-not-found = There is nothing here
 
 ## Errors (error.rs Message)
 

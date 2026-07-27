@@ -16,6 +16,7 @@ use crate::components::plugin_curve;
 use crate::l10n::{L10n, args};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
+use crate::ui::WidthWatch;
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -76,10 +77,18 @@ struct Listeners {
     pointerdown: Closure<dyn FnMut(PointerEvent)>,
 }
 
+/// How narrow the window has to get before the chain goes on top. What is left
+/// of a squeezed settings column is not a slot you can work on, and the slot is
+/// what the window is open for.
+const NARROW_BELOW: f64 = 34.0 * 16.0;
+
 pub(crate) enum Msg {
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
+    /// The window became too narrow to hold the slot beside the chain, or wide
+    /// enough again.
+    SetNarrow(bool),
     SetSamples(GlobalSamples),
     Select(PluginId),
     Add(PluginKind, Insertion),
@@ -141,6 +150,11 @@ pub(crate) struct Plugins {
     /// The editor's own element, against which a document-wide press is
     /// measured.
     root: NodeRef,
+    /// Whether the window is too narrow to hold the slot being edited beside
+    /// the chain. Measured rather than guessed from the viewport: the same
+    /// window is wide in the centre dock and narrow at the side.
+    width: WidthWatch,
+    narrow: bool,
     /// Whether this is the editor being worked on, and so the one an unaimed
     /// key press belongs to. Several may be open at once.
     active: bool,
@@ -183,6 +197,8 @@ impl Component for Plugins {
             drop_target: None,
             section: Section::HighPass,
             root: NodeRef::default(),
+            width: WidthWatch::new(),
+            narrow: false,
             active: false,
             listeners: None,
         }
@@ -206,6 +222,14 @@ impl Component for Plugins {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
+        // Every render: the root only exists once there is something to
+        // measure, and observing the same element again is idempotent.
+        self.width.observe(
+            &self.root,
+            NARROW_BELOW,
+            ctx.link().callback(Msg::SetNarrow),
+        );
+
         if !first_render {
             return;
         }
@@ -247,6 +271,8 @@ impl Component for Plugins {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
+        self.width.disconnect();
+
         let (Some(listeners), Some(document)) = (self.listeners.take(), document()) else {
             return;
         };
@@ -269,6 +295,14 @@ impl Component for Plugins {
             Msg::Changed => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
+                true
+            }
+            Msg::SetNarrow(narrow) => {
+                if self.narrow == narrow {
+                    return false;
+                }
+
+                self.narrow = narrow;
                 true
             }
             Msg::SetSamples(samples) => {
@@ -487,7 +521,10 @@ impl Component for Plugins {
         };
 
         html! {
-            <div class="plugin-window" ref={self.root.clone()}>
+            <div
+                class={classes!("plugin-window", self.narrow.then_some("plugin-narrow"))}
+                ref={self.root.clone()}
+            >
                 <div class={classes!("plugin-chains", self.dragging.is_some().then_some("dragging"))}>
                     <ol class="plugin-slots">
                         { for side(Insertion::PreFader) }

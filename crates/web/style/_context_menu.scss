@@ -6,7 +6,10 @@
 .context-catcher {
     position: fixed;
     inset: 0;
-    z-index: 400;
+    // Above every window, including a maximized one: a menu is opened from a
+    // window and is unusable behind it. Still below the drag catcher and the
+    // modals, which are the two things that mean to cover everything.
+    z-index: 1020;
 }
 
 .context-menu {

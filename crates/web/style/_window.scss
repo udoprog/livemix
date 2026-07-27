@@ -2,9 +2,8 @@
 @use 'variables' as *;
 
 // A dock: a column of the workspace row that holds docked panels and collapses
-// to nothing when empty. There are two, and between them they are the
-// workspace — the right one is given a share of the viewport and the left takes
-// whatever that leaves over.
+// to nothing when empty. There are three; the two sides are each given a share
+// of the viewport and the centre takes what they leave over.
 .window-dock {
     position: relative;
     display: flex;
@@ -18,10 +17,6 @@
     overflow: auto;
     z-index: 500;
 
-    // Without a width of its own the right dock is sized by what it holds,
-    // which is the arrangement a dock that has never been dragged is in. Once
-    // dragged it is given a percentage inline, and the browser is what holds
-    // that share through a window resize.
     // The sides are each given their own share of the viewport, inline, and
     // neither is ever defined in terms of the other. The centre takes what they
     // leave over, which is what makes it the surface rather than a panel.
@@ -32,6 +27,14 @@
 
     &-center {
         flex: 1 1 0;
+
+        // Whatever is in the centre gets all of the height, always. Nothing
+        // here has a height of its own to keep — see `docked_height` — so a
+        // basis of zero rather than of content is what says the room is the
+        // dock's to give and not the window's to claim a share of.
+        > .window {
+            flex: 1 1 0;
+        }
     }
 
     // Panels share the height of the dock they are in; one that has been given a
@@ -86,6 +89,18 @@
         opacity: 1;
     }
 
+    // Two things in the centre take turns rather than sharing the room, so the
+    // dock carries the row of titles that says whose turn it is. Only the centre
+    // has these: it is the one dock whose whole point is that what is in it gets
+    // everything going.
+    &-tabs {
+        display: flex;
+        flex: 0 0 auto;
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 0.25em;
+    }
+
     // The dock a drag is currently offering to put the window in.
     &-targeted {
         min-width: min(20rem, calc(100vw - 1rem));
@@ -94,11 +109,13 @@
         outline-offset: -0.5em;
     }
 
-    // Tall enough to be aimed at rather than merely noticed: a hairline between
-    // two panels is a target the pointer has to already be exactly on, and a
-    // drop that misses puts the window somewhere it was not being dropped.
+    // Where a window being dragged would land in a side dock. Big enough to be
+    // aimed at rather than merely noticed: a hairline between two panels is a
+    // target the pointer has to already be exactly on, and a drop that misses
+    // puts the window somewhere it was not being dropped. The centre says the
+    // same thing with a tab instead, since one thing shows there at a time.
     &-drop-slot {
-        flex: 0 0 2rem;
+        flex: 0 0 128px;
         width: 100%;
         border: 1px dashed $primary-color;
         border-radius: $border-radius;
@@ -142,6 +159,16 @@
 
     &-dragging {
         opacity: 0.5;
+    }
+
+    // Over the whole workspace, above every other window but below the menus
+    // and dialogs that are opened from one. Positioned against the workspace
+    // row rather than the viewport, so it covers the surface and not the status
+    // bar above it.
+    &-maximized {
+        position: absolute;
+        inset: 0;
+        z-index: 1000;
     }
 
     &-minimized {

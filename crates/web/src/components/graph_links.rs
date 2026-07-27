@@ -134,18 +134,6 @@ impl Component for GraphLinks {
     }
 
     #[inline]
-    fn rendered(&mut self, ctx: &Context<Self>, _first_render: bool) {
-        if ctx.props().ready {
-            let page = match ctx.props().direction {
-                Direction::Input => "page-graph-inputs",
-                Direction::Output => "page-graph-outputs",
-            };
-
-            crate::e2e::page(page);
-        }
-    }
-
-    #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
         let direction = ctx.props().direction;
 
@@ -208,11 +196,6 @@ impl Component for GraphLinks {
             })
             .collect::<Vec<_>>();
 
-        let title = match direction {
-            Direction::Input => "graph-inputs",
-            Direction::Output => "graph-outputs",
-        };
-
         // For outputs the signal leaves livemix towards the external node, so
         // put the external labels on the right; for inputs they stay on the
         // left.
@@ -227,7 +210,6 @@ impl Component for GraphLinks {
 
         self.matrix(
             ctx,
-            title,
             &rows,
             &cols,
             &link_by_key,
@@ -321,7 +303,6 @@ impl GraphLinks {
     fn matrix(
         &self,
         ctx: &Context<Self>,
-        title: &str,
         rows: &[ExternalColumn],
         cols: &[LivemixColumn],
         link_by_key: &LinkLookup,
@@ -332,7 +313,6 @@ impl GraphLinks {
         if rows.is_empty() || cols.is_empty() {
             return html! {
                 <div class="page">
-                    <h4>{self.l10n.text(title)}</h4>
                     <span class="btn btn-warning">{self.l10n.text("graph-no-ports")}</span>
                 </div>
             };
@@ -467,8 +447,12 @@ impl GraphLinks {
         for (c, (port_id, channel, name, style)) in cols.iter().enumerate() {
             let col = check_base + c;
 
+            // Spanning every row rather than sitting in the first one, so that
+            // it has the whole column to be sticky *in*: a grid item can only
+            // travel inside its own grid area, and one confined to row 1 would
+            // scroll away with everything else.
             items.push(html! {
-                <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1;")}>
+                <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1 / -1;")}>
                     <port style={style.port_style()}>
                         {name.clone()}
 
@@ -531,10 +515,22 @@ impl GraphLinks {
             }
         }
 
+        // A backdrop behind the pinned header, so the external ports scrolling
+        // under it do not read through the gaps between the diagonal labels.
+        // First in the grid, so everything interactive is emitted over it.
+        let backdrop = html! {
+            <div class="graph-head-backdrop" style="grid-column: 1 / -1; grid-row: 1 / -1;" />
+        };
+
         html! {
-            <div class="page">
-                <h4>{self.l10n.text(title)}</h4>
+            // No heading: the window this is in is titled after it, and saying
+            // it twice costs a row of the matrix's height to do so.
+            <div class="graph-page">
+                // Only this scrolls. Our own ports are the header, and a header
+                // that scrolls away is a matrix of ticks with nothing saying
+                // what they connect.
                 <div class="graph-matrix" style={format!("grid-template-columns: {template_columns};")}>
+                    {backdrop}
                     {for items.into_iter()}
                 </div>
             </div>

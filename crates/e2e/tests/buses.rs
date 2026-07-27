@@ -4,7 +4,7 @@
 use e2e::prelude::*;
 
 /// The name label on the one bus strip.
-const BUS_NAMES: &str = "slider[data-target-type='bus'] ports span:not(.icon)";
+const BUS_NAMES: &str = "slider[data-target-type='bus'] port span:not(.icon)";
 
 /// The config button on the one bus strip.
 const BUS_CONFIG: &str = "slider[data-target-type='bus'] [data-test='config']";

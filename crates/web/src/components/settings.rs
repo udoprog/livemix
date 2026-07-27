@@ -34,7 +34,7 @@ use crate::components::mix_view::{MixConfig, MixView, PAGE_ALL, PAGE_SIZES};
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
-use crate::ui::Help;
+use crate::ui::{Help, WidthWatch};
 
 /// Which page of the settings window is showing.
 ///
@@ -94,11 +94,20 @@ impl SettingsTab {
     }
 }
 
+/// How narrow the window has to get before the rail goes on top. A page here is
+/// paragraphs of explanation, and what is left of one squeezed in beside a rail
+/// cannot be read at all — which is worse than a row of tabs costing the page a
+/// little of its height.
+const NARROW_BELOW: f64 = 30.0 * 16.0;
+
 pub(crate) enum Msg {
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
     SetMixView(MixView),
+    /// The window became too narrow to read a page beside the rail, or wide
+    /// enough again.
+    SetNarrow(bool),
     /// Show another page. Nothing moves here: it is the layout that decides,
     /// and it comes back as a prop.
     Pick(SettingsTab),
@@ -155,6 +164,12 @@ pub(crate) struct Settings {
     /// Whether the buffer size menu is open, and the button it hangs off.
     sizes_open: bool,
     sizes_anchor: NodeRef,
+    /// The window itself, and whether it is too narrow to hold a page beside
+    /// the rail of tabs. Measured rather than guessed from the viewport: the
+    /// same window is wide in the centre dock and narrow at the side.
+    root: NodeRef,
+    width: WidthWatch,
+    narrow: bool,
 }
 
 impl Component for Settings {
@@ -191,7 +206,22 @@ impl Component for Settings {
             _view_handle,
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
+            root: NodeRef::default(),
+            width: WidthWatch::new(),
+            narrow: false,
         }
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        self.width.observe(
+            &self.root,
+            NARROW_BELOW,
+            ctx.link().callback(Msg::SetNarrow),
+        );
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        self.width.disconnect();
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -205,6 +235,14 @@ impl Component for Settings {
             }
             Msg::SetMixView(view) => {
                 self.view = view;
+                true
+            }
+            Msg::SetNarrow(narrow) => {
+                if self.narrow == narrow {
+                    return false;
+                }
+
+                self.narrow = narrow;
                 true
             }
             Msg::Pick(tab) => {
@@ -296,12 +334,12 @@ impl Component for Settings {
                 <li>
                     <button
                         type="button"
-                        class={classes!("settings-tab", active.then_some("selected"))}
+                        class={classes!("tab", active.then_some("active"))}
                         aria-pressed={active.to_string()}
                         {onclick}
                     >
                         <span class={classes!("icon", tab.icon())} aria-hidden="true" />
-                        <span class="settings-tab-text">{self.l10n.text(tab.label())}</span>
+                        <span class="tab-text">{self.l10n.text(tab.label())}</span>
                     </button>
                 </li>
             }
@@ -316,7 +354,10 @@ impl Component for Settings {
         };
 
         html! {
-            <div class="settings-window">
+            <div
+                class={classes!("settings-window", self.narrow.then_some("settings-narrow"))}
+                ref={self.root.clone()}
+            >
                 <ol class="settings-tabs">{ for tabs }</ol>
                 <div class="settings-page">{page}</div>
             </div>
@@ -533,23 +574,25 @@ impl Settings {
         let config = self.view.config();
         let link = ctx.link();
 
-        let group = |label: &str, hint: &str, shown: bool, off: MixConfig, on: MixConfig| {
+        // One button per group rather than a hidden/shown pair. There are only
+        // two states, so a pair spends twice the width to say the same thing and
+        // asks which of them is lit to be read before it can be understood.
+        let group = |label: &str, hint: &str, shown: bool, next: MixConfig| {
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetMix(next));
+
             self.field(
                 label,
                 hint,
                 html! {
-                    <div class="form-toggle-group">
-                        {self.choice(
-                            self.l10n.text("mixer-hidden"),
-                            !shown,
-                            link.callback(move |()| Msg::SetMix(off)),
-                        )}
-                        {self.choice(
-                            self.l10n.text("mixer-shown"),
-                            shown,
-                            link.callback(move |()| Msg::SetMix(on)),
-                        )}
-                    </div>
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", shown.then_some("active"))}
+                        aria-pressed={shown.to_string()}
+                        {onclick}
+                    >
+                        <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
+                        <span>{self.l10n.text(if shown { "mixer-shown" } else { "mixer-hidden" })}</span>
+                    </button>
                 },
             )
         };
@@ -577,21 +620,18 @@ impl Settings {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("mixer-hint")}</span>
 
-                {group(
-                    "mixer-inputs", "mixer-inputs-hint", config.show_inputs,
-                    MixConfig { show_inputs: false, ..config },
-                    MixConfig { show_inputs: true, ..config },
-                )}
-                {group(
-                    "mixer-buses", "mixer-buses-hint", config.show_buses,
-                    MixConfig { show_buses: false, ..config },
-                    MixConfig { show_buses: true, ..config },
-                )}
-                {group(
-                    "mixer-outputs", "mixer-outputs-hint", config.show_outputs,
-                    MixConfig { show_outputs: false, ..config },
-                    MixConfig { show_outputs: true, ..config },
-                )}
+                {group("mixer-inputs", "mixer-inputs-hint", config.show_inputs, MixConfig {
+                    show_inputs: !config.show_inputs,
+                    ..config
+                })}
+                {group("mixer-buses", "mixer-buses-hint", config.show_buses, MixConfig {
+                    show_buses: !config.show_buses,
+                    ..config
+                })}
+                {group("mixer-outputs", "mixer-outputs-hint", config.show_outputs, MixConfig {
+                    show_outputs: !config.show_outputs,
+                    ..config
+                })}
 
                 {self.field("mixer-page-size", "mixer-page-size-hint", html! {
                     <div class="form-toggle-group">{ for sizes }</div>

@@ -140,7 +140,12 @@ td, .table-cell {
 // diagonal port headers along the top.
 .graph-matrix {
     display: grid;
+    // As wide as it needs, and never narrower than the room it has been given.
+    // The node bands and the pinned header are painted across the whole of it,
+    // so a matrix that stopped at its last column would be drawing a page that
+    // ends before the page does.
     width: fit-content;
+    min-width: 100%;
     // The first row is the diagonal headers, which stand out of their own flow
     // and so cannot give the row its height.
     grid-template-rows: $diagonal-header-height;
@@ -203,12 +208,56 @@ td, .table-cell {
         justify-content: center;
     }
 
-    // Diagonal header for one of our own ports. The box collapses to nothing
-    // around its rotated label, so ending it against the row bottom is what
-    // puts that label on the matrix.
+    // Diagonal header for one of our own ports, pinned to the top of the
+    // matrix as the external ports scroll under it — a matrix of ticks with
+    // nothing left saying what they connect is not worth scrolling through.
+    //
+    // It spans every row rather than sitting in the first one because a grid
+    // item can only be sticky *within its own grid area*, and one confined to
+    // row 1 would travel no further than row 1. Given the whole column it stays
+    // put, `height` keeping the box the size of the header it draws. Nothing in
+    // here is interactive, so it hands every press through to the cells it is
+    // now lying over.
     .graph-col-header {
         @include diagonal-header;
 
-        align-self: end;
+        position: sticky;
+        top: 0;
+        align-self: start;
+        height: $diagonal-header-height;
+        pointer-events: none;
+        z-index: 3;
+    }
+
+    // What the header is drawn on, so the rows passing beneath do not read
+    // through the gaps between the diagonal labels. Sticky and full-span for the
+    // same reason the headers are.
+    .graph-head-backdrop {
+        position: sticky;
+        top: 0;
+        grid-row: 1 / -1;
+        align-self: start;
+        height: $diagonal-header-height;
+        background: $input-background;
+        pointer-events: none;
+        z-index: 2;
+    }
+}
+
+// The window a matrix is in is the frame, not the scroller: the header has to
+// stay while the externals move, so the matrix does its own scrolling and the
+// page around it holds still.
+.graph-page {
+    height: 100%;
+    min-height: 0;
+    // A matrix is as wide as the ports it holds, not as wide as a column of
+    // prose, so this page is not capped the way a page of text is: what the
+    // window has, the matrix gets.
+    max-width: none;
+
+    .graph-matrix {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
     }
 }

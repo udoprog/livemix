@@ -3,15 +3,21 @@ use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
+use crate::Global;
 use crate::components::{LineMeter, PortLink, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::{Global, Route};
+use crate::ui::{OpenWindows, RoutingFilter};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     /// Something this component reads moved.
     Changed,
+    /// Narrow the view to one part of the graph, in a window of its own. Never
+    /// this window: a press naming what to look at has asked to see it beside
+    /// what is already here, not instead of it.
+    ShowRoutes(RoutingFilter),
     /// Reassign which source channels feed which bus channels.
     SetInputChannels(BusId, PortId, ChannelMap),
     /// Reassign which bus channels feed which destination channels.
@@ -39,6 +45,8 @@ pub(crate) struct Routing {
     _buses: Listener<Change<BusId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
 }
 
 impl Component for Routing {
@@ -60,6 +68,11 @@ impl Component for Routing {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
         Self {
             global,
             _global_handle,
@@ -67,6 +80,8 @@ impl Component for Routing {
             _buses,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
         }
     }
 
@@ -85,7 +100,15 @@ impl Component for Routing {
                 self.l10n = l10n;
                 true
             }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
             Msg::Changed => true,
+            Msg::ShowRoutes(filter) => {
+                self.open_windows.show_routing(filter);
+                false
+            }
             Msg::SetInputChannels(bus_id, from_port, channels) => {
                 self.global
                     .set_bus_input_channels(bus_id, from_port, channels);
@@ -96,13 +119,6 @@ impl Component for Routing {
                     .set_bus_output_channels(bus_id, to_port, channels);
                 true
             }
-        }
-    }
-
-    #[inline]
-    fn rendered(&mut self, ctx: &Context<Self>, _first_render: bool) {
-        if ctx.props().ready {
-            crate::e2e::page("page-routing");
         }
     }
 
@@ -171,7 +187,9 @@ impl Component for Routing {
                             <section class="table-row">
                                 <section class="table-cell row-header">
                                     <PortLink
-                                        to={Route::PortRouting { direction: Direction::Input, port_id: from_id }}
+                                        onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
+                                            RoutingFilter::port(Direction::Input, from_id)
+                                        ))}
                                         style={from.style.port_style()}
                                         title={self.l10n.msg("routing-only", &args([("name", from.name.as_str())]))}>
                                         {from.channel_label(from_channel)}
@@ -213,19 +231,28 @@ impl Component for Routing {
                             <span class="btn btn-input disabled">{self.l10n.text("routing-out")}</span>
                         </section>
 
-                        {for outputs.iter().map(|&(to, to_channel)| html! {
+                        {for outputs.iter().map(|&(to, to_channel)| {
+                            // Copied out of the borrow before the callback takes
+                            // it: a callback outlives this render, so capturing
+                            // the port itself would hold the model borrowed.
+                            let to_id = to.id;
+
+                            html! {
                             <section class="table-cell column-header">
                                 <PortLink
-                                    to={Route::PortRouting { direction: Direction::Output, port_id: to.id }}
+                                    onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
+                                        RoutingFilter::port(Direction::Output, to_id)
+                                    ))}
                                     style={to.style.port_style()}
                                     title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
                                     {to.channel_label(to_channel)}
 
                                     <LineMeter
-                                        target={SampleTarget::Port { id: to.id }}
+                                        target={SampleTarget::Port { id: to_id }}
                                         channel={to_channel} />
                                 </PortLink>
                             </section>
+                            }
                         })}
                     </section>
 
@@ -265,7 +292,12 @@ impl Component for Routing {
             let content = html! {
                 <div class="rows">
                     <h4>
-                        <PortLink to={Route::BusRouting { bus_id }} title={self.l10n.text("routing-only-bus")}>{bus.name.clone()}</PortLink>
+                        <PortLink
+                            onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
+                                RoutingFilter::bus(bus_id)
+                            ))}
+                            title={self.l10n.text("routing-only-bus")}
+                        >{bus.name.clone()}</PortLink>
 
                         {bus.kind.is_stereo().then(|| html! {
                             <span class="btn btn-input disabled" title={self.l10n.text("routing-stereo-hint")}>{self.l10n.text("routing-stereo")}</span>

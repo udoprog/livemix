@@ -2,12 +2,38 @@
 @use 'variables' as *;
 
 // The editor is deliberately a two-column layout: the chain remains visible
-// while adjusting a slot, but it collapses cleanly in narrow docked windows.
+// while adjusting a slot.
 .plugin-window {
     display: grid;
     grid-template-columns: minmax(12rem, 16rem) minmax(22rem, 1fr);
+    // See `.settings-window`: the chain is the window's and stays put, the slot
+    // being edited is what scrolls.
+    grid-template-rows: minmax(0, 1fr);
     gap: 0.75rem;
     min-width: 0;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+}
+
+// Too narrow to hold the settings beside the chain, so the chain goes above
+// them. What is left of a squeezed column is not a chain you can read, and the
+// slot being edited is what the window is open for. Set by the component; see
+// `.settings-narrow` for why this is not a container query.
+.plugin-window.plugin-narrow {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+
+    .plugin-slots {
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+
+    // A row of slots across the top is as much of the window as it needs; what
+    // is being edited gets the rest.
+    .plugin-chains {
+        overflow: visible;
+    }
 }
 
 .plugin-chains {
@@ -15,6 +41,9 @@
     flex-direction: column;
     gap: 0.5rem;
     min-width: 0;
+    min-height: 0;
+    // A chain longer than the window is the chain's problem to scroll.
+    overflow: auto;
 }
 
 .plugin-slots {
@@ -128,12 +157,10 @@
     }
 
     &.pre-fader {
-        border-inline-start: 0.35rem solid $danger-color;
         background: color.change($danger-color, $alpha: 0.08);
     }
 
     &.post-fader {
-        border-inline-start: 0.35rem solid $success-color;
         background: color.change($success-color, $alpha: 0.08);
     }
 
@@ -268,11 +295,14 @@
     }
 }
 
+// The one thing here that scrolls.
 .plugin-editor {
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
     min-width: 0;
+    min-height: 0;
+    overflow: auto;
 }
 
 .plugin-equalizer {

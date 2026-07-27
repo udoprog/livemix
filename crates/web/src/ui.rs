@@ -15,5 +15,8 @@ pub(crate) use self::language_selector::LanguageSelector;
 mod session_selector;
 pub(crate) use self::session_selector::SessionSelector;
 
+mod width;
+pub(crate) use self::width::WidthWatch;
+
 mod window;
-pub(crate) use self::window::{OpenWindows, WindowId, WindowManager};
+pub(crate) use self::window::{OpenWindows, Press, RoutingFilter, WindowId, WindowManager};

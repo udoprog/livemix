@@ -2,7 +2,14 @@
 //! body.
 //!
 //! This exists for the browser tests, which have to tell a page that has
-//! finished rendering from one still catching up. It is deliberately ordinary
+//! finished rendering from one still catching up.
+//!
+//! Only the mixer writes it. It used to be written by the routing and graph
+//! views as well, which was fine while those were pages and exactly one of them
+//! was on screen; now they are windows, several can be up at once, and whichever
+//! rendered last would be claiming to be the page. What is left is a document
+//! attribute that means what it says: the surface is up and has the state it was
+//! given. It is deliberately ordinary
 //! DOM state rather than a side channel into the application: there is no global
 //! object to install, nothing extra to ship to anyone who is not running the
 //! tests, and what a test reads is the same thing devtools shows.

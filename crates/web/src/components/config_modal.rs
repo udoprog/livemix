@@ -9,8 +9,8 @@ use yew::prelude::*;
 use crate::components::{ButtonLink, ChannelSelect, ColorInput, ControlGroups, KindSelect, Modal};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::Help;
-use crate::{Global, Route, gain};
+use crate::ui::{Help, OpenWindows, RoutingFilter};
+use crate::{Global, gain};
 
 /// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
 /// referenced, so any view can open the same dialog.
@@ -40,9 +40,15 @@ pub(crate) enum Msg {
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
+    /// Show this target's routes, in a window of their own.
+    ShowRoutes(RoutingFilter),
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
+    /// The name field took focus. From here it is the typist's, not the
+    /// model's.
+    FocusName,
     /// A keystroke in the name field. Held as a draft until it is committed.
     EditName(String),
     /// Commit whatever the name field holds, on blur or on enter.
@@ -72,10 +78,18 @@ pub(crate) struct ConfigModal {
     _buses: Listener<Change<BusId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     /// The name being typed, held until the server is showing it back. The
     /// whole surface is restated on any change, so a field driven straight from
     /// the model would be rewritten mid-word.
     name: Option<String>,
+    /// Whether the name field has focus. While it does, nothing writes to it:
+    /// holding a draft is not enough on its own, because the first keystroke of
+    /// a rename is preceded by clearing the field, and a redraw arriving in that
+    /// gap — a timings tick, a meter frame, anything — puts the stored name back
+    /// under the caret for the rest of it to be typed onto the end of.
+    editing_name: bool,
     /// Whether the remove button is armed. Removing a port takes its routes and
     /// its plugin chain with it, so it asks first.
     arm_remove: bool,
@@ -99,6 +113,11 @@ impl Component for ConfigModal {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
         Self {
             global,
             _global_handle,
@@ -106,7 +125,10 @@ impl Component for ConfigModal {
             _buses,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             name: None,
+            editing_name: false,
             arm_remove: false,
         }
     }
@@ -115,6 +137,7 @@ impl Component for ConfigModal {
         // Nothing typed against one target carries over to another.
         if ctx.props().target != old.target {
             self.name = None;
+            self.editing_name = false;
             self.arm_remove = false;
         }
 
@@ -126,6 +149,18 @@ impl Component for ConfigModal {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            // The dialog goes with it: it was covering the strip whose routes
+            // were asked for, and the window that answers is somewhere else on
+            // screen entirely.
+            Msg::ShowRoutes(filter) => {
+                self.open_windows.show_routing(filter);
+                ctx.props().on_close.emit(());
+                false
             }
             Msg::Changed => {
                 // Let go of the typed name once the server is showing it, so
@@ -162,6 +197,10 @@ impl Component for ConfigModal {
 
                 false
             }
+            Msg::FocusName => {
+                self.editing_name = true;
+                false
+            }
             Msg::EditName(name) => {
                 self.name = Some(name);
                 // The field is uncontrolled while it is being typed in; redrawing
@@ -169,6 +208,7 @@ impl Component for ConfigModal {
                 false
             }
             Msg::CommitName => {
+                self.editing_name = false;
                 self.commit_name(ctx);
                 false
             }
@@ -266,7 +306,11 @@ impl Component for ConfigModal {
         // a channel layout that this dialog is now the only place to set. A
         // route through a bus is neither, and has none of this.
         let identity_fields = identity.clone().map(|id| {
-            let name = self.name.clone().unwrap_or(id.name);
+            // Omitted entirely while the field is being typed in, so that a
+            // redraw leaves what is in it alone. Yew only writes the attribute
+            // it is given, so an absent one is the field keeping whatever it
+            // holds.
+            let name = (!self.editing_name).then(|| self.name.clone().unwrap_or(id.name));
             let is_port = id.port.is_some();
 
             let oninput = ctx.link().callback(|e: InputEvent| {
@@ -274,6 +318,7 @@ impl Component for ConfigModal {
                 Msg::EditName(input.value())
             });
 
+            let onfocus = ctx.link().callback(|_: FocusEvent| Msg::FocusName);
             let onblur = ctx.link().callback(|_: FocusEvent| Msg::CommitName);
 
             let onkeydown = ctx.link().batch_callback(|e: KeyboardEvent| {
@@ -355,6 +400,7 @@ impl Component for ConfigModal {
                             type="text"
                             value={name}
                             {oninput}
+                            {onfocus}
                             {onblur}
                             {onkeydown} />
                     </div>
@@ -477,12 +523,9 @@ impl ConfigModal {
         let (noun_key, routes) = match (ctx.props().target, id.port) {
             (ConfigTarget::Port(port_id), Some(port)) => (
                 "config-noun-port",
-                Route::PortRouting {
-                    direction: port.direction,
-                    port_id,
-                },
+                RoutingFilter::port(port.direction, port_id),
             ),
-            (ConfigTarget::Bus(bus_id), _) => ("config-noun-bus", Route::BusRouting { bus_id }),
+            (ConfigTarget::Bus(bus_id), _) => ("config-noun-bus", RoutingFilter::bus(bus_id)),
             _ => return Html::default(),
         };
 
@@ -549,7 +592,7 @@ impl ConfigModal {
                 </label>
                 <div class="btn-group">
                     <ButtonLink
-                        to={routes}
+                        onclick={ctx.link().callback(move |()| Msg::ShowRoutes(routes))}
                         title={self.l10n.msg("config-routes-hint", &args([("noun", noun.as_str())]))}
                     >
                         <span class="icon link" />

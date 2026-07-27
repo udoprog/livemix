@@ -1684,6 +1684,19 @@ impl Global {
     /// Turn a port's analyzer on or off.
     #[inline]
     pub(crate) fn set_port_analyze(&self, port_id: PortId, analyze: bool) {
+        // Applied here as it goes; see `set_port_config`. This one is also what
+        // decides whether the analyzer window is on screen at all, so a change
+        // that never reached this copy is a button that does nothing.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.analyze, Some(analyze)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetPortAnalyzeRequest { port_id, analyze },
@@ -1693,6 +1706,17 @@ impl Global {
     /// Turn a bus's analyzer on or off.
     #[inline]
     pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
+        // See `set_port_analyze`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .is_some_and(|bus| set(&mut bus.analyze, Some(analyze)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetBusAnalyzeRequest { bus_id, analyze },
@@ -1702,6 +1726,18 @@ impl Global {
     /// Turn the analyzer of one source feeding a bus on or off.
     #[inline]
     pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, from_port: PortId, analyze: bool) {
+        // See `set_port_analyze`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .and_then(|bus| bus.inputs.get_mut(&from_port))
+            .is_some_and(|input| set(&mut input.analyze, Some(analyze)));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingMix,
             api::SetBusInputAnalyzeRequest {
@@ -1801,6 +1837,19 @@ impl Global {
     /// Store one of a port's configuration values.
     #[inline]
     pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: ConfigValue) {
+        // Applied here as it goes, for the same reason a setting is: the server
+        // does not report a change back to whoever made it, so this copy is the
+        // only one that will ever hold it until the connection is remade.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| port.set_config(key.clone(), &value));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingPort,
             api::SetPortConfigRequest {
@@ -1814,6 +1863,17 @@ impl Global {
     /// Store one of a bus's configuration values.
     #[inline]
     pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: ConfigValue) {
+        // See `set_port_config`.
+        let changed = self
+            .buses()
+            .borrow_mut()
+            .get_mut(&bus_id)
+            .is_some_and(|bus| bus.set_config(key.clone(), &value));
+
+        if changed {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(
             Message::UpdatingBus,
             api::SetBusConfigRequest { bus_id, key, value },
@@ -1841,6 +1901,13 @@ impl Global {
     /// Remove a port.
     #[inline]
     pub(crate) fn remove_port(&self, direction: Direction, port_id: PortId) {
+        // Gone here as it goes; see `set_port_config`. What it took with it —
+        // its routes, its chain — is the server's to work out, and arrives as
+        // its own events.
+        if self.ports().borrow_mut().remove(&port_id).is_some() {
+            self.port_changed(Change::One(port_id));
+        }
+
         self.send(
             Message::UpdatingPort,
             api::RemovePortRequest { direction, port_id },
@@ -1850,6 +1917,11 @@ impl Global {
     /// Remove a bus, and with it everything routed through it.
     #[inline]
     pub(crate) fn remove_bus(&self, bus_id: BusId) {
+        // See `remove_port`.
+        if self.buses().borrow_mut().remove(&bus_id).is_some() {
+            self.bus_changed(Change::One(bus_id));
+        }
+
         self.send(Message::UpdatingBus, api::RemoveBusRequest { bus_id });
     }
 

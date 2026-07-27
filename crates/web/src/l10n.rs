@@ -174,7 +174,7 @@ impl L10n {
         self.format(key, None)
     }
 
-    /// A message with placeables, e.g. `msg("nav-mix", &args)`.
+    /// A message with placeables, e.g. `msg("window-routing-bus", &args)`.
     pub(crate) fn msg(&self, key: &str, args: &FluentArgs<'_>) -> String {
         self.format(key, Some(args))
     }
@@ -211,8 +211,8 @@ mod tests {
     #[test]
     fn placeables_are_interpolated() {
         let l10n = L10n::new(Locale::EN_US);
-        let text = l10n.msg("not-found", &args([("count", 3)]));
-        assert!(!text.is_empty());
+        let text = l10n.msg("status-dsp-glitches", &args([("count", 3)]));
+        assert!(text.contains('3'), "{text}");
     }
 
     #[test]

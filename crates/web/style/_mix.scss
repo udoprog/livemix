@@ -562,7 +562,6 @@ chain-slot {
     // Last, because these carry the same weight as the plain hover above and
     // would otherwise lose the tie to it.
     &.pre-fader {
-        border-inline-start: 0.25rem solid $danger-color;
         background: color.change($danger-color, $alpha: 0.08);
 
         &:hover {
@@ -571,7 +570,6 @@ chain-slot {
     }
 
     &.post-fader {
-        border-inline-start: 0.25rem solid $success-color;
         background: color.change($success-color, $alpha: 0.08);
 
         &:hover {

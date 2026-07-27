@@ -18,44 +18,17 @@ use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
-use yew_router::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, Listener, use_changes};
 use crate::ui::{
-    ContextMenu, ErrorBox, LanguageSelector, OpenWindows, SessionSelector, WindowId, WindowManager,
+    ContextMenu, ErrorBox, LanguageSelector, OpenWindows, Press, RoutingFilter, SessionSelector,
+    WindowId, WindowManager,
 };
 
-use self::components::{
-    Band, ClockStatus, DspModal, GraphLinks, Load, MeterConfig, MixConfig, MixView, NavExtra,
-    NavLink, Routing,
-};
+use self::components::{Band, ClockStatus, DspModal, Load, MeterConfig, MixConfig, MixView};
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
-
-#[derive(Routable, Clone, Debug, PartialEq)]
-pub(crate) enum Route {
-    #[at("/")]
-    Mix,
-    #[at("/mix/:bus_id")]
-    MixBus { bus_id: BusId },
-    #[at("/routing")]
-    Routing,
-    #[at("/graph/inputs")]
-    GraphInputs,
-    #[at("/graph/outputs")]
-    GraphOutputs,
-    #[at("/routing/:direction/:port_id")]
-    PortRouting {
-        direction: Direction,
-        port_id: PortId,
-    },
-    #[at("/routing/bus/:bus_id")]
-    BusRouting { bus_id: BusId },
-    #[not_found]
-    #[at("/404")]
-    NotFound,
-}
 
 enum Msg {
     WebSocketError(ws::Error),
@@ -67,10 +40,10 @@ enum Msg {
     Error(Error),
     ClearError,
     SetLang(Locale),
-    /// Open a window that is opened by a press, or close it if it is already
-    /// open. Naming an effect opens its window on that effect and never closes
-    /// it.
-    ToggleWindow((WindowId, Option<api::PluginId>)),
+    /// A press on something that stands for a window. What it asks for is the
+    /// [`Press`]: a button standing for a window toggles it, while a press
+    /// naming what to look at only ever opens.
+    PressWindow((WindowId, Press)),
     /// Replace the open windows with the set restored from the layout.
     SetOpenWindows(Rc<BTreeSet<WindowId>>),
     /// An application-level setting moved, from wherever. Which one is not
@@ -1042,19 +1015,26 @@ impl Component for App {
                 l10n::store(lang);
                 true
             }
-            Msg::ToggleWindow((id, focus)) => {
+            Msg::PressWindow((id, press)) => {
                 let mut open = (*self.open_windows).clone();
 
-                // A press that named an effect has asked to see it, so it opens
-                // the window rather than toggling one shut.
-                if focus.is_some() {
-                    open.insert(id);
-                } else if !open.remove(&id) {
-                    open.insert(id);
+                match press {
+                    Press::Toggle => {
+                        if !open.remove(&id) {
+                            open.insert(id);
+                        }
+                    }
+                    // A press that names what to look at has asked to see it, so
+                    // it opens the window rather than toggling one shut.
+                    Press::Show | Press::ShowPlugin(_) => {
+                        open.insert(id);
+                    }
                 }
 
-                self.plugin_focus = match (id, focus) {
-                    (WindowId::Plugins(host), Some(plugin_id)) => Some((host, plugin_id)),
+                self.plugin_focus = match (id, press) {
+                    (WindowId::Plugins(host), Press::ShowPlugin(plugin_id)) => {
+                        Some((host, plugin_id))
+                    }
                     _ => None,
                 };
 
@@ -1120,61 +1100,12 @@ impl Component for App {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ready = self.ready;
-        let link = ctx.link().clone();
-        let l10n = self.l10n.clone();
-
-        let onwebsocketerror = link.callback(|error| Msg::WebSocketError(error));
-
-        let switch = Callback::from(move |route: Route| -> Html {
-            let onwebsocketerror = onwebsocketerror.clone();
-            let l10n = l10n.clone();
-
-            // The mixer is a window rather than a page: it is docked, moved and
-            // popped out like everything else on the surface, so the window
-            // manager renders it and the route only says which mixer it is
-            // showing. There is no `main` at all on those routes — an empty one
-            // would still be a column between the two docks.
-            let content = match route {
-                Route::Mix | Route::MixBus { .. } => return html!(),
-                Route::Routing => html! {
-                    <Routing {ready} {onwebsocketerror} />
-                },
-                Route::GraphInputs => html! {
-                    <GraphLinks {ready} direction={Direction::Input} {onwebsocketerror} />
-                },
-                Route::GraphOutputs => html! {
-                    <GraphLinks {ready} direction={Direction::Output} {onwebsocketerror} />
-                },
-                Route::PortRouting { direction, port_id } => {
-                    let (filter_from, filter_to) = match direction {
-                        Direction::Input => (port_id, PortId::EMPTY),
-                        Direction::Output => (PortId::EMPTY, port_id),
-                    };
-
-                    html! {
-                        <Routing {ready} {filter_from} {filter_to} {onwebsocketerror} />
-                    }
-                }
-                Route::BusRouting { bus_id } => {
-                    html! {
-                        <Routing {ready} filter_bus={bus_id}  {onwebsocketerror} />
-                    }
-                }
-                Route::NotFound => {
-                    html! {
-                        <div id="content" class="page banner danger">{l10n.text("not-found")}</div>
-                    }
-                }
-            };
-
-            html! { <main>{content}</main> }
-        });
 
         let open_windows = OpenWindows::new(
             self.open_windows.clone(),
             self.open_windows_revision,
             self.plugin_focus,
-            ctx.link().callback(Msg::ToggleWindow),
+            ctx.link().callback(Msg::PressWindow),
             ctx.link().callback(Msg::SetOpenWindows),
         );
 
@@ -1193,45 +1124,30 @@ impl Component for App {
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<MixView> context={mix_view}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
-                        <BrowserRouter>
-                            <section class="container">
-                                <nav>
-                                    <section class="nav-items">
-                                        <NavLink to={Route::Mix}>{self.l10n.text("nav-mix")}</NavLink>
-                                        <NavLink to={Route::Routing}>{self.l10n.text("nav-routing")}</NavLink>
-                                        <NavLink to={Route::GraphInputs}>{self.l10n.text("nav-inputs")}</NavLink>
-                                        <NavLink to={Route::GraphOutputs}>{self.l10n.text("nav-outputs")}</NavLink>
-                                        <NavExtra />
-                                    </section>
-                                </nav>
+                        // No router and no page: everything livemix shows is
+                        // a window, and the window manager is the whole of the
+                        // surface below the status bar.
+                        <section class="container">
+                            <StatusBar
+                                connected={self.open}
+                                {ready}
+                                error={self.error.clone()}
+                                onclearerror={self.onclearerror.clone()}
+                                lang={self.l10n.lang()}
+                                onsetlang={self.onsetlang.clone()}
+                                graph={self.graph}
+                                session={self.session}
+                                onsetsession={ctx.link().callback(Msg::JoinSession)}
+                            />
 
-                                <StatusBar
-                                    connected={self.open}
-                                    {ready}
-                                    error={self.error.clone()}
-                                    onclearerror={self.onclearerror.clone()}
-                                    lang={self.l10n.lang()}
-                                    onsetlang={self.onsetlang.clone()}
-                                    graph={self.graph}
-                                    session={self.session}
-                                    onsetsession={ctx.link().callback(Msg::JoinSession)}
-                                />
-
-                                // The routed page sits between the two docks, so
-                                // it is handed to the manager rather than placed
-                                // beside it: the workspace is one row, and what
-                                // shares it has to be laid out together.
-                                <WindowManager
-                                    meters={self.meters}
-                                    graph={self.graph}
-                                    session={self.session}
-                                    {ready}
-                                    onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}
-                                >
-                                    <Switch<Route> render={switch} />
-                                </WindowManager>
-                            </section>
-                        </BrowserRouter>
+                            <WindowManager
+                                meters={self.meters}
+                                graph={self.graph}
+                                session={self.session}
+                                {ready}
+                                onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}
+                            />
+                        </section>
                     </ContextProvider<L10n>>
                     </ContextProvider<MixView>>
                     </ContextProvider<OpenWindows>>
@@ -1324,6 +1240,34 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         Callback::from(move |_| {
             health_baseline.set(global.timings().borrow().health);
         })
+    };
+
+    // Everything livemix shows is a window, so everything it shows is opened
+    // from here. Icons rather than words because they are a fixed set that does
+    // not grow with the mix: a row of four is read at a glance where four
+    // labelled buttons is a menu bar.
+    let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
+
+    // The icon is the window's own, not this button's: the thing you press and
+    // the thing that appears wear the same picture because there is only one
+    // answer to what that picture is.
+    let window_button = |id: WindowId, hint: &'static str| {
+        let open = windows.contains(id);
+        let onclick = {
+            let windows = windows.clone();
+            Callback::from(move |_: MouseEvent| windows.toggle_window(id))
+        };
+
+        html! {
+            <span
+                class="item-inline clickable"
+                title={l10n.text(hint)}
+                aria-pressed={open.to_string()}
+                {onclick}
+            >
+                <span class={classes!("icon", id.icon(), open.then_some("primary"))} />
+            </span>
+        }
     };
 
     let (icon, icon_color, title) = if props.connected {
@@ -1448,6 +1392,17 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             <ClockStatus config={props.graph} />
 
             {dsp}
+
+            // The windows livemix can show that nothing else opens. A strip
+            // opens its own effects and its own routes, and the analyzer follows
+            // what is being analyzed; these four have nowhere else to be asked
+            // for.
+            <span class="status-windows">
+                {window_button(WindowId::Settings, "status-settings")}
+                {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
+                {window_button(WindowId::Graph(Direction::Input), "status-graph-inputs")}
+                {window_button(WindowId::Graph(Direction::Output), "status-graph-outputs")}
+            </span>
 
             // Pushed to the far end of the bar: which session this browser is
             // looking through and which language it is reading are choices about

@@ -8,7 +8,7 @@ mod mix;
 pub(crate) use self::mix::Mix;
 
 mod mix_view;
-pub(crate) use self::mix_view::{MixConfig, MixView, PAGE_ALL, PAGE_SIZES};
+pub(crate) use self::mix_view::{MixConfig, MixView};
 
 mod routing;
 pub(crate) use self::routing::Routing;
@@ -20,10 +20,7 @@ mod toggle;
 pub(crate) use self::toggle::Toggle;
 
 mod links;
-pub(crate) use self::links::{ButtonLink, NavLink, PortLink};
-
-mod nav_extra;
-pub(crate) use self::nav_extra::NavExtra;
+pub(crate) use self::links::{ButtonLink, PortLink};
 
 mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};

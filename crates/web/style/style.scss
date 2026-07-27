@@ -74,13 +74,14 @@ h6 {
 }
 
 .container {
-    // Viewport-filling app shell. The nav and status bar span the top, and
-    // everything below them is the workspace the window manager arranges.
+    // Viewport-filling app shell. The status bar spans the top, and everything
+    // below it is the workspace the window manager arranges. There is no nav:
+    // everything livemix shows is a window, opened from the status bar or by the
+    // surface that owns it.
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: min-content min-content minmax(0, 1fr);
+    grid-template-rows: min-content minmax(0, 1fr);
     grid-template-areas:
-        "nav"
         "status"
         "workspace";
     width: 100%;
@@ -88,11 +89,14 @@ h6 {
     min-height: 0;
 }
 
-// The row the three docks and the routed page share. A flex row rather than
-// grid columns because each side dock's width is a share of the viewport, and a
-// percentage only means a share when it is measured against a definite width.
+// The row the three docks share. A flex row rather than grid columns because
+// each side dock's width is a share of the viewport, and a percentage only means
+// a share when it is measured against a definite width.
 .workspace-row {
     grid-area: workspace;
+    // The frame a maximized window is placed against, so that filling the
+    // workspace means exactly that and not covering the status bar too.
+    position: relative;
     display: flex;
     flex-direction: row;
     align-items: stretch;
@@ -100,11 +104,11 @@ h6 {
     min-height: 0;
 }
 
-// Everything between the two side docks: the centre dock, and the routed page
-// when there is one. Always present even when it holds neither, because the
-// sides are each a fixed share of the row and it is this that holds the rest of
-// it open — without it the right dock has nothing pushing it right and slides
-// across the screen the moment the centre empties.
+// Everything between the two side docks: the centre dock. Always present even
+// when it holds nothing, because the sides are each a fixed share of the row and
+// it is this that holds the rest of it open — without it the right dock has
+// nothing pushing it right and slides across the screen the moment the centre
+// empties.
 .workspace-center {
     display: flex;
     flex: 1 1 0;
@@ -114,29 +118,8 @@ h6 {
     min-height: 0;
 }
 
-main {
-    // Takes what the docks beside it leave, so a page still centres in the room
-    // it has. On the mix routes there is no `main` at all and the docks have the
-    // row to themselves.
-    display: flex;
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 0;
-    overflow: auto;
-}
-
 .contents {
     padding: 1em;
-}
-
-.page {
-    width: 1024px;
-    margin-left: auto;
-    margin-right: auto;
-    display: flex;
-    flex-direction: column;
-    padding: $gap;
-    gap: $gap;
 }
 
 .link {
@@ -229,32 +212,6 @@ main {
     @include color-variants();
 }
 
-nav {
-    grid-area: nav;
-    display: block;
-    background-color: $input-background;
-    border-bottom: 1px solid $table-border;
-
-    .nav-items {
-        display: table;
-        width: fit-content;
-        font-weight: bold;
-    }
-
-    .nav-item {
-        display: table-cell;
-        cursor: pointer;
-        user-select: none;
-        padding: $padding;
-        @include colorize($nav-color);
-    }
-
-    .nav-extra {
-        font-weight: bold;
-        vertical-align: middle;
-    }
-}
-
 status {
     grid-area: status;
     display: flex;
@@ -264,6 +221,14 @@ status {
     padding: 0.5rem;
     font-weight: bold;
     background-color: $input-background;
+}
+
+// The windows the status bar can open, kept together so they read as one set.
+.status-windows {
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    gap: 0.5em;
 }
 
 // Pushed to the far end of the bar, however few or many indicators precede it:
@@ -284,6 +249,83 @@ status {
     gap: 0.5em;
     font-weight: bold;
     user-select: none;
+}
+
+// The tabs above the centre dock are one run rather than a scatter of separate
+// buttons, so only the ends of the row are rounded.
+.window-tabs {
+    display: flex;
+    flex-direction: row;
+
+    > .tab:not(:first-child) {
+        border-top-left-radius: 0 !important;
+        border-bottom-left-radius: 0 !important;
+    }
+
+    > .tab:not(:last-child) {
+        border-top-right-radius: 0 !important;
+        border-bottom-right-radius: 0 !important;
+    }
+}
+
+// One tab, wherever there are tabs: the row above the centre dock naming the
+// windows taking turns in it, and the rail naming the pages of the settings
+// window. They were two classes saying almost the same thing, which is two
+// places to change and two ways for the same control to end up looking like
+// two different controls.
+//
+// The rail is the one that differs, and it says so where it is defined: a
+// column of tabs marks the selected one on the edge facing its page, and a row
+// marks it underneath.
+.tab {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35em 0.75em;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    background: transparent;
+    color: $text-color;
+    font: inherit;
+    font-weight: bold;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+
+    .icon {
+        flex: 0 0 auto;
+        width: 1rem;
+        height: 1rem;
+    }
+
+    &:hover {
+        background: color.scale($input-background, $lightness: 12%);
+    }
+
+    &.active {
+        border-color: $link-color;
+        background: color.scale($input-background, $lightness: 12%);
+        color: $light-text-color;
+    }
+}
+
+// A tab's name is shortened rather than allowed to widen the row it is in: what
+// is beside it is what needs the room.
+.tab-text {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+// Where a window being dragged would land among the tabs. An empty tab rather
+// than a bar between the panels: the centre shows one thing at a time, so what
+// a drop there does is add a turn, and this is that turn about to exist.
+.tab-drop {
+    width: 4rem;
+    border-style: dashed;
+    border-color: $primary-color;
+    background: rgba($primary-color, 0.3);
+    pointer-events: none;
 }
 
 .clickable {
