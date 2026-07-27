@@ -130,7 +130,6 @@ impl Session {
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::Session {
         shared::Session {
-            id: self.id,
             name: self.name.clone(),
             style: self.style,
         }

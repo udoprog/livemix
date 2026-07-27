@@ -11,7 +11,7 @@ use crate::Global;
 use crate::components::{ChainSlot, ConfigTarget, MixView, Reorder, SampleSource, Slider};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::OpenWindows;
+use crate::ui::{GraphFilter, OpenWindows, RoutingFilter, WindowId};
 
 /// A strip whose position on the surface is its own to choose, and so can be
 /// dragged to a new one. Ordering runs per group, so a strip only ever lands
@@ -81,6 +81,8 @@ pub(crate) enum Msg {
     SetBusAnalyze(BusId, bool),
     SetBusInputAnalyze(BusId, PortId, bool),
     OpenConfig(ConfigTarget),
+    /// Show where a strip is wired: a port's own patchbay, a bus's routes.
+    OpenRoutes(WindowId),
     /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction),
     /// Add a bus, with a default configuration.
@@ -302,6 +304,13 @@ impl Component for Mix {
                 self.open_windows.edit(target);
                 false
             }
+            Msg::OpenRoutes(id) => {
+                // Opens rather than toggles: pressing it on a different strip is
+                // asking to see that strip's wiring, and a window already up on
+                // another strip's is not an answer to that.
+                self.open_windows.show(id);
+                false
+            }
             // The server names what it creates: it is what knows which names are
             // already taken. Everything else about a new port or bus is set
             // afterwards, from its own strip.
@@ -436,6 +445,12 @@ impl Component for Mix {
                             let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
                             let ondragend = ctx.link().callback(|()| Msg::DragEnd);
 
+                            // A port's wiring is its column of its own side's
+                            // patchbay, so the button goes to that side narrowed
+                            // to it, and wears that window's icon.
+                            let routes = WindowId::Graph(GraphFilter::port(direction, port_id));
+                            let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
+
                             let control_target = Some(ControlTarget::Port { id: port_id });
                             let host = ChainHost::Port { id: port_id };
                             let onplugins = ctx.link().callback(move |focus| Msg::TogglePlugins(host, focus));
@@ -473,6 +488,8 @@ impl Component for Mix {
                                     {onanalyze}
                                     analyze={p.analyze}
                                     {onconfig}
+                                    routes_icon={Some(routes.icon())}
+                                    {onroutes}
                                     chain_host={host}
                                     plugins_open={self.open_windows.is_open(host)}
                                     {enabled_plugins}
@@ -559,6 +576,13 @@ impl Component for Mix {
                 let onconfig = ctx
                     .link()
                     .callback(move |_| Msg::OpenConfig(ConfigTarget::Bus(bus_id)));
+
+                // A bus is not wired to the graph directly — what it is wired to
+                // is the strips summed into it and the ports it feeds, which is
+                // the routing matrix filtered to it.
+                let routes = WindowId::Routing(RoutingFilter::bus(bus_id));
+                let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
+
                 let onplugins = ctx
                     .link()
                     .callback(move |focus| Msg::TogglePlugins(host, focus));
@@ -601,6 +625,8 @@ impl Component for Mix {
                         {onanalyze}
                         analyze={bus.analyze}
                         {onconfig}
+                        routes_icon={Some(routes.icon())}
+                        {onroutes}
                         sources={Some(inputs_shown)}
                         {onsources}
                         chain_host={host}
@@ -650,6 +676,12 @@ impl Component for Mix {
                     .link()
                     .callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
 
+                // A source feeding a bus is a port, so its wiring is that port's
+                // own patchbay — the same window its strip in the input column
+                // opens, since it is the same port.
+                let routes = WindowId::Graph(GraphFilter::port(Direction::Input, port));
+                let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
+
                 // A route is balanced between the channels it is delivered
                 // into, which is now the bus itself, so it is the bus that has
                 // to have two sides.
@@ -675,6 +707,8 @@ impl Component for Mix {
                         {onanalyze}
                         analyze={state.analyze}
                         {onconfig}
+                        routes_icon={Some(routes.icon())}
+                        {onroutes}
                         control_target={target} />
                 }
             }));

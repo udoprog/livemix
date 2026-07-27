@@ -9,6 +9,7 @@ use crate::Global;
 use crate::components::{LineMeter, Toggle};
 use crate::l10n::L10n;
 use crate::state::{Change, Listener};
+use crate::ui::{GraphFilter, OpenWindows, WindowId};
 
 /// A row in a matrix: an external port endpoint. `(node.name identity, node
 /// display label, port.name, object.path)`.
@@ -25,6 +26,7 @@ type LinkLookup = HashMap<(PortId, u32, String, String), GraphLinkId>;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     /// Something this component reads moved.
     Changed,
     AddLink {
@@ -37,6 +39,8 @@ pub(crate) enum Msg {
     RemoveLink(GraphLinkId),
     /// Toggle the detailed live-link view for an external node group.
     ToggleNode(String),
+    /// Narrow this window to one of livemix's own ports.
+    Filter(PortId),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -46,6 +50,13 @@ pub(crate) struct Props {
     /// (external outputs to livemix inputs), `Output` the playback matrix
     /// (livemix outputs to external inputs).
     pub(crate) direction: Direction,
+    /// Show only this port's column, or [`PortId::EMPTY`] for the whole side.
+    ///
+    /// The matrix is as wide as the side has ports, and one strip's wiring is a
+    /// column of it: narrowing to that column is the same act as filtering the
+    /// routing matrix to one bus, and is what the strip's own button asks for.
+    #[prop_or(PortId::EMPTY)]
+    pub(crate) filter_port: PortId,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -58,6 +69,8 @@ pub(crate) struct GraphLinks {
     _graph: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     /// The external node group (by `node.name`) whose live links are expanded.
     selected: Option<String>,
 }
@@ -81,6 +94,11 @@ impl Component for GraphLinks {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
         Self {
             global,
             _global_handle,
@@ -88,21 +106,29 @@ impl Component for GraphLinks {
             _graph,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             selected: None,
         }
     }
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        ctx.props().ready != old.ready || ctx.props().direction != old.direction
+        ctx.props().ready != old.ready
+            || ctx.props().direction != old.direction
+            || ctx.props().filter_port != old.filter_port
     }
 
     #[inline]
-    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
             }
             Msg::Changed => true,
             Msg::ToggleNode(node_name) => {
@@ -129,6 +155,19 @@ impl Component for GraphLinks {
             Msg::RemoveLink(id) => {
                 self.global.remove_graph_link(id);
                 true
+            }
+            Msg::Filter(port) => {
+                // Replaced rather than opened: what a filter names is the
+                // window's identity, and this is the same panel showing less of
+                // the graph, not a second one beside it.
+                let direction = ctx.props().direction;
+
+                self.open_windows.retarget(
+                    WindowId::Graph(GraphFilter::port(direction, ctx.props().filter_port)),
+                    WindowId::Graph(GraphFilter::port(direction, port)),
+                );
+
+                false
             }
         }
     }
@@ -159,9 +198,16 @@ impl Component for GraphLinks {
         // Livemix ports in this view's direction become the columns, one per
         // channel, since each channel of a stereo port is a PipeWire port of
         // its own and is patched separately.
+        // Narrowed to one port when the window is showing one; see
+        // `Props::filter_port`. Still every channel of it, because a stereo
+        // port's two sides are patched separately and showing one of them
+        // would be showing half the wiring.
+        let filter_port = ctx.props().filter_port;
+
         let cols = ports
             .values()
             .filter(|p| p.direction == direction)
+            .filter(|p| filter_port.is_empty() || p.id == filter_port)
             .flat_map(|p| {
                 p.channels()
                     .map(move |channel| (p.id, channel as u32, p.channel_label(channel), p.style))
@@ -451,9 +497,21 @@ impl GraphLinks {
             // it has the whole column to be sticky *in*: a grid item can only
             // travel inside its own grid area, and one confined to row 1 would
             // scroll away with everything else.
+            // Narrows the matrix to this port, in this window. The header spans
+            // every row so that it can be sticky, and so takes no pointer events
+            // itself — the label inside it takes them back, which is also the
+            // only part of the column that looks like a thing to press.
+            let port = *port_id;
+            let onfilter = ctx.link().callback(move |_: MouseEvent| Msg::Filter(port));
+
             items.push(html! {
                 <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1 / -1;")}>
-                    <port style={style.port_style()}>
+                    <port
+                        class="graph-col-filter"
+                        style={style.port_style()}
+                        title={self.l10n.text("graph-filter-port")}
+                        onclick={onfilter}
+                    >
                         {name.clone()}
 
                         <LineMeter

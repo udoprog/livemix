@@ -69,8 +69,9 @@ pub(crate) enum WindowId {
     Plugins(ChainHost),
     /// The routing matrix, showing the part of the graph its filter names.
     Routing(RoutingFilter),
-    /// The links between one side of livemix and the rest of the graph.
-    Graph(Direction),
+    /// The links between one side of livemix and the rest of the graph,
+    /// filtered to the part of it the window is showing.
+    Graph(GraphFilter),
     /// Everything about livemix that is a setting rather than a mix.
     Settings,
     /// What one strip *is*: its name, its layout, its colours, where it meters.
@@ -119,6 +120,36 @@ impl RoutingFilter {
             bus: Some(bus_id),
             ..Self::default()
         }
+    }
+}
+
+/// Which part of one side of the graph a links window is showing.
+///
+/// The window's identity for the same reason a [`RoutingFilter`] is: the links
+/// for one port twice is the window already showing them, and the links for a
+/// different port is a different window. The side is part of it because the two
+/// sides are separate windows — livemix's inputs are wired from the graph, its
+/// outputs to it, and a matrix showing both at once would be two matrices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct GraphFilter {
+    /// Which side of livemix is being wired.
+    pub(crate) direction: Direction,
+    /// Only the links of this port, or [`PortId::EMPTY`] for the whole side.
+    pub(crate) port: PortId,
+}
+
+impl GraphFilter {
+    /// The whole of one side, which is what the status bar opens.
+    pub(crate) fn side(direction: Direction) -> Self {
+        Self {
+            direction,
+            port: PortId::EMPTY,
+        }
+    }
+
+    /// What one port is wired to out in the graph.
+    pub(crate) fn port(direction: Direction, port: PortId) -> Self {
+        Self { direction, port }
     }
 }
 
@@ -243,6 +274,14 @@ pub(crate) enum Press {
     ShowPlugin(PluginId),
     /// Open the edit window on one particular strip.
     ShowConfig(ConfigTarget),
+    /// Replace the pressed window with another, in its place.
+    ///
+    /// What a filter names is the window's identity, so narrowing one to a port
+    /// is not a setting being changed — it is a different window. This is how it
+    /// is nonetheless done *in place*: the old one goes, the new one takes the
+    /// box it was occupying, and what the eye sees is one panel that changed
+    /// what it is showing.
+    Retarget(WindowId),
 }
 
 /// Which of the deliberately-opened windows are open, and how to open one.
@@ -265,6 +304,18 @@ pub(crate) struct OpenWindows {
     /// The strip the edit window was last asked to work on. The same idea as
     /// `focus`, for the window there is only one of.
     config: Option<ConfigTarget>,
+    /// The window a press just replaced, and what replaced it, so the manager
+    /// can hand the new one the box the old one was in. Read once, by the one
+    /// thing that acts on it, like `focus`.
+    retarget: Option<(WindowId, WindowId)>,
+    /// The window the last press asked to *see*, whether or not that press was
+    /// what opened it.
+    ///
+    /// Being open is not the same as being looked at. In the centre the windows
+    /// take turns and only the front one is drawn, so a press naming one that is
+    /// already open behind another did nothing at all until this said which one
+    /// had been asked for.
+    shown: Option<WindowId>,
     press: Callback<(WindowId, Press)>,
     set: Callback<Rc<BTreeSet<WindowId>>>,
 }
@@ -275,6 +326,8 @@ impl OpenWindows {
         revision: u64,
         focus: Option<(ChainHost, PluginId)>,
         config: Option<ConfigTarget>,
+        retarget: Option<(WindowId, WindowId)>,
+        shown: Option<WindowId>,
         press: Callback<(WindowId, Press)>,
         set: Callback<Rc<BTreeSet<WindowId>>>,
     ) -> Self {
@@ -283,9 +336,31 @@ impl OpenWindows {
             revision,
             focus,
             config,
+            retarget,
+            shown,
             press,
             set,
         }
+    }
+
+    /// The window the last press asked to see. See [`Self::shown`].
+    #[inline]
+    fn asked_for(&self) -> Option<WindowId> {
+        self.shown
+    }
+
+    /// Replace one window with another, in its place. See [`Press::Retarget`].
+    #[inline]
+    pub(crate) fn retarget(&self, from: WindowId, to: WindowId) {
+        if from != to {
+            self.press.emit((from, Press::Retarget(to)));
+        }
+    }
+
+    /// What the last press replaced, for whoever has to move the box.
+    #[inline]
+    fn retargeted(&self) -> Option<(WindowId, WindowId)> {
+        self.retarget
     }
 
     /// Open a window, or close it if it is already open.
@@ -411,6 +486,22 @@ impl WindowId {
         }
     }
 
+    /// The same window showing everything, when this one is showing a part.
+    ///
+    /// `None` for a window that is not filtered — either because it already
+    /// shows all of what it is about, or because it has nothing to filter.
+    fn unfiltered(self) -> Option<Self> {
+        match self {
+            WindowId::Routing(filter) if filter != RoutingFilter::default() => {
+                Some(WindowId::Routing(RoutingFilter::default()))
+            }
+            WindowId::Graph(graph) if !graph.port.is_empty() => {
+                Some(WindowId::Graph(GraphFilter::side(graph.direction)))
+            }
+            _ => None,
+        }
+    }
+
     /// The dock a window belongs to when it is docked.
     ///
     /// The centre is for whatever wants the whole of the room: the mixer, which
@@ -460,8 +551,10 @@ impl WindowId {
             WindowId::Config => "adjustments-vertical",
             WindowId::Plugins(_) => "puzzle-piece",
             WindowId::Routing(_) => "arrows-right-left",
-            WindowId::Graph(Direction::Input) => "arrow-right-on-rectangle",
-            WindowId::Graph(Direction::Output) => "arrow-left-on-rectangle",
+            WindowId::Graph(graph) => match graph.direction {
+                Direction::Input => "arrow-right-on-rectangle",
+                Direction::Output => "arrow-left-on-rectangle",
+            },
             WindowId::Settings => "cog-6-tooth",
         }
     }
@@ -484,8 +577,29 @@ impl WindowId {
             WindowId::Rta => l10n.text("window-rta"),
             WindowId::Settings => l10n.text("window-settings"),
             WindowId::Config => l10n.text("window-config"),
-            WindowId::Graph(Direction::Input) => l10n.text("window-graph-inputs"),
-            WindowId::Graph(Direction::Output) => l10n.text("window-graph-outputs"),
+            // Named after the port when it is showing one, the same way a
+            // routing window is: that is what tells two of them apart.
+            WindowId::Graph(graph) => {
+                let side = match graph.direction {
+                    Direction::Input => "window-graph-inputs",
+                    Direction::Output => "window-graph-outputs",
+                };
+
+                if graph.port.is_empty() {
+                    return l10n.text(side);
+                }
+
+                let ports = global.ports().borrow();
+                let name = ports
+                    .get(&graph.port)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("?");
+
+                l10n.msg(
+                    "window-graph-port",
+                    &args([("side", l10n.text(side).as_str()), ("name", name)]),
+                )
+            }
             WindowId::Routing(filter) => {
                 if let Some(bus_id) = filter.bus {
                     let buses = global.buses().borrow();
@@ -732,6 +846,10 @@ struct StoredWindow {
     /// Which part of the graph a routing window is showing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     filter: Option<StoredFilter>,
+    /// Which port a graph links window is showing, if it is showing one rather
+    /// than the whole of its side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<String>,
     /// Whether a window that is opened by a press is open. The RTA's presence
     /// remains derived from whether any mixer strip has analysis enabled and
     /// the mixer is simply always there, so those two are the windows this says
@@ -763,14 +881,21 @@ struct StoredWindow {
 impl StoredWindow {
     fn from_ui(id: WindowId, ui: WinUi, open: bool) -> Self {
         let mut filter = None;
+        let mut port = None;
 
         let (kind, id) = match id {
             WindowId::Mix => (StoredWindowKind::Mix, None),
             WindowId::Rta => (StoredWindowKind::Rta, None),
             WindowId::Settings => (StoredWindowKind::Settings, None),
             WindowId::Config => (StoredWindowKind::Config, None),
-            WindowId::Graph(Direction::Input) => (StoredWindowKind::GraphInputs, None),
-            WindowId::Graph(Direction::Output) => (StoredWindowKind::GraphOutputs, None),
+            WindowId::Graph(graph) => {
+                port = (!graph.port.is_empty()).then(|| graph.port.to_string());
+
+                match graph.direction {
+                    Direction::Input => (StoredWindowKind::GraphInputs, None),
+                    Direction::Output => (StoredWindowKind::GraphOutputs, None),
+                }
+            }
             WindowId::Routing(routing) => {
                 filter = Some(StoredFilter::from_filter(routing));
                 (StoredWindowKind::Routing, None)
@@ -787,6 +912,7 @@ impl StoredWindow {
             kind,
             id,
             filter,
+            port,
             open,
             floating: ui.floating,
             dock: ui.dock,
@@ -811,8 +937,16 @@ impl StoredWindow {
             StoredWindowKind::Rta => WindowId::Rta,
             StoredWindowKind::Settings => WindowId::Settings,
             StoredWindowKind::Config => WindowId::Config,
-            StoredWindowKind::GraphInputs => WindowId::Graph(Direction::Input),
-            StoredWindowKind::GraphOutputs => WindowId::Graph(Direction::Output),
+            // An identifier that no longer parses leaves the window showing the
+            // whole side rather than failing the load; see `StoredFilter`.
+            StoredWindowKind::GraphInputs => WindowId::Graph(GraphFilter {
+                direction: Direction::Input,
+                port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+            }),
+            StoredWindowKind::GraphOutputs => WindowId::Graph(GraphFilter {
+                direction: Direction::Output,
+                port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+            }),
             StoredWindowKind::Routing => {
                 WindowId::Routing(self.filter.unwrap_or_default().into_filter())
             }
@@ -987,6 +1121,9 @@ const MIN_DOCK_WIDTH: f64 = 320.0;
 const MIN_DOCK_HEIGHT: f64 = 120.0;
 const MIN_MAIN_WIDTH: f64 = 240.0;
 const DRAG_THRESHOLD: f64 = 3.0;
+
+/// `MouseEvent::button` for the middle button, which closes a tab.
+const MIDDLE_BUTTON: i16 = 1;
 
 /// The share of the viewport a side dock has before anyone drags it. An
 /// explicit share from the outset rather than a dock sized by what it holds:
@@ -1379,6 +1516,11 @@ pub(crate) enum Msg {
     SelectPlugin(ChainHost, Option<PluginId>),
     /// Point the edit window at a strip, or at nothing.
     AimConfig(Option<ConfigTarget>),
+    /// Replace one window with another, in its place. See [`Press::Retarget`].
+    Retarget(WindowId, WindowId),
+    /// A press that was handled by being ignored — a middle click on a tab,
+    /// which must not become a drag.
+    Nothing,
     /// Toggle a window between docked and floating.
     ToggleFloat(WindowId),
     /// Put a window above the other floating windows.
@@ -1875,10 +2017,11 @@ impl WindowManager {
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
-            WindowId::Graph(direction) => html! {
+            WindowId::Graph(graph) => html! {
                 <GraphLinks
                     ready={ctx.props().ready}
-                    {direction}
+                    direction={graph.direction}
+                    filter_port={graph.port}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
@@ -2060,11 +2203,30 @@ impl WindowManager {
     /// decision made while mixing rather than once — unlocking the surface —
     /// and a cog onto the page holding the rest.
     fn window_tools(&self, ctx: &Context<Self>, id: WindowId) -> Html {
+        let link = ctx.link();
+
+        // A window narrowed to one part of the graph can be widened back to all
+        // of it. In the titlebar because what it clears is the window's own
+        // identity — the filter is *what this window is*, not a setting inside
+        // it — and because a matrix has no row of its height to spare for a
+        // toolbar that is empty most of the time.
+        if let Some(whole) = id.unfiltered() {
+            return html! {
+                <span
+                    class="window-btn"
+                    title={self.l10n.text("window-clear-filter")}
+                    data-test="clear-filter"
+                    onclick={link.callback(move |_: MouseEvent| Msg::Retarget(id, whole))}
+                >
+                    <span class="icon arrows-pointing-out" />
+                </span>
+            };
+        }
+
         if id != WindowId::Mix {
             return html!();
         }
 
-        let link = ctx.link();
         let editing = self.view.editing();
 
         html! {
@@ -2361,25 +2523,41 @@ impl Component for WindowManager {
                     .collect::<Vec<_>>();
                 self.open_windows = open_windows;
 
+                // A window replaced in place hands its box to what replaced it,
+                // which is the whole of what "in place" means: same dock, same
+                // size, same position in it. Done before the placement below, so
+                // the new one is already placed and is not given defaults.
+                if let Some((from, to)) = self.open_windows.retargeted()
+                    && let Some(ui) = self.windows.remove(&from)
+                {
+                    self.windows.insert(to, ui);
+                }
+
                 if should_persist {
+                    // Placed only if it has never been placed. A window that has
+                    // been moved since keeps where it was left.
                     for id in opened {
-                        // Placed only if it has never been placed. A window that
-                        // has been moved since keeps where it was left.
                         if !self.windows.contains_key(&id) {
                             let side = id.default_dock();
                             let docked = self.docked_window_ids(side, Some(id));
                             let index = docked.len();
                             dock_window_at(&mut self.windows, side, docked, id, index);
                         }
+                    }
 
-                        // Brought forward every time, though. Opening a window
-                        // is asking to see it, and in the centre — where windows
-                        // take turns and only the front one is drawn — one that
-                        // opened behind the mixer is a press that did nothing at
-                        // all. Cheap and right everywhere else too: a docked
-                        // panel does not overlap its neighbours, so this only
-                        // ever decides which tab is up and which floating window
-                        // is on top.
+                    // Whatever the press asked to see is brought forward, opened
+                    // by it or not. Being open is not being looked at: in the
+                    // centre the windows take turns, so a press naming one
+                    // already sitting behind another was a press that did
+                    // nothing. A minimized one is restored for the same reason —
+                    // there is no focusing something collapsed to its title.
+                    //
+                    // Right everywhere else too, and cheap: docked panels do not
+                    // overlap, so all this decides is which tab is up and which
+                    // floating window is on top.
+                    if let Some(id) = self.open_windows.asked_for() {
+                        let ui = entry(&mut self.windows, id);
+                        ui.minimized = false;
                         bring_to_front(&mut self.windows, id);
                     }
 
@@ -2417,6 +2595,13 @@ impl Component for WindowManager {
                 self.settings_tab = tab;
                 self.persist_layout();
                 true
+            }
+            Msg::Nothing => false,
+            Msg::Retarget(from, to) => {
+                // Through the same press everything else goes through, so the
+                // open set and the box move together; see `Press::Retarget`.
+                self.open_windows.retarget(from, to);
+                false
             }
             Msg::AimConfig(target) => {
                 if self.config_target == target {
@@ -2933,9 +3118,27 @@ impl Component for WindowManager {
                         // instead. Below the drag threshold nothing is pulled
                         // out and the press is still just a press, which is what
                         // leaves `onclick` doing what it did.
-                        let ondrag = ctx
-                            .link()
-                            .callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Tab, e));
+                        // The middle button closes the tab, as it does everywhere
+                        // else tabs are. Taken on mousedown as well as on the
+                        // click, because the browser's own middle-click gesture
+                        // (autoscroll) starts there and would otherwise be armed
+                        // over the surface — and a middle press is never a drag,
+                        // so this is also what keeps it from starting one.
+                        let ondrag = ctx.link().callback(move |e: MouseEvent| {
+                            if e.button() == MIDDLE_BUTTON {
+                                e.prevent_default();
+                                return Msg::Nothing;
+                            }
+
+                            Msg::DragStart(id, DragFrom::Tab, e)
+                        });
+
+                        let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
+                            (e.button() == MIDDLE_BUTTON && id.closable()).then(|| {
+                                e.prevent_default();
+                                Msg::Close(id)
+                            })
+                        });
 
                         tabs.push(html! {
                             <button
@@ -2944,6 +3147,7 @@ impl Component for WindowManager {
                                 class={classes!("tab", (front == Some(id)).then_some("active"))}
                                 aria-pressed={(front == Some(id)).to_string()}
                                 onmousedown={ondrag}
+                                {onauxclick}
                                 {onclick}
                             >
                                 <span class={classes!("icon", id.icon())} aria-hidden="true" />
@@ -3107,10 +3311,10 @@ mod tests {
     use api::{BusId, ChainHost, Direction, PluginId, PortId};
 
     use super::{
-        Attack, ConfigTarget, DecodedLayout, DockSide, Release, ResizeEdges, RoutingFilter,
-        SettingsTab, WinUi, WindowId, bring_to_front, centered, contained, decode_layout,
-        dock_insertion_index, dock_window_at, docked_height, encode_layout, order_in_dock, resized,
-        resized_dock, resized_dock_height, sort_for_render,
+        Attack, ConfigTarget, DecodedLayout, DockSide, GraphFilter, Release, ResizeEdges,
+        RoutingFilter, SettingsTab, WinUi, WindowId, bring_to_front, centered, contained,
+        decode_layout, dock_insertion_index, dock_window_at, docked_height, encode_layout,
+        order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
     };
 
     fn window() -> WinUi {
@@ -3122,6 +3326,31 @@ mod tests {
             height: 400.0,
             ..WinUi::default()
         }
+    }
+
+    /// A graph window filtered to one port is a *different window* from the one
+    /// showing the whole of that side, so the port it is narrowed to has to
+    /// survive the round trip — otherwise a layout holding both restores two
+    /// copies of the same one.
+    #[test]
+    fn layout_roundtrips_which_port_a_graph_window_is_showing() {
+        let side = WindowId::Graph(GraphFilter::side(Direction::Input));
+        let one = WindowId::Graph(GraphFilter::port(Direction::Input, PortId::new(4)));
+
+        let open = BTreeSet::from([side, one]);
+
+        let payload = encode_layout(
+            &HashMap::from([(side, window()), (one, window())]),
+            &open,
+            Attack::default(),
+            Release::default(),
+            [super::DEFAULT_DOCK_PERCENT; 2],
+            SettingsTab::default(),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(decode_layout(&payload).unwrap().open, open);
     }
 
     #[test]
@@ -3303,7 +3532,7 @@ mod tests {
             WindowId::Rta,
             WindowId::Settings,
             WindowId::Routing(RoutingFilter::default()),
-            WindowId::Graph(Direction::Input),
+            WindowId::Graph(GraphFilter::side(Direction::Input)),
         ] {
             assert!(!id.default_ui().floating);
         }
@@ -3318,8 +3547,8 @@ mod tests {
         for id in [
             WindowId::Mix,
             WindowId::Routing(RoutingFilter::default()),
-            WindowId::Graph(Direction::Input),
-            WindowId::Graph(Direction::Output),
+            WindowId::Graph(GraphFilter::side(Direction::Input)),
+            WindowId::Graph(GraphFilter::side(Direction::Output)),
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }

@@ -23,8 +23,8 @@ use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, Listener, use_changes};
 use crate::ui::{
-    ContextMenu, ErrorBox, LanguageSelector, OpenWindows, Press, RoutingFilter, SessionSelector,
-    WindowId, WindowManager,
+    ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, Press, RoutingFilter,
+    SessionSelector, WindowId, WindowManager,
 };
 
 use self::components::{
@@ -205,6 +205,12 @@ struct App {
     /// The strip the edit window was last pointed at. There is one such window,
     /// so this is one target rather than one per host.
     config_target: Option<ConfigTarget>,
+    /// What the last press replaced with what, so the window manager can hand
+    /// the replacement the box its predecessor was in.
+    retarget: Option<(WindowId, WindowId)>,
+    /// What the last press asked to see, so the manager can bring it forward
+    /// whether or not that press is what opened it.
+    shown: Option<WindowId>,
     /// How every meter behaves, decoded once here rather than in each of the
     /// dozens of meters on screen, and handed down through context.
     meters: MeterConfig,
@@ -354,6 +360,8 @@ impl Component for App {
             open_windows_revision: 0,
             plugin_focus: None,
             config_target: None,
+            retarget: None,
+            shown: None,
             meters: MeterConfig::default(),
             graph: api::GraphConfig::default(),
             mix: MixConfig::default(),
@@ -1037,7 +1045,27 @@ impl Component for App {
                     Press::Show | Press::ShowPlugin(_) | Press::ShowConfig(_) => {
                         open.insert(id);
                     }
+                    // One window becomes another, in the box the first was in.
+                    // The pair is remembered below so the manager can move it.
+                    Press::Retarget(to) => {
+                        open.remove(&id);
+                        open.insert(to);
+                    }
                 }
+
+                self.retarget = match press {
+                    Press::Retarget(to) => Some((id, to)),
+                    _ => None,
+                };
+
+                // What this press asked to see, which is what gets brought
+                // forward. A toggle that has just put a window away asked for
+                // the opposite, so it names nothing.
+                self.shown = match press {
+                    Press::Retarget(to) => Some(to),
+                    Press::Toggle if !open.contains(&id) => None,
+                    _ => Some(id),
+                };
 
                 self.plugin_focus = match (id, press) {
                     (WindowId::Plugins(host), Press::ShowPlugin(plugin_id)) => {
@@ -1123,6 +1151,8 @@ impl Component for App {
             self.open_windows_revision,
             self.plugin_focus,
             self.config_target,
+            self.retarget,
+            self.shown,
             ctx.link().callback(Msg::PressWindow),
             ctx.link().callback(Msg::SetOpenWindows),
         );
@@ -1269,11 +1299,16 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // The icon is the window's own, not this button's: the thing you press and
     // the thing that appears wear the same picture because there is only one
     // answer to what that picture is.
+    // Opens; never closes. These are the four windows with nowhere else to be
+    // asked for, and more than one of them is a normal thing to want up at once
+    // — a press that put the last one away would be spending the button on
+    // undoing itself. A window is closed from its own titlebar, which is where
+    // closing anything else lives too.
     let window_button = |id: WindowId, hint: &'static str| {
         let open = windows.contains(id);
         let onclick = {
             let windows = windows.clone();
-            Callback::from(move |_: MouseEvent| windows.toggle_window(id))
+            Callback::from(move |_: MouseEvent| windows.show(id))
         };
 
         html! {
@@ -1418,8 +1453,16 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             <span class="status-windows">
                 {window_button(WindowId::Settings, "status-settings")}
                 {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
-                {window_button(WindowId::Graph(Direction::Input), "status-graph-inputs")}
-                {window_button(WindowId::Graph(Direction::Output), "status-graph-outputs")}
+                // The whole of each side. A strip's own button opens the same
+                // window narrowed to that strip, which is a different window.
+                {window_button(
+                    WindowId::Graph(GraphFilter::side(Direction::Input)),
+                    "status-graph-inputs",
+                )}
+                {window_button(
+                    WindowId::Graph(GraphFilter::side(Direction::Output)),
+                    "status-graph-outputs",
+                )}
             </span>
 
             // Pushed to the far end of the bar: which session this browser is

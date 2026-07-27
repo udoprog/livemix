@@ -395,7 +395,6 @@ impl<'a> SharedState<'a> {
             sessions.insert(
                 session_id,
                 Session {
-                    id: session_id,
                     name,
                     style: Style::default(),
                 },
@@ -1955,8 +1954,6 @@ pub struct BusOutput {
 /// so a session has no lock-free mirror of anything.
 #[derive(Debug, Clone)]
 pub struct Session {
-    /// The identifier of the session.
-    pub(crate) id: SessionId,
     /// The name the picker lists it under.
     pub(crate) name: String,
     /// The colours it is drawn with, the same pair a mixer strip carries.

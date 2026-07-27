@@ -146,6 +146,40 @@ where
     }
 }
 
+/// Where every member of a run ends up after one of them moves `delta` places
+/// within it, as `(id, order)` pairs.
+///
+/// The same rearrangement the server performs, so that a move applied here as it
+/// is sent lands exactly where the server is about to put it — a reorder is not
+/// a value being set but a whole run being renumbered, and two ends renumbering
+/// it differently is a strip that jumps when the word comes back.
+fn reordered<K>(mut run: Vec<(u32, K)>, id: K, delta: i32) -> Vec<(K, u32)>
+where
+    K: Ord + Copy,
+{
+    let Ok(delta) = isize::try_from(delta) else {
+        return Vec::new();
+    };
+
+    run.sort();
+
+    let Some((from, to)) = run
+        .iter()
+        .position(|(_, k)| *k == id)
+        .map(|at| (at, at.saturating_add_signed(delta)))
+    else {
+        return Vec::new();
+    };
+
+    let moved = run.remove(from);
+    run.insert(to.min(run.len()), moved);
+
+    run.into_iter()
+        .enumerate()
+        .map(|(order, (_, k))| (k, order as u32))
+        .collect()
+}
+
 /// One saved way of looking at the mixer, as the picker lists it.
 ///
 /// Everyone sees every session; what a session is *showing* is only ever the
@@ -1966,6 +2000,32 @@ impl Global {
     /// Move a port by a signed number of places within its own group.
     #[inline]
     pub(crate) fn reorder_port(&self, direction: Direction, port_id: PortId, delta: i32) {
+        // Applied here as it goes; see `set_port_analyze`. A strip only orders
+        // against its own side, which is what the server sorts too.
+        let changed = {
+            let mut ports = self.ports().borrow_mut();
+
+            let run = ports
+                .values()
+                .filter(|port| port.direction == direction)
+                .map(|port| (port.order, port.id))
+                .collect::<Vec<_>>();
+
+            let mut changed = false;
+
+            for (id, order) in reordered(run, port_id, delta) {
+                if let Some(port) = ports.get_mut(&id) {
+                    changed |= set(&mut port.order, Some(order));
+                }
+            }
+
+            changed
+        };
+
+        if changed {
+            self.order_changed();
+        }
+
         self.send(
             Message::UpdatingMix,
             api::ReorderPortRequest {
@@ -1979,6 +2039,31 @@ impl Global {
     /// Move a bus by a signed number of places.
     #[inline]
     pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
+        // See `reorder_port`. Buses are one run, having no sides to order
+        // against.
+        let changed = {
+            let mut buses = self.buses().borrow_mut();
+
+            let run = buses
+                .values()
+                .map(|bus| (bus.order, bus.id))
+                .collect::<Vec<_>>();
+
+            let mut changed = false;
+
+            for (id, order) in reordered(run, bus_id, delta) {
+                if let Some(bus) = buses.get_mut(&id) {
+                    changed |= set(&mut bus.order, Some(order));
+                }
+            }
+
+            changed
+        };
+
+        if changed {
+            self.order_changed();
+        }
+
         self.send(
             Message::UpdatingMix,
             api::ReorderBusRequest { bus_id, delta },

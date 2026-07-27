@@ -116,6 +116,14 @@ pub(crate) struct Props {
     /// Fired when the configuration ("CFG") button is clicked.
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
+    /// The icon of the window this strip's routes button opens, or `None` for a
+    /// strip with no wiring of its own to show. The window's own icon, handed
+    /// down rather than chosen here: see the button it draws.
+    #[prop_or_default]
+    pub(crate) routes_icon: Option<&'static str>,
+    /// Fired when the routes button is clicked.
+    #[prop_or_default]
+    pub(crate) onroutes: Callback<()>,
     /// Whether the sources feeding this strip are on show, when it has any to
     /// show. Only a bus does: it is the one strip other strips are summed into.
     #[prop_or_default]
@@ -388,6 +396,26 @@ impl Component for Slider {
                 <span class="icon adjustments-vertical" />
             </config>
         };
+
+        // Where this strip is wired, beside what it is. The icon is the one the
+        // window that opens wears — an input's own patchbay, an output's, or the
+        // routing matrix for a bus — because a button and the thing it produces
+        // wearing different pictures is the button lying about itself. Which of
+        // the three it is is the surface's to decide, so it arrives as the icon
+        // rather than being worked out again here.
+        let routes = ctx.props().routes_icon.map(|icon| {
+            let onroutes = ctx.props().onroutes.reform(|_: MouseEvent| ());
+
+            html! {
+                <routes
+                    data-test="routes"
+                    title={self.l10n.text("strip-routes")}
+                    onclick={onroutes}
+                >
+                    <span class={classes!("icon", icon)} />
+                </routes>
+            }
+        });
 
         // The strips feeding a bus are revealed from the bus they are all
         // summed into, which is the only strip with anything to reveal. Every
@@ -844,6 +872,7 @@ impl Component for Slider {
                 <channel>{channel}</channel>
 
                 {config}
+                {routes}
                 {sources}
                 {plugins}
                 {chain}

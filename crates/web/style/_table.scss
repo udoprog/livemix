@@ -214,6 +214,19 @@ td, .table-cell {
         z-index: 3;
     }
 
+    // The label inside it takes its presses back: it narrows the matrix to its
+    // own port, and it is also the only part of that whole-column box that looks
+    // like something to press. The box itself stays transparent to the pointer,
+    // or it would be swallowing every cell in the column it lies over.
+    .graph-col-filter {
+        pointer-events: auto;
+        cursor: pointer;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+
     // What the header is drawn on, so the rows passing beneath do not read
     // through the gaps between the diagonal labels. Sticky and full-span for the
     // same reason the headers are.

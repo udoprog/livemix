@@ -19,4 +19,6 @@ mod width;
 pub(crate) use self::width::WidthWatch;
 
 mod window;
-pub(crate) use self::window::{OpenWindows, Press, RoutingFilter, WindowId, WindowManager};
+pub(crate) use self::window::{
+    GraphFilter, OpenWindows, Press, RoutingFilter, WindowId, WindowManager,
+};

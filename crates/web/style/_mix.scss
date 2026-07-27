@@ -186,7 +186,7 @@ slider {
         }
     }
 
-    channel, config, analyze, plugins, sources {
+    channel, config, routes, analyze, plugins, sources {
         height: $input-height;
         border-radius: $border-radius;
         user-select: none;
@@ -593,7 +593,7 @@ workspace {
     height: 100%;
     min-height: 0;
 
-    channel, config, analyze, plugins, sources {
+    channel, config, routes, analyze, plugins, sources {
         @include block-variant($button-color);
     }
 
@@ -612,7 +612,11 @@ workspace {
         @include block-variant($analyze-color, $hover: true);
     }
 
-    config {
+    // What the strip *is*, and where it is wired. A pair of neighbouring
+    // buttons that both open a window about this strip, so they are drawn the
+    // same and told apart by their icons — each of which is the icon of the
+    // window it opens.
+    config, routes {
         cursor: pointer;
         @include block-variant($button-color, $hover: true);
     }
@@ -651,14 +655,14 @@ workspace {
     // A block whose whole label is a glyph: inset it so it reads as a symbol on
     // a button rather than as a filled tile, and paint it in the colour the
     // block's own variant already sets on its text.
-    config, analyze, sources {
+    config, routes, analyze, sources {
         > .icon {
             height: 60%;
             --icon-color: currentColor;
         }
     }
 
-    channel, mute, solo, analyze, config, plugins, sources {
+    channel, mute, solo, analyze, config, routes, plugins, sources {
         display: flex;
         align-items: center;
         justify-content: center;
