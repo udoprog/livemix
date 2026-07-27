@@ -211,6 +211,24 @@ slider {
         }
     }
 
+    // What the strip is, and where it is wired: the same shape `states` gives
+    // mute and solo, and for the same reason. Two presses that each open a
+    // window about this strip belong on one row, not on one each.
+    //
+    // A strip with no wiring of its own to show holds only the cog, which then
+    // takes the whole row — exactly what it did before it had company.
+    windows {
+        display: flex;
+        flex-direction: row;
+        gap: 0.125em;
+
+        > config,
+        > routes {
+            flex: 1 1 0;
+            min-width: 0;
+        }
+    }
+
     // Trim and balance side by side. Two rotaries cost one row between them,
     // where two labelled sliders cost four.
     knobs {

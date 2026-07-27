@@ -552,8 +552,8 @@ impl WindowId {
             WindowId::Plugins(_) => "puzzle-piece",
             WindowId::Routing(_) => "arrows-right-left",
             WindowId::Graph(graph) => match graph.direction {
-                Direction::Input => "arrow-right-on-rectangle",
-                Direction::Output => "arrow-left-on-rectangle",
+                Direction::Input => "arrow-right-end-on-rectangle",
+                Direction::Output => "arrow-right-start-on-rectangle",
             },
             WindowId::Settings => "cog-6-tooth",
         }
@@ -2218,7 +2218,7 @@ impl WindowManager {
                     data-test="clear-filter"
                     onclick={link.callback(move |_: MouseEvent| Msg::Retarget(id, whole))}
                 >
-                    <span class="icon arrows-pointing-out" />
+                    <span class="icon backspace" />
                 </span>
             };
         }

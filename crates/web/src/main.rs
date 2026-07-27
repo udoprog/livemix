@@ -1452,13 +1452,11 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // for.
             <span class="status-windows">
                 {window_button(WindowId::Settings, "status-settings")}
-                {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
-                // The whole of each side. A strip's own button opens the same
-                // window narrowed to that strip, which is a different window.
                 {window_button(
                     WindowId::Graph(GraphFilter::side(Direction::Input)),
                     "status-graph-inputs",
                 )}
+                {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
                 {window_button(
                     WindowId::Graph(GraphFilter::side(Direction::Output)),
                     "status-graph-outputs",

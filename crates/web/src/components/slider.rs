@@ -871,8 +871,15 @@ impl Component for Slider {
                 // what the strip *is*, ahead of anything that shapes it.
                 <channel>{channel}</channel>
 
-                {config}
-                {routes}
+                // What the strip *is* and where it is *wired*, as a pair. Both
+                // open a window about this strip, so they are read together and
+                // drawn together — a row each would be two rows spent saying the
+                // same thing twice.
+                <windows>
+                    {config}
+                    {routes}
+                </windows>
+
                 {sources}
                 {plugins}
                 {chain}
