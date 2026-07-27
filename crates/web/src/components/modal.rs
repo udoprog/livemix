@@ -1,6 +1,7 @@
 use yew::prelude::*;
 
 use crate::l10n::L10n;
+use crate::ui::Help;
 
 /// A centered overlay dialog. Clicking the dimmed backdrop or the close button
 /// fires `on_close`; clicks inside the dialog are contained so they don't close
@@ -9,6 +10,11 @@ use crate::l10n::L10n;
 pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
+    /// What holds for the dialog as a whole rather than for any one of its
+    /// fields, kept beside the title for the same reason a field's explanation
+    /// is kept beside its label.
+    #[prop_or_default]
+    pub(crate) help: Option<AttrValue>,
     pub(crate) children: Children,
     pub(crate) on_close: Callback<()>,
 }
@@ -32,7 +38,13 @@ pub(crate) fn modal(props: &Props) -> Html {
             <div class="modal" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
                 <div class="modal-header">
                     if let Some(ref title) = props.title {
-                        <h2 class="modal-title">{title.clone()}</h2>
+                        <h2 class="modal-title">
+                            {title.clone()}
+
+                            if let Some(ref help) = props.help {
+                                <Help text={help.clone()} />
+                            }
+                        </h2>
                     }
 
                     <button class="modal-close" title={l10n.text("window-close")} onclick={on_button}>

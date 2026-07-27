@@ -1,11 +1,17 @@
 @use 'sass:color';
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // The DSP dialog: the headroom left of a graph cycle, then the times it was
-// worked out from, then one row per health counter (name and value on a line, an
-// explanatory hint beneath), then the reset button.
+// worked out from, then one row per health counter (a name and its value, with
+// what the counter means behind the mark beside the name), then the reset
+// button.
 .dsp-panel {
     .health-row {
+        .health-name {
+            @include helped;
+        }
+
         .health-value {
             font-variant-numeric: tabular-nums;
             font-weight: 600;
@@ -13,6 +19,14 @@
     }
 }
 
+// The counters read as one block rather than as six, set as tightly as the
+// cycle times they sit under, which are the same shape.
+.dsp-counters {
+    gap: 0.2em;
+}
+
+// What is left of a reading once it is not an explanation: a fault to act on,
+// or the reason there is nothing to report yet.
 .hint {
     font-size: 0.85em;
     color: $hint-color;
@@ -102,6 +116,8 @@
 .dsp-heading {
     font-weight: bold;
     color: $heading-color;
+
+    @include helped;
 }
 
 // The glitch count beside the toolbar's DSP icon. Present only when something

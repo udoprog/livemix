@@ -1,7 +1,7 @@
 @use 'variables' as *;
 
 // Reusable anchored popover shell (ContextMenu). The catcher captures outside
-// clicks; the menu box is positioned by the component into the `--cm-*`
+// clicks; the menu box is positioned by `ui::popover` into the `--pop-*`
 // variables and hidden until then to avoid a first-frame flash.
 .context-catcher {
     position: fixed;
@@ -12,8 +12,8 @@
 .context-menu {
     position: fixed;
     z-index: 1;
-    left: var(--cm-left);
-    top: var(--cm-top);
+    left: var(--pop-left);
+    top: var(--pop-top);
     visibility: hidden;
 
     display: flex;

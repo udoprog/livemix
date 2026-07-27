@@ -6,7 +6,8 @@
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
-use crate::error::{CustomContext, Error, ErrorSink, Message};
+use crate::error::ErrorSink;
+use crate::ui::popover;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -39,70 +40,6 @@ pub(crate) struct ContextMenu {
     /// the body's own size, so a change here is the only thing that can shift it.
     placed: Option<(f64, f64)>,
     errors: ErrorSink,
-}
-
-impl ContextMenu {
-    /// Position the popover just below the trigger, clamped to the viewport so it
-    /// stays on-screen without flipping to the far side. We measure the *actual*
-    /// rendered menu rather than guessing its size, so wide layouts are placed
-    /// correctly. The coordinates are written into CSS custom properties, and the
-    /// menu is revealed only once positioned to avoid a first-frame flash in the
-    /// top-left corner.
-    fn place(&self, anchor: &HtmlElement) -> Result<(), Error> {
-        let menu = self
-            .menu
-            .cast::<HtmlElement>()
-            .context(Message::PositioningMenu)?;
-
-        let style = menu.style();
-
-        style
-            .set_property("visibility", "visible")
-            .context(Message::PositioningMenu)?;
-
-        let win = web_sys::window().context(Message::MissingWindow)?;
-
-        let vw = win
-            .inner_width()
-            .ok()
-            .and_then(|v| v.as_f64())
-            .context(Message::ReadingViewport)?;
-
-        let vh = win
-            .inner_height()
-            .ok()
-            .and_then(|v| v.as_f64())
-            .context(Message::ReadingViewport)?;
-
-        let trig = anchor.get_bounding_client_rect();
-        let m = menu.get_bounding_client_rect();
-
-        const GAP: f64 = 4.0;
-        const MARGIN: f64 = 8.0;
-
-        // Line up with the trigger's left edge, then slide left only as much as
-        // needed to keep the whole menu on-screen.
-        let left = trig.left().min(vw - m.width() - MARGIN).max(MARGIN);
-
-        // Prefer below the trigger; flip above if it would overflow the bottom.
-        let top = if trig.bottom() + m.height() + GAP + MARGIN <= vh {
-            trig.bottom() + GAP
-        } else if trig.top() - m.height() - GAP >= MARGIN {
-            trig.top() - m.height() - GAP
-        } else {
-            (vh - m.height() - MARGIN).max(MARGIN)
-        };
-
-        style
-            .set_property("--cm-left", &format!("{left}px"))
-            .context(Message::PositioningMenu)?;
-
-        style
-            .set_property("--cm-top", &format!("{top}px"))
-            .context(Message::PositioningMenu)?;
-
-        Ok(())
-    }
 }
 
 impl Component for ContextMenu {
@@ -144,7 +81,7 @@ impl Component for ContextMenu {
 
         self.placed = Some(size);
 
-        if let Err(e) = self.place(&anchor) {
+        if let Err(e) = popover::place(&anchor, &menu) {
             self.errors.emit(e);
         }
     }

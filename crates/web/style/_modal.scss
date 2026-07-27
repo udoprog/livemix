@@ -1,5 +1,6 @@
 @use 'sass:color';
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // Centered overlay dialog. The backdrop dims the page and closes on click; the
 // dialog itself sits above every other layer (the window dock/floating panels
@@ -42,6 +43,10 @@
     margin: 0;
     font-size: 1.1em;
     color: $heading-color;
+
+    // A dialog-wide note hangs off the title the same way a field's hangs off
+    // its label.
+    @include helped;
 }
 
 .modal-close {

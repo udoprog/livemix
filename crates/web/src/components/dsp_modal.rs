@@ -15,6 +15,7 @@ use crate::Global;
 use crate::components::Modal;
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalHealth, GlobalTimings};
+use crate::ui::Help;
 
 /// Where a cycle time falls against the time a cycle has. The status bar colours
 /// its indicator by this and the dialog colours its bar by it, so the two always
@@ -144,19 +145,20 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
     // Events since the last reset (baseline subtraction).
     let health = timings.health.since(&props.baseline);
 
-    // Each counter gets its value (danger-highlighted when non-zero) and a
-    // translated hint explaining what it means.
+    // Each counter gets its value (danger-highlighted when non-zero) and, behind
+    // the mark beside its name, what having moved at all would mean. A counter
+    // is read by whether it is zero; the paragraph saying why it might not be
+    // is only wanted once it isn't.
     let row = |name: &str, hint: &str, value: u64| {
         let value_color = (value > 0).then_some("text-danger");
 
         html! {
-            <div class="rows health-row">
-                <div class="columns">
-                    <span class="health-name fill">{l10n.text(name)}</span>
-                    <span class={classes!("health-value", value_color)}>{value.to_string()}</span>
-                </div>
-
-                <span class="hint">{l10n.text(hint)}</span>
+            <div class="columns health-row">
+                <span class="health-name fill">
+                    {l10n.text(name)}
+                    <Help text={l10n.text(hint)} />
+                </span>
+                <span class={classes!("health-value", value_color)}>{value.to_string()}</span>
             </div>
         }
     };
@@ -184,27 +186,29 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
         }
     };
 
-    // How much of a cycle the worst one took, and what is known about it. Without
-    // a budget there is no share of anything to report, so the bar stays empty and
-    // says why instead.
-    let (band, worst, hint) = match load {
+    // How much of a cycle the worst one took, and what this particular reading
+    // has to say for itself. What headroom *is* stays behind the mark beside the
+    // heading; a fault and a missing reading are not explanations of the dialog
+    // but reports about the moment, so they are said outright.
+    let (band, worst, state) = match load {
         Some(load) => {
             let band = load.band();
 
-            let hint = match band {
-                // A dialog that says "0% headroom" and leaves it at that has
-                // reported a fault without naming it. This is the one state worth
-                // spending a sentence on what to do about.
-                Band::Over => l10n.msg(
+            // A dialog that says "0% headroom" and leaves it at that has
+            // reported a fault without naming it. This is the one state worth
+            // spending a sentence on what to do about.
+            let state = matches!(band, Band::Over).then(|| {
+                l10n.msg(
                     "dsp-headroom-over",
                     &args([("percent", load.percent()), ("budget", load.budget())]),
-                ),
-                _ => l10n.text("dsp-headroom-hint"),
-            };
+                )
+            });
 
-            (Some(band), Some(load.worst_share()), hint)
+            (Some(band), Some(load.worst_share()), state)
         }
-        None => (None, None, l10n.text("dsp-headroom-unknown")),
+        // Without a budget there is no share of anything to report, so the bar
+        // stays empty and says why instead.
+        None => (None, None, Some(l10n.text("dsp-headroom-unknown"))),
     };
 
     // The bar fills with the load rather than draining with the headroom: a bar
@@ -238,7 +242,10 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
             <div class="rows dsp-panel">
                 <div class="rows dsp-headroom">
                     <div class="columns">
-                        <span class="dsp-heading fill">{l10n.text("dsp-headroom")}</span>
+                        <span class="dsp-heading fill">
+                            {l10n.text("dsp-headroom")}
+                            <Help text={l10n.text("dsp-headroom-hint")} />
+                        </span>
                         <span class={classes!("dsp-headroom-value", band.map(Band::text))}>
                             {headroom}
                         </span>
@@ -258,7 +265,9 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
                         />
                     </div>
 
-                    <span class="hint">{hint}</span>
+                    if let Some(state) = state {
+                        <span class="hint">{state}</span>
+                    }
                 </div>
 
                 <div class="rows dsp-timings">
@@ -274,12 +283,16 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
 
                 <span class="dsp-heading">{l10n.text("dsp-health")}</span>
 
-                {row("dsp-health-input-xruns", "dsp-health-input-xruns-hint", health.input_xruns)}
-                {row("dsp-health-output-xruns", "dsp-health-output-xruns-hint", health.output_xruns)}
-                {row("dsp-health-input-size", "dsp-health-input-size-hint", health.input_size_mismatch)}
-                {row("dsp-health-output-size", "dsp-health-output-size-hint", health.output_size_mismatch)}
-                {row("dsp-health-output-stalled", "dsp-health-output-stalled-hint", health.output_stalled)}
-                {row("dsp-health-output-inactive", "dsp-health-output-inactive-hint", health.output_inactive)}
+                // Set as tightly as the cycle times above, which they are now
+                // the same shape as: a name, and the one number that matters.
+                <div class="rows dsp-counters">
+                    {row("dsp-health-input-xruns", "dsp-health-input-xruns-hint", health.input_xruns)}
+                    {row("dsp-health-output-xruns", "dsp-health-output-xruns-hint", health.output_xruns)}
+                    {row("dsp-health-input-size", "dsp-health-input-size-hint", health.input_size_mismatch)}
+                    {row("dsp-health-output-size", "dsp-health-output-size-hint", health.output_size_mismatch)}
+                    {row("dsp-health-output-stalled", "dsp-health-output-stalled-hint", health.output_stalled)}
+                    {row("dsp-health-output-inactive", "dsp-health-output-inactive-hint", health.output_inactive)}
+                </div>
 
                 <button class="btn" onclick={props.on_reset.reform(|_: MouseEvent| ())}>
                     {l10n.text("dsp-reset")}

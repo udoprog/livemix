@@ -19,6 +19,15 @@
     }
 }
 
+// A label that carries its own explanation. The question mark sits immediately
+// after the text, so it is read as part of the label rather than lining up in a
+// column of its own away from it.
+@mixin helped {
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+}
+
 @mixin block-margin($margin) {
     margin-bottom: $margin;
     margin-top: $margin;

@@ -1,8 +1,13 @@
+mod popover;
+
 mod context_menu;
 pub(crate) use self::context_menu::ContextMenu;
 
 mod error_box;
 pub(crate) use self::error_box::ErrorBox;
+
+mod help;
+pub(crate) use self::help::Help;
 
 mod language_selector;
 pub(crate) use self::language_selector::LanguageSelector;

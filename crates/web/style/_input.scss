@@ -103,6 +103,8 @@ input {
 .form-field > .form-label {
     grid-column: 1;
     justify-self: start;
+
+    @include helped;
 }
 
 // A field with nothing to name takes the whole width rather than leaving an
@@ -124,6 +126,65 @@ input {
 .form-hint {
     font-size: 0.8em;
     color: color.scale($text-color, $lightness: -25%);
+}
+
+// The mark that holds a field's explanation. Dimmed until it is wanted: one
+// sits in nearly every label, and a column of bright marks would compete with
+// the labels they belong to. Sized from the label's own text rather than from
+// the row, so it stays proportional to the word it explains.
+.form-help {
+    display: inline-flex;
+    align-items: center;
+    cursor: help;
+    opacity: 0.5;
+
+    .icon {
+        height: 1em;
+    }
+
+    &:hover,
+    &:focus-visible {
+        opacity: 1;
+    }
+
+    // Reaching the mark by keyboard is what opens it, so the ring is shown only
+    // then; a pointer opening one would otherwise leave a ring behind it.
+    &:focus {
+        outline: none;
+    }
+
+    &:focus-visible {
+        outline: 1px solid $primary-color;
+        outline-offset: 1px;
+        border-radius: 50%;
+    }
+}
+
+// Positioned by `ui::popover` into the `--pop-*` variables and hidden until
+// then, exactly as the context menu is. It has to clear the dialog it explains,
+// which is the only place one is ever raised from.
+.form-help-bubble {
+    position: fixed;
+    z-index: 1200;
+    left: var(--pop-left);
+    top: var(--pop-top);
+    visibility: hidden;
+
+    width: max-content;
+    max-width: min(28rem, calc(100vw - 16px));
+    padding: 0.6em 0.75em;
+
+    // The label it hangs off is bold and set in the heading colour; the
+    // sentence inside is neither.
+    font-size: 0.8em;
+    font-weight: normal;
+    color: $text-color;
+    cursor: default;
+
+    background: $input-background;
+    border: 1px solid $table-border;
+    border-radius: $border-radius;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
 .form-range {

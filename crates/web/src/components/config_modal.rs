@@ -10,6 +10,7 @@ use yew::prelude::*;
 use crate::components::{ButtonLink, ChannelSelect, ColorInput, ControlGroups, KindSelect, Modal};
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::ui::Help;
 use crate::{Global, Route, gain};
 
 /// What a [`ConfigModal`] configures. Reused wherever a bus link or a port is
@@ -277,9 +278,11 @@ impl Component for ConfigModal {
 
             html! {
                 <div class="form-field">
-                    <label class="form-label">{self.l10n.text("config-trim")}</label>
+                    <label class="form-label">
+                        {self.l10n.text("config-trim")}
+                        <Help text={self.l10n.text("config-trim-hint")} />
+                    </label>
                     {trim_control(&self.l10n, trim, on_trim)}
-                    <span class="form-hint">{self.l10n.text("config-trim-hint")}</span>
                 </div>
             }
         });
@@ -289,9 +292,11 @@ impl Component for ConfigModal {
 
             html! {
                 <div class="form-field">
-                    <label class="form-label">{self.l10n.text("config-insertion")}</label>
+                    <label class="form-label">
+                        {self.l10n.text("config-insertion")}
+                        <Help text={self.l10n.text("config-insertion-hint")} />
+                    </label>
                     {insertion_toggle(insertion, on_insertion)}
-                    <span class="form-hint">{self.l10n.text("config-insertion-hint")}</span>
                 </div>
             }
         });
@@ -344,13 +349,13 @@ impl Component for ConfigModal {
 
                 html! {
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-channel")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-channel")}
+                            <Help text={self.l10n.text("config-channel-hint")} />
+                        </label>
                         <div class="form-options">
                             <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
                         </div>
-                        <span class="form-hint">
-                            {self.l10n.text("config-channel-hint")}
-                        </span>
                     </div>
                 }
             });
@@ -370,25 +375,25 @@ impl Component for ConfigModal {
             let colour_fields = html! {
                 <>
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-colour")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-colour")}
+                            <Help text={self.l10n.msg("config-colour-hint", &args([("noun", noun.as_str())]))} />
+                        </label>
                         <ColorInput
                             value={id.style.color}
                             onchange={oncolor}
                             title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
-                        <span class="form-hint">
-                            {self.l10n.msg("config-colour-hint", &args([("noun", noun.as_str())]))}
-                        </span>
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-text-colour")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-text-colour")}
+                            <Help text={self.l10n.msg("config-text-colour-hint", &args([("noun", noun.as_str())]))} />
+                        </label>
                         <ColorInput
                             value={id.style.text_color}
                             onchange={ontextcolor}
                             title={self.l10n.msg("config-text-colour-title", &args([("noun", noun.as_str())]))} />
-                        <span class="form-hint">
-                            {self.l10n.msg("config-text-colour-hint", &args([("noun", noun.as_str())]))}
-                        </span>
                     </div>
                 </>
             };
@@ -413,11 +418,13 @@ impl Component for ConfigModal {
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-layout")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-layout")}
+                            <Help text={layout_hint} />
+                        </label>
                         <div class="btn-group">
                             <KindSelect value={id.kind} onchange={onkind} />
                         </div>
-                        <span class="form-hint">{layout_hint}</span>
                     </div>
 
                     {channel_field}
@@ -438,9 +445,11 @@ impl Component for ConfigModal {
                     {identity_fields}
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-meter")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-meter")}
+                            <Help text={meter_hint} />
+                        </label>
                         {meter_toggle}
-                        <span class="form-hint">{meter_hint}</span>
                     </div>
 
                     {trim_field}
@@ -450,9 +459,11 @@ impl Component for ConfigModal {
                     // like any other, so it is set here rather than from a menu
                     // hanging off the strip.
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-control-groups")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-control-groups")}
+                            <Help text={self.l10n.text("config-control-groups-hint")} />
+                        </label>
                         <ControlGroups target={ctx.props().target.control_target()} />
-                        <span class="form-hint">{self.l10n.text("config-control-groups-hint")}</span>
                     </div>
                 </div>
             </Modal>
@@ -536,6 +547,19 @@ impl ConfigModal {
         let noun = self.l10n.text(noun_key);
         let heading = self.l10n.text(&format!("{noun_key}-heading"));
 
+        let cascade = self
+            .l10n
+            .msg("config-remove-cascade", &args([("noun", noun.as_str())]));
+
+        // What removal takes with it is behind the mark like every other
+        // explanation, but once the button is armed it is the question being
+        // answered, so it is said outright for as long as it is.
+        let armed_cascade = self.arm_remove.then(|| {
+            html! {
+                <span class="form-hint">{cascade.clone()}</span>
+            }
+        });
+
         let remove = if self.arm_remove {
             let onconfirm = ctx.link().callback(|_: MouseEvent| Msg::RemoveTarget);
             let oncancel = ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(false));
@@ -577,7 +601,10 @@ impl ConfigModal {
 
         html! {
             <div class="form-field">
-                <label class="form-label">{heading}</label>
+                <label class="form-label">
+                    {heading}
+                    <Help text={cascade} />
+                </label>
                 <div class="btn-group">
                     <ButtonLink
                         to={routes}
@@ -588,9 +615,7 @@ impl ConfigModal {
                     </ButtonLink>
                     {remove}
                 </div>
-                <span class="form-hint">
-                    {self.l10n.msg("config-remove-cascade", &args([("noun", noun.as_str())]))}
-                </span>
+                {armed_cascade}
             </div>
         }
     }

@@ -20,7 +20,7 @@ use crate::Global;
 use crate::components::Modal;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, Help};
 
 pub(crate) enum Msg {
     SetGlobal(Global),
@@ -284,12 +284,19 @@ impl Component for ClockConfigModal {
         let wanted = config.quantum;
 
         html! {
-            <Modal title={self.l10n.text("clock-title")} on_close={ctx.props().on_close.clone()}>
+            <Modal
+                title={self.l10n.text("clock-title")}
+                help={self.l10n.text("clock-global-hint")}
+                on_close={ctx.props().on_close.clone()}
+            >
                 <div class="form">
                     {readings}
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("clock-wanted")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("clock-wanted")}
+                            <Help text={self.wanted_hint(wanted, clock.rate)} />
+                        </label>
                         <button
                             ref={self.sizes_anchor.clone()}
                             type="button"
@@ -301,17 +308,18 @@ impl Component for ClockConfigModal {
                             <span class="fill">{size_label}</span>
                             <span class="icon chevron-down" />
                         </button>
-                        <span class="form-hint">{self.wanted_hint(wanted, clock.rate)}</span>
                         {sizes}
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("clock-enforce")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("clock-enforce")}
+                            <Help text={self.l10n.text("clock-enforce-hint")} />
+                        </label>
                         <div class="form-toggle-group">
                             {enforce_off}
                             {enforce_on}
                         </div>
-                        <span class="form-hint">{self.l10n.text("clock-enforce-hint")}</span>
                     </div>
 
                     <div class="form-field">
@@ -332,7 +340,6 @@ impl Component for ClockConfigModal {
                             {self.l10n.text("clock-apply")}
                         </button>
 
-                        <span class="form-hint">{self.l10n.text("clock-global-hint")}</span>
                         {unavailable}
                     </div>
                 </div>

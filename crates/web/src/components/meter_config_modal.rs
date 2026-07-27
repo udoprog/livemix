@@ -13,6 +13,7 @@ use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::meter::MeterConfig;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::L10n;
+use crate::ui::Help;
 
 pub(crate) enum Msg {
     SetWs(ws::Handle),
@@ -149,27 +150,35 @@ impl Component for MeterConfigModal {
         );
 
         html! {
-            <Modal title={self.l10n.text("meters-title")} on_close={ctx.props().on_close.clone()}>
+            <Modal
+                title={self.l10n.text("meters-title")}
+                help={self.l10n.text("meters-global-hint")}
+                on_close={ctx.props().on_close.clone()}
+            >
                 <div class="form">
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("meters-attack")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("meters-attack")}
+                            <Help text={self.l10n.text("meters-attack-hint")} />
+                        </label>
                         {attack}
-                        <span class="form-hint">{self.l10n.text("meters-attack-hint")}</span>
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("meters-release")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("meters-release")}
+                            <Help text={self.l10n.text("meters-release-hint")} />
+                        </label>
                         {release}
-                        <span class="form-hint">{self.l10n.text("meters-release-hint")}</span>
                     </div>
 
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("meters-peak")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("meters-peak")}
+                            <Help text={self.l10n.text("meters-peak-hint")} />
+                        </label>
                         {peak}
-                        <span class="form-hint">{self.l10n.text("meters-peak-hint")}</span>
                     </div>
-
-                    <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
                 </div>
             </Modal>
         }
