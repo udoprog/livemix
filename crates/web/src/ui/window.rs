@@ -457,7 +457,7 @@ impl WindowId {
         match self {
             WindowId::Mix => "adjustments-vertical",
             WindowId::Rta => "chart-bar",
-            WindowId::Config => "pencil-square",
+            WindowId::Config => "adjustments-vertical",
             WindowId::Plugins(_) => "puzzle-piece",
             WindowId::Routing(_) => "arrows-right-left",
             WindowId::Graph(Direction::Input) => "arrow-right-on-rectangle",
@@ -2350,20 +2350,36 @@ impl Component for WindowManager {
             Msg::SetOpenWindows(open_windows) => {
                 let should_persist =
                     self.open_windows.persistence_revision() != open_windows.persistence_revision();
-                let new_windows = open_windows
+                // Everything that has just been opened, whether or not it has
+                // ever been placed. The two are not the same question, and
+                // answering only the first is what made a window that had been
+                // opened once before open behind whatever was in front of it.
+                let opened = open_windows
                     .open_windows()
                     .difference(self.open_windows.open_windows())
                     .copied()
-                    .filter(|id| !self.windows.contains_key(id))
                     .collect::<Vec<_>>();
                 self.open_windows = open_windows;
 
                 if should_persist {
-                    for id in new_windows {
-                        let side = id.default_dock();
-                        let docked = self.docked_window_ids(side, Some(id));
-                        let index = docked.len();
-                        dock_window_at(&mut self.windows, side, docked, id, index);
+                    for id in opened {
+                        // Placed only if it has never been placed. A window that
+                        // has been moved since keeps where it was left.
+                        if !self.windows.contains_key(&id) {
+                            let side = id.default_dock();
+                            let docked = self.docked_window_ids(side, Some(id));
+                            let index = docked.len();
+                            dock_window_at(&mut self.windows, side, docked, id, index);
+                        }
+
+                        // Brought forward every time, though. Opening a window
+                        // is asking to see it, and in the centre — where windows
+                        // take turns and only the front one is drawn — one that
+                        // opened behind the mixer is a press that did nothing at
+                        // all. Cheap and right everywhere else too: a docked
+                        // panel does not overlap its neighbours, so this only
+                        // ever decides which tab is up and which floating window
+                        // is on top.
                         bring_to_front(&mut self.windows, id);
                     }
 

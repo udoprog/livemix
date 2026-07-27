@@ -1648,7 +1648,10 @@ impl<'a> SharedState<'a> {
             },
         );
 
-        self.notify(ClientEvent::GraphLinkUpdated(id));
+        // Reported to whoever asked as well; see `notify_created`. Livemix names
+        // the link, so the client that asked for one has nothing to put in its
+        // own model until it is told what the link is called.
+        self.notify_created(ClientEvent::GraphLinkUpdated(id));
     }
 
     /// Remove a persistent graph link.

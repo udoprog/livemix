@@ -88,10 +88,6 @@ td, .table-cell {
     }
 }
 
-.table-routing {
-    margin-top: calc($padding * 4);
-}
-
 .table {
     display: table;
 
@@ -141,7 +137,6 @@ td, .table-cell {
     grid-template-rows: $diagonal-header-height;
     // Port rows stay ~3em; an expanded group's inline detail row grows to fit.
     grid-auto-rows: minmax(3em, auto);
-    margin-top: calc($padding * 4);
     gap: 0.5em;
 
     // Background tint painted behind a whole node group. Sits under the

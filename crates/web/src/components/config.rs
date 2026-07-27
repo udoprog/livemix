@@ -600,7 +600,7 @@ impl Config {
                         onclick={ctx.link().callback(move |()| Msg::ShowRoutes(routes))}
                         title={self.l10n.msg("config-routes-hint", &args([("noun", noun.as_str())]))}
                     >
-                        <span class="icon link" />
+                        <span class="icon arrows-right-left" />
                         <span>{self.l10n.text("config-routes")}</span>
                     </ButtonLink>
                     {remove}

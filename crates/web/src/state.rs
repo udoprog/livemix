@@ -1567,12 +1567,37 @@ impl Global {
         // Applied here as it goes; see `set_port_analyze`. A crosspoint in the
         // matrix is a control whose whole appearance is the value it is setting,
         // so one that does not reach this copy is a cell that will not toggle.
-        let changed = self
-            .buses()
-            .borrow_mut()
-            .get_mut(&bus_id)
-            .and_then(|bus| bus.inputs.get_mut(&from_port))
-            .is_some_and(|input| set(&mut input.channels, Some(channels)));
+        //
+        // The route is *created* if it is not there yet, exactly as the server
+        // does it — ticking a cell on a pairing that has never been routed is
+        // the ordinary way to make a route, and a lookup that gave up when it
+        // found nothing was a new link appearing everywhere except here.
+        //
+        // The source's width is read before the buses are borrowed, because it
+        // comes from the ports.
+        let from = self
+            .ports()
+            .borrow()
+            .get(&from_port)
+            .map_or(1, |port| port.kind.channels());
+
+        let changed = match self.buses().borrow_mut().get_mut(&bus_id) {
+            Some(bus) => {
+                let to = bus.kind.channels();
+                let input = bus.inputs.entry(from_port).or_default();
+
+                // Whether the route carries anything is the map's to say, not a
+                // flag of its own; an unset map routes everything, so it has to
+                // be resolved before it can be asked. The server decides it the
+                // same way, from the same two widths.
+                let enabled = !channels.resolve(from, to).is_empty(from, to);
+
+                // Both, always: `|` rather than `||`, or a map that changed
+                // while the flag did not would go unannounced.
+                set(&mut input.channels, Some(channels)) | set(&mut input.enabled, Some(enabled))
+            }
+            None => false,
+        };
 
         if changed {
             self.bus_changed(Change::One(bus_id));
@@ -1596,13 +1621,16 @@ impl Global {
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        // See `set_bus_input_channels`.
-        let changed = self
-            .buses()
-            .borrow_mut()
-            .get_mut(&bus_id)
-            .and_then(|bus| bus.outputs.get_mut(&to_port))
-            .is_some_and(|output| set(&mut output.channels, Some(channels)));
+        // See `set_bus_input_channels`, including the creation. A destination
+        // carries no fader and no enabled flag — the map is the whole of what it
+        // is, so an empty one delivers nothing and there is nothing else to set.
+        let changed = match self.buses().borrow_mut().get_mut(&bus_id) {
+            Some(bus) => set(
+                &mut bus.outputs.entry(to_port).or_default().channels,
+                Some(channels),
+            ),
+            None => false,
+        };
 
         if changed {
             self.bus_changed(Change::One(bus_id));
@@ -1648,6 +1676,13 @@ impl Global {
     /// Drop a link to a port out in the graph.
     #[inline]
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
+        // Gone here as it goes; see `remove_port`. Adding one is the other way
+        // round — the server names the link, so it is reported back rather than
+        // applied here; see `add_graph_link`.
+        if self.graph_links().borrow_mut().remove(&id).is_some() {
+            self.graph_changed();
+        }
+
         self.send(
             Message::UpdatingGraphLinks,
             api::RemoveGraphLinkRequest { id },
