@@ -142,9 +142,6 @@ struct Series {
     name: String,
     color: &'static str,
     db: Vec<f32>,
-    /// The engaged equalizers shaping this trace, drawn over it in the same
-    /// colour so it is obvious which spectrum a curve belongs to.
-    equalizers: Vec<crate::state::Plugin>,
 }
 
 /// One native logarithmic range and its exact horizontal extent.
@@ -462,23 +459,17 @@ impl Component for Rta {
         // Hover position is a fraction across the plot width (0..1), or None.
         let hover = self.hover;
 
-        // Collect the analyzed targets, in a stable order, with a display name and
-        // the chain whose equalizers shape them, which is what the response
-        // overlay is drawn from.
-        let mut targets: Vec<(SampleTarget, String, Option<ChainHost>)> = Vec::new();
+        // Collect the analyzed targets, in a stable order, with a display name.
+        let mut targets: Vec<(SampleTarget, String)> = Vec::new();
         if let Some(target) = ctx.props().target {
-            targets.push((target, target_name(global, &self.l10n, target), None));
+            targets.push((target, target_name(global, &self.l10n, target)));
         } else {
             let ports = global.ports().borrow();
             let buses = global.buses().borrow();
 
             for p in ports.values() {
                 if p.analyze {
-                    targets.push((
-                        SampleTarget::Port { id: p.id },
-                        p.name.clone(),
-                        Some(ChainHost::Port { id: p.id }),
-                    ));
+                    targets.push((SampleTarget::Port { id: p.id }, p.name.clone()));
                 }
             }
 
@@ -487,11 +478,7 @@ impl Component for Rta {
                 // toggles, so one can be examined without the rest of the bus
                 // drawing traces beside it.
                 if b.analyze {
-                    targets.push((
-                        SampleTarget::Bus { id: b.id },
-                        b.name.clone(),
-                        Some(ChainHost::Bus { id: b.id }),
-                    ));
+                    targets.push((SampleTarget::Bus { id: b.id }, b.name.clone()));
                 }
 
                 // Sort links for a stable trace order across frames.
@@ -510,10 +497,7 @@ impl Component for Rta {
                         None => b.name.clone(),
                     };
 
-                    // A route is a signal on its way into the bus, not a chain
-                    // host of its own: what shapes it is the source's chain and the
-                    // bus's, which are already drawn against their own traces.
-                    targets.push((SampleTarget::BusInput { bus: b.id, port }, name, None));
+                    targets.push((SampleTarget::BusInput { bus: b.id, port }, name));
                 }
             }
         }
@@ -524,9 +508,9 @@ impl Component for Rta {
         // Expand each target into one entry per channel it published, so a stereo
         // source draws a trace per side rather than being summarized by one. The
         // channel count comes from the frame itself, so it always matches the data.
-        let traces: Vec<(SampleTarget, usize, String, Option<ChainHost>)> = targets
+        let traces: Vec<(SampleTarget, usize, String)> = targets
             .iter()
-            .flat_map(|(target, name, host)| {
+            .flat_map(|(target, name)| {
                 let channels = borrow.spectrum_channels(*target);
 
                 (0..channels).map(move |channel| {
@@ -539,12 +523,7 @@ impl Component for Rta {
                         name.clone()
                     };
 
-                    // Both sides of a stereo target share one chain, so only the
-                    // first draws its response; two identical curves on top of
-                    // each other would just look like one thicker one.
-                    let host = (channel == 0).then_some(*host).flatten();
-
-                    (*target, channel, name, host)
+                    (*target, channel, name)
                 })
             })
             .collect();
@@ -609,7 +588,7 @@ impl Component for Rta {
         let series: Vec<Series> = traces
             .iter()
             .enumerate()
-            .filter_map(|(i, (target, channel, name, host))| {
+            .filter_map(|(i, (target, channel, name))| {
                 let magnitudes = borrow.spectrum(*target, *channel)?;
 
                 if magnitudes.len() < 3 {
@@ -626,24 +605,10 @@ impl Component for Rta {
                     .collect();
                 let db = displayed.apply((*target, *channel), incoming, elapsed, ballistics);
 
-                // The equalizers shaping this trace, so their response can be drawn
-                // over the spectrum they produced it from.
-                let equalizers = host
-                    .map(|host| {
-                        global
-                            .plugins()
-                            .borrow()
-                            .equalizers(host)
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-
                 Some(Series {
                     name: name.clone(),
                     color: PALETTE[i % PALETTE.len()],
                     db,
-                    equalizers,
                 })
             })
             .collect();
@@ -753,22 +718,12 @@ impl Component for Rta {
             }
         });
 
-        // The equalizer curves of every analyzed channel, laid over the spectra they
-        // shape. Drawn after the traces so a curve is never hidden behind one.
-        let source_overlays = series
-            .iter()
-            .filter(|s| !s.equalizers.is_empty())
-            .map(|s| {
-                html! {
-                    <EqOverlay
-                        plugins={s.equalizers.clone()}
-                        rate={sample_rate as f32}
-                        view={view}
-                        color={s.color.to_owned()}
-                    />
-                }
-            })
-            .collect::<Html>();
+        // Only what the owner handed down, which is the equalizer editor's own
+        // curve over its own spectrum. The analyzer window draws none: it is
+        // there to show what the signal *is*, and every analyzed channel's chain
+        // laid over it made it a picture of what several unrelated equalizers
+        // are doing instead — a wall of curves belonging to strips you were not
+        // looking at, in colours that only meant which trace they came from.
         let explicit_overlay = (!ctx.props().equalizers.is_empty()).then(|| {
             html! {
                 <EqOverlay
@@ -911,7 +866,7 @@ impl Component for Rta {
         let sources = ctx.props().target.is_none().then(|| {
             let rows = targets
                 .iter()
-                .map(|(target, name, _)| {
+                .map(|(target, name)| {
                     let target = *target;
 
                     // The swatch is the colour of the source's first trace, so a
@@ -985,7 +940,6 @@ impl Component for Rta {
                         { for db_grid }
                         { freq_grid }
                         { for bars }
-                        { source_overlays }
                         { explicit_overlay }
                         { cursor }
                     </svg>

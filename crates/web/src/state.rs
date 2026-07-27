@@ -606,13 +606,6 @@ impl Plugins {
             .iter()
             .filter(move |p| p.insertion.is_post_fader() == insertion.is_post_fader())
     }
-
-    /// Every engaged equalizer on a host, which is what the analyzer overlays.
-    pub(crate) fn equalizers(&self, host: ChainHost) -> impl Iterator<Item = &Plugin> {
-        self.chain(host)
-            .iter()
-            .filter(|p| p.enabled && p.kind == PluginKind::Eq)
-    }
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.

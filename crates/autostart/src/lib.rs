@@ -32,6 +32,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
+pub mod desktop;
 mod platform;
 
 /// What autostart looks like right now.

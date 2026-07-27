@@ -311,6 +311,7 @@ window-graph-outputs = Outputs
 window-graph-port = { $side } · { $name }
 window-settings = Settings
 window-config = Edit
+window-config-target = Edit · { $name }
 window-fx-port = FX · { $direction } · { $name }
 window-fx-bus = FX · { $name }
 window-clear-filter = Show everything

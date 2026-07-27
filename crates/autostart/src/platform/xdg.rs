@@ -21,12 +21,11 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::desktop::{escape, exec};
 use crate::{Autostart, Status};
 
 /// Characters which end an argument unless it is quoted, per the Desktop Entry
 /// specification's Exec grammar.
-const RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`";
-
 pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     let path = path(autostart)?;
 
@@ -174,111 +173,9 @@ fn is_enabled(contents: &str) -> bool {
     true
 }
 
-/// An argument vector as an `Exec` value.
-///
-/// Two layers of escaping apply and the order is not a matter of taste: a value
-/// is unescaped by the desktop-entry rules first, and only what comes out of
-/// that is split into arguments. So the quoting goes on first and the value
-/// escaping goes on over the top of it.
-fn exec(argv: &[String]) -> String {
-    let mut command = String::new();
-
-    for arg in argv {
-        if !command.is_empty() {
-            command.push(' ');
-        }
-
-        command.push_str(&quote(arg));
-    }
-
-    escape(&command)
-}
-
-/// Quote one argument so that the `Exec` parser sees it whole.
-fn quote(arg: &str) -> String {
-    // `%` introduces a field code, and is written twice to mean one of itself.
-    let arg = arg.replace('%', "%%");
-
-    if !arg.is_empty() && !arg.contains(|c: char| RESERVED.contains(c)) {
-        return arg;
-    }
-
-    let mut out = String::with_capacity(arg.len() + 2);
-    out.push('"');
-
-    for c in arg.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
-        }
-
-        out.push(c);
-    }
-
-    out.push('"');
-    out
-}
-
-/// Escape a desktop-entry value.
-fn escape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str(r"\\"),
-            '\n' => out.push_str(r"\n"),
-            '\t' => out.push_str(r"\t"),
-            '\r' => out.push_str(r"\r"),
-            c => out.push(c),
-        }
-    }
-
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{escape, exec, is_enabled, quote};
-
-    #[test]
-    fn plain_arguments_are_left_alone() {
-        assert_eq!(quote("/usr/bin/livemix"), "/usr/bin/livemix");
-        assert_eq!(quote("--bind"), "--bind");
-        assert_eq!(
-            exec(&[String::from("/usr/bin/livemix"), String::from("--bind")]),
-            "/usr/bin/livemix --bind"
-        );
-    }
-
-    /// A path with a space in it is the case this exists for, and the one a
-    /// developer running out of a source tree is most likely to hit.
-    #[test]
-    fn arguments_needing_quotes_get_them() {
-        assert_eq!(
-            quote("/home/me/my mixer/livemix"),
-            "\"/home/me/my mixer/livemix\""
-        );
-        assert_eq!(quote(""), "\"\"");
-    }
-
-    /// The quoting goes on before the value escaping, so a backslash introduced
-    /// by the former is escaped by the latter.
-    #[test]
-    fn quoting_is_escaped_by_the_value_layer() {
-        assert_eq!(quote(r#"a"b"#), r#""a\"b""#);
-        assert_eq!(exec(&[String::from(r#"a"b"#)]), r#""a\\"b""#);
-    }
-
-    /// A literal percent has to survive the field-code parser.
-    #[test]
-    fn percent_is_doubled() {
-        assert_eq!(quote("100%"), "100%%");
-    }
-
-    #[test]
-    fn values_escape_their_separators() {
-        assert_eq!(escape("one\ntwo"), r"one\ntwo");
-        assert_eq!(escape(r"back\slash"), r"back\\slash");
-    }
+    use super::is_enabled;
 
     /// Both of the ways a desktop turns an entry off, and the case where it has
     /// left it on.

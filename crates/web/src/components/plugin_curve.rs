@@ -279,12 +279,22 @@ pub(crate) struct OverlayProps {
 /// of stops is already indistinguishable from the curve itself.
 const PASS_SHADE_STOPS: usize = 12;
 
-/// The attenuation at which a pass filter's shading is fully opaque.
+/// The attenuation at which a pass filter's shading reaches its darkest.
 ///
 /// Not the plot's whole range: a filter is *audibly* finished long before it
-/// stops measuring, and shading that only reached full at the bottom of the plot
-/// would leave the region a highpass has plainly emptied looking half removed.
+/// stops measuring, and shading that only deepened fully at the bottom of the
+/// plot would leave the region a highpass has plainly emptied looking half
+/// removed.
 const PASS_SHADE_FULL_DB: f64 = 24.0;
+
+/// How dark that darkest ever gets.
+///
+/// Short of opaque, deliberately. What is under the shading is the spectrum in
+/// the very region a pass filter exists to let you inspect — whether there is
+/// anything down there still worth cutting, and how much of it the filter is
+/// actually taking. Ink that answered "what has been removed" by removing it
+/// from the picture as well would be hiding the one thing being looked for.
+const PASS_SHADE_MAX: f64 = 0.5;
 
 /// The shading over what an enabled pass filter has taken out.
 ///
@@ -360,7 +370,10 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
                 .map(|c| c.magnitude_db(freq as f32, rate) as f64)
                 .sum::<f64>();
 
-            let opacity = (depth / PASS_SHADE_FULL_DB).clamp(0.0, 1.0);
+            // The fade still follows the rolloff; only its ceiling is lower, so
+            // a steeper filter still darkens sooner and further than a shallow
+            // one — it just never darkens all the way.
+            let opacity = (depth / PASS_SHADE_FULL_DB).clamp(0.0, 1.0) * PASS_SHADE_MAX;
 
             html! {
                 <stop

@@ -2,8 +2,20 @@
 //! content; this component renders a full-screen click "catcher" plus a fixed
 //! popover positioned just below the trigger and clamped to the viewport,
 //! revealed only once measured to avoid a first-frame flash.
+//!
+//! It is rendered into the document body through a portal rather than where it
+//! is written. `position: fixed` escapes an ancestor's *overflow*, but not an
+//! ancestor's **stacking context** — and a floating window is one, having both a
+//! position and a `z-index` of its own. A menu opened from inside a window was
+//! therefore painted within that window, so any other window in front of it
+//! covered the menu too, however high the menu's own `z-index` was. Under the
+//! body it competes with the windows directly, which is what its `z-index` was
+//! always written to mean.
+//!
+//! Contexts still reach the children: a portal moves where a node is *painted*,
+//! not where it sits in the component tree.
 
-use web_sys::{HtmlElement, MouseEvent};
+use web_sys::{Element, HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
@@ -90,7 +102,7 @@ impl Component for ContextMenu {
         let props = ctx.props();
         let on_close = props.on_close.clone();
 
-        html! {
+        let menu = html! {
             <div class="context-catcher" onclick={Callback::from(move |_| on_close.emit(()))}>
                 <div
                     class={classes!("context-menu", props.class.clone())}
@@ -119,6 +131,19 @@ impl Component for ContextMenu {
                     { for props.children.iter() }
                 </div>
             </div>
-        }
+        };
+
+        // Drawn in place if there is somehow no body to portal into: a menu in
+        // the wrong stacking order is still a menu, where none at all is a
+        // button that does nothing.
+        let Some(body) = body() else {
+            return menu;
+        };
+
+        create_portal(menu, body)
     }
+}
+
+fn body() -> Option<Element> {
+    Some(web_sys::window()?.document()?.body()?.into())
 }

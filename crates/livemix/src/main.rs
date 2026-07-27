@@ -27,6 +27,15 @@ struct Args {
     /// Do not show a system tray icon.
     #[clap(long)]
     no_systray: bool,
+    /// Install a desktop entry and icon for the current user, then exit.
+    ///
+    /// The entry launches whatever binary installed it, so running this from a
+    /// build directory installs an entry pointing at that build.
+    #[clap(long, conflicts_with = "uninstall")]
+    install: bool,
+    /// Remove the desktop entry and icon installed by `--install`, then exit.
+    #[clap(long)]
+    uninstall: bool,
 }
 
 /// The runtime is built here rather than by `#[tokio::main]` because shutting
@@ -41,6 +50,13 @@ fn main() -> Result<()> {
     // `parse` rather than `try_parse`: it is what prints `--help` as help
     // rather than as a failure, and there is nothing above this left to handle.
     let args = Args::parse();
+
+    // Before the runtime: these write two files and exit, and there is nothing
+    // for an async runtime to do that a runtime being built and torn down around
+    // them would not simply be overhead.
+    if args.install || args.uninstall {
+        return install(args.install);
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -58,6 +74,30 @@ fn main() -> Result<()> {
     blocking::shutdown(runtime, SHUTDOWN_TIMEOUT);
 
     result
+}
+
+/// Put livemix into the desktop's menu, or take it out.
+///
+/// What was written or removed is printed rather than logged: this is a command
+/// run at a prompt, and its whole output is the answer to what it did. Removing
+/// nothing is reported as such rather than silently succeeding — it is the
+/// difference between "it is gone" and "it was never there".
+fn install(install: bool) -> Result<()> {
+    let (files, verb) = match install {
+        true => (livemix::install::install()?, "Installed"),
+        false => (livemix::install::uninstall()?, "Removed"),
+    };
+
+    if files.is_empty() {
+        println!("Nothing to remove");
+        return Ok(());
+    }
+
+    for path in files {
+        println!("{verb} {}", path.display());
+    }
+
+    Ok(())
 }
 
 async fn run(args: Args) -> Result<()> {

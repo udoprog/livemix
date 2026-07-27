@@ -54,6 +54,9 @@ mod spectrum;
 mod application;
 pub use self::application::Application;
 
+/// Putting livemix into the desktop's menu, and taking it back out.
+pub mod install;
+
 /// The tray icons, which are livemix's to decide rather than `systray`'s. Public
 /// because `main` is what starts a tray, and generated because the same drawing
 /// is also the frontend's favicon.

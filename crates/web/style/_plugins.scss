@@ -545,7 +545,9 @@
 }
 
 // The shading's colour. Every stop is this; what varies between them is only
-// opacity, which follows the filter's rolloff.
+// opacity, which follows the filter's rolloff and is capped well short of
+// opaque — see `PASS_SHADE_MAX`. The spectrum underneath has to stay readable:
+// it is what says whether there is anything down there left to cut.
 .plugin-eq-stopband-fade stop {
     stop-color: $dark-text-color;
 }

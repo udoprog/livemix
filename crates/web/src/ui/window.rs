@@ -2073,7 +2073,7 @@ impl WindowManager {
             // been pressed, and whatever it was aimed at may since have been
             // removed — so it says so rather than rendering a form over
             // nothing.
-            WindowId::Config => match self.open_windows.config_of().or(self.config_target) {
+            WindowId::Config => match self.config_aim() {
                 Some(target) => {
                     html! { <Config {target} /> }
                 }
@@ -2172,7 +2172,7 @@ impl WindowManager {
             <div {class} style={style} ref={self.window_ref(id)} onmousedown={on_focus}>
                 <div class="window-title" onmousedown={on_drag_start}>
                     <span class={classes!("icon", id.icon())} aria-hidden="true" />
-                    <span class="window-title-text">{id.title(&self.global, &self.l10n)}</span>
+                    <span class="window-title-text">{self.window_title(id)}</span>
                     <span
                         class="window-actions"
                         onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -2218,6 +2218,58 @@ impl WindowManager {
     /// costing it that much height for good. What is left of it is the one
     /// decision made while mixing rather than once — unlocking the surface —
     /// and a cog onto the page holding the rest.
+    /// What the edit window is aimed at.
+    ///
+    /// This field alone, never the press that set it: a press is adopted into it
+    /// the moment it arrives (see `SetOpenWindows`), so reading both would mean
+    /// a press outliving what it did — a strip deleted from the titlebar would
+    /// go on being shown, because the press that aimed at it is still the last
+    /// one there was.
+    ///
+    /// One answer for the titlebar and the body alike; asking differently is how
+    /// the buttons came to be missing from a panel plainly showing a strip.
+    fn config_aim(&self) -> Option<ConfigTarget> {
+        self.config_target
+    }
+
+    /// What a window is called in its titlebar and on its tab.
+    ///
+    /// [`WindowId::title`] for everything whose name is a property of the window
+    /// itself. The edit window is the exception: what it is called depends on
+    /// what it is *aimed at*, which is not part of its identity the way a
+    /// routing window's filter is — so the answer lives here, where the aim is,
+    /// rather than being reached for from inside the id.
+    fn window_title(&self, id: WindowId) -> String {
+        let WindowId::Config = id else {
+            return id.title(&self.global, &self.l10n);
+        };
+
+        let Some(name) = self
+            .config_aim()
+            .and_then(|target| self.config_name(target))
+        else {
+            return self.l10n.text("window-config");
+        };
+
+        self.l10n
+            .msg("window-config-target", &args([("name", name.as_str())]))
+    }
+
+    /// What the strip the edit window is aimed at is called.
+    fn config_name(&self, target: ConfigTarget) -> Option<String> {
+        match target {
+            // A route is named after its source, exactly as its strip is: the
+            // controls on it are the send's, but the thing you picked is the
+            // port feeding the bus.
+            ConfigTarget::Port(port_id) | ConfigTarget::BusInput(_, port_id) => {
+                Some(self.global.ports().borrow().get(&port_id)?.name.clone())
+            }
+            ConfigTarget::Bus(bus_id) => {
+                Some(self.global.buses().borrow().get(&bus_id)?.name.clone())
+            }
+        }
+    }
+
     /// What the edit window's own buttons act on: the routes of whatever it is
     /// aimed at, and the noun to call it when asking whether to delete it.
     ///
@@ -2269,7 +2321,7 @@ impl WindowManager {
         // what the window is doing, so they belong with the window's own buttons
         // rather than in the form among the settings they are not.
         if id == WindowId::Config
-            && let Some(target) = self.config_target
+            && let Some(target) = self.config_aim()
             && let Some((routes, noun)) = self.config_actions(target)
         {
             let confirm = self.confirm_remove.then(|| {
@@ -2376,7 +2428,7 @@ impl WindowManager {
             <div class="window window-minimized" ref={self.window_ref(id)}>
                 <div class="window-title" onclick={on_restore} title={self.l10n.text("window-expand")}>
                     <span class={classes!("icon", id.icon())} aria-hidden="true" />
-                    <span class="window-title-text">{id.title(&self.global, &self.l10n)}</span>
+                    <span class="window-title-text">{self.window_title(id)}</span>
                     <span
                         class="window-actions"
                         onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -2640,6 +2692,16 @@ impl Component for WindowManager {
                     && let Some(ui) = self.windows.remove(&from)
                 {
                     self.windows.insert(to, ui);
+                }
+
+                // A press that named a strip to edit is adopted, so that it is
+                // what the layout stores and what the window still shows once
+                // the press itself has been superseded. Before the persist
+                // below, or the write would carry the previous aim.
+                if let Some(target) = self.open_windows.config_of()
+                    && self.config_target != Some(target)
+                {
+                    self.config_target = Some(target);
                 }
 
                 if should_persist {
@@ -3286,7 +3348,7 @@ impl Component for WindowManager {
                                 {onclick}
                             >
                                 <span class={classes!("icon", id.icon())} aria-hidden="true" />
-                                <span class="tab-text">{id.title(&self.global, &self.l10n)}</span>
+                                <span class="tab-text">{self.window_title(id)}</span>
                             </button>
                         });
                     }

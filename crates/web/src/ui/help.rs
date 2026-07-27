@@ -6,7 +6,7 @@
 //! in the meantime. The sentence is therefore kept a hover away from the label
 //! it explains rather than set permanently under the control it applies to.
 
-use web_sys::HtmlElement;
+use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
@@ -48,6 +48,41 @@ impl Help {
     fn open(&self) -> bool {
         self.hover || self.focus
     }
+
+    /// The bubble, rendered into the document body rather than beside the mark.
+    ///
+    /// Same reason [`crate::ui::ContextMenu`] is portaled: `position: fixed`
+    /// escapes an ancestor's overflow but not its *stacking context*, and a
+    /// floating window is one. A bubble clamped past the edge of the window it
+    /// belongs to would otherwise be painted underneath whatever window is in
+    /// front of that one, however high its own `z-index`.
+    ///
+    /// The placement is unaffected: `popover::place` writes its coordinates onto
+    /// the bubble's own style, so nothing about them is inherited from where the
+    /// bubble used to sit.
+    fn bubble(&self, text: &AttrValue) -> Html {
+        if !self.open() {
+            return Html::default();
+        }
+
+        let bubble = html! {
+            <span class="form-help-bubble" ref={self.bubble.clone()}>
+                {text.clone()}
+            </span>
+        };
+
+        // Drawn in place if there is somehow no body to portal into; see
+        // `ContextMenu`.
+        let Some(body) = body() else {
+            return bubble;
+        };
+
+        create_portal(bubble, body)
+    }
+}
+
+fn body() -> Option<Element> {
+    Some(web_sys::window()?.document()?.body()?.into())
 }
 
 impl Component for Help {
@@ -130,12 +165,7 @@ impl Component for Help {
                 onblur={link.callback(|_: FocusEvent| Msg::Focus(false))}
             >
                 <span class="icon question-mark-circle" />
-
-                if self.open() {
-                    <span class="form-help-bubble" ref={self.bubble.clone()}>
-                        {text.clone()}
-                    </span>
-                }
+                {self.bubble(text)}
             </span>
         }
     }

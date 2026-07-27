@@ -26,9 +26,17 @@ const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
 const FLAGS_SCSS: &str = "crates/web/style/_flags_generated.scss";
 const ICONS_SCSS: &str = "crates/web/style/_icons_generated.scss";
 
-// The two renderings of livemix's icon: markup for the frontend's favicon, and
-// PNG for the tray, embedded into the binary by the module beside it.
+// The three renderings of livemix's icon: markup for the frontend's favicon,
+// PNG for the tray, embedded into the binary by the module beside it, and the
+// same markup again for the desktop entry `livemix --install` writes.
+//
+// The desktop copy is written beside the tray's rather than shared with the
+// frontend's because it is embedded into a different binary: the server reaches
+// for `crates/livemix/assets`, and a crate reaching across the tree into another
+// crate's assets for a file at a fixed relative path is a build that breaks the
+// day either of them moves.
 const FAVICON_SVG: &str = "crates/web/assets/favicon.svg";
+const DESKTOP_SVG: &str = "crates/livemix/assets/livemix.svg";
 const TRAY_ICON_DIR: &str = "crates/livemix/assets/tray";
 const TRAY_ICONS_RS: &str = "crates/livemix/src/tray_icons.rs";
 
@@ -198,7 +206,9 @@ fn generate_locales(root: &Path) -> Result<()> {
 /// as much would only be shouting. `Level::Clear` is the mixer's own colour, and
 /// matches `$success-color` in the stylesheet.
 fn generate_icons(root: &Path) -> Result<()> {
-    write_file(&root.join(FAVICON_SVG), &icon::svg(systray::Level::Clear))?;
+    let svg = icon::svg(systray::Level::Clear);
+    write_file(&root.join(FAVICON_SVG), &svg)?;
+    write_file(&root.join(DESKTOP_SVG), &svg)?;
 
     let dir = root.join(TRAY_ICON_DIR);
 
