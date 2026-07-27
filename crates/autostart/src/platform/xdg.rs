@@ -64,7 +64,7 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
 
     // Unlike the read above, this creates a directory and writes through to
     // disk, which is worth keeping off the runtime.
-    tokio::task::spawn_blocking(move || -> Result<()> {
+    blocking::spawn("autostart-write", move || -> Result<()> {
         match contents {
             Some(contents) => {
                 if let Some(parent) = path.parent() {

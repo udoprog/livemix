@@ -1,6 +1,14 @@
 @use 'variables' as *;
 
-// The graph clock dialog leads with what the graph is actually running, and only
+// The buffer size beside the toolbar's clock icon. A reading, unlike the glitch
+// count sitting next to it, so it carries the weight of the icon it belongs to
+// rather than standing out from it.
+.status-quantum {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+}
+
+// The graph clock page leads with what the graph is actually running, and only
 // then offers what livemix should ask of it. The readings are ruled off from the
 // controls below them because the difference matters: a wanted quantum that has
 // not been applied must not read as the one in force.

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::{Attack, Plugins, Release, Rta};
+use crate::components::{Attack, MeterConfig, Plugins, Release, Rta, Settings, SettingsTab};
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
@@ -37,6 +37,8 @@ pub(crate) enum WindowId {
     Rta,
     /// The plugin chains of one host.
     Plugins(ChainHost),
+    /// Everything about livemix that is a setting rather than a mix.
+    Settings,
 }
 
 const LAYOUT_KEY: &str = "layout";
@@ -47,33 +49,33 @@ const LAYOUT_SCOPE: api::ConfigScope = api::ConfigScope::Session;
 
 const LAYOUT_VERSION: u32 = 1;
 
-/// Which plugin windows are open, and how to open one.
+/// Which of the deliberately-opened windows are open, and how to open one.
 ///
 /// The analyzer's presence is derived from state, it is up whenever something
-/// is being analyzed, but a plugin window is opened deliberately, so the set
-/// has to live somewhere both the mixer and the window manager can see. It is
-/// owned by the app and handed down as context, which is also what lets the
-/// window's own close button reach it.
+/// is being analyzed, but the settings and plugin windows are opened by a
+/// press, so the set has to live somewhere the surface doing the pressing and
+/// the window manager can both see. It is owned by the app and handed down as
+/// context, which is also what lets a window's own close button reach it.
 #[derive(Clone, PartialEq)]
-pub(crate) struct PluginWindows {
-    open: Rc<BTreeSet<ChainHost>>,
+pub(crate) struct OpenWindows {
+    open: Rc<BTreeSet<WindowId>>,
     /// Changes only when an open/close action should be persisted.
     revision: u64,
     /// The effect a window was last asked to work on, so a strip can open one
     /// straight onto the effect that was double-clicked rather than onto
     /// whichever the editor would have picked.
     focus: Option<(ChainHost, PluginId)>,
-    toggle: Callback<(ChainHost, Option<PluginId>)>,
-    set: Callback<Rc<BTreeSet<ChainHost>>>,
+    toggle: Callback<(WindowId, Option<PluginId>)>,
+    set: Callback<Rc<BTreeSet<WindowId>>>,
 }
 
-impl PluginWindows {
+impl OpenWindows {
     pub(crate) fn new(
-        open: Rc<BTreeSet<ChainHost>>,
+        open: Rc<BTreeSet<WindowId>>,
         revision: u64,
         focus: Option<(ChainHost, PluginId)>,
-        toggle: Callback<(ChainHost, Option<PluginId>)>,
-        set: Callback<Rc<BTreeSet<ChainHost>>>,
+        toggle: Callback<(WindowId, Option<PluginId>)>,
+        set: Callback<Rc<BTreeSet<WindowId>>>,
     ) -> Self {
         Self {
             open,
@@ -84,17 +86,29 @@ impl PluginWindows {
         }
     }
 
+    /// Open a window, or close it if it is already open.
+    #[inline]
+    fn toggle_window(&self, id: WindowId) {
+        self.toggle.emit((id, None));
+    }
+
     /// Open the window for a host, or close it if it is already open.
     #[inline]
     pub(crate) fn toggle(&self, host: ChainHost) {
-        self.toggle.emit((host, None));
+        self.toggle_window(WindowId::Plugins(host));
     }
 
     /// Open the window for a host on one particular effect. Never a close: a
     /// press that names what to work on has asked to see it.
     #[inline]
     pub(crate) fn open_at(&self, host: ChainHost, plugin_id: PluginId) {
-        self.toggle.emit((host, Some(plugin_id)));
+        self.toggle.emit((WindowId::Plugins(host), Some(plugin_id)));
+    }
+
+    /// Show the settings, or put them away if they are already up.
+    #[inline]
+    pub(crate) fn toggle_settings(&self) {
+        self.toggle_window(WindowId::Settings);
     }
 
     /// The effect this host's window was last asked to work on.
@@ -107,11 +121,16 @@ impl PluginWindows {
 
     #[inline]
     pub(crate) fn is_open(&self, host: ChainHost) -> bool {
-        self.open.contains(&host)
+        self.open.contains(&WindowId::Plugins(host))
+    }
+
+    #[inline]
+    pub(crate) fn is_settings_open(&self) -> bool {
+        self.open.contains(&WindowId::Settings)
     }
 
     /// Make the open windows match a saved layout exactly.
-    fn set_open(&self, open: BTreeSet<ChainHost>) {
+    fn set_open(&self, open: BTreeSet<WindowId>) {
         if *self.open != open {
             self.set.emit(Rc::new(open));
         }
@@ -123,12 +142,12 @@ impl PluginWindows {
     }
 
     #[inline]
-    fn open_windows(&self) -> &BTreeSet<ChainHost> {
+    fn open_windows(&self) -> &BTreeSet<WindowId> {
         &self.open
     }
 
     #[inline]
-    fn iter(&self) -> impl Iterator<Item = ChainHost> + '_ {
+    fn iter(&self) -> impl Iterator<Item = WindowId> + '_ {
         self.open.iter().copied()
     }
 }
@@ -138,6 +157,7 @@ impl WindowId {
     fn title(self, global: &Global, l10n: &L10n) -> String {
         match self {
             WindowId::Rta => l10n.text("window-rta"),
+            WindowId::Settings => l10n.text("window-settings"),
             WindowId::Plugins(ChainHost::Port { id }) => {
                 let ports = global.ports().borrow();
                 let direction = ports.get(&id).map(|p| p.direction.long()).unwrap_or("?");
@@ -207,6 +227,12 @@ struct StoredLayout {
     /// the content-sized dock by leaving this absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dock_width: Option<f64>,
+    /// The settings page on show. Here rather than in the settings window
+    /// itself because a session is meant to put the surface back exactly as it
+    /// was left, and because two clients in one session should be reading the
+    /// same page as each other.
+    #[serde(default)]
+    settings_tab: SettingsTab,
     windows: Vec<StoredWindow>,
 }
 
@@ -216,6 +242,7 @@ enum StoredWindowKind {
     Rta,
     PortPlugins,
     BusPlugins,
+    Settings,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -223,8 +250,9 @@ struct StoredWindow {
     kind: StoredWindowKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
-    /// Only plugin windows have explicit open state. The RTA's presence remains
-    /// derived from whether any mixer strip has analysis enabled.
+    /// Whether a window that is opened by a press is open. The RTA's presence
+    /// remains derived from whether any mixer strip has analysis enabled, so it
+    /// is the one window this says nothing about.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
     floating: bool,
@@ -242,6 +270,7 @@ impl StoredWindow {
     fn from_ui(id: WindowId, ui: WinUi, open: bool) -> Self {
         let (kind, id) = match id {
             WindowId::Rta => (StoredWindowKind::Rta, None),
+            WindowId::Settings => (StoredWindowKind::Settings, None),
             WindowId::Plugins(ChainHost::Port { id }) => {
                 (StoredWindowKind::PortPlugins, Some(id.to_string()))
             }
@@ -269,6 +298,7 @@ impl StoredWindow {
         let open = self.open;
         let id = match self.kind {
             StoredWindowKind::Rta => WindowId::Rta,
+            StoredWindowKind::Settings => WindowId::Settings,
             StoredWindowKind::PortPlugins => {
                 let id = self.id?.parse().ok()?;
                 WindowId::Plugins(ChainHost::Port { id })
@@ -309,10 +339,11 @@ impl StoredWindow {
 #[derive(Debug, Default, PartialEq)]
 struct DecodedLayout {
     windows: HashMap<WindowId, WinUi>,
-    open_plugins: BTreeSet<ChainHost>,
+    open: BTreeSet<WindowId>,
     rta_attack: Attack,
     rta_release: Release,
     dock_width: Option<f64>,
+    settings_tab: SettingsTab,
 }
 
 /// An in-progress titlebar drag.
@@ -431,11 +462,11 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
     }
 
     let mut windows = HashMap::new();
-    let mut open_plugins = BTreeSet::new();
+    let mut open = BTreeSet::new();
 
-    for (id, ui, open) in layout.windows.into_iter().filter_map(StoredWindow::into_ui) {
-        if open && let WindowId::Plugins(host) = id {
-            open_plugins.insert(host);
+    for (id, ui, is_open) in layout.windows.into_iter().filter_map(StoredWindow::into_ui) {
+        if is_open {
+            open.insert(id);
         }
 
         windows.insert(id, ui);
@@ -449,32 +480,33 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
 
     Some(DecodedLayout {
         windows,
-        open_plugins,
+        open,
         rta_attack: layout.rta_attack,
         rta_release: layout.rta_release,
         dock_width,
+        settings_tab: layout.settings_tab,
     })
 }
 
 fn encode_layout(
     windows: &HashMap<WindowId, WinUi>,
-    open_plugins: &BTreeSet<ChainHost>,
+    open: &BTreeSet<WindowId>,
     rta_attack: Attack,
     rta_release: Release,
     dock_width: Option<f64>,
+    settings_tab: SettingsTab,
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
         .map(|(&id, &ui)| (id, ui))
         .collect::<Vec<_>>();
 
-    // A newly opened FX window may not have geometry yet. Include it with the
-    // default docked geometry so pressing FX alone is enough to save it.
+    // A newly opened window may not have geometry yet. Include it with the
+    // default docked geometry so one press of FX or Settings is enough to save
+    // it.
     entries.extend(
-        open_plugins
-            .iter()
+        open.iter()
             .copied()
-            .map(WindowId::Plugins)
             .filter(|id| !windows.contains_key(id))
             .map(|id| (id, WinUi::default())),
     );
@@ -485,14 +517,14 @@ fn encode_layout(
         rta_attack,
         rta_release,
         dock_width,
+        settings_tab,
         windows: entries
             .into_iter()
             .map(|(id, ui)| {
-                let open = match id {
-                    WindowId::Rta => false,
-                    WindowId::Plugins(host) => open_plugins.contains(&host),
-                };
-                StoredWindow::from_ui(id, ui, open)
+                // The analyzer is the one window whose presence is derived, so
+                // it is never recorded as open however it was last left.
+                let is_open = id != WindowId::Rta && open.contains(&id);
+                StoredWindow::from_ui(id, ui, is_open)
             })
             .collect(),
     })
@@ -604,7 +636,10 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetWs(ws::Handle),
     SetGlobal(Global),
-    SetPluginWindows(PluginWindows),
+    SetOpenWindows(OpenWindows),
+    /// Persist which settings page is on show, so that everyone in the session
+    /// is looking at the one that was picked.
+    SetSettingsTab(SettingsTab),
     /// Toggle a window between docked and floating.
     ToggleFloat(WindowId),
     /// Put a window above the other floating windows.
@@ -655,6 +690,11 @@ impl From<ws::Error> for Msg {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
+    /// The stored settings the settings window edits. Passed through rather
+    /// than read here, because the app is where stored settings are decoded and
+    /// this is only the frame the window sits in.
+    pub(crate) meters: MeterConfig,
+    pub(crate) graph: api::GraphConfig,
     #[prop_or_default]
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
@@ -668,8 +708,11 @@ pub(crate) struct WindowManager {
     _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
-    plugin_windows: PluginWindows,
-    _plugin_windows_handle: ContextHandle<PluginWindows>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
+    /// Which settings page is on show, stored in the layout so that it is the
+    /// session's choice rather than this browser's.
+    settings_tab: SettingsTab,
     /// Placement state per window, created lazily on first interaction.
     windows: HashMap<WindowId, WinUi>,
     /// DOM roots used to seed a docked window's floating geometry.
@@ -739,7 +782,7 @@ impl WindowManager {
             .rta_open
             .then_some(WindowId::Rta)
             .into_iter()
-            .chain(self.plugin_windows.iter().map(WindowId::Plugins));
+            .chain(self.open_windows.iter());
 
         let mut present = present.map(|id| (id, self.ui(id))).collect::<Vec<_>>();
         sort_for_render(&mut present);
@@ -836,7 +879,8 @@ impl WindowManager {
             self.rta_attack = layout.rta_attack;
             self.rta_release = layout.rta_release;
             self.dock_width = layout.dock_width;
-            self.plugin_windows.set_open(layout.open_plugins);
+            self.settings_tab = layout.settings_tab;
+            self.open_windows.set_open(layout.open);
         }
 
         self.layout_payload = payload;
@@ -845,10 +889,11 @@ impl WindowManager {
     fn persist_layout(&mut self, ctx: &Context<Self>) {
         let payload = match encode_layout(
             &self.windows,
-            self.plugin_windows.open_windows(),
+            self.open_windows.open_windows(),
             self.rta_attack,
             self.rta_release,
             self.dock_width,
+            self.settings_tab,
         ) {
             Ok(payload) => payload,
             Err(error) => {
@@ -889,8 +934,16 @@ impl WindowManager {
                     onrelease={link.callback(Msg::SetRtaRelease)}
                 />
             },
+            WindowId::Settings => html! {
+                <Settings
+                    tab={self.settings_tab}
+                    meters={ctx.props().meters}
+                    graph={ctx.props().graph}
+                    ontab={link.callback(Msg::SetSettingsTab)}
+                />
+            },
             WindowId::Plugins(host) => {
-                let focus = self.plugin_windows.focus_of(host);
+                let focus = self.open_windows.focus_of(host);
                 html! { <Plugins {host} {focus} /> }
             }
         };
@@ -1095,10 +1148,10 @@ impl Component for WindowManager {
             .context::<ErrorSink>(Callback::noop())
             .expect("missing error sink");
 
-        let (plugin_windows, _plugin_windows_handle) = ctx
+        let (open_windows, _open_windows_handle) = ctx
             .link()
-            .context::<PluginWindows>(ctx.link().callback(Msg::SetPluginWindows))
-            .expect("missing plugin windows");
+            .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
+            .expect("missing open windows");
 
         let mut manager = Self {
             ws,
@@ -1109,8 +1162,9 @@ impl Component for WindowManager {
             _l10n_handle,
             errors,
             _errors_handle,
-            plugin_windows,
-            _plugin_windows_handle,
+            open_windows,
+            _open_windows_handle,
+            settings_tab: SettingsTab::default(),
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
             dock_ref: NodeRef::default(),
@@ -1159,17 +1213,16 @@ impl Component for WindowManager {
                 self.load_layout();
                 true
             }
-            Msg::SetPluginWindows(plugin_windows) => {
-                let should_persist = self.plugin_windows.persistence_revision()
-                    != plugin_windows.persistence_revision();
-                let new_windows = plugin_windows
+            Msg::SetOpenWindows(open_windows) => {
+                let should_persist =
+                    self.open_windows.persistence_revision() != open_windows.persistence_revision();
+                let new_windows = open_windows
                     .open_windows()
-                    .difference(self.plugin_windows.open_windows())
+                    .difference(self.open_windows.open_windows())
                     .copied()
-                    .map(WindowId::Plugins)
                     .filter(|id| !self.windows.contains_key(id))
                     .collect::<Vec<_>>();
-                self.plugin_windows = plugin_windows;
+                self.open_windows = open_windows;
 
                 if should_persist {
                     for id in new_windows {
@@ -1181,6 +1234,15 @@ impl Component for WindowManager {
                     self.persist_layout(ctx);
                 }
 
+                true
+            }
+            Msg::SetSettingsTab(tab) => {
+                if self.settings_tab == tab {
+                    return false;
+                }
+
+                self.settings_tab = tab;
+                self.persist_layout(ctx);
                 true
             }
             Msg::ToggleFloat(id) => {
@@ -1429,7 +1491,7 @@ impl Component for WindowManager {
                         self.rta_open = false;
                         self.close_rta(ctx);
                     }
-                    WindowId::Plugins(host) => self.plugin_windows.toggle(host),
+                    id => self.open_windows.toggle_window(id),
                 }
 
                 true
@@ -1590,7 +1652,7 @@ mod tests {
     use api::{ChainHost, PortId};
 
     use super::{
-        Attack, Release, ResizeEdges, WinUi, WindowId, bring_to_front, decode_layout,
+        Attack, Release, ResizeEdges, SettingsTab, WinUi, WindowId, bring_to_front, decode_layout,
         dock_insertion_index, dock_window_at, encode_layout, order_in_dock, resized, resized_dock,
         sort_for_render,
     };
@@ -1622,51 +1684,76 @@ mod tests {
                 ..window()
             },
         );
-        let open_plugins = BTreeSet::from([host]);
+        let open = BTreeSet::from([plugin]);
 
         let payload = encode_layout(
             &windows,
-            &open_plugins,
+            &open,
             Attack::Slow,
             Release::Fast,
             Some(512.0),
+            SettingsTab::Graph,
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
 
         assert_eq!(decoded.windows, windows);
-        assert_eq!(decoded.open_plugins, open_plugins);
+        assert_eq!(decoded.open, open);
         assert_eq!(decoded.rta_attack, Attack::Slow);
         assert_eq!(decoded.rta_release, Release::Fast);
         assert_eq!(decoded.dock_width, Some(512.0));
+        assert_eq!(decoded.settings_tab, SettingsTab::Graph);
     }
 
     #[test]
-    fn opening_fx_alone_adds_it_to_the_saved_layout() {
+    fn opening_a_window_alone_adds_it_to_the_saved_layout() {
         let host = ChainHost::Port { id: PortId::new(7) };
-        let open_plugins = BTreeSet::from([host]);
+        let open = BTreeSet::from([WindowId::Plugins(host), WindowId::Settings]);
 
         let payload = encode_layout(
             &HashMap::new(),
-            &open_plugins,
+            &open,
             Attack::default(),
             Release::default(),
             None,
+            SettingsTab::default(),
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
 
         assert_eq!(decoded.windows[&WindowId::Plugins(host)], WinUi::default());
-        assert_eq!(decoded.open_plugins, open_plugins);
+        assert_eq!(decoded.windows[&WindowId::Settings], WinUi::default());
+        assert_eq!(decoded.open, open);
+    }
+
+    /// The analyzer is up whenever something is being analyzed, so a layout
+    /// that recorded it as open would be answering a question that is not
+    /// stored's to answer.
+    #[test]
+    fn the_analyzer_is_never_recorded_as_open() {
+        let open = BTreeSet::from([WindowId::Rta]);
+
+        let payload = encode_layout(
+            &HashMap::from([(WindowId::Rta, window())]),
+            &open,
+            Attack::default(),
+            Release::default(),
+            None,
+            SettingsTab::default(),
+        )
+        .unwrap();
+
+        assert!(decode_layout(&payload).unwrap().open.is_empty());
     }
 
     #[test]
-    fn old_layouts_use_the_original_rta_ballistics() {
+    fn old_layouts_use_the_original_rta_ballistics_and_first_settings_page() {
         let decoded = decode_layout(r#"{"version":1,"windows":[]}"#).unwrap();
 
         assert_eq!(decoded.rta_attack, Attack::Fast);
         assert_eq!(decoded.rta_release, Release::Medium);
         assert_eq!(decoded.dock_width, None);
+        assert_eq!(decoded.settings_tab, SettingsTab::Meters);
     }
 
     #[test]

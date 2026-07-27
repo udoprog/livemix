@@ -190,10 +190,14 @@ impl Tray {
 
         // Opening a browser shells out to a launcher and waits for it, which is
         // far longer than a tray can go without answering the host it is
-        // talking to.
-        tokio::task::spawn_blocking(move || match webbrowser::open(&url) {
-            Ok(()) => tracing::info!("Opened {url}"),
-            Err(error) => tracing::warn!("Failed to open {url}: {error}"),
+        // talking to. Nothing joins the task, so a launcher that never returns
+        // is a shutdown holding on something nobody is looking at — which is
+        // exactly what the name is for.
+        blocking::spawn("systray-open-browser", move || {
+            match webbrowser::open(&url) {
+                Ok(()) => tracing::debug!("Opened {url}"),
+                Err(error) => tracing::warn!("Failed to open {url}: {error}"),
+            }
         });
     }
 

@@ -16,9 +16,9 @@ status-dsp-open = DSP cycle times and health — click for details
 status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
 status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has — the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
 status-dsp-glitches = { $count } dropped cycles since the counters were reset. Click for details.
-status-meters = Meter settings
-status-clock = Graph clock — buffer size, sample rate and format
-status-startup = Start livemix when you log in
+status-settings = Settings — meters, graph clock and startup
+status-clock = Buffer size — click to pick one, which is applied to the graph straight away
+status-clock-at = Buffer size, currently { $frames } — click to pick another, which is applied to the graph straight away
 
 ## Sessions (session_selector.rs, session_modal.rs)
 
@@ -155,7 +155,7 @@ channel-cat-bottom = Bottom
 channel-cat-lfe = LFE
 channel-cat-other = Other
 
-## Meter ballistics (ballistics.rs, meter_config_modal.rs, rta.rs)
+## Meter ballistics (ballistics.rs, settings.rs, rta.rs)
 
 ballistics-fast = Fast
 ballistics-medium = Medium
@@ -173,7 +173,7 @@ meters-peak = Peak hold
 meters-peak-hint = How long the peak marker stays at the loudest level seen before it falls back to the bar.
 meters-global-hint = These settings apply to every meter in the mixer, so meters can be read against each other.
 
-## Graph clock (clock_config_modal.rs)
+## Graph clock (clock.rs, settings.rs)
 
 clock-title = Graph clock
 clock-unknown = Not known yet
@@ -199,13 +199,13 @@ clock-auto-hint = Take whatever quantum the graph negotiates. Applying this rele
 clock-enforce = Enforce while running
 clock-enforce-off = Off
 clock-enforce-on = On
-clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it — including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it below.
+clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it — including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
 clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits — pick Auto and apply to hand the graph back.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
 
-## Startup (startup_modal.rs)
+## Startup (settings.rs)
 
 startup-title = Startup
 startup-enabled = Start when you log in
@@ -292,6 +292,7 @@ eq-remove-band = Remove this band
 ## Window manager (ui/window.rs)
 
 window-rta = RTA
+window-settings = Settings
 window-fx-port = FX · { $direction } · { $name }
 window-fx-bus = FX · { $name }
 window-dock = Dock

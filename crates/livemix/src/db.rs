@@ -20,7 +20,6 @@ use api::{
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
-use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
 use crate::config::{
@@ -576,7 +575,7 @@ impl Db {
     /// with a default configuration, which is also persisted.
     pub(crate) async fn load(&self) -> Result<Config> {
         let mut r = self.pool.clone().shared().await?;
-        let mut config = spawn_blocking(move || load_all(&mut r)).await??;
+        let mut config = blocking::spawn("db-load", move || load_all(&mut r)).await??;
 
         if config.ports.is_empty() && config.buses.is_empty() && config.control_groups.is_empty() {
             let config = Config::new();
@@ -595,7 +594,7 @@ impl Db {
             config.sessions.insert(session.id, session);
 
             let mut w = self.pool.clone().exclusive().await?;
-            spawn_blocking(move || apply_ops(&mut w, ops)).await??;
+            blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         }
 
         Ok(config)
@@ -667,7 +666,7 @@ impl Db {
         }));
 
         let mut w = self.pool.clone().exclusive().await?;
-        spawn_blocking(move || apply_ops(&mut w, ops)).await??;
+        blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         Ok(())
     }
 
@@ -941,7 +940,7 @@ impl Db {
         }
 
         let mut w = self.pool.clone().exclusive().await?;
-        spawn_blocking(move || apply_ops(&mut w, ops)).await??;
+        blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         Ok(())
     }
 }

@@ -148,8 +148,8 @@ enum Wake {
 /// above is what catches it when it is.
 async fn register(watcher: &StatusNotifierWatcher, conn: &mut Connection, name: &str) {
     match watcher.register_status_notifier_item(conn, name).await {
-        Ok(()) => tracing::info!("Systray registered with {WATCHER_NAME}"),
-        Err(error) => tracing::info!("Waiting for {WATCHER_NAME} ({error})"),
+        Ok(()) => tracing::debug!("Systray registered with {WATCHER_NAME}"),
+        Err(error) => tracing::debug!("Waiting for {WATCHER_NAME} ({error})"),
     }
 }
 

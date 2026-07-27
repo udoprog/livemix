@@ -14,7 +14,7 @@ use crate::components::{
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
-use crate::ui::PluginWindows;
+use crate::ui::OpenWindows;
 
 /// A strip whose position on the surface is its own to choose, and so can be
 /// dragged to a new one. Ordering runs per group, so a strip only ever lands
@@ -60,7 +60,7 @@ pub(crate) struct MixPortState {
 pub(crate) enum Msg {
     SetGlobal(Global),
     SetWs(ws::Handle),
-    SetPluginWindows(PluginWindows),
+    SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     SetL10n(L10n),
     /// Open a host's plugin window, or close it if it is already open, working
@@ -117,8 +117,8 @@ pub(crate) struct Mix {
     _ws_handle: ContextHandle<ws::Handle>,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
-    plugin_windows: PluginWindows,
-    _plugin_windows_handle: ContextHandle<PluginWindows>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     /// What to show and whether the surface is unlocked. Owned above the mixer
     /// because it is persisted: the surface comes back the way it was left.
     view: MixView,
@@ -168,10 +168,10 @@ impl Component for Mix {
             .context::<ErrorSink>(Callback::noop())
             .expect_throw("missing error sink");
 
-        let (plugin_windows, _plugin_windows_handle) = ctx
+        let (open_windows, _open_windows_handle) = ctx
             .link()
-            .context(ctx.link().callback(Msg::SetPluginWindows))
-            .expect_throw("missing plugin windows");
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
 
         let (view, _view_handle) = ctx
             .link()
@@ -190,8 +190,8 @@ impl Component for Mix {
             _ws_handle,
             errors,
             _errors_handle,
-            plugin_windows,
-            _plugin_windows_handle,
+            open_windows,
+            _open_windows_handle,
             view,
             _view_handle,
             l10n,
@@ -237,8 +237,8 @@ impl Component for Mix {
                 self.ws = ws;
                 true
             }
-            Msg::SetPluginWindows(plugin_windows) => {
-                self.plugin_windows = plugin_windows;
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
                 true
             }
             Msg::SetMixView(view) => {
@@ -251,8 +251,8 @@ impl Component for Mix {
             }
             Msg::TogglePlugins(host, focus) => {
                 match focus {
-                    Some(plugin_id) => self.plugin_windows.open_at(host, plugin_id),
-                    None => self.plugin_windows.toggle(host),
+                    Some(plugin_id) => self.open_windows.open_at(host, plugin_id),
+                    None => self.open_windows.toggle(host),
                 }
 
                 false
@@ -651,7 +651,7 @@ impl Component for Mix {
                                     analyze={p.analyze}
                                     {onconfig}
                                     chain_host={host}
-                                    plugins_open={self.plugin_windows.is_open(host)}
+                                    plugins_open={self.open_windows.is_open(host)}
                                     {enabled_plugins}
                                     {onplugins}
                                     {onpluginenabled}
@@ -781,7 +781,7 @@ impl Component for Mix {
                         sources={Some(inputs_shown)}
                         {onsources}
                         chain_host={host}
-                        plugins_open={self.plugin_windows.is_open(host)}
+                        plugins_open={self.open_windows.is_open(host)}
                         {enabled_plugins}
                         {onplugins}
                         {onpluginenabled}

@@ -5,6 +5,7 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.98"
+blocking = { path = "../blocking" }
 # Icons arrive as PNG, which is what an icon is committed and inspected as. Only
 # the decoder is wanted, so every other format stays out of the binary.
 image = { version = "0.25.10", default-features = false, features = ["png"] }

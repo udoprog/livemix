@@ -18,6 +18,15 @@ use crate::{AudioBackend, Config, Db, GainSampler, Shared, SharedClient, Spectru
 /// lagged the strip beside it would look like a fault of its own.
 const SYSTRAY_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long the audio backend gets to notice that it has been asked to stop.
+///
+/// Under the `spawn-blocking` feature it is a blocking task, which nothing here
+/// can cancel: waiting for it is all there is, and waiting without a deadline is
+/// the hang this bounds. Giving up on it is what lets `run` return, and only a
+/// `run` that has returned can reach `blocking::shutdown`, which is what gives
+/// the task a final deadline and then names it.
+const AUDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
 pub struct Application<F = Pending<()>> {
     config_path: Option<PathBuf>,
     listener: TcpListener,
@@ -105,7 +114,7 @@ where
 
         let db = match &self.config_path {
             Some(path) => {
-                tracing::info!("Using configuration database at {}", path.display());
+                tracing::info!("Using database at {}", path.display());
                 Some(Db::open(path).context("opening configuration database")?)
             }
             None => None,
@@ -137,7 +146,7 @@ where
         #[cfg(feature = "spawn-blocking")]
         macro_rules! audio_backend {
             () => {{
-                let audio = tokio::task::spawn_blocking({
+                let audio = blocking::spawn("audio-backend", {
                     let audio_shutdown = audio_shutdown.clone();
 
                     move || {
@@ -231,7 +240,18 @@ where
         if !audio.is_empty() {
             tracing::info!("Waiting for audio backend to finish");
             audio_shutdown.write(1)?;
-            audio.await.context("waiting for audio backend to finish")?;
+
+            match time::timeout(AUDIO_SHUTDOWN_TIMEOUT, audio.as_mut()).await {
+                Ok(result) => result.context("waiting for audio backend to finish")?,
+                // Not an error to return: the rest of the shutdown, and the
+                // database flush below it in particular, is worth more than a
+                // backend which has stopped answering. The task is named, so
+                // whatever it is still doing is reported when the runtime gives
+                // up on it.
+                Err(_) => tracing::error!(
+                    "Audio backend did not finish within {AUDIO_SHUTDOWN_TIMEOUT:?}, leaving it behind"
+                ),
+            }
         }
 
         // Flush any events that arrived after the last notification.

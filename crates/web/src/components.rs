@@ -50,14 +50,11 @@ pub(crate) use self::modal::Modal;
 mod config_modal;
 pub(crate) use self::config_modal::{ConfigModal, ConfigTarget};
 
-mod meter_config_modal;
-pub(crate) use self::meter_config_modal::MeterConfigModal;
+mod clock;
+pub(crate) use self::clock::ClockStatus;
 
-mod clock_config_modal;
-pub(crate) use self::clock_config_modal::ClockConfigModal;
-
-mod startup_modal;
-pub(crate) use self::startup_modal::StartupModal;
+mod settings;
+pub(crate) use self::settings::{Settings, SettingsTab};
 
 mod dsp_modal;
 pub(crate) use self::dsp_modal::{Band, DspModal, Load};

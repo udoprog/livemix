@@ -1,0 +1,14 @@
+[package]
+name = "blocking"
+edition = "2024"
+publish = false
+
+[dependencies]
+tokio = { version = "1.45", features = ["rt"] }
+tracing = "0.1.41"
+
+# The tests need somewhere to run a blocking task, which is a threaded runtime.
+# Kept out of the crate's own dependencies: nothing here builds a runtime, it is
+# only ever handed one.
+[dev-dependencies]
+tokio = { version = "1.45", features = ["rt-multi-thread"] }

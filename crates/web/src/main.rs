@@ -24,12 +24,12 @@ use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Entry, GlobalHealth, GlobalTimings};
 use crate::ui::{
-    ContextMenu, ErrorBox, LanguageSelector, PluginWindows, SessionSelector, WindowManager,
+    ContextMenu, ErrorBox, LanguageSelector, OpenWindows, SessionSelector, WindowId, WindowManager,
 };
 
 use self::components::{
-    Band, ClockConfigModal, DspModal, GraphLinks, Load, MeterConfig, MeterConfigModal, Mix,
-    MixConfig, MixView, NavExtra, NavLink, Routing, StartupModal,
+    Band, ClockStatus, DspModal, GraphLinks, Load, MeterConfig, Mix, MixConfig, MixView, NavExtra,
+    NavLink, Routing,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -67,17 +67,12 @@ enum Msg {
     Error(Error),
     ClearError,
     SetLang(Locale),
-    /// Open a host's plugin window, or close it if it is already open. Naming
-    /// an effect opens it on that effect and never closes it.
-    TogglePluginWindow((api::ChainHost, Option<api::PluginId>)),
-    /// Replace the open plugin windows with the set restored from the layout.
-    SetPluginWindows(Rc<BTreeSet<api::ChainHost>>),
-    /// Open or close the global meter settings dialog.
-    ToggleMeterConfig(bool),
-    /// Open or close the graph clock dialog.
-    ToggleClockConfig(bool),
-    /// Open or close the startup dialog.
-    ToggleStartup(bool),
+    /// Open a window that is opened by a press, or close it if it is already
+    /// open. Naming an effect opens its window on that effect and never closes
+    /// it.
+    ToggleWindow((WindowId, Option<api::PluginId>)),
+    /// Replace the open windows with the set restored from the layout.
+    SetOpenWindows(Rc<BTreeSet<WindowId>>),
     /// Change what the mixer is showing, and remember it.
     SetMixConfig(MixConfig),
     /// Unlock or lock the mixer for rearranging.
@@ -118,32 +113,25 @@ struct App {
     errors: ErrorSink,
     onclearerror: Callback<()>,
     onsetlang: Callback<Locale>,
-    /// Which hosts have their plugin window open. View state, so it lives here
-    /// rather than in the shared model: the mixer opens one and the window
-    /// manager renders it, and this is what both of them see.
-    plugin_windows: Rc<BTreeSet<api::ChainHost>>,
+    /// Which of the windows that are opened by a press are open. View state, so
+    /// it lives here rather than in the shared model: the mixer and the status
+    /// bar open them and the window manager renders them, and this is what all
+    /// of them see.
+    open_windows: Rc<BTreeSet<WindowId>>,
     /// Advances only for user-visible open/close actions. Layout restoration
-    /// and reconnect synchronization replace `plugin_windows` without advancing
+    /// and reconnect synchronization replace `open_windows` without advancing
     /// it, so the window manager does not write transient state back.
-    plugin_windows_revision: u64,
+    open_windows_revision: u64,
     /// The effect a window was last opened onto, from a double-click on the
     /// strip that owns it.
     plugin_focus: Option<(api::ChainHost, api::PluginId)>,
     /// How every meter behaves, decoded once here rather than in each of the
     /// dozens of meters on screen, and handed down through context.
     meters: MeterConfig,
-    /// Whether the meter settings dialog is open.
-    meter_config_open: bool,
     /// What livemix asks of the graph clock. Decoded here for the same reason as
-    /// the meters: the dialog that edits it and the status bar that opens it are
-    /// not the place it is kept.
+    /// the meters: the settings page that edits it and the status bar that picks
+    /// a size off it are not the place it is kept.
     graph: api::GraphConfig,
-    /// Whether the graph clock dialog is open.
-    clock_config_open: bool,
-    /// Whether the startup dialog is open. There is nothing to decode beside it:
-    /// autostart is reported by the server rather than stored, so the dialog
-    /// reads it off `Global` like the clock's readings.
-    startup_open: bool,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -178,11 +166,11 @@ impl App {
 
     /// Close a host's editor when that host no longer exists.
     fn close_plugin_window(&mut self, host: api::ChainHost) {
-        let mut open = (*self.plugin_windows).clone();
+        let mut open = (*self.open_windows).clone();
 
-        if open.remove(&host) {
-            self.plugin_windows = Rc::new(open);
-            self.plugin_windows_revision = self.plugin_windows_revision.wrapping_add(1);
+        if open.remove(&WindowId::Plugins(host)) {
+            self.open_windows = Rc::new(open);
+            self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
         }
     }
 }
@@ -232,14 +220,11 @@ impl Component for App {
             errors: ErrorSink::new(link.callback(Msg::Error)),
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
-            plugin_windows: Rc::new(BTreeSet::new()),
-            plugin_windows_revision: 0,
+            open_windows: Rc::new(BTreeSet::new()),
+            open_windows_revision: 0,
             plugin_focus: None,
             meters: MeterConfig::default(),
-            meter_config_open: false,
             graph: api::GraphConfig::default(),
-            clock_config_open: false,
-            startup_open: false,
             mix: MixConfig::default(),
             editing: false,
             set_mix: ws::Request::default(),
@@ -289,8 +274,10 @@ impl Component for App {
                         self.global.plugins().borrow_mut().clear();
                         // Hosts are re-announced after a reconnect. Do not
                         // leave windows pointing at the previous graph while
-                        // that happens.
-                        self.plugin_windows = Rc::new(BTreeSet::new());
+                        // that happens. The whole set goes, not just those
+                        // windows: the layout is re-announced too, and it is
+                        // what puts them all back.
+                        self.open_windows = Rc::new(BTreeSet::new());
                         self.ready = false;
 
                         // Nothing about a session is sent until one is asked
@@ -868,59 +855,32 @@ impl Component for App {
                 l10n::store(lang);
                 true
             }
-            Msg::TogglePluginWindow((host, focus)) => {
-                let mut open = (*self.plugin_windows).clone();
+            Msg::ToggleWindow((id, focus)) => {
+                let mut open = (*self.open_windows).clone();
 
-                match focus {
-                    // A press that named an effect has asked to see it, so it
-                    // opens the window rather than toggling one shut.
-                    Some(plugin_id) => {
-                        open.insert(host);
-                        self.plugin_focus = Some((host, plugin_id));
-                    }
-                    None => {
-                        if !open.remove(&host) {
-                            open.insert(host);
-                        }
-
-                        self.plugin_focus = None;
-                    }
+                // A press that named an effect has asked to see it, so it opens
+                // the window rather than toggling one shut.
+                if focus.is_some() {
+                    open.insert(id);
+                } else if !open.remove(&id) {
+                    open.insert(id);
                 }
 
-                self.plugin_windows = Rc::new(open);
-                self.plugin_windows_revision = self.plugin_windows_revision.wrapping_add(1);
+                self.plugin_focus = match (id, focus) {
+                    (WindowId::Plugins(host), Some(plugin_id)) => Some((host, plugin_id)),
+                    _ => None,
+                };
+
+                self.open_windows = Rc::new(open);
+                self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
                 true
             }
-            Msg::SetPluginWindows(open) => {
-                if self.plugin_windows == open {
+            Msg::SetOpenWindows(open) => {
+                if self.open_windows == open {
                     return false;
                 }
 
-                self.plugin_windows = open;
-                true
-            }
-            Msg::ToggleMeterConfig(open) => {
-                if self.meter_config_open == open {
-                    return false;
-                }
-
-                self.meter_config_open = open;
-                true
-            }
-            Msg::ToggleClockConfig(open) => {
-                if self.clock_config_open == open {
-                    return false;
-                }
-
-                self.clock_config_open = open;
-                true
-            }
-            Msg::ToggleStartup(open) => {
-                if self.startup_open == open {
-                    return false;
-                }
-
-                self.startup_open = open;
+                self.open_windows = open;
                 true
             }
             Msg::SetMixConfig(mix) => {
@@ -1049,12 +1009,12 @@ impl Component for App {
             }
         });
 
-        let plugin_windows = PluginWindows::new(
-            self.plugin_windows.clone(),
-            self.plugin_windows_revision,
+        let open_windows = OpenWindows::new(
+            self.open_windows.clone(),
+            self.open_windows_revision,
             self.plugin_focus,
-            ctx.link().callback(Msg::TogglePluginWindow),
-            ctx.link().callback(Msg::SetPluginWindows),
+            ctx.link().callback(Msg::ToggleWindow),
+            ctx.link().callback(Msg::SetOpenWindows),
         );
 
         let mix_view = MixView::new(
@@ -1064,36 +1024,13 @@ impl Component for App {
             ctx.link().callback(Msg::SetEditing),
         );
 
-        let meter_config = self.meter_config_open.then(|| {
-            html! {
-                <MeterConfigModal
-                    config={self.meters}
-                    on_close={ctx.link().callback(|()| Msg::ToggleMeterConfig(false))} />
-            }
-        });
-
-        let clock_config = self.clock_config_open.then(|| {
-            html! {
-                <ClockConfigModal
-                    config={self.graph}
-                    on_close={ctx.link().callback(|()| Msg::ToggleClockConfig(false))} />
-            }
-        });
-
-        let startup = self.startup_open.then(|| {
-            html! {
-                <StartupModal
-                    on_close={ctx.link().callback(|()| Msg::ToggleStartup(false))} />
-            }
-        });
-
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<MeterConfig> context={self.meters}>
                     <ContextProvider<ws::Handle> context={self.service.handle()}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
-                    <ContextProvider<PluginWindows> context={plugin_windows}>
+                    <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<MixView> context={mix_view}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         <BrowserRouter>
@@ -1115,9 +1052,7 @@ impl Component for App {
                                     onclearerror={self.onclearerror.clone()}
                                     lang={self.l10n.lang()}
                                     onsetlang={self.onsetlang.clone()}
-                                    onmeters={ctx.link().callback(|()| Msg::ToggleMeterConfig(true))}
-                                    onclock={ctx.link().callback(|()| Msg::ToggleClockConfig(true))}
-                                    onstartup={ctx.link().callback(|()| Msg::ToggleStartup(true))}
+                                    graph={self.graph}
                                     session={self.session}
                                     onsetsession={ctx.link().callback(Msg::JoinSession)}
                                 />
@@ -1126,15 +1061,16 @@ impl Component for App {
                                     <Switch<Route> render={switch} />
                                 </main>
 
-                                <WindowManager onwebsocketerror={ctx.link().callback(Msg::WebSocketError)} />
-                                {meter_config}
-                                {clock_config}
-                                {startup}
+                                <WindowManager
+                                    meters={self.meters}
+                                    graph={self.graph}
+                                    onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}
+                                />
                             </section>
                         </BrowserRouter>
                     </ContextProvider<L10n>>
                     </ContextProvider<MixView>>
-                    </ContextProvider<PluginWindows>>
+                    </ContextProvider<OpenWindows>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<ws::Handle>>
                     </ContextProvider<MeterConfig>>
@@ -1154,14 +1090,9 @@ struct StatusBarProps {
     onclearerror: Callback<()>,
     lang: Locale,
     onsetlang: Callback<Locale>,
-    /// Opens the global meter settings. Meters are on every page, so the way in
-    /// belongs somewhere that is too.
-    onmeters: Callback<()>,
-    /// Opens the graph clock dialog, for the same reason.
-    onclock: Callback<()>,
-    /// Opens the startup dialog. Absent from the bar entirely on a server that
-    /// cannot install itself, since there would be nothing behind it.
-    onstartup: Callback<()>,
+    /// What livemix wants of the graph clock, which is the size the buffer
+    /// menu marks as chosen.
+    graph: api::GraphConfig,
     /// The session this browser is looking through. Alongside the language
     /// picker, because both are choices about this browser rather than about
     /// the mixer everyone is sharing.
@@ -1173,6 +1104,7 @@ struct StatusBarProps {
 fn StatusBar(props: &StatusBarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
     let global = use_context::<Global>().expect("Expected global in context");
+    let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
 
     // Whether the error detail popover is open. Starts closed on every new error:
     // an error is worth showing, not worth interrupting for.
@@ -1232,25 +1164,14 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         ("signal-slash", "danger", l10n.text("status-disconnected"))
     };
 
-    // Only shown where there is something behind it: a server which cannot
-    // install itself has nothing to say about starting at login. Lit when it is
-    // on, so the bar answers the question without being opened.
-    let startup = {
-        let autostart = *global.autostart().borrow();
+    // The settings are a window rather than a dialog, so the button that opens
+    // it also closes it, and is lit while it is up: it is a thing on screen
+    // being toggled, not a thing being summoned.
+    let settings_open = windows.is_settings_open();
 
-        autostart.supported.then(|| {
-            let color = autostart.enabled.then_some("primary");
-
-            html! {
-                <span
-                    class="item-inline clickable"
-                    title={l10n.text("status-startup")}
-                    onclick={props.onstartup.reform(|_: MouseEvent| ())}
-                >
-                    <span class={classes!("icon", "power", color)} />
-                </span>
-            }
-        })
+    let on_settings = {
+        let windows = windows.clone();
+        Callback::from(move |_: MouseEvent| windows.toggle_settings())
     };
 
     // Cycle times and glitch counters are worth a glance, not a permanent row
@@ -1363,27 +1284,21 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 }
             }
 
-            // What the graph is running is a reading, but it is one with
-            // settings behind it, so it opens a dialog rather than a popover.
-            <span
-                class="item-inline clickable"
-                title={l10n.text("status-clock")}
-                onclick={props.onclock.reform(|_: MouseEvent| ())}
-            >
-                <span class="icon clock" />
-            </span>
+            // The buffer size is a reading and a control at once: it is the
+            // number the DSP indicator beside it has to be read against, and
+            // the one clock setting worth changing without going looking for it.
+            <ClockStatus config={props.graph} />
 
             {dsp}
 
             <span
                 class="item-inline clickable"
-                title={l10n.text("status-meters")}
-                onclick={props.onmeters.reform(|_: MouseEvent| ())}
+                title={l10n.text("status-settings")}
+                aria-pressed={settings_open.to_string()}
+                onclick={on_settings}
             >
-                <span class="icon adjustments-vertical" />
+                <span class={classes!("icon", "cog-6-tooth", settings_open.then_some("primary"))} />
             </span>
-
-            {startup}
 
             <SessionSelector current={props.session} onselect={props.onsetsession.clone()} />
 

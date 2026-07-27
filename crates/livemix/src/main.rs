@@ -1,5 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use autostart::Autostart;
@@ -7,6 +8,13 @@ use clap::Parser;
 use livemix::Application;
 use systray::Systray;
 use tokio::net::TcpListener;
+
+/// How long a blocking task gets between the application having finished and
+/// the process going away.
+///
+/// Long enough for a database write to reach the disk, short enough that a
+/// Ctrl-C still gives a prompt back rather than something to wonder about.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Parser)]
 struct Args {
@@ -21,12 +29,38 @@ struct Args {
     no_systray: bool,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// The runtime is built here rather than by `#[tokio::main]` because shutting
+/// one down on a deadline means owning it. Dropping a runtime waits for its
+/// blocking tasks with no deadline at all, so one task that never returns is a
+/// Ctrl-C that never comes back — see the `blocking` crate.
+fn main() -> Result<()> {
+    // Before the runtime, so that whatever the shutdown has to report at the
+    // very end still has somewhere to go.
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
 
-    let args = Args::try_parse()?;
+    // `parse` rather than `try_parse`: it is what prints `--help` as help
+    // rather than as a failure, and there is nothing above this left to handle.
+    let args = Args::parse();
 
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Building the async runtime")?;
+
+    let result = runtime.block_on(run(args));
+
+    // After `run`, never inside it: a deadline is only reachable once
+    // `block_on` has handed the thread back, which is why everything `run`
+    // itself waits for has a bound of its own. Whether anything was left
+    // running is reported rather than returned — an exit status saying so would
+    // be read as a crash by whatever is supervising this, and a browser that
+    // took too long to open is not one.
+    blocking::shutdown(runtime, SHUTDOWN_TIMEOUT);
+
+    result
+}
+
+async fn run(args: Args) -> Result<()> {
     let bind = &args.bind;
 
     let listener = TcpListener::bind(bind)
