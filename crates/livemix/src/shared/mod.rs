@@ -2,7 +2,8 @@ mod shared;
 use self::shared::SharedState;
 pub(crate) use self::shared::{
     AtomicMeter, AtomicPluginLevels, AtomicSpectrum, AtomicState, AtomicValue, Bus, BusInput,
-    BusOutput, ExternalPort, GraphLink, Health, Plugin, Port, RuntimeLink, Shared, State, Timings,
+    BusOutput, ExternalPort, GraphLink, Health, Plugin, Port, RuntimeLink, Session, Shared, State,
+    Timings,
 };
 
 mod client;

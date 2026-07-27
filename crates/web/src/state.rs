@@ -6,7 +6,7 @@ use std::rc::Rc;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
     ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginLevels, PortId, SampleTarget, Style,
+    PluginLevels, PortId, SampleTarget, SessionId, Style,
 };
 
 /// Replace a field with a decoded value, reporting whether it changed anything.
@@ -23,6 +23,50 @@ where
             true
         }
         _ => false,
+    }
+}
+
+/// One saved way of looking at the mixer, as the picker lists it.
+///
+/// Everyone sees every session; what a session is *showing* is only ever the
+/// one this client has joined, and that arrives as ordinary configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Session {
+    pub(crate) id: SessionId,
+    pub(crate) name: String,
+    /// The colours it is drawn with, the same pair a mixer strip carries.
+    pub(crate) style: Style,
+}
+
+impl Session {
+    /// A session as it stands before its name and colours have arrived.
+    pub(crate) fn new(id: SessionId) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            style: Style::default(),
+        }
+    }
+
+    /// Apply one configuration value, reporting whether it changed anything.
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            _ => false,
+        }
+    }
+
+    /// Where this session sits in the picker.
+    ///
+    /// The default session leads, always, so the one that is always there is
+    /// always in the same place. The rest read as a list of names.
+    pub(crate) fn order(&self) -> (bool, String, SessionId) {
+        (!self.id.is_default(), self.name.to_lowercase(), self.id)
     }
 }
 
@@ -889,6 +933,14 @@ impl GlobalTimings {
 #[derive(Debug)]
 struct GlobalState {
     configs: RefCell<BTreeMap<String, String>>,
+    /// The settings of the session this client has joined, kept apart from the
+    /// machine's own so that leaving a session can drop all of them at once
+    /// without having to know which is which.
+    session_configs: RefCell<BTreeMap<String, String>>,
+    sessions: RefCell<BTreeMap<SessionId, Session>>,
+    /// How many clients each session is holding. A session nobody is in is
+    /// absent rather than zero.
+    session_presence: RefCell<BTreeMap<SessionId, u32>>,
     ports: RefCell<ById<PortId, Port>>,
     buses: RefCell<ById<BusId, Bus>>,
     timings: RefCell<GlobalTimings>,
@@ -905,6 +957,9 @@ impl GlobalState {
     pub(crate) fn new() -> Self {
         Self {
             configs: RefCell::new(BTreeMap::new()),
+            session_configs: RefCell::new(BTreeMap::new()),
+            sessions: RefCell::new(BTreeMap::new()),
+            session_presence: RefCell::new(BTreeMap::new()),
             ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
@@ -941,6 +996,34 @@ impl Global {
     #[inline]
     pub(crate) fn configs(&self) -> &RefCell<BTreeMap<String, String>> {
         &self.state.configs
+    }
+
+    #[inline]
+    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<String, String>> {
+        &self.state.session_configs
+    }
+
+    #[inline]
+    pub(crate) fn sessions(&self) -> &RefCell<BTreeMap<SessionId, Session>> {
+        &self.state.sessions
+    }
+
+    #[inline]
+    pub(crate) fn session_presence(&self) -> &RefCell<BTreeMap<SessionId, u32>> {
+        &self.state.session_presence
+    }
+
+    /// Every session, in the order the picker lists them.
+    pub(crate) fn sessions_ordered(&self) -> Vec<Session> {
+        let mut sessions = self
+            .state
+            .sessions
+            .borrow()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        sessions.sort_by_key(Session::order);
+        sessions
     }
 
     #[inline]

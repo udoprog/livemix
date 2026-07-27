@@ -15,14 +15,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, Style,
+    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId,
+    SessionId, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 use tokio::task::spawn_blocking;
 
 use crate::SharedClient;
-use crate::config::{Bus, BusInput, BusOutput, Config, ControlGroup, GraphLink, Plugin, Port};
+use crate::config::{
+    Bus, BusInput, BusOutput, Config, ControlGroup, GraphLink, Plugin, Port, Session,
+};
 use crate::shared::ClientEvent;
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
@@ -57,6 +60,12 @@ const TARGET_BUS: i64 = 2;
 struct Read {
     #[sql = "SELECT key, payload FROM config"]
     select_config: TypedStatement<(), (String, String)>,
+    #[sql = "SELECT id FROM sessions"]
+    select_sessions: TypedStatement<(), (SessionId,)>,
+    #[sql = "SELECT session_id, key, value FROM sessions_config"]
+    select_sessions_config: TypedStatement<(), (SessionId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT session_id, key, payload FROM session_config"]
+    select_session_config: TypedStatement<(), (SessionId, String, String)>,
     #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter FROM ports"]
     select_ports: TypedStatement<
         (),
@@ -198,11 +207,46 @@ fn bus_config_ops(b: &Bus) -> impl Iterator<Item = Op> + '_ {
     })
 }
 
+/// Every configuration row a session carries. A session is a view rather than
+/// anything in the graph, so it is a name and a pair of colours and no more.
+fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
+    [
+        (ConfigField::Name, ConfigValue::Text(s.name.clone())),
+        (
+            ConfigField::Color,
+            ConfigValue::Text(s.style.color.to_string()),
+        ),
+        (
+            ConfigField::TextColor,
+            ConfigValue::Text(s.style.text_color.to_string()),
+        ),
+    ]
+    .into_iter()
+    .map(|(field, value)| Op::UpsertSessionConfig {
+        id: s.id,
+        key: field.key(),
+        value,
+    })
+}
+
 #[derive(Statements)]
 struct Write {
     #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
     upsert_config: TypedStatement<(String, String), ()>,
+
+    // A session row is nothing but its identifier, so an insert has nothing to
+    // update: it either already exists or it does not.
+    #[sql = "INSERT INTO sessions (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
+    upsert_session: TypedStatement<(SessionId,), ()>,
+    #[sql = "DELETE FROM sessions WHERE id = ?"]
+    delete_session: TypedStatement<(SessionId,), ()>,
+    #[sql = "INSERT INTO sessions_config (session_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_session_config: TypedStatement<(SessionId, ConfigKey, ConfigValue), ()>,
+    #[sql = "INSERT INTO session_config (session_id, key, payload) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET payload = excluded.payload"]
+    upsert_session_setting: TypedStatement<(SessionId, String, String), ()>,
 
     #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
@@ -374,6 +418,21 @@ enum Op {
         key: String,
         payload: String,
     },
+    UpsertSession(SessionId),
+    /// One of a session's configuration values: its name or a colour. Keyed
+    /// exactly as a port's or a bus's is.
+    UpsertSessionConfig {
+        id: SessionId,
+        key: ConfigKey,
+        value: ConfigValue,
+    },
+    /// One of a session's application-level JSON settings.
+    UpsertSessionSetting {
+        id: SessionId,
+        key: String,
+        payload: String,
+    },
+    RemoveSession(SessionId),
     UpsertPort {
         id: PortId,
         direction: Direction,
@@ -517,12 +576,26 @@ impl Db {
     /// with a default configuration, which is also persisted.
     pub(crate) async fn load(&self) -> Result<Config> {
         let mut r = self.pool.clone().shared().await?;
-        let config = spawn_blocking(move || load_all(&mut r)).await??;
+        let mut config = spawn_blocking(move || load_all(&mut r)).await??;
 
         if config.ports.is_empty() && config.buses.is_empty() && config.control_groups.is_empty() {
             let config = Config::new();
             self.persist_initial(&config).await?;
             return Ok(config);
+        }
+
+        // The one session that is always there. A database that never had it,
+        // having been patched by hand, gets it back: everything a session owns
+        // is keyed against its row, so there is nowhere to store a layout until
+        // the row exists.
+        if !config.sessions.contains_key(&SessionId::DEFAULT) {
+            let session = Session::default_session();
+            let mut ops = vec![Op::UpsertSession(session.id)];
+            ops.extend(session_config_ops(&session));
+            config.sessions.insert(session.id, session);
+
+            let mut w = self.pool.clone().exclusive().await?;
+            spawn_blocking(move || apply_ops(&mut w, ops)).await??;
         }
 
         Ok(config)
@@ -538,6 +611,24 @@ impl Db {
                 payload: payload.clone(),
             })
             .collect();
+
+        // Sessions before anything keyed against them: both of the tables that
+        // hold what a session is, and what it is showing, reference the row.
+        ops.extend(
+            config.sessions.values().flat_map(|s| {
+                std::iter::once(Op::UpsertSession(s.id)).chain(session_config_ops(s))
+            }),
+        );
+
+        ops.extend(config.session_config.iter().flat_map(|(&id, settings)| {
+            settings
+                .iter()
+                .map(move |(key, payload)| Op::UpsertSessionSetting {
+                    id,
+                    key: key.clone(),
+                    payload: payload.clone(),
+                })
+        }));
 
         ops.extend(config.buses.values().flat_map(|b| {
             let bus = Op::UpsertBus {
@@ -703,6 +794,35 @@ impl Db {
                         });
                     }
                 }
+                ClientEvent::SessionUpdated(id) => {
+                    // A session has no columns, so this is the whole row. Its
+                    // name and colours follow as their own events.
+                    if state.sessions().lock().contains_key(&id) {
+                        ops.push(Op::UpsertSession(id));
+                    }
+                }
+                ClientEvent::SessionConfigChanged(id, key) => {
+                    let sessions = state.sessions().lock();
+
+                    if let Some(value) = sessions
+                        .get(&id)
+                        .and_then(|s| ConfigField::from_key(&key).and_then(|f| s.config(f)))
+                    {
+                        ops.push(Op::UpsertSessionConfig { id, key, value });
+                    }
+                }
+                ClientEvent::SessionSettingChanged(id, key) => {
+                    let config = state.session_config().lock();
+
+                    if let Some(payload) = config.get(&id).and_then(|settings| settings.get(&key)) {
+                        ops.push(Op::UpsertSessionSetting {
+                            id,
+                            key,
+                            payload: payload.clone(),
+                        });
+                    }
+                }
+                ClientEvent::SessionRemoved(id) => ops.push(Op::RemoveSession(id)),
                 ClientEvent::PluginsChanged(host) => {
                     // A structural change re-states the whole chain rather than
                     // a delta: a chain is a handful of rows, and re-stating it
@@ -738,11 +858,14 @@ impl Db {
                 | ClientEvent::RuntimeLinksChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
+                | ClientEvent::SessionPresenceChanged
+                | ClientEvent::JoinSession(_)
                 | ClientEvent::ForceQuantum(_) => {
-                    // Live-only graph state, and the command that writes the
-                    // graph's quantum. What livemix *wants* of the clock is
-                    // persisted as a config row like any other setting; the act
-                    // of imposing it is not a thing to store.
+                    // Live-only graph state, who is looking at what, and the
+                    // command that writes the graph's quantum. What livemix
+                    // *wants* of the clock is persisted as a config row like
+                    // any other setting; the act of imposing it is not a thing
+                    // to store, and neither is who is watching.
                 }
             }
         }
@@ -902,6 +1025,20 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
         match op {
             Op::UpsertConfig { key, payload } => {
                 w.upsert_config.execute((key, payload))?;
+            }
+            Op::UpsertSession(id) => {
+                w.upsert_session.execute((id,))?;
+            }
+            Op::UpsertSessionConfig { id, key, value } => {
+                w.upsert_session_config.execute((id, key, value))?;
+            }
+            Op::UpsertSessionSetting { id, key, payload } => {
+                w.upsert_session_setting.execute((id, key, payload))?;
+            }
+            Op::RemoveSession(id) => {
+                // Both of a session's tables reference it, so the schema's
+                // cascade takes its configuration and its settings with it.
+                w.delete_session.execute((id,))?;
             }
             Op::UpsertPort {
                 id,
@@ -1190,6 +1327,38 @@ fn load_all(r: &mut Read) -> Result<Config> {
         app_config.insert(key, payload);
     }
 
+    let mut sessions = BTreeMap::new();
+    let mut q = r.select_sessions.query()?;
+
+    while let Some((id,)) = q.next()? {
+        sessions.insert(
+            id,
+            Session {
+                id,
+                // Keyed rather than columned, and filled in below.
+                name: String::new(),
+                style: Style::default(),
+            },
+        );
+    }
+
+    let mut q = r.select_sessions_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(session) = sessions.get_mut(&id) else {
+            continue;
+        };
+
+        session.set_config(key, &value);
+    }
+
+    let mut session_config: BTreeMap<SessionId, BTreeMap<String, String>> = BTreeMap::new();
+    let mut q = r.select_session_config.query()?;
+
+    while let Some((id, key, payload)) = q.next()? {
+        session_config.entry(id).or_default().insert(key, payload);
+    }
+
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
@@ -1427,6 +1596,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     Ok(Config {
         config: app_config,
+        sessions,
+        session_config,
         ports,
         buses,
         control_groups,

@@ -1,15 +1,52 @@
+-- Settings that belong to the machine rather than to whoever is looking at it.
+-- Anything that describes a *view* lives in `session_config` instead.
 CREATE TABLE config (
     key TEXT PRIMARY KEY,
     payload TEXT NOT NULL CHECK (json_valid(payload))
 ) STRICT;
 
-INSERT INTO config (key, payload)
-VALUES ('layout', '{"version":1,"windows":[]}');
-
 -- No opinion about the graph clock: livemix takes whatever quantum the graph
 -- negotiates until someone asks for a specific one.
 INSERT INTO config (key, payload)
 VALUES ('graph', '{"version":1,"quantum":null,"enforce":false}');
+
+-- A session is a saved way of looking at the mixer: which windows are open,
+-- which groups of strips are on show, how many at a time. The model itself is
+-- shared by everyone connected; only the view is not, which is why a session
+-- owns no audio state at all.
+CREATE TABLE sessions (
+    id INTEGER PRIMARY KEY
+) STRICT;
+
+-- The default session is the one a client joins when it has chosen nothing, so
+-- it always exists and cannot be removed. Seeded here rather than created by
+-- the first client to ask for it.
+INSERT INTO sessions (id) VALUES (0);
+
+-- What a session *is*, as opposed to what it is showing: its name and the
+-- colours it is drawn in. Keyed exactly as a port's or a bus's configuration is,
+-- so a setting can be added without a schema change.
+CREATE TABLE sessions_config (
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (session_id, key)
+) STRICT;
+
+INSERT INTO sessions_config (session_id, key, value)
+VALUES (0, 'name', 'default');
+
+-- The application-level JSON settings a session keeps to itself: the same shape
+-- as `config`, one set per session.
+CREATE TABLE session_config (
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    PRIMARY KEY (session_id, key)
+) STRICT;
+
+INSERT INTO session_config (session_id, key, payload)
+VALUES (0, 'layout', '{"version":1,"windows":[]}');
 
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY,

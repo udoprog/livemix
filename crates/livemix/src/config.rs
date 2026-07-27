@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, Style,
+    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId,
+    SessionId, Style,
 };
 
 use crate::shared;
@@ -17,6 +18,12 @@ use crate::shared;
 pub(crate) struct Config {
     /// Application-level JSON configuration values.
     pub(crate) config: BTreeMap<String, String>,
+    /// The saved ways of looking at the mixer. Always holds at least
+    /// [`SessionId::DEFAULT`].
+    pub(crate) sessions: BTreeMap<SessionId, Session>,
+    /// The application-level JSON configuration each session keeps to itself,
+    /// keyed the same way [`Config::config`] is.
+    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<String, String>>,
     /// Ports.
     pub(crate) ports: Vec<Port>,
     /// Buses.
@@ -35,9 +42,17 @@ impl Config {
     /// Construct a new default config with a single `main` bus.
     pub(crate) fn new() -> Self {
         let mut config = Self {
-            config: BTreeMap::from([(
-                "layout".to_owned(),
-                r#"{"version":1,"windows":[]}"#.to_owned(),
+            config: BTreeMap::new(),
+            sessions: BTreeMap::from([(SessionId::DEFAULT, Session::default_session())]),
+            // The layout belongs to whoever is looking, so a fresh database
+            // starts the default session on an empty surface rather than
+            // storing one arrangement for everyone.
+            session_config: BTreeMap::from([(
+                SessionId::DEFAULT,
+                BTreeMap::from([(
+                    "layout".to_owned(),
+                    r#"{"version":1,"windows":[]}"#.to_owned(),
+                )]),
             )]),
             ports: Vec::new(),
             buses: BTreeMap::new(),
@@ -68,6 +83,57 @@ impl Config {
         );
 
         config
+    }
+}
+
+/// One saved way of looking at the mixer, as it was stored.
+///
+/// A session owns no audio state at all: what it is called and how it is drawn
+/// live here, and what it is *showing* lives in [`Config::session_config`],
+/// keyed exactly as the machine's own settings are.
+#[derive(Debug, Clone)]
+pub(crate) struct Session {
+    pub(crate) id: SessionId,
+    pub(crate) name: String,
+    pub(crate) style: Style,
+}
+
+impl Session {
+    /// The default session as it ships: named, uncoloured, and never absent.
+    pub(crate) fn default_session() -> Self {
+        Self {
+            id: SessionId::DEFAULT,
+            name: String::from("default"),
+            style: Style::default(),
+        }
+    }
+
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Name => {
+                if let Some(name) = api::as_name(value) {
+                    self.name = name.to_owned();
+                }
+            }
+            ConfigField::Color | ConfigField::TextColor => {
+                self.style.set_config(field, value);
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Session {
+        shared::Session {
+            id: self.id,
+            name: self.name.clone(),
+            style: self.style,
+        }
     }
 }
 

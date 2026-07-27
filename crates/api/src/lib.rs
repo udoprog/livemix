@@ -267,6 +267,30 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type AddSession;
+    impl Endpoint for AddSession {
+        impl Request for AddSessionRequest;
+        type Response<'de> = AddSessionResponse;
+    }
+
+    pub type SetSessionConfig;
+    impl Endpoint for SetSessionConfig {
+        impl Request for SetSessionConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveSession;
+    impl Endpoint for RemoveSession {
+        impl Request for RemoveSessionRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type JoinSession;
+    impl Endpoint for JoinSession {
+        impl Request for JoinSessionRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type ForceQuantum;
     impl Endpoint for ForceQuantum {
         impl Request for ForceQuantumRequest;
@@ -433,6 +457,42 @@ id! {
     /// a [`ChainHost`] and a [`PluginId`] together, so uniqueness across tables
     /// is never relied on.
     pub struct PluginId;
+    /// One saved way of looking at the mixer.
+    pub struct SessionId;
+}
+
+impl SessionId {
+    /// The session a client joins when it has chosen none.
+    ///
+    /// Zero, so a client that names nothing and a client that names the default
+    /// are asking for the same thing. It is configured like any other session
+    /// but cannot be removed, which is what makes it somewhere to fall back to.
+    pub const DEFAULT: Self = Self::EMPTY;
+
+    /// Whether this is the default session, the one session that always exists.
+    #[inline]
+    pub const fn is_default(self) -> bool {
+        self.is_empty()
+    }
+}
+
+/// Which set of application-level settings a key belongs to.
+///
+/// The same `key`/`payload` pair means two different things depending on this:
+/// a global setting is one row for the whole machine, a session setting is one
+/// row per session. A client only ever reads or writes the settings of the
+/// session it has joined, so nothing outside the server names a session to
+/// address them.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text)]
+pub enum ConfigScope {
+    /// Stored once for everyone: what livemix is doing, rather than how it is
+    /// being looked at.
+    #[musli(Text, name = "global")]
+    Global,
+    /// Stored per session: what one surface is showing.
+    #[musli(Text, name = "session")]
+    Session,
 }
 
 /// The target of a control group.
@@ -2653,6 +2713,54 @@ pub struct SetConfigRequest {
     pub key: String,
     /// JSON payload interpreted by the component that owns this key.
     pub payload: String,
+    /// Whether this is a setting for the machine or for the session the client
+    /// has joined. A session setting sent by a client that has joined nothing
+    /// is dropped: there is nowhere to put it.
+    pub scope: ConfigScope,
+}
+
+/// Create a session.
+///
+/// Carries nothing: a session is named and coloured after the fact, exactly as
+/// a bus is, and the server picks a name that is not already taken.
+#[derive(Debug, Encode, Decode)]
+pub struct AddSessionRequest;
+
+/// The one response in the API that is not [`Empty`]: whoever made a session is
+/// about to join it, and the identifier is not something they could work out
+/// from the events that follow.
+#[derive(Debug, Encode, Decode)]
+pub struct AddSessionResponse {
+    pub session_id: SessionId,
+}
+
+/// Store one of a session's configuration values: its name, or one of its two
+/// colours.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSessionConfigRequest {
+    /// The session to configure. Not necessarily the one the client is in:
+    /// every session is editable from the picker.
+    pub session_id: SessionId,
+    /// Which setting is being changed.
+    pub key: ConfigKey,
+    /// What to store against it.
+    pub value: ConfigValue,
+}
+
+/// Remove a session, and everything it was showing with it.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveSessionRequest {
+    /// The session to remove. [`SessionId::DEFAULT`] is refused: it is what
+    /// clients in the removed session fall back to.
+    pub session_id: SessionId,
+}
+
+/// Join a session, leaving whichever one the client was in.
+#[derive(Debug, Encode, Decode)]
+pub struct JoinSessionRequest {
+    /// The session to join. A session that does not exist joins the default
+    /// one instead, so a stale choice remembered by a browser still connects.
+    pub session_id: SessionId,
 }
 
 /// Write the graph's forced quantum now, once.
@@ -2743,6 +2851,54 @@ pub struct ConfigUpdatedEvent {
     pub key: String,
     /// JSON payload interpreted by the component that owns this key.
     pub payload: String,
+    /// Which set of settings this belongs to. A session value is only ever sent
+    /// to clients that have joined the session it came from, so it names no
+    /// session of its own.
+    pub scope: ConfigScope,
+}
+
+/// A session exists, or has been created.
+///
+/// Carries nothing but the identifier: a session has no columns, only the
+/// configuration values that follow it, exactly as a port's name and colours
+/// follow the port.
+#[derive(Debug, Encode, Decode)]
+pub struct SessionUpdatedEvent {
+    pub session_id: SessionId,
+}
+
+/// One of a session's configuration values, as the server now holds it.
+#[derive(Debug, Encode, Decode)]
+pub struct SessionConfigUpdatedEvent {
+    pub session_id: SessionId,
+    pub key: ConfigKey,
+    pub value: ConfigValue,
+}
+
+/// A session has been removed. Any client that was in it has been moved to
+/// [`SessionId::DEFAULT`] and told so with its own [`SessionJoinedEvent`].
+#[derive(Debug, Encode, Decode)]
+pub struct SessionRemovedEvent {
+    pub session_id: SessionId,
+}
+
+/// The receiving client is now in this session.
+///
+/// Everything the session was showing follows as [`ConfigUpdatedEvent`]s at
+/// [`ConfigScope::Session`], so a client discards the session settings it holds
+/// when this arrives rather than trying to work out which of them still apply.
+#[derive(Debug, Encode, Decode)]
+pub struct SessionJoinedEvent {
+    pub session_id: SessionId,
+}
+
+/// How many clients are in each session.
+///
+/// One entry per session that has anyone in it; a session nobody has joined is
+/// simply absent rather than present with a zero.
+#[derive(Debug, Encode, Decode)]
+pub struct SessionsPresenceEvent {
+    pub counts: Vec<(SessionId, u32)>,
 }
 
 /// What a dynamics plugin is doing to the signal right now, for the transfer
@@ -2972,6 +3128,22 @@ pub enum StateEvent {
     PluginRemoved(PluginRemovedEvent),
     /// An application-level configuration value was loaded or changed.
     ConfigUpdated(ConfigUpdatedEvent),
+    /// A session exists, or has been created.
+    #[musli(Text, name = "session-updated")]
+    SessionUpdated(SessionUpdatedEvent),
+    /// One of a session's configuration values changed. Always follows the
+    /// `SessionUpdated` that introduced the session.
+    #[musli(Text, name = "session-config-updated")]
+    SessionConfigUpdated(SessionConfigUpdatedEvent),
+    /// A session has been removed.
+    #[musli(Text, name = "session-removed")]
+    SessionRemoved(SessionRemovedEvent),
+    /// The receiving client has joined a session.
+    #[musli(Text, name = "session-joined")]
+    SessionJoined(SessionJoinedEvent),
+    /// How many clients each session is holding.
+    #[musli(Text, name = "sessions-presence")]
+    SessionsPresence(SessionsPresenceEvent),
     /// What the graph clock is doing, and what the daemon will let it do.
     #[musli(Text, name = "graph-clock-updated")]
     GraphClockUpdated(GraphClockEvent),
@@ -3004,6 +3176,11 @@ impl StateEvent {
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
             StateEvent::ConfigUpdated(_) => "config-updated",
+            StateEvent::SessionUpdated(_) => "session-updated",
+            StateEvent::SessionConfigUpdated(_) => "session-config-updated",
+            StateEvent::SessionRemoved(_) => "session-removed",
+            StateEvent::SessionJoined(_) => "session-joined",
+            StateEvent::SessionsPresence(_) => "sessions-presence",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
         }
     }

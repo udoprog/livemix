@@ -60,6 +60,11 @@ impl MeterConfig {
     /// The configuration key these settings are stored under.
     pub(crate) const KEY: &'static str = "meters";
 
+    /// Ballistics are global for the same reason they are not per-target: a
+    /// meter is read by comparison, and two sessions reading the same signal
+    /// differently would be two different answers to one question.
+    pub(crate) const SCOPE: api::ConfigScope = api::ConfigScope::Global;
+
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub(crate) fn decode(payload: &str) -> Option<Self> {

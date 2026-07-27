@@ -120,6 +120,14 @@ impl ConfigField {
         ConfigField::TextColor,
     ];
 
+    /// The configuration a session carries: what it is called, and the colours
+    /// it is picked out in, the same pair a mixer strip carries.
+    pub const SESSION: [ConfigField; 3] = [
+        ConfigField::Name,
+        ConfigField::Color,
+        ConfigField::TextColor,
+    ];
+
     /// This field on its own, as a key.
     #[inline]
     pub const fn key(self) -> ConfigKey {

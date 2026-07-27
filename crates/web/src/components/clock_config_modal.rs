@@ -179,6 +179,7 @@ impl Component for ClockConfigModal {
             .body(api::SetConfigRequest {
                 key: GraphConfig::KEY.to_owned(),
                 payload,
+                scope: GraphConfig::SCOPE,
             })
             .on_raw_packet(ctx.link().callback(Msg::ConfigSaved))
             .send();

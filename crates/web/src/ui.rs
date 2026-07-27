@@ -12,5 +12,8 @@ pub(crate) use self::help::Help;
 mod language_selector;
 pub(crate) use self::language_selector::LanguageSelector;
 
+mod session_selector;
+pub(crate) use self::session_selector::SessionSelector;
+
 mod window;
 pub(crate) use self::window::{PluginWindows, WindowManager};

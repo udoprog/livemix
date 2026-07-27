@@ -61,13 +61,88 @@ async fn handler(
                     let config = shared.config().lock();
 
                     if let Some(payload) = config.get(&key) {
-                        server.broadcast(api::StateEvent::ConfigUpdated(
-                            api::ConfigUpdatedEvent {
-                                key,
-                                payload: payload.clone(),
-                            },
+                        server.broadcast(config_event(
+                            key,
+                            payload.clone(),
+                            api::ConfigScope::Global,
                         ))?;
                     }
+                }
+                ClientEvent::SessionUpdated(session_id) => {
+                    let sessions = shared.sessions().lock();
+
+                    let Some(session) = sessions.get(&session_id) else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::SessionUpdated(
+                        api::SessionUpdatedEvent { session_id },
+                    ))?;
+
+                    // A session arrives as its identifier and then its
+                    // configuration, in that order, exactly as a port does.
+                    for field in api::ConfigField::SESSION {
+                        if let Some(value) = session.config(field) {
+                            server.broadcast(session_config_event(session_id, field, value))?;
+                        }
+                    }
+                }
+                ClientEvent::SessionConfigChanged(session_id, key) => {
+                    let sessions = shared.sessions().lock();
+
+                    let Some(value) = sessions.get(&session_id).and_then(|s| {
+                        api::ConfigField::from_key(&key).and_then(|field| s.config(field))
+                    }) else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::SessionConfigUpdated(
+                        api::SessionConfigUpdatedEvent {
+                            session_id,
+                            key,
+                            value,
+                        },
+                    ))?;
+                }
+                ClientEvent::SessionRemoved(session_id) => {
+                    server.broadcast(api::StateEvent::SessionRemoved(
+                        api::SessionRemovedEvent { session_id },
+                    ))?;
+
+                    // Whoever was looking through the session that has just
+                    // gone has to be looking somewhere, so they land on the one
+                    // session that is always there.
+                    if client.session() == Some(session_id) {
+                        join_session(server, client, api::SessionId::DEFAULT)?;
+                    }
+                }
+                ClientEvent::SessionSettingChanged(session_id, key) => {
+                    // What a session is showing is only of interest to a client
+                    // that is in it; everyone else is looking at their own.
+                    if client.session() != Some(session_id) {
+                        continue;
+                    }
+
+                    let payload = shared
+                        .session_config()
+                        .lock()
+                        .get(&session_id)
+                        .and_then(|settings| settings.get(&key))
+                        .cloned();
+
+                    if let Some(payload) = payload {
+                        server.broadcast(config_event(key, payload, api::ConfigScope::Session))?;
+                    }
+                }
+                ClientEvent::SessionPresenceChanged => {
+                    server.broadcast(api::StateEvent::SessionsPresence(
+                        api::SessionsPresenceEvent {
+                            counts: shared.session_presence(),
+                        },
+                    ))?;
+                }
+                ClientEvent::JoinSession(session_id) => {
+                    join_session(server, client, session_id)?;
                 }
                 ClientEvent::PortUpdated(port_id) => {
                     let ports = shared.shared_ports();
@@ -382,6 +457,68 @@ async fn handler(
             key: field.key(),
             value,
         })
+    }
+
+    /// One application-level setting, whichever set it belongs to.
+    fn config_event(key: String, payload: String, scope: api::ConfigScope) -> api::StateEvent {
+        api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
+            key,
+            payload,
+            scope,
+        })
+    }
+
+    fn session_config_event(
+        session_id: api::SessionId,
+        field: api::ConfigField,
+        value: api::ConfigValue,
+    ) -> api::StateEvent {
+        api::StateEvent::SessionConfigUpdated(api::SessionConfigUpdatedEvent {
+            session_id,
+            key: field.key(),
+            value,
+        })
+    }
+
+    /// Move this socket into a session and state everything it is showing.
+    ///
+    /// A session nobody has (a browser remembering one from another database,
+    /// or one removed while it was being joined) lands on the default rather
+    /// than leaving the client looking at nothing.
+    fn join_session(
+        server: &mut ws::Server<axum08::AxumServer, MyHandler>,
+        client: &SharedClient,
+        session_id: api::SessionId,
+    ) -> Result<()> {
+        let shared = client.shared();
+
+        let session_id = if shared.sessions().lock().contains_key(&session_id) {
+            session_id
+        } else {
+            api::SessionId::DEFAULT
+        };
+
+        client.join_session(session_id);
+
+        // Announced before its settings, so a client discards what it was
+        // showing and then hears what it is showing now.
+        server.broadcast(api::StateEvent::SessionJoined(api::SessionJoinedEvent {
+            session_id,
+        }))?;
+
+        let config = shared.session_config().lock();
+
+        if let Some(settings) = config.get(&session_id) {
+            for (key, payload) in settings {
+                server.broadcast(config_event(
+                    key.clone(),
+                    payload.clone(),
+                    api::ConfigScope::Session,
+                ))?;
+            }
+        }
+
+        Ok(())
     }
 
     fn bus_config_event(
@@ -1079,10 +1216,69 @@ impl ws::Handler for MyHandler {
                 // Config rows promise JSON payloads. Invalid input is ignored
                 // here rather than being allowed to fail the persistence loop.
                 if serde_json::from_str::<serde_json::Value>(&request.payload).is_ok() {
-                    self.client
-                        .shared()
-                        .set_config(request.key, request.payload);
+                    match request.scope {
+                        api::ConfigScope::Global => {
+                            self.client
+                                .shared()
+                                .set_config(request.key, request.payload);
+                        }
+                        // Written to the session this socket is in rather than
+                        // to one it names: a client can only ever rearrange the
+                        // surface it is looking through. One that has joined
+                        // nothing has nowhere to put it.
+                        api::ConfigScope::Session => {
+                            if let Some(session_id) = self.client.session() {
+                                self.client.shared().set_session_setting(
+                                    session_id,
+                                    request.key,
+                                    request.payload,
+                                );
+                            }
+                        }
+                    }
                 }
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::AddSession => {
+                let Some(api::AddSessionRequest) = incoming.read::<api::AddSessionRequest>() else {
+                    return Ok(());
+                };
+
+                let session_id = self.client.shared().add_session();
+                outgoing.write(api::AddSessionResponse { session_id });
+            }
+            api::Request::SetSessionConfig => {
+                let Some(request) = incoming.read::<api::SetSessionConfigRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().set_session_config(
+                    request.session_id,
+                    request.key,
+                    request.value,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveSession => {
+                let Some(request) = incoming.read::<api::RemoveSessionRequest>() else {
+                    return Ok(());
+                };
+
+                self.client.shared().remove_session(request.session_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::JoinSession => {
+                let Some(request) = incoming.read::<api::JoinSessionRequest>() else {
+                    return Ok(());
+                };
+
+                // Queued back at this client rather than acted on here: what a
+                // session is showing goes out over this socket, and only the
+                // event loop is holding it.
+                self.client
+                    .send(ClientEvent::JoinSession(request.session_id));
 
                 outgoing.write(api::Empty);
             }

@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ConfigScope;
+
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults rather than to a half-read setting, which for this
 /// setting means "no opinion about the quantum", not "force something we
@@ -41,6 +43,10 @@ pub struct GraphConfig {
 impl GraphConfig {
     /// The configuration key these settings are stored under.
     pub const KEY: &'static str = "graph";
+
+    /// The graph is the machine's, not one viewer's: a client that moves the
+    /// quantum moves it for everyone, whichever session it is in.
+    pub const SCOPE: ConfigScope = ConfigScope::Global;
 
     /// The smallest quantum worth asking for. Below this the cycle is shorter
     /// than the wakeup jitter of a general-purpose kernel, so the only thing that

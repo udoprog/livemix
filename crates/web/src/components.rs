@@ -67,3 +67,6 @@ pub(crate) use self::channel_select::ChannelSelect;
 
 mod color_input;
 pub(crate) use self::color_input::ColorInput;
+
+mod session_modal;
+pub(crate) use self::session_modal::SessionModal;

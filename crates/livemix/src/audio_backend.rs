@@ -1178,6 +1178,14 @@ impl Bridge {
                 // a port's channel, which reaches it through `PortUpdated`.
                 ClientEvent::PortConfigChanged(..) => { /* not interested */ }
                 ClientEvent::BusConfigChanged(..) => { /* not interested */ }
+                // A session is a way of looking at the mixer. Nothing about one
+                // reaches the graph.
+                ClientEvent::SessionUpdated(..)
+                | ClientEvent::SessionConfigChanged(..)
+                | ClientEvent::SessionRemoved(..)
+                | ClientEvent::SessionSettingChanged(..)
+                | ClientEvent::SessionPresenceChanged
+                | ClientEvent::JoinSession(..) => { /* not interested */ }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }
                 ClientEvent::BusesReordered { .. } => { /* not interested */ }
                 ClientEvent::ControlTargetAssigned(_, _) => { /* not interested */ }

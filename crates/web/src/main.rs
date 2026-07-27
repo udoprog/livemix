@@ -4,6 +4,7 @@ mod error;
 mod gain;
 mod knob;
 mod l10n;
+mod session;
 mod state;
 mod ui;
 mod wheel;
@@ -11,7 +12,7 @@ mod wheel;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
-use api::{BusId, Direction, PortId};
+use api::{BusId, Direction, PortId, SessionId};
 use musli_web::web03::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -22,7 +23,9 @@ use yew_router::prelude::*;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Entry, GlobalHealth, GlobalTimings};
-use crate::ui::{ContextMenu, ErrorBox, LanguageSelector, PluginWindows, WindowManager};
+use crate::ui::{
+    ContextMenu, ErrorBox, LanguageSelector, PluginWindows, SessionSelector, WindowManager,
+};
 
 use self::components::{
     Band, ClockConfigModal, DspModal, GraphLinks, Load, MeterConfig, MeterConfigModal, Mix,
@@ -78,6 +81,10 @@ enum Msg {
     /// Unlock or lock the mixer for rearranging.
     SetEditing(bool),
     MixConfigSaved(Result<ws::RawPacket, ws::Error>),
+    /// Ask to look through another session. What comes back is a
+    /// `SessionJoined`, which is what actually moves this client.
+    JoinSession(SessionId),
+    SessionJoinSent(Result<ws::RawPacket, ws::Error>),
 }
 
 impl From<ws::Error> for Msg {
@@ -141,9 +148,29 @@ struct App {
     /// nobody remembers turning on.
     editing: bool,
     set_mix: ws::Request,
+    /// The session this browser is looking through. Remembered locally and
+    /// asked for on every connect; the server is what confirms it, so this only
+    /// moves when a `SessionJoined` says it has.
+    session: SessionId,
+    join_session: ws::Request,
 }
 
 impl App {
+    /// Ask to look through a session.
+    ///
+    /// Nothing moves here: the server decides what this client is actually in,
+    /// which is what makes a remembered session that no longer exists land on
+    /// the default one rather than on nothing at all.
+    fn join(&mut self, ctx: &Context<Self>, session_id: SessionId) {
+        self.join_session = self
+            .service
+            .handle()
+            .request()
+            .body(api::JoinSessionRequest { session_id })
+            .on_raw_packet(ctx.link().callback(Msg::SessionJoinSent))
+            .send();
+    }
+
     /// Close a host's editor when that host no longer exists.
     fn close_plugin_window(&mut self, host: api::ChainHost) {
         let mut open = (*self.plugin_windows).clone();
@@ -211,6 +238,8 @@ impl Component for App {
             mix: MixConfig::default(),
             editing: false,
             set_mix: ws::Request::default(),
+            session: session::load(),
+            join_session: ws::Request::default(),
         }
     }
 
@@ -249,6 +278,9 @@ impl Component for App {
                 match event {
                     api::StateEvent::Connected => {
                         self.global.configs().borrow_mut().clear();
+                        self.global.session_configs().borrow_mut().clear();
+                        self.global.sessions().borrow_mut().clear();
+                        self.global.session_presence().borrow_mut().clear();
                         self.global.ports().borrow_mut().clear();
                         self.global.graph_links().borrow_mut().clear();
                         self.global.external_ports().borrow_mut().clear();
@@ -259,6 +291,11 @@ impl Component for App {
                         // that happens.
                         self.plugin_windows = Rc::new(BTreeSet::new());
                         self.ready = false;
+
+                        // Nothing about a session is sent until one is asked
+                        // for, so this is what makes the surface appear at all,
+                        // on a first connect and on every reconnect alike.
+                        self.join(ctx, self.session);
                     }
                     api::StateEvent::Started => {
                         self.ready = true;
@@ -457,7 +494,11 @@ impl Component for App {
                     api::StateEvent::PluginRemoved(api::PluginRemovedEvent { host, id }) => {
                         self.global.plugins().borrow_mut().remove(host, id);
                     }
-                    api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent { key, payload }) => {
+                    api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
+                        key,
+                        payload,
+                        scope,
+                    }) => {
                         // Meter settings are read by every meter on screen, so
                         // they are decoded once here and passed down as a value
                         // rather than re-parsed per meter per frame. A payload
@@ -479,7 +520,65 @@ impl Component for App {
                             self.graph = api::GraphConfig::decode(&payload).unwrap_or_default();
                         }
 
-                        self.global.configs().borrow_mut().insert(key, payload);
+                        // Kept apart so that leaving a session can drop
+                        // everything it was showing without having to know
+                        // which of the settings were its.
+                        match scope {
+                            api::ConfigScope::Global => {
+                                self.global.configs().borrow_mut().insert(key, payload);
+                            }
+                            api::ConfigScope::Session => {
+                                self.global
+                                    .session_configs()
+                                    .borrow_mut()
+                                    .insert(key, payload);
+                            }
+                        }
+                    }
+                    api::StateEvent::SessionUpdated(api::SessionUpdatedEvent { session_id }) => {
+                        // Its name and colours follow as their own events, so a
+                        // session starts out as nothing but its identifier.
+                        self.global
+                            .sessions()
+                            .borrow_mut()
+                            .entry(session_id)
+                            .or_insert_with(|| state::Session::new(session_id));
+                    }
+                    api::StateEvent::SessionConfigUpdated(api::SessionConfigUpdatedEvent {
+                        session_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut sessions = self.global.sessions().borrow_mut();
+
+                        let Some(session) = sessions.get_mut(&session_id) else {
+                            return false;
+                        };
+
+                        if !session.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::SessionRemoved(api::SessionRemovedEvent { session_id }) => {
+                        self.global.sessions().borrow_mut().remove(&session_id);
+                        self.global
+                            .session_presence()
+                            .borrow_mut()
+                            .remove(&session_id);
+                    }
+                    api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
+                        // Everything this session is showing arrives right
+                        // behind this, so what the last one was showing goes
+                        // now: a setting the new session never stored has to
+                        // read as its default rather than as what was there.
+                        self.global.session_configs().borrow_mut().clear();
+                        self.mix = MixConfig::default();
+
+                        self.session = session_id;
+                        session::store(session_id);
+                    }
+                    api::StateEvent::SessionsPresence(api::SessionsPresenceEvent { counts }) => {
+                        *self.global.session_presence().borrow_mut() = counts.into_iter().collect();
                     }
                     api::StateEvent::BusInputUpdated(api::BusInputUpdatedEvent {
                         bus_id,
@@ -821,7 +920,8 @@ impl Component for App {
 
                 // Kept where the rest of the application's settings are, so the
                 // surface comes back the way it was left rather than the way it
-                // ships.
+                // ships. Against the session rather than the machine: what is on
+                // show is one person's view of a mixer everyone is sharing.
                 match mix.encode() {
                     Ok(payload) => {
                         self.set_mix = self
@@ -831,6 +931,7 @@ impl Component for App {
                             .body(api::SetConfigRequest {
                                 key: MixConfig::KEY.to_owned(),
                                 payload,
+                                scope: MixConfig::SCOPE,
                             })
                             .on_raw_packet(ctx.link().callback(Msg::MixConfigSaved))
                             .send();
@@ -852,6 +953,26 @@ impl Component for App {
                 true
             }
             Msg::MixConfigSaved(response) => {
+                if let Err(error) = response {
+                    self.error = Some(RcError::from(Error::from(error)));
+                    return true;
+                }
+
+                false
+            }
+            Msg::JoinSession(session_id) => {
+                if self.session == session_id {
+                    return false;
+                }
+
+                // Remembered here rather than when the server answers, so a
+                // reload lands where you asked to be even if the answer has not
+                // arrived yet. What is actually shown still waits for it.
+                session::store(session_id);
+                self.join(ctx, session_id);
+                false
+            }
+            Msg::SessionJoinSent(response) => {
                 if let Err(error) = response {
                     self.error = Some(RcError::from(Error::from(error)));
                     return true;
@@ -986,6 +1107,8 @@ impl Component for App {
                                     onsetlang={self.onsetlang.clone()}
                                     onmeters={ctx.link().callback(|()| Msg::ToggleMeterConfig(true))}
                                     onclock={ctx.link().callback(|()| Msg::ToggleClockConfig(true))}
+                                    session={self.session}
+                                    onsetsession={ctx.link().callback(Msg::JoinSession)}
                                 />
 
                                 <main>
@@ -1024,6 +1147,11 @@ struct StatusBarProps {
     onmeters: Callback<()>,
     /// Opens the graph clock dialog, for the same reason.
     onclock: Callback<()>,
+    /// The session this browser is looking through. Alongside the language
+    /// picker, because both are choices about this browser rather than about
+    /// the mixer everyone is sharing.
+    session: SessionId,
+    onsetsession: Callback<SessionId>,
 }
 
 #[function_component]
@@ -1218,6 +1346,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             >
                 <span class="icon adjustments-vertical" />
             </span>
+
+            <SessionSelector current={props.session} onselect={props.onsetsession.clone()} />
 
             <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
         </status>

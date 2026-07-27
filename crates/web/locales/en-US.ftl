@@ -19,6 +19,30 @@ status-dsp-glitches = { $count } dropped cycles since the counters were reset. C
 status-meters = Meter settings
 status-clock = Graph clock — buffer size, sample rate and format
 
+## Sessions (session_selector.rs, session_modal.rs)
+
+session-prompt = Session
+session-select-hint = Which saved surface this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
+session-unnamed = Unnamed
+session-people = { $count ->
+        [one] { $count } person here
+       *[other] { $count } people here
+    }
+session-people-label = In this session
+session-people-hint = How many browsers are looking through this session right now. Counted from the connections themselves, so it is what is open, not what has ever been open.
+session-add = New session
+session-add-hint = Make a session and join it. It starts on an empty surface.
+session-configure-hint = Settings for { $name }
+session-title = Session
+session-hint = A session remembers which windows are open and which strips are on show. Nothing here changes the mix: everyone is working on the same one.
+session-colour-hint = How this session is picked out in the session menu. Cleared, it is drawn without a swatch.
+session-colour-title = The colour this session is picked out in
+session-text-colour-hint = What colour this session's name is written in. Cleared, it keeps the colour it would otherwise have had.
+session-text-colour-title = The colour this session's name is written in
+session-remove-heading = Session
+session-remove-hint = Remove this session (requires confirmation)
+session-remove-cascade = Removing a session takes its layout and what it was showing with it. Anyone in it is moved to the default session, which cannot be removed.
+
 ## DSP health (dsp_modal.rs)
 
 dsp-title = DSP health
@@ -311,4 +335,5 @@ err-updating-graph-links = Updating graph links
 err-updating-control-groups = Updating control groups
 err-closing-rta = Closing realtime analyzer
 err-saving-layout = Saving mixer layout
+err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum

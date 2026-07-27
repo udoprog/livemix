@@ -9,7 +9,7 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
     ControlTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PortId, SampleTarget, Style,
+    PluginKind, PortId, SampleTarget, SessionId, Style,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use slab::Slab;
@@ -239,6 +239,14 @@ impl Shared {
                 ),
                 graph_clock: Mutex::new(GraphClock::default()),
                 config: Mutex::new(config.config.clone()),
+                sessions: Mutex::new(
+                    config
+                        .sessions
+                        .iter()
+                        .map(|(&id, s)| (id, s.to_shared()))
+                        .collect(),
+                ),
+                session_config: Mutex::new(config.session_config.clone()),
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
                 control_groups: RwLock::new(control_groups),
@@ -296,6 +304,18 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn config(&self) -> &Mutex<BTreeMap<String, String>> {
         &self.inner.config
+    }
+
+    /// Get the saved sessions.
+    #[inline]
+    pub(crate) fn sessions(&self) -> &Mutex<BTreeMap<SessionId, Session>> {
+        &self.inner.sessions
+    }
+
+    /// Get the application-level JSON configuration of every session.
+    #[inline]
+    pub(crate) fn session_config(&self) -> &Mutex<BTreeMap<SessionId, BTreeMap<String, String>>> {
+        &self.inner.session_config
     }
 
     /// Get ports.
@@ -369,6 +389,139 @@ impl<'a> SharedState<'a> {
         }
 
         self.inner.notify(ClientEvent::ConfigChanged(key));
+    }
+
+    /// Create a session, and return what it was given as an identifier.
+    ///
+    /// A session starts out showing nothing in particular: it has no settings
+    /// of its own until whoever joins it arranges something, at which point
+    /// every default they left alone is simply absent.
+    pub(crate) fn add_session(&self) -> SessionId {
+        let session_id = SessionId::random();
+
+        {
+            let mut sessions = self.inner.sessions.lock();
+
+            let taken = sessions
+                .values()
+                .map(|s| s.name.as_str())
+                .collect::<std::collections::HashSet<_>>();
+
+            let name = next_name("session", &taken);
+
+            sessions.insert(
+                session_id,
+                Session {
+                    id: session_id,
+                    name,
+                    style: Style::default(),
+                },
+            );
+        }
+
+        self.inner.notify(ClientEvent::SessionUpdated(session_id));
+
+        for field in ConfigField::SESSION {
+            self.inner
+                .notify(ClientEvent::SessionConfigChanged(session_id, field.key()));
+        }
+
+        session_id
+    }
+
+    /// Store one of a session's configuration values: its name or a colour.
+    pub(crate) fn set_session_config(
+        &self,
+        session_id: SessionId,
+        key: ConfigKey,
+        value: ConfigValue,
+    ) {
+        {
+            let mut sessions = self.inner.sessions.lock();
+
+            let Some(session) = sessions.get_mut(&session_id) else {
+                return;
+            };
+
+            if !session.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.inner
+            .notify(ClientEvent::SessionConfigChanged(session_id, key));
+    }
+
+    /// Remove a session and everything it was showing.
+    ///
+    /// The default session is refused rather than reported: it is what clients
+    /// in a removed session fall back to, so there has to be one left.
+    pub(crate) fn remove_session(&self, session_id: SessionId) {
+        if session_id.is_default() {
+            return;
+        }
+
+        let removed = self.inner.sessions.lock().remove(&session_id).is_some();
+
+        if !removed {
+            return;
+        }
+
+        self.inner.session_config.lock().remove(&session_id);
+        self.inner.notify(ClientEvent::SessionRemoved(session_id));
+    }
+
+    /// Store one of a session's application-level JSON settings.
+    pub(crate) fn set_session_setting(&self, session_id: SessionId, key: String, payload: String) {
+        {
+            // A setting for a session that has since been removed has nowhere
+            // to go: writing it would leave a row the schema's cascade has
+            // already taken the parent of.
+            if !self.inner.sessions.lock().contains_key(&session_id) {
+                return;
+            }
+
+            let mut config = self.inner.session_config.lock();
+            let settings = config.entry(session_id).or_default();
+
+            if settings.get(&key) == Some(&payload) {
+                return;
+            }
+
+            settings.insert(key.clone(), payload);
+        }
+
+        self.inner
+            .notify(ClientEvent::SessionSettingChanged(session_id, key));
+    }
+
+    /// How many clients are in each session, counting only those that have
+    /// joined one: the audio backend and persistence never do.
+    ///
+    /// Counted from the live client set rather than kept as a tally, so a
+    /// client that disappears without saying so cannot leave one behind.
+    pub(crate) fn session_presence(&self) -> Vec<(SessionId, u32)> {
+        let mut counts = BTreeMap::new();
+
+        for (_, client) in self.inner.clients.lock().iter() {
+            let Some(inner) = client.upgrade() else {
+                continue;
+            };
+
+            let Some(session_id) = inner.session() else {
+                continue;
+            };
+
+            *counts.entry(session_id).or_insert(0u32) += 1;
+        }
+
+        counts.into_iter().collect()
+    }
+
+    /// Tell every client that the population of the sessions has changed.
+    #[inline]
+    pub(crate) fn notify_session_presence(&self) {
+        self.inner.notify(ClientEvent::SessionPresenceChanged);
     }
 
     /// Replace the live link set, notifying observers if it changed.
@@ -1592,6 +1745,12 @@ pub(super) struct Inner {
     graph_clock: Mutex<GraphClock>,
     // Application-level JSON configuration, persisted by key.
     config: Mutex<BTreeMap<String, String>>,
+    // The saved ways of looking at the mixer. Always holds
+    // `SessionId::DEFAULT`, which is what a client falls back to.
+    sessions: Mutex<BTreeMap<SessionId, Session>>,
+    // The same shape as `config`, one set per session: what a surface is
+    // showing, as opposed to what livemix is doing.
+    session_config: Mutex<BTreeMap<SessionId, BTreeMap<String, String>>>,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
     // Control groups.
@@ -1797,6 +1956,56 @@ impl Default for BusInput {
 pub struct BusOutput {
     /// Which bus channels feed which channels of the destination.
     pub(crate) channels: ChannelMap,
+}
+
+/// One saved way of looking at the mixer.
+///
+/// Everything a session holds is a view: what it is called, the colours the
+/// picker draws it in, and (kept beside it, keyed like every other application
+/// setting) what its surface is showing. Nothing here reaches the audio thread,
+/// so a session has no lock-free mirror of anything.
+#[derive(Debug, Clone)]
+pub struct Session {
+    /// The identifier of the session.
+    pub(crate) id: SessionId,
+    /// The name the picker lists it under.
+    pub(crate) name: String,
+    /// The colours it is drawn with, the same pair a mixer strip carries.
+    pub(crate) style: Style,
+}
+
+impl Session {
+    /// Store one configuration value, reporting whether it changed anything.
+    /// See [`Bus::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => match api::as_name(value) {
+                Some(name) if name != self.name => {
+                    self.name = name.to_owned();
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            // A session is a view rather than a place in the graph.
+            _ => false,
+        }
+    }
+
+    /// This session's configuration, as it would be stored.
+    pub(crate) fn config(&self, field: ConfigField) -> Option<ConfigValue> {
+        let value = match field {
+            ConfigField::Name => self.name.clone(),
+            ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            _ => return None,
+        };
+
+        Some(ConfigValue::Text(value))
+    }
 }
 
 /// A bus: a mix of the sources routed into it, delivered to the ports routed out

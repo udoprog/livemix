@@ -40,6 +40,11 @@ pub(crate) enum WindowId {
 }
 
 const LAYOUT_KEY: &str = "layout";
+
+/// Where the windows are is the clearest thing a session owns: joining one is
+/// meant to put the surface back the way that session left it.
+const LAYOUT_SCOPE: api::ConfigScope = api::ConfigScope::Session;
+
 const LAYOUT_VERSION: u32 = 1;
 
 /// Which plugin windows are open, and how to open one.
@@ -299,7 +304,9 @@ impl StoredWindow {
     }
 }
 
-#[derive(Debug, PartialEq)]
+/// A layout as it is applied. Its default is the surface as it ships, which is
+/// what a session that has never been arranged is showing.
+#[derive(Debug, Default, PartialEq)]
 struct DecodedLayout {
     windows: HashMap<WindowId, WinUi>,
     open_plugins: BTreeSet<ChainHost>,
@@ -805,13 +812,26 @@ impl WindowManager {
     }
 
     fn load_layout(&mut self) {
-        let payload = self.global.configs().borrow().get(LAYOUT_KEY).cloned();
+        let payload = self
+            .global
+            .session_configs()
+            .borrow()
+            .get(LAYOUT_KEY)
+            .cloned();
 
         if payload == self.layout_payload {
             return;
         }
 
-        if let Some(layout) = payload.as_deref().and_then(decode_layout) {
+        // A session that has never been arranged has no layout at all, and that
+        // is an answer rather than an absence: joining it puts the surface back
+        // to what it ships as instead of leaving the last session's windows up.
+        let layout = match payload.as_deref() {
+            Some(payload) => decode_layout(payload),
+            None => Some(DecodedLayout::default()),
+        };
+
+        if let Some(layout) = layout {
             self.windows = layout.windows;
             self.rta_attack = layout.rta_attack;
             self.rta_release = layout.rta_release;
@@ -844,6 +864,7 @@ impl WindowManager {
             .body(api::SetConfigRequest {
                 key: LAYOUT_KEY.to_owned(),
                 payload,
+                scope: LAYOUT_SCOPE,
             })
             .on_raw_packet(ctx.link().callback(Msg::LayoutResponse))
             .send();

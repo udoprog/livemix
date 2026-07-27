@@ -115,6 +115,7 @@ impl Component for MeterConfigModal {
             .body(api::SetConfigRequest {
                 key: MeterConfig::KEY.to_owned(),
                 payload,
+                scope: MeterConfig::SCOPE,
             })
             .on_raw_packet(ctx.link().callback(Msg::OnResponse))
             .send();

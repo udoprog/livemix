@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use api::{
     BusId, ChainHost, ConfigKey, ControlGroupId, ControlTarget, GraphLinkId, MeterLevels, PluginId,
-    PortId, SampleTarget,
+    PortId, SampleTarget, SessionId,
 };
 use parking_lot::Mutex;
 use system::EventFd;
@@ -41,6 +41,27 @@ impl ClientNotify {
 pub enum ClientEvent {
     /// An application-level JSON configuration value changed.
     ConfigChanged(String),
+    /// A session was created, or already existed.
+    SessionUpdated(SessionId),
+    /// One of a session's configuration values changed: its name or a colour.
+    SessionConfigChanged(SessionId, ConfigKey),
+    /// A session was removed. Clients in it are moved to the default session by
+    /// whoever is holding them, which is the websocket layer.
+    SessionRemoved(SessionId),
+    /// One of a session's application-level JSON settings changed. Only a
+    /// client that has joined that session has any use for it.
+    SessionSettingChanged(SessionId, String),
+    /// A client joined or left a session, so the count beside each of them has
+    /// moved. Carries nothing: the population is counted from the live client
+    /// set rather than carried around as a tally.
+    SessionPresenceChanged,
+    /// Move this client into a session and state everything it is showing.
+    ///
+    /// Like [`ClientEvent::ForceQuantum`], a command rather than a report, and
+    /// the only one addressed to a single client: it is queued on whoever asked
+    /// to join, never broadcast, because what a session is showing is only ever
+    /// sent to the socket that is in it.
+    JoinSession(SessionId),
     /// Write the graph's forced quantum now, or release it with `None`.
     ///
     /// The one command among these events: everything else says what changed and
@@ -125,6 +146,11 @@ pub(super) struct Inner {
     notify: ClientNotify,
     // Queue of client events.
     queue: Mutex<VecDeque<ClientEvent>>,
+    // The session this client is looking at, or `None` for a client that never
+    // looks at anything: the audio backend and persistence both drain the same
+    // queue but are in no session, which is what keeps them out of the count
+    // beside each session in the picker.
+    session: Mutex<Option<SessionId>>,
     // Set when control state (gain/mute/solo) changed and the client should
     // re-sync. This coalesces a burst of rapid updates (e.g. dragging a gain
     // knob) into a single wake-up and a single re-sync, instead of one queued
@@ -167,6 +193,12 @@ impl Inner {
         self.state_dirty.swap(false, Ordering::AcqRel)
     }
 
+    /// The session this client is in, if it is in one.
+    #[inline]
+    pub(super) fn session(&self) -> Option<SessionId> {
+        *self.session.lock()
+    }
+
     /// Whether this client is the audio backend.
     ///
     /// The audio backend is the sole [`ClientNotify::EventFd`] client; observer
@@ -207,7 +239,15 @@ impl Drop for Inner {
     #[inline]
     fn drop(&mut self) {
         tracing::trace!(client.index = self.index, "Removing client");
+        let joined = self.session.lock().take().is_some();
         self.shared.remove_client(self.index);
+
+        // Leaving is the other half of joining: a client that goes away has to
+        // stop being counted, and the picker everyone else is looking at says
+        // so. Notified after the removal, so the count no longer sees us.
+        if joined {
+            self.shared.notify(ClientEvent::SessionPresenceChanged);
+        }
     }
 }
 
@@ -226,6 +266,7 @@ impl SharedClient {
                 shared,
                 notify,
                 queue: Mutex::new(VecDeque::new()),
+                session: Mutex::new(None),
                 state_dirty: AtomicBool::new(false),
                 sampling: Mutex::new(ClientSampling::default()),
                 samples_notify: Notify::new(),
@@ -275,6 +316,21 @@ impl SharedClient {
         for key in shared.config().lock().keys() {
             queue.push_back(ClientEvent::ConfigChanged(key.clone()));
         }
+
+        // Every session is listed by every client, whichever one it is in: the
+        // picker offers all of them. What a session is *showing* is not sent
+        // here, only to whoever joins it.
+        for (&session_id, session) in shared.sessions().lock().iter() {
+            queue.push_back(ClientEvent::SessionUpdated(session_id));
+
+            for field in api::ConfigField::SESSION {
+                if session.config(field).is_some() {
+                    queue.push_back(ClientEvent::SessionConfigChanged(session_id, field.key()));
+                }
+            }
+        }
+
+        queue.push_back(ClientEvent::SessionPresenceChanged);
 
         for port in shared.ports().lock().values() {
             queue.push_back(ClientEvent::PortUpdated(port.id));
@@ -355,6 +411,42 @@ impl SharedClient {
     /// Get the index of the client.
     pub(crate) fn index(&self) -> usize {
         self.inner.index
+    }
+
+    /// The session this client is in, if it has joined one.
+    #[inline]
+    pub(crate) fn session(&self) -> Option<SessionId> {
+        self.inner.session()
+    }
+
+    /// Queue an event for this client alone, as opposed to every client.
+    ///
+    /// Only a command addressed to one client belongs here; everything that
+    /// merely reports a change goes through the shared state so that every
+    /// client hears the same thing.
+    #[inline]
+    pub(crate) fn send(&self, event: ClientEvent) {
+        self.inner.send(event);
+    }
+
+    /// Join a session, reporting whether this moved the client.
+    ///
+    /// Only the count is published here; what the session is *showing* is sent
+    /// by whoever joined it, which is the only place that knows which socket
+    /// asked.
+    pub(crate) fn join_session(&self, session_id: SessionId) -> bool {
+        {
+            let mut session = self.inner.session.lock();
+
+            if *session == Some(session_id) {
+                return false;
+            }
+
+            *session = Some(session_id);
+        }
+
+        self.shared().notify_session_presence();
+        true
     }
 
     /// Return a future that can be awaited for notification.

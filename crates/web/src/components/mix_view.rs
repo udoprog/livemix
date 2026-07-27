@@ -70,6 +70,11 @@ impl MixConfig {
     /// The configuration key these settings are stored under.
     pub(crate) const KEY: &'static str = "mix";
 
+    /// Which strips are on show is the whole of what a session is for, so it is
+    /// stored per session rather than once for the machine: two people on the
+    /// same mixer are expected to be looking at different parts of it.
+    pub(crate) const SCOPE: api::ConfigScope = api::ConfigScope::Session;
+
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub(crate) fn decode(payload: &str) -> Option<Self> {
