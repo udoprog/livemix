@@ -76,9 +76,11 @@ mix-editing-hint = Lock the surface again
 mix-page-previous = Previous strips — page { $page } of { $pages }
 mix-page-next = More strips — page { $page } of { $pages }
 mix-group-buses = Buses
+mix-group-dcas = DCAs
 mix-add = Add
 mix-add-port-hint = Add an { $direction } port — name, layout and colour are set from its own strip
 mix-add-bus-hint = Add a stereo bus — its name and layout are set from its own strip
+mix-add-dca-hint = Add a DCA — a fader that carries no signal, only the strips assigned to it
 
 ## Mixer strip (slider.rs)
 
@@ -111,19 +113,23 @@ strip-mute-label = M
 strip-solo = Solo
 strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
+strip-analyze-none = Nothing passes a DCA, so there is nothing to analyze
 strip-gain-unity = Click to return the fader to unity
 
 ## Control groups (control_groups.rs)
 
-control-group-members = Moves with { $count ->
-        [one] { $count } other member
-       *[other] { $count } other members
-    }
 control-group-new = Add new control group
 control-group-remove-all = Remove from all control groups
 control-group-port = Port: { $name }
 control-group-bus = Bus: { $name }
 control-group-bus-input = Bus '{ $bus }': fed by { $port }
+control-group-dca = DCA: { $name }
+
+## DCAs (dcas.rs)
+
+dca-none = No DCAs yet. Unlock the mixer and add one from the slot at the end of the DCA group.
+dca-rides-none = This DCA is riding nothing yet. Open a port or a bus and add it there.
+dca-unassign = Stop riding { $name }
 
 ## Rotary knobs (rotary.rs)
 
@@ -218,9 +224,21 @@ mixer-buses = Buses
 mixer-buses-hint = The strips for the mixes livemix makes
 mixer-outputs = Output ports
 mixer-outputs-hint = The strips for ports carrying audio out of livemix
+mixer-dcas = DCAs
+mixer-dcas-hint = The faders that carry no signal, only the strips assigned to them
 mixer-page-size = Per page
 mixer-page-size-hint = How many strips a group shows at a time. Turning to another page leaves every other group where it is.
 mixer-page-all = All
+
+## Solo (settings.rs)
+
+solo-title = Solo
+solo-hint = Solo is a cue, not a change to the mix. A soloed strip goes on feeding everything it normally feeds; a copy of it is heard on every output marked as a monitor, for as long as anything is soloed. Nothing else moves, which is what makes solo safe to press on a running mixer.
+solo-tap = Heard from
+solo-tap-hint = Which point on a soloed strip the monitor hears. Pre-fader is the classic PFL: the strip as it arrived, wherever its fader happens to be sitting, which is what makes solo a way of finding a signal. Post-fader is AFL: the strip as it is being mixed.
+solo-monitors = Monitors
+solo-monitors-hint = The output ports the cue is heard on. Set on the port itself, from its own strip: press the cog and turn on Monitor.
+solo-no-monitors = No output port is a monitor, so soloing is silent. Press the cog on an output strip and turn on Monitor.
 
 ## Layout (settings.rs)
 
@@ -245,6 +263,8 @@ config-noun-port = port
 config-noun-port-heading = Port
 config-noun-bus = bus
 config-noun-bus-heading = Bus
+config-noun-dca = DCA
+config-noun-dca-heading = DCA
 config-noun-route-heading = Route
 config-empty = Press the cog on a strip to edit it here.
 config-name = Name
@@ -266,6 +286,14 @@ config-trim = Input trim
 config-trim-hint = Correction applied at the head of the strip, ahead of the meter, the fader and every route.
 config-insertion = Routing insertion
 config-insertion-hint = Where this route reads the source: ahead of its fader or after it, and ahead of that side's effects or after them.
+config-monitor = Monitor
+config-monitor-hint = Whether the solo cue is heard on this port. While anything is soloed, a monitor carries the cue instead of whatever is normally routed into it; the rest of the mix is untouched. Any number of outputs can be monitors.
+config-monitor-on = Carries the solo cue
+config-monitor-off = Not a monitor
+config-dcas = DCAs
+config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's — which is what makes it different from a control group.
+config-dca-rides = Riding
+config-dca-rides-hint = The strips this DCA is riding. Click one to take it back out; adding one is done from that strip's own settings.
 config-control-groups = Control groups
 config-control-groups-hint = Click a group to join or leave it. Everything in a group moves together, by the same amount, from whichever of them is touched.
 config-routes-hint = See routes for this { $noun }

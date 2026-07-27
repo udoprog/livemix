@@ -21,7 +21,7 @@
 
 use std::mem;
 
-use api::GraphConfig;
+use api::{Direction, GraphConfig, Insertion, SoloConfig};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -52,6 +52,8 @@ pub(crate) enum SettingsTab {
     Graph,
     /// Which strips the mixer is showing, and how many of each at a time.
     Mixer,
+    /// How soloing listens, and which outputs it is heard on.
+    Solo,
     /// Whether livemix starts with the desktop session.
     Startup,
     /// How the surface itself is arranged. Nothing to set, only the one thing
@@ -61,9 +63,10 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Meters,
         Self::Mixer,
+        Self::Solo,
         Self::Graph,
         Self::Startup,
         Self::Layout,
@@ -75,6 +78,7 @@ impl SettingsTab {
         match self {
             Self::Meters => "meters-title",
             Self::Mixer => "mixer-title",
+            Self::Solo => "solo-title",
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
             Self::Layout => "layout-title",
@@ -87,6 +91,7 @@ impl SettingsTab {
         match self {
             Self::Meters => "adjustments-vertical",
             Self::Mixer => "adjustments-horizontal",
+            Self::Solo => "speaker-wave",
             Self::Graph => "clock",
             Self::Startup => "power",
             Self::Layout => "squares-2x2",
@@ -113,6 +118,8 @@ pub(crate) enum Msg {
     Pick(SettingsTab),
     /// Change which strips the mixer shows, or how many of each at a time.
     SetMix(MixConfig),
+    /// Where a soloed strip is tapped.
+    SetSolo(Insertion),
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
@@ -137,6 +144,8 @@ pub(crate) struct Props {
     pub(crate) meters: MeterConfig,
     /// What livemix wants of the clock, as stored.
     pub(crate) graph: GraphConfig,
+    /// How soloing listens, as stored.
+    pub(crate) solo: SoloConfig,
     pub(crate) ontab: Callback<SettingsTab>,
     /// Ask for the whole arrangement of windows to be put back to what it ships
     /// as. Owned by the window manager, like the page on show is.
@@ -150,6 +159,7 @@ pub(crate) struct Settings {
     /// listener is how you stop watching.
     _clock: Listener<()>,
     _autostart: Listener<()>,
+    _ports: Listener<crate::state::Change<api::PortId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     /// What the mixer is showing. Read from context rather than passed down,
@@ -184,6 +194,9 @@ impl Component for Settings {
 
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
         let _autostart = global.on_autostart(ctx.link().callback(|()| Msg::Changed));
+        // The solo page lists which output ports are monitors, so it follows
+        // the ports as well as the setting it edits.
+        let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -200,6 +213,7 @@ impl Component for Settings {
             _global_handle,
             _clock,
             _autostart,
+            _ports,
             l10n,
             _l10n_handle,
             view,
@@ -251,6 +265,22 @@ impl Component for Settings {
             }
             Msg::SetMix(config) => {
                 self.view.set_config(config);
+                false
+            }
+            Msg::SetSolo(insertion) => {
+                let next = SoloConfig { insertion };
+
+                if next == props.solo {
+                    return false;
+                }
+
+                let Ok(payload) = next.encode() else {
+                    return false;
+                };
+
+                self.global
+                    .set_config(SoloConfig::KEY, payload, SoloConfig::SCOPE);
+
                 false
             }
             Msg::SetAttack(attack) => self.store_meters(
@@ -349,6 +379,7 @@ impl Component for Settings {
             SettingsTab::Meters => self.meters_page(ctx),
             SettingsTab::Graph => self.graph_page(ctx),
             SettingsTab::Mixer => self.mixer_page(ctx),
+            SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
         };
@@ -632,10 +663,82 @@ impl Settings {
                     show_outputs: !config.show_outputs,
                     ..config
                 })}
+                {group("mixer-dcas", "mixer-dcas-hint", config.show_dcas, MixConfig {
+                    show_dcas: !config.show_dcas,
+                    ..config
+                })}
 
                 {self.field("mixer-page-size", "mixer-page-size-hint", html! {
                     <div class="form-toggle-group">{ for sizes }</div>
                 })}
+            </div>
+        }
+    }
+
+    /// How soloing listens.
+    ///
+    /// One setting for the whole machine, because the monitor is a physical
+    /// output somebody is wearing: a cue that meant pre-fader through one
+    /// session and post-fader through another would be answering a different
+    /// question depending on who pressed it.
+    ///
+    /// Which outputs it is heard on is *not* set here — a monitor is a property
+    /// of the port, set on the port, like everything else a port is. What this
+    /// page does is say which ports currently are ones, because a solo with no
+    /// monitor anywhere is silent and there would otherwise be nowhere that
+    /// says so.
+    fn solo_page(&self, ctx: &Context<Self>) -> Html {
+        let solo = ctx.props().solo;
+        let link = ctx.link();
+
+        let taps = Insertion::ALL.iter().copied().map(|insertion| {
+            // Both halves have to agree, exactly as the per-strip meter toggle
+            // decides it; `Unknown` answers the same as `PostFader` to both.
+            let active = solo.insertion.is_post_fader() == insertion.is_post_fader()
+                && solo.insertion.has_effects() == insertion.has_effects();
+
+            self.choice(
+                insertion.label().to_owned(),
+                active,
+                link.callback(move |()| Msg::SetSolo(insertion)),
+            )
+        });
+
+        let ports = self.global.ports().borrow();
+
+        let monitors = ports
+            .values()
+            .filter(|p| matches!(p.direction, Direction::Output) && p.monitor)
+            .map(|p| {
+                html! {
+                    <span class="member-token port-token" style={p.style.port_style()}>
+                        {p.name.clone()}
+                    </span>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let monitors = if monitors.is_empty() {
+            html! {
+                <span class="form-hint" data-test="solo-no-monitors">
+                    {self.l10n.text("solo-no-monitors")}
+                </span>
+            }
+        } else {
+            html! {
+                <span class="member-preview" data-test="solo-monitors">{for monitors}</span>
+            }
+        };
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("solo-hint")}</span>
+
+                {self.field("solo-tap", "solo-tap-hint", html! {
+                    <div class="form-toggle-group form-toggle-grid">{ for taps }</div>
+                })}
+
+                {self.field("solo-monitors", "solo-monitors-hint", monitors)}
             </div>
         }
     }

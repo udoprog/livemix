@@ -76,6 +76,12 @@ slider {
         background-color: color.scale($bus-color, $alpha: -88%);
     }
 
+    // A DCA carries nothing, so the strips around it are not what it sums; the
+    // tint is what stops it being read as one more thing in the signal path.
+    &.slider-dca {
+        background-color: color.scale($dca-color, $alpha: -88%);
+    }
+
     // The strip being carried is dimmed rather than hidden, so the run it came
     // out of keeps its shape while the drag is under way.
     &.slider-dragging {

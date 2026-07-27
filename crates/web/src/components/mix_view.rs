@@ -11,6 +11,11 @@ use yew::prelude::*;
 /// Stored under the database's `mix` config key. Bumped only if the shape
 /// changes incompatibly; an unrecognized version falls back to the defaults
 /// rather than to a half-read setting.
+///
+/// Not bumped for `show_dcas`: a stored setting from before DCAs existed is
+/// missing the field rather than saying something wrong with it, and `serde`'s
+/// default fills it in as shown. A version bump would discard a working
+/// arrangement to add a group that was not there to be hidden.
 const MIX_VERSION: u32 = 1;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
@@ -34,6 +39,8 @@ struct StoredMix {
     show_outputs: bool,
     #[serde(default = "shown")]
     show_buses: bool,
+    #[serde(default = "shown")]
+    show_dcas: bool,
     #[serde(default)]
     page_size: usize,
 }
@@ -47,6 +54,7 @@ pub(crate) struct MixConfig {
     pub(crate) show_inputs: bool,
     pub(crate) show_outputs: bool,
     pub(crate) show_buses: bool,
+    pub(crate) show_dcas: bool,
     /// How many strips one group shows at a time, or [`PAGE_ALL`] for all of
     /// them.
     pub(crate) page_size: usize,
@@ -61,6 +69,7 @@ impl Default for MixConfig {
             show_inputs: true,
             show_outputs: true,
             show_buses: true,
+            show_dcas: true,
             page_size: PAGE_ALL,
         }
     }
@@ -88,6 +97,7 @@ impl MixConfig {
             show_inputs: stored.show_inputs,
             show_outputs: stored.show_outputs,
             show_buses: stored.show_buses,
+            show_dcas: stored.show_dcas,
             page_size: stored.page_size,
         })
     }
@@ -98,6 +108,7 @@ impl MixConfig {
             show_inputs: self.show_inputs,
             show_outputs: self.show_outputs,
             show_buses: self.show_buses,
+            show_dcas: self.show_dcas,
             page_size: self.page_size,
         })
     }
@@ -216,11 +227,31 @@ mod tests {
             show_inputs: false,
             show_outputs: true,
             show_buses: false,
+            show_dcas: false,
             page_size: 8,
         };
 
         let payload = config.encode().expect("encodes");
         assert_eq!(MixConfig::decode(&payload), Some(config));
         assert_eq!(MixConfig::decode("{\"version\":999}"), None);
+    }
+
+    /// A setting stored before DCAs existed is missing the field rather than
+    /// wrong about it, so it keeps the arrangement it had and shows the new
+    /// group.
+    #[test]
+    fn a_setting_from_before_dcas_still_reads() {
+        let payload = r#"{"version":1,"show_inputs":false,"show_buses":true,"page_size":4}"#;
+
+        assert_eq!(
+            MixConfig::decode(payload),
+            Some(MixConfig {
+                show_inputs: false,
+                show_outputs: true,
+                show_buses: true,
+                show_dcas: true,
+                page_size: 4,
+            })
+        );
     }
 }

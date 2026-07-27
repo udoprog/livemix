@@ -128,6 +128,15 @@ impl ConfigField {
         ConfigField::TextColor,
     ];
 
+    /// The configuration a DCA carries. A DCA carries no signal at all, so it
+    /// has neither a channel nor a layout: it is a name, a colour pair, and a
+    /// fader.
+    pub const DCA: [ConfigField; 3] = [
+        ConfigField::Name,
+        ConfigField::Color,
+        ConfigField::TextColor,
+    ];
+
     /// This field on its own, as a key.
     #[inline]
     pub const fn key(self) -> ConfigKey {

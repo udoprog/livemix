@@ -10,7 +10,7 @@ use crate::audio_math as math;
 use crate::plugins::{Aux, Bypass, Ctx, Inserts};
 use crate::spectrum::SpectrumConfig;
 
-use super::{Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch};
+use super::{Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch, SoloBus};
 
 /// The processing state of one source feeding a bus.
 #[derive(Default, Clone)]
@@ -130,6 +130,7 @@ impl BusData {
         duration: usize,
         spectrum: &SpectrumConfig,
         bypass: &mut Bypass,
+        solo: &mut SoloBus,
     ) {
         let BusData {
             inputs: links,
@@ -183,6 +184,24 @@ impl BusData {
                 };
 
                 link.analysis.feed(s, block, scale, spectrum);
+            }
+
+            // A soloed send is heard as the send, not as the source: the signal
+            // where this route reads it, carrying the source fader, and this
+            // route's own fader when the cue is taken after one. That is the
+            // same pair of scales its meter reads, which is what makes a soloed
+            // send sound like what its meter is showing.
+            if link.dynamics.solo && solo.active {
+                let cue_start = source_start * solo.tap(link_start);
+                let cue_end = source_end * solo.tap(link_end);
+
+                for s in 0..source_channels {
+                    let Some(block) = input.source_block(link.insertion, s) else {
+                        continue;
+                    };
+
+                    solo.feed(s, source_channels, block, cue_start, cue_end);
+                }
             }
 
             // Premultiply the source and route gains at the block's start and
@@ -247,7 +266,32 @@ impl BusData {
             }
         };
 
+        // A soloed bus is copied into the cue at the same four points its meter
+        // is offered, and read the same way: the mix is materialized here, so
+        // whichever point the cue sits at is a block that already exists.
+        //
+        // The one point that is not, between the fader and the post-fader
+        // chain, is not a special case for a bus the way it is for an input:
+        // the fader is applied to the summed signal in place rather than folded
+        // into each route, so every point is a block by the time it is offered.
+        let soloed = dynamics.solo && solo.active;
+
+        let cue = |solo: &mut SoloBus, scratch: &Scratch, at| {
+            if !soloed || !solo.taps(at) {
+                return;
+            }
+
+            for channel in 0..scratch.len {
+                let Some(block) = scratch.get(channel) else {
+                    continue;
+                };
+
+                solo.feed(channel, scratch.len, block, 1.0, 1.0);
+            }
+        };
+
         tap(analysis, scratch, Insertion::PreFader);
+        cue(solo, scratch, Insertion::PreFader);
 
         if inserts.pre.is_active() {
             inserts
@@ -256,6 +300,7 @@ impl BusData {
         }
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
+        cue(solo, scratch, Insertion::PreFaderEffects);
 
         // The bus fader sits between the two chains, ramped over the summed
         // signal rather than premultiplied into each route, which is what makes
@@ -274,6 +319,7 @@ impl BusData {
         }
 
         tap(analysis, scratch, Insertion::PostFader);
+        cue(solo, scratch, Insertion::PostFader);
 
         if inserts.post.is_active() {
             inserts
@@ -282,6 +328,7 @@ impl BusData {
         }
 
         tap(analysis, scratch, Insertion::PostFaderEffects);
+        cue(solo, scratch, Insertion::PostFaderEffects);
 
         // As on an output port, mute is exact once its fade has landed: the
         // chain above was handed silence but is not obliged to hand silence

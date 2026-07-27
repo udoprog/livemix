@@ -12,7 +12,7 @@ use api::{Insertion, MAX_CHANNELS, MeterLevels};
 use crate::audio_math as math;
 use crate::gain_smoother::GainSmoother;
 use crate::meter::PeakMeter;
-use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue};
+use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, State};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 
 /// Gain, mute and solo for a single target, mirrored from shared state.
@@ -27,12 +27,26 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 /// one. `mute` itself is kept only to tell a fader that is *at* zero from one
 /// that has been *muted* to zero, which is the difference between a level and a
 /// guarantee. See [`Dynamics::is_muted`].
+///
+/// A DCA is folded in here rather than being a stage of its own, which is what a
+/// DCA *is*: not something the signal passes through, but something that moves
+/// this fader. Its gain multiplies into the same smoothed target, so a DCA move
+/// ramps exactly as a fader move does; its mute and its solo are read as this
+/// strip's own, so nothing downstream has to know a DCA exists.
 #[derive(Default, Clone)]
 pub(crate) struct Dynamics {
     pub(crate) gain: GainSmoother,
+    /// Whether this strip is muted, by its own switch or by any DCA riding it.
     pub(crate) mute: bool,
+    /// Whether this strip is soloed, by its own switch or by any DCA riding it.
     pub(crate) solo: bool,
     pub(crate) control: Option<Arc<AtomicState>>,
+    /// The DCAs riding this strip.
+    ///
+    /// Rebuilt on the control plane whenever an assignment changes, so the cycle
+    /// costs one relaxed load per DCA and never touches the allocator. Almost
+    /// always empty, and a strip under one DCA is the common case beyond that.
+    pub(crate) dcas: Vec<Arc<AtomicState>>,
 }
 
 impl Dynamics {
@@ -49,19 +63,62 @@ impl Dynamics {
         if mute { 0.0 } else { gain }
     }
 
+    /// This strip's own state, folded together with every DCA riding it: the
+    /// gain to head for, and whether it counts as muted and as soloed.
+    ///
+    /// A DCA's gain multiplies, so several riding one strip compose the way
+    /// stacked faders do. Its mute and solo are `or`ed rather than multiplied,
+    /// because both are statements about the strip rather than levels: a DCA
+    /// mute silences what is under it whatever those strips say, and soloing a
+    /// DCA is soloing each of them.
+    #[inline]
+    fn fold(&self, state: State) -> (f32, bool, bool) {
+        let mut gain = Self::target(state.gain, state.mute);
+        let mut mute = state.mute;
+        let mut solo = state.solo;
+
+        for dca in &self.dcas {
+            let d = dca.load();
+            gain *= Self::target(d.gain, d.mute);
+            mute |= d.mute;
+            solo |= d.solo;
+        }
+
+        (gain, mute, solo)
+    }
+
     /// Pull the latest control state and advance the smoother by the wall-clock
     /// time of a single process cycle.
     #[inline]
     pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if let Some(control) = &self.control {
-            let s = control.load();
-            self.gain.set_target(Self::target(s.gain, s.mute));
-            self.mute = s.mute;
-            self.solo = s.solo;
+            let (gain, mute, solo) = self.fold(control.load());
+            self.gain.set_target(gain);
+            self.mute = mute;
+            self.solo = solo;
         }
 
         self.gain
             .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
+    }
+
+    /// Adopt the set of DCAs riding this strip.
+    ///
+    /// Runs on the control plane, where an allocation is free, and answers
+    /// whether anything actually changed so a reconcile that restates the same
+    /// membership does not churn the vector. The smoother is left alone: the
+    /// next cycle folds the new set in and ramps to it, so putting a strip under
+    /// a DCA that is pulled down fades rather than steps.
+    pub(crate) fn set_dcas(&mut self, dcas: &[Arc<AtomicState>]) -> bool {
+        if self.dcas.len() == dcas.len()
+            && self.dcas.iter().zip(dcas).all(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return false;
+        }
+
+        self.dcas.clear();
+        self.dcas.extend(dcas.iter().cloned());
+        true
     }
 
     /// The gain at the start and at the end of the current block, mute
@@ -90,18 +147,15 @@ impl Dynamics {
 
     /// Adopt the shared control handle and the state published alongside it. A
     /// freshly seen target snaps to its gain, an existing one ramps to it.
-    pub(crate) fn attach(
-        &mut self,
-        control: &Arc<AtomicState>,
-        gain: f32,
-        mute: bool,
-        solo: bool,
-        snap: bool,
-    ) {
+    ///
+    /// The DCAs riding this strip are already in place by the time this runs
+    /// (see [`Dynamics::set_dcas`]), so what a fresh target snaps to is where it
+    /// actually belongs rather than where its own fader alone would put it.
+    pub(crate) fn attach(&mut self, control: &Arc<AtomicState>, state: State, snap: bool) {
         // A target seen for the first time is already muted or not; there is no
         // previous signal for a fade to be continuous with, so it starts where
         // it belongs.
-        let target = Self::target(gain, mute);
+        let (target, mute, solo) = self.fold(state);
 
         if snap {
             self.gain.reset(target);

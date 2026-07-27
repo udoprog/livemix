@@ -85,6 +85,7 @@ enum Changed {
     /// Strips reordered, ports or buses: all of them move at once.
     Order,
     Bus(Change<BusId>),
+    Dca(Change<api::DcaId>),
     Plugins(Change<api::ChainHost>),
     /// The graph outside livemix: links, the ports they reach, which are live.
     Graph,
@@ -108,7 +109,15 @@ impl Changed {
             api::StateEvent::BusConfigUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
             api::StateEvent::BusInputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
             api::StateEvent::BusOutputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
-            api::StateEvent::PortsOrdered(..) | api::StateEvent::BusesOrdered(..) => Changed::Order,
+            api::StateEvent::DcaUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::DcaRemoved(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::DcaConfigUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
+            // Membership is drawn by the DCA's own strip and by the strip it
+            // names; the latter reads it out of the DCA, so one topic covers it.
+            api::StateEvent::DcaAssigned(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::PortsOrdered(..)
+            | api::StateEvent::BusesOrdered(..)
+            | api::StateEvent::DcasOrdered(..) => Changed::Order,
             api::StateEvent::PluginUpdated(e) => Changed::Plugins(Change::One(e.host)),
             api::StateEvent::PluginRemoved(e) => Changed::Plugins(Change::One(e.host)),
             api::StateEvent::ConfigUpdated(e) => Changed::Config(Change::One(e.key.clone())),
@@ -138,6 +147,7 @@ impl Changed {
                 global.port_changed(Change::All);
                 global.order_changed();
                 global.bus_changed(Change::All);
+                global.dca_changed(Change::All);
                 global.plugins_changed(Change::All);
                 global.graph_changed();
                 global.control_groups_changed();
@@ -150,6 +160,7 @@ impl Changed {
             Changed::Port(change) => global.port_changed(change),
             Changed::Order => global.order_changed(),
             Changed::Bus(change) => global.bus_changed(change),
+            Changed::Dca(change) => global.dca_changed(change),
             Changed::Plugins(change) => global.plugins_changed(change),
             Changed::Graph => global.graph_changed(),
             Changed::ControlGroups => global.control_groups_changed(),
@@ -220,6 +231,9 @@ struct App {
     /// the meters: the settings page that edits it and the status bar that picks
     /// a size off it are not the place it is kept.
     graph: api::GraphConfig,
+    /// How soloing listens. Decoded here for the same reason the graph clock is;
+    /// the server reads the same row and acts on it.
+    solo: api::SoloConfig,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -255,7 +269,7 @@ impl App {
     /// somebody else's therefore have to arrive by the same door, or the surface
     /// that made one of them is the only place it never reaches.
     fn reload_configs(&mut self) -> bool {
-        let (meters, graph) = {
+        let (meters, graph, solo) = {
             let configs = self.global.configs().borrow();
 
             (
@@ -266,6 +280,10 @@ impl App {
                 configs
                     .get(api::GraphConfig::KEY)
                     .and_then(|payload| api::GraphConfig::decode(payload))
+                    .unwrap_or_default(),
+                configs
+                    .get(api::SoloConfig::KEY)
+                    .and_then(|payload| api::SoloConfig::decode(payload))
                     .unwrap_or_default(),
             )
         };
@@ -280,10 +298,12 @@ impl App {
             .and_then(|payload| MixConfig::decode(payload))
             .unwrap_or_default();
 
-        let changed = self.meters != meters || self.graph != graph || self.mix != mix;
+        let changed =
+            self.meters != meters || self.graph != graph || self.solo != solo || self.mix != mix;
 
         self.meters = meters;
         self.graph = graph;
+        self.solo = solo;
         self.mix = mix;
         changed
     }
@@ -367,6 +387,7 @@ impl Component for App {
             shown: None,
             meters: MeterConfig::default(),
             graph: api::GraphConfig::default(),
+            solo: api::SoloConfig::default(),
             mix: MixConfig::default(),
             editing: false,
             session: session::load(),
@@ -455,6 +476,7 @@ impl Component for App {
                         self.global.sessions().borrow_mut().clear();
                         self.global.session_presence().borrow_mut().clear();
                         self.global.ports().borrow_mut().clear();
+                        self.global.dcas().borrow_mut().clear();
                         self.global.graph_links().borrow_mut().clear();
                         self.global.external_ports().borrow_mut().clear();
                         self.global.runtime_links().borrow_mut().clear();
@@ -495,6 +517,12 @@ impl Component for App {
                             bus.outputs.remove(&port_id);
                         }
 
+                        // The same cascade, for the same reason: a port that has
+                        // gone is under no DCA, and no event says so per DCA.
+                        for dca in self.global.dcas().borrow_mut().values_mut() {
+                            dca.targets.remove(&api::DcaTarget::Port { id: port_id });
+                        }
+
                         let host = api::ChainHost::Port { id: port_id };
                         self.global.plugins().borrow_mut().remove_host(host);
                         self.close_plugin_window(host);
@@ -511,6 +539,7 @@ impl Component for App {
                         solo,
                         analyze,
                         meter,
+                        monitor,
                     }) => match self.global.ports().borrow_mut().entry(port_id) {
                         Entry::Occupied(e) => {
                             let port = e.into_mut();
@@ -526,6 +555,7 @@ impl Component for App {
                                 && port.meter == meter
                                 && port.trim == trim
                                 && port.balance == balance
+                                && port.monitor == monitor
                                 && port.fader == (Fader { gain, mute, solo })
                             {
                                 return false;
@@ -538,6 +568,7 @@ impl Component for App {
                             port.meter = meter;
                             port.trim = trim;
                             port.balance = balance;
+                            port.monitor = monitor;
                             port.fader = Fader { gain, mute, solo };
                         }
                         Entry::Vacant(e) => {
@@ -555,6 +586,7 @@ impl Component for App {
                                 meter,
                                 trim,
                                 balance,
+                                monitor,
                                 fader: Fader { gain, mute, solo },
                             });
                         }
@@ -641,9 +673,95 @@ impl Component for App {
                     }
                     api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         _ = self.global.buses().borrow_mut().remove(&bus_id).is_some();
+                        // A bus that has gone is under nothing.
+                        for dca in self.global.dcas().borrow_mut().values_mut() {
+                            dca.targets.remove(&api::DcaTarget::Bus { id: bus_id });
+                        }
                         let host = api::ChainHost::Bus { id: bus_id };
                         self.global.plugins().borrow_mut().remove_host(host);
                         self.close_plugin_window(host);
+                    }
+                    api::StateEvent::DcaUpdated(api::DcaUpdatedEvent {
+                        dca_id,
+                        order,
+                        gain,
+                        mute,
+                        solo,
+                    }) => match self.global.dcas().borrow_mut().entry(dca_id) {
+                        Entry::Occupied(e) => {
+                            let d = e.into_mut();
+
+                            // Re-stated in bulk on every knob change anywhere,
+                            // exactly as a port and a bus are; see `PortUpdated`.
+                            if d.order == order && d.fader == (Fader { gain, mute, solo }) {
+                                return false;
+                            }
+
+                            d.order = order;
+                            d.fader = Fader { gain, mute, solo };
+                        }
+                        Entry::Vacant(e) => {
+                            // Name and colours follow as their own events, and
+                            // membership as its own too.
+                            e.insert(state::Dca {
+                                id: dca_id,
+                                order,
+                                name: String::new(),
+                                style: api::Style::default(),
+                                targets: BTreeSet::new(),
+                                fader: Fader { gain, mute, solo },
+                            });
+                        }
+                    },
+                    api::StateEvent::DcaConfigUpdated(api::DcaConfigUpdatedEvent {
+                        dca_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        let Some(dca) = dcas.get_mut(&dca_id) else {
+                            return false;
+                        };
+
+                        if !dca.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::DcaRemoved(api::DcaRemovedEvent { dca_id }) => {
+                        _ = self.global.dcas().borrow_mut().remove(&dca_id);
+                    }
+                    api::StateEvent::DcaAssigned(api::DcaAssignedEvent {
+                        dca_id,
+                        target,
+                        assigned,
+                    }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        let Some(dca) = dcas.get_mut(&dca_id) else {
+                            return false;
+                        };
+
+                        let changed = if assigned {
+                            dca.targets.insert(target)
+                        } else {
+                            dca.targets.remove(&target)
+                        };
+
+                        if !changed {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::DcasOrdered(api::DcasOrderedEvent { orders }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        for (dca_id, order) in orders {
+                            if let Some(d) = dcas.get_mut(&dca_id) {
+                                d.order = order;
+                            }
+                        }
+
+                        dcas.sort();
                     }
                     api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
                         host,
@@ -1199,6 +1317,7 @@ impl Component for App {
                             <WindowManager
                                 meters={self.meters}
                                 graph={self.graph}
+                                solo={self.solo}
                                 session={self.session}
                                 {ready}
                                 onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}

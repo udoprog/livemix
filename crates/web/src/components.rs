@@ -39,7 +39,10 @@ mod plugins;
 pub(crate) use self::plugins::Plugins;
 
 mod control_groups;
-pub(crate) use self::control_groups::{ControlGroupMembers, ControlGroups};
+pub(crate) use self::control_groups::ControlGroups;
+
+mod dcas;
+pub(crate) use self::dcas::{DcaRides, Dcas};
 
 mod modal;
 pub(crate) use self::modal::Modal;

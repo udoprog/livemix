@@ -6,24 +6,6 @@ control-group {
     gap: 0.25em;
 }
 
-// The read-only view, on a strip: one row per group the strip is in, each
-// naming every member. Ruled in the group's own colour, so two strips that move
-// together can be matched across the surface without reading the names.
-.control-group-members {
-    font-size: $font-size-sm;
-
-    .control-group-row {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.125em;
-        padding: 0.125em;
-        border-left: 3px solid var(--group-color, #{$primary-color});
-        border-radius: 2px;
-        background: $input-background;
-    }
-}
-
 // The editor, in the target's settings dialog: every group there is, with the
 // ones this target belongs to marked.
 .control-group-edit {
@@ -37,13 +19,15 @@ control-group {
         overflow-y: auto;
     }
 
+    // No rule down the side: the row already carries the group's colour in the
+    // tokens naming its members, and a second copy of it as a border only made
+    // the list look like it was quoting something.
     .group {
         display: flex;
         flex-direction: row;
         align-items: center;
         gap: 0.25em;
         padding: 0.125em 0.25em;
-        border-left: 3px solid var(--group-color, #{$primary-color});
         border-radius: 2px;
         min-height: $input-height;
 
@@ -102,6 +86,12 @@ control-group {
 
 .bus-token {
     background: $warning-color;
+}
+
+// A DCA token wears the same tint its strip does, so a name read here and a
+// strip found on the surface are recognisably the same thing.
+.dca-token {
+    background: $dca-color;
 }
 
 .icon.check {

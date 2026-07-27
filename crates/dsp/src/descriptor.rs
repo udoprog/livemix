@@ -622,7 +622,9 @@ static REVERB: PluginDescriptor = PluginDescriptor {
 mod tests {
     use api::{ConfigValue, PluginKind};
 
-    use super::{Unit, compressor, descriptor, eq, expander, reverb};
+    use super::{
+        MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Unit, compressor, descriptor, eq, expander, reverb,
+    };
 
     #[test]
     fn every_plugin_has_the_parameters_its_indices_name() {
@@ -756,37 +758,60 @@ mod tests {
         assert_eq!(param.decode(&ConfigValue::Float(500.0)), param.max);
     }
 
+    /// The expander's depth is the one control that wants the whole of the way
+    /// down to silence: a gate that cannot close all the way is not a gate. It
+    /// is a depth below the threshold rather than a level, which is why it is
+    /// the range rather than the gain that carries it.
     #[test]
-    fn every_gain_can_reach_silence() {
-        // A gain control that bottoms out above silence cannot remove what it
-        // governs, only make it quiet. `from_db` returns exactly zero at the
-        // floor, so reaching it is the difference between off and nearly off.
-        let reaches_silence = |kind: PluginKind, index: usize| {
-            let param = &descriptor(kind).params[index];
-            assert_eq!(param.unit, Unit::Db, "{} is not a gain", param.key);
-            assert_eq!(
-                crate::from_db(param.min),
-                0.0,
-                "{} bottoms out at {} dB, which is audible",
-                param.key,
-                param.min
-            );
-        };
-
-        reaches_silence(PluginKind::Eq, eq::OUTPUT_GAIN);
-        reaches_silence(PluginKind::Compressor, compressor::THRESHOLD);
-        reaches_silence(PluginKind::Compressor, compressor::MAKEUP);
-        reaches_silence(PluginKind::Expander, expander::THRESHOLD);
-        reaches_silence(PluginKind::Expander, expander::MAKEUP);
-
-        for band in 0..eq::MAX_BANDS {
-            reaches_silence(PluginKind::Eq, eq::band(band, eq::BAND_GAIN));
-        }
-
-        // The expander's range is a depth rather than a level, so it reaches
-        // silence by being deep enough to cover the whole of it.
+    fn only_the_expander_depth_reaches_silence() {
         let range = &descriptor(PluginKind::Expander).params[expander::RANGE];
         assert_eq!(crate::from_db(-range.max), 0.0);
+
+        // An equalizer's gains are a boost or a cut about unity, and symmetric,
+        // so the curve has the same room either side of flat. They are set
+        // against what a signal needs rather than against how far down a number
+        // goes, so they stop where they stop being dialled in by ear.
+        let symmetric = |index: usize| {
+            let param = &descriptor(PluginKind::Eq).params[index];
+            assert_eq!(param.unit, Unit::Db, "{} is not a gain", param.key);
+            assert_eq!(param.min, eq::MIN_GAIN_DB, "{} cut", param.key);
+            assert_eq!(param.max, eq::MAX_GAIN_DB, "{} boost", param.key);
+        };
+
+        symmetric(eq::OUTPUT_GAIN);
+
+        for band in 0..eq::MAX_BANDS {
+            symmetric(eq::band(band, eq::BAND_GAIN));
+        }
+    }
+
+    /// The counterpart of the above: a control set against what a *signal* does
+    /// keeps the range it is dialled over, and is not deepened along with the
+    /// gains that are levels. Taking a threshold to silence would spend most of
+    /// its travel below anything a converter produces, where every position
+    /// means the same thing.
+    #[test]
+    fn a_detector_control_keeps_the_range_it_is_dialled_over() {
+        for (kind, index) in [
+            (PluginKind::Compressor, compressor::THRESHOLD),
+            (PluginKind::Expander, expander::THRESHOLD),
+        ] {
+            let param = &descriptor(kind).params[index];
+            assert_eq!(param.min, MIN_THRESHOLD_DB, "{kind} threshold bottom");
+            assert_eq!(param.max, 0.0, "{kind} threshold rises past unity");
+        }
+
+        // Makeup only ever gives back what the detector took away, so it starts
+        // at unity: one that could attenuate would be a second fader hidden
+        // inside a dynamics processor, wired backwards.
+        for (kind, index) in [
+            (PluginKind::Compressor, compressor::MAKEUP),
+            (PluginKind::Expander, expander::MAKEUP),
+        ] {
+            let param = &descriptor(kind).params[index];
+            assert_eq!(param.min, 0.0, "{kind} makeup attenuates");
+            assert_eq!(param.max, MAX_MAKEUP_DB, "{kind} makeup top");
+        }
     }
 
     #[test]

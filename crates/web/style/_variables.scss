@@ -46,6 +46,9 @@ $meter-unlit: rgba(0, 0, 0, 0.82);
 // A bus leads the group of routes feeding it, so its strip is tinted to
 // separate it from them at a glance.
 $bus-color: #b18fb4;
+// A DCA is tinted for the opposite reason a bus is: no signal passes through it
+// at all, so nothing beside it on the surface is what it sums.
+$dca-color: #8fb4a4;
 
 $table-border: #3a3a3a;
 $input-background: #222;

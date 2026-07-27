@@ -15,15 +15,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId,
-    SessionId, Style,
+    ControlTarget, DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
+    PortId, SessionId, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 
 use crate::SharedClient;
 use crate::config::{
-    Bus, BusInput, BusOutput, Config, ControlGroup, GraphLink, Plugin, Port, Session,
+    Bus, BusInput, BusOutput, Config, ControlGroup, Dca, GraphLink, Plugin, Port, Session,
 };
 use crate::shared::ClientEvent;
 
@@ -52,6 +52,9 @@ const TARGET_BUS_INPUT: i64 = 1;
 /// A bus. Uses the same `bus_id` column as a bus input, with both port
 /// columns left null: the row is the bus itself, not a route into it.
 const TARGET_BUS: i64 = 2;
+/// A DCA. Only ever appears in `control_targets`: `dca_targets` names what a DCA
+/// rides, and a DCA riding itself is not a thing.
+const TARGET_DCA: i64 = 3;
 
 /// Read-only prepared statements.
 #[derive(Statements)]
@@ -65,7 +68,7 @@ struct Read {
     select_sessions_config: TypedStatement<(), (SessionId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT session_id, key, payload FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, String, String)>,
-    #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter FROM ports"]
+    #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter, monitor FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -80,6 +83,7 @@ struct Read {
             i64,
             i64,
             Insertion,
+            i64,
         ),
     >,
     #[sql = "SELECT port_id, key, value FROM ports_config"]
@@ -107,9 +111,15 @@ struct Read {
     >,
     #[sql = "SELECT bus_id, to_port, channels FROM bus_output_links"]
     select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
+    #[sql = "SELECT id, ord, gain, mute, solo FROM dcas"]
+    select_dcas: TypedStatement<(), (DcaId, i64, f64, i64, i64)>,
+    #[sql = "SELECT dca_id, key, value FROM dcas_config"]
+    select_dcas_config: TypedStatement<(), (DcaId, ConfigKey, ConfigValue)>,
+    #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
+    select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
     #[sql = "SELECT id FROM control_groups"]
     select_groups: TypedStatement<(), (ControlGroupId,)>,
-    #[sql = "SELECT group_id, kind, port_id, bus_id, from_port, to_port FROM control_targets"]
+    #[sql = "SELECT group_id, kind, port_id, bus_id, from_port, to_port, dca_id FROM control_targets"]
     select_targets: TypedStatement<
         (),
         (
@@ -119,6 +129,7 @@ struct Read {
             Option<BusId>,
             Option<PortId>,
             Option<PortId>,
+            Option<DcaId>,
         ),
     >,
     #[sql = "SELECT id, port_id, channel, direction, node_name, port_name, object_path, enabled FROM graph_links"]
@@ -206,6 +217,29 @@ fn bus_config_ops(b: &Bus) -> impl Iterator<Item = Op> + '_ {
     })
 }
 
+/// Every configuration row a DCA carries. A DCA carries no signal at all, so
+/// like a bus it has no channel, and like a session it is a name and a pair of
+/// colours and no more.
+fn dca_config_ops(d: &Dca) -> impl Iterator<Item = Op> + '_ {
+    [
+        (ConfigField::Name, ConfigValue::Text(d.name.clone())),
+        (
+            ConfigField::Color,
+            ConfigValue::Text(d.style.color.to_string()),
+        ),
+        (
+            ConfigField::TextColor,
+            ConfigValue::Text(d.style.text_color.to_string()),
+        ),
+    ]
+    .into_iter()
+    .map(|(field, value)| Op::UpsertDcaConfig {
+        id: d.id,
+        key: field.key(),
+        value,
+    })
+}
+
 /// Every configuration row a session carries. A session is a view rather than
 /// anything in the graph, so it is a name and a pair of colours and no more.
 fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
@@ -247,14 +281,14 @@ struct Write {
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET payload = excluded.payload"]
     upsert_session_setting: TypedStatement<(SessionId, String, String), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter, monitor)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord,"]
     #[sql = "kind = excluded.kind,"]
     #[sql = "gain = excluded.gain, trim = excluded.trim, balance = excluded.balance,"]
     #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
-    #[sql = "meter = excluded.meter"]
+    #[sql = "meter = excluded.meter, monitor = excluded.monitor"]
     upsert_port: TypedStatement<
         (
             PortId,
@@ -268,6 +302,7 @@ struct Write {
             bool,
             bool,
             Insertion,
+            bool,
         ),
         (),
     >,
@@ -328,10 +363,35 @@ struct Write {
     #[sql = "ON CONFLICT(bus_id, to_port) DO UPDATE SET channels = excluded.channels"]
     upsert_bus_output_link: TypedStatement<(BusId, PortId, ChannelMap), ()>,
 
+    // A DCA carries no signal, so its row is nothing but a fader: no kind, no
+    // meter, no analyzer.
+    #[sql = "INSERT INTO dcas (id, ord, gain, mute, solo) VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, gain = excluded.gain,"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo"]
+    upsert_dca: TypedStatement<(DcaId, i64, f64, bool, bool), ()>,
+    #[sql = "INSERT INTO dcas_config (dca_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(dca_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_dca_config: TypedStatement<(DcaId, ConfigKey, ConfigValue), ()>,
+    #[sql = "DELETE FROM dcas WHERE id = ?"]
+    delete_dca: TypedStatement<(DcaId,), ()>,
+    #[sql = "UPDATE dcas SET ord = ? WHERE id = ?"]
+    update_dca_order: TypedStatement<(i64, DcaId), ()>,
+
+    // `kind` carries the same discriminants `control_targets` uses; see the
+    // schema. An assignment is stated rather than toggled, so the write is a
+    // delete followed by an insert when it is on, which is also what makes
+    // assigning something already assigned cost nothing.
+    #[sql = "INSERT INTO dca_targets (dca_id, kind, port_id, bus_id) VALUES (?, ?, ?, ?)"]
+    insert_dca_target: TypedStatement<(DcaId, i64, Option<PortId>, Option<BusId>), ()>,
+    #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 0 AND port_id = ?"]
+    delete_dca_port_target: TypedStatement<(DcaId, PortId), ()>,
+    #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 2 AND bus_id = ?"]
+    delete_dca_bus_target: TypedStatement<(DcaId, BusId), ()>,
+
     #[sql = "INSERT INTO control_groups (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     insert_control_group: TypedStatement<(ControlGroupId,), ()>,
-    #[sql = "INSERT INTO control_targets (group_id, kind, port_id, bus_id, from_port, to_port)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO control_targets (group_id, kind, port_id, bus_id, from_port, to_port, dca_id)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
     insert_control_target: TypedStatement<
         (
             ControlGroupId,
@@ -340,6 +400,7 @@ struct Write {
             Option<BusId>,
             Option<PortId>,
             Option<PortId>,
+            Option<DcaId>,
         ),
         (),
     >,
@@ -356,6 +417,10 @@ struct Write {
     delete_bus_target: TypedStatement<(ControlGroupId, BusId), ()>,
     #[sql = "DELETE FROM control_targets WHERE kind = 2 AND bus_id = ?"]
     delete_bus_target_all: TypedStatement<(BusId,), ()>,
+    #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 3 AND dca_id = ?"]
+    delete_dca_target: TypedStatement<(ControlGroupId, DcaId), ()>,
+    #[sql = "DELETE FROM control_targets WHERE kind = 3 AND dca_id = ?"]
+    delete_dca_target_all: TypedStatement<(DcaId,), ()>,
     #[sql = "DELETE FROM control_groups WHERE id NOT IN (SELECT DISTINCT group_id FROM control_targets)"]
     delete_empty_groups: TypedStatement<(), ()>,
 
@@ -444,6 +509,7 @@ enum Op {
         solo: bool,
         analyze: bool,
         meter: Insertion,
+        monitor: bool,
     },
     /// One of a port's configuration values. Keyed rather than columned, so
     /// adding a setting adds no variant here.
@@ -472,6 +538,27 @@ enum Op {
     },
     RemoveBus(BusId),
     SetBusOrder(BusId, i64),
+    UpsertDca {
+        id: DcaId,
+        ord: i64,
+        gain: f64,
+        mute: bool,
+        solo: bool,
+    },
+    UpsertDcaConfig {
+        id: DcaId,
+        key: ConfigKey,
+        value: ConfigValue,
+    },
+    RemoveDca(DcaId),
+    SetDcaOrder(DcaId, i64),
+    /// Membership stated rather than toggled, so applying it twice writes the
+    /// same row twice and leaves the same one row behind.
+    AssignDcaTarget {
+        dca_id: DcaId,
+        target: DcaTarget,
+        assigned: bool,
+    },
     UpsertBusInput {
         bus_id: BusId,
         from: PortId,
@@ -660,9 +747,30 @@ impl Db {
                 solo: p.solo,
                 analyze: p.analyze,
                 meter: p.meter,
+                monitor: p.monitor,
             };
 
             std::iter::once(port).chain(port_config_ops(p))
+        }));
+
+        // Assignments last: a DCA target references both the DCA and the strip,
+        // so both rows have to be down before it can be.
+        ops.extend(config.dcas.values().flat_map(|d| {
+            let dca = Op::UpsertDca {
+                id: d.id,
+                ord: d.order as i64,
+                gain: d.gain as f64,
+                mute: d.mute,
+                solo: d.solo,
+            };
+
+            std::iter::once(dca)
+                .chain(dca_config_ops(d))
+                .chain(d.targets.iter().map(|&target| Op::AssignDcaTarget {
+                    dca_id: d.id,
+                    target,
+                    assigned: true,
+                }))
         }));
 
         let mut w = self.pool.clone().exclusive().await?;
@@ -695,6 +803,7 @@ impl Db {
                             solo: p.state.solo,
                             analyze: p.analyze,
                             meter: p.meter_insertion,
+                            monitor: p.monitor,
                         });
                     }
                 }
@@ -758,6 +867,38 @@ impl Db {
                     for b in buses.values() {
                         ops.push(Op::SetBusOrder(b.id, b.order as i64));
                     }
+                }
+                ClientEvent::DcaUpdated(id) => {
+                    let dcas = state.dcas().lock();
+
+                    if let Some(d) = dcas.get(&id) {
+                        ops.push(dca_op(d));
+                    }
+                }
+                ClientEvent::DcaConfigChanged(id, key) => {
+                    let dcas = state.dcas().lock();
+
+                    if let Some(value) = dcas
+                        .get(&id)
+                        .and_then(|d| ConfigField::from_key(&key).and_then(|f| d.config(f)))
+                    {
+                        ops.push(Op::UpsertDcaConfig { id, key, value });
+                    }
+                }
+                ClientEvent::DcaRemoved(id) => ops.push(Op::RemoveDca(id)),
+                ClientEvent::DcasReordered => {
+                    let dcas = state.dcas().lock();
+
+                    for d in dcas.values() {
+                        ops.push(Op::SetDcaOrder(d.id, d.order as i64));
+                    }
+                }
+                ClientEvent::DcaAssigned(dca_id, target, assigned) => {
+                    ops.push(Op::AssignDcaTarget {
+                        dca_id,
+                        target,
+                        assigned,
+                    });
                 }
                 ClientEvent::ControlTargetAssigned(group_id, target) => {
                     ops.push(Op::AssignTarget(group_id, target));
@@ -890,10 +1031,21 @@ impl Db {
                     solo: p.state.solo,
                     analyze: p.analyze,
                     meter: p.meter_insertion,
+                    monitor: p.monitor,
                 });
             }
 
             drop(ports);
+
+            // A DCA is nothing but a fader, so every knob-rate change it can
+            // have is exactly the kind this flag exists to batch.
+            let dcas = state.dcas().lock();
+
+            for d in dcas.values() {
+                ops.push(dca_op(d));
+            }
+
+            drop(dcas);
 
             let buses = state.shared_buses();
 
@@ -947,22 +1099,62 @@ impl Db {
     }
 }
 
-/// Apply every embedded migration that has not run yet, in filename order,
-/// recording each in the `migrations` table so it runs exactly once across the
-/// lifetime of a database.
+/// Whether this database has never held a schema.
+///
+/// Asked before the bookkeeping table is created, so the question is simply
+/// whether *anything* is there: a database that has been migrated has the tables
+/// those migrations built, and one that has not has nothing at all. Reading
+/// `migrations` instead would be circular, and would answer wrongly for a
+/// database patched by hand.
+fn is_empty(c: &sqll::Connection) -> Result<bool> {
+    let mut q = c.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1",
+    )?;
+    Ok(q.next::<i64>()?.is_none())
+}
+
+/// Bring the schema up to date, by whichever of the two routes applies.
+///
+/// The base schema is *complete*: it spells out the whole of the current schema
+/// rather than the schema as it was when the project started, so an empty
+/// database is built by it alone and every later migration is recorded without
+/// being run. That is what lets `0000-00-00-00-initial.sql` be edited in place
+/// and still be read as the definition of what livemix stores — a migration
+/// adding a column that the base schema now declares would fail against a fresh
+/// database, and rightly so, since it has nothing to do.
+///
+/// A database that already holds a schema takes the other route: every embedded
+/// migration that has not run yet, in filename order, recorded so it runs
+/// exactly once across the lifetime of that database.
 fn do_migrations(c: &sqll::Connection) -> Result<()> {
+    let empty = is_empty(c).context("Checking whether the database is empty")?;
+
     c.execute(MIGRATIONS_INIT)
         .context("Creating migrations table")?;
 
-    let mut select = c.prepare("SELECT 1 FROM migrations WHERE id = ?")?;
-    let mut insert = c.prepare("INSERT INTO migrations (id, applied_at) VALUES (?, ?)")?;
-
     // Filenames sort chronologically thanks to the date-prefixed naming, which
-    // is the order the migrations must apply in.
+    // is the order the migrations must apply in — and which also puts the base
+    // schema, prefixed with zeroes, first.
     let mut ids: Vec<_> = Migrations::iter().collect();
     ids.sort();
 
-    for file in ids {
+    let Some((base, rest)) = ids.split_first() else {
+        return Ok(());
+    };
+
+    if empty {
+        apply(c, base.as_ref()).with_context(|| format!("Migration {base}"))?;
+
+        for id in rest {
+            record(c, id.as_ref()).with_context(|| format!("Recording migration {id}"))?;
+        }
+
+        return Ok(());
+    }
+
+    let mut select = c.prepare("SELECT 1 FROM migrations WHERE id = ?")?;
+
+    for file in &ids {
         let id = file.as_ref();
 
         let result: Result<()> = (|| {
@@ -974,31 +1166,43 @@ fn do_migrations(c: &sqll::Connection) -> Result<()> {
                 return Ok(());
             }
 
-            let asset =
-                Migrations::get(id).with_context(|| format!("Migration file not found: {id}"))?;
-
-            let sql = std::str::from_utf8(asset.data.as_ref())
-                .with_context(|| format!("Migration {id} is not valid UTF-8"))?;
-
-            c.execute(sql)
-                .with_context(|| format!("Executing migration {id}"))?;
-
-            let applied_at = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
-
-            insert.reset()?;
-            insert
-                .execute((id, applied_at))
-                .with_context(|| format!("Recording migration {id}"))?;
-
-            tracing::info!(id, "Migration applied");
-            Ok(())
+            apply(c, id)
         })();
 
         result.with_context(|| format!("Migration {id}"))?;
     }
+
+    Ok(())
+}
+
+/// Run one migration and record it.
+fn apply(c: &sqll::Connection, id: &str) -> Result<()> {
+    let asset = Migrations::get(id).with_context(|| format!("Migration file not found: {id}"))?;
+
+    let sql = std::str::from_utf8(asset.data.as_ref())
+        .with_context(|| format!("Migration {id} is not valid UTF-8"))?;
+
+    c.execute(sql)
+        .with_context(|| format!("Executing migration {id}"))?;
+
+    record(c, id)?;
+
+    tracing::info!(id, "Migration applied");
+    Ok(())
+}
+
+/// Record a migration as applied without running it.
+fn record(c: &sqll::Connection, id: &str) -> Result<()> {
+    let applied_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+
+    let mut insert = c.prepare("INSERT INTO migrations (id, applied_at) VALUES (?, ?)")?;
+
+    insert
+        .execute((id, applied_at))
+        .with_context(|| format!("Recording migration {id}"))?;
 
     Ok(())
 }
@@ -1053,9 +1257,11 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 solo,
                 analyze,
                 meter,
+                monitor,
             } => {
                 w.upsert_port.execute((
                     id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter,
+                    monitor,
                 ))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
@@ -1093,6 +1299,64 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             }
             Op::SetBusOrder(id, ord) => {
                 w.update_bus_order.execute((ord, id))?;
+            }
+            Op::UpsertDca {
+                id,
+                ord,
+                gain,
+                mute,
+                solo,
+            } => {
+                w.upsert_dca.execute((id, ord, gain, mute, solo))?;
+            }
+            Op::UpsertDcaConfig { id, key, value } => {
+                w.upsert_dca_config.execute((id, key, value))?;
+            }
+            Op::RemoveDca(id) => {
+                // Its configuration and its assignments go with it through the
+                // schema's cascade; the control groups it sat in do not, so the
+                // rows naming it are dropped and any group left with nothing in
+                // it goes too.
+                w.delete_dca.execute((id,))?;
+                w.delete_dca_target_all.execute((id,))?;
+                w.delete_empty_groups.execute(())?;
+            }
+            Op::SetDcaOrder(id, ord) => {
+                w.update_dca_order.execute((ord, id))?;
+            }
+            Op::AssignDcaTarget {
+                dca_id,
+                target,
+                assigned,
+            } => {
+                // The delete runs either way, which is what makes assigning
+                // something already assigned leave one row rather than two.
+                match target {
+                    DcaTarget::Port { id } => {
+                        w.delete_dca_port_target.execute((dca_id, id))?;
+
+                        if assigned {
+                            w.insert_dca_target.execute((
+                                dca_id,
+                                TARGET_PORT,
+                                Some(id),
+                                None::<BusId>,
+                            ))?;
+                        }
+                    }
+                    DcaTarget::Bus { id } => {
+                        w.delete_dca_bus_target.execute((dca_id, id))?;
+
+                        if assigned {
+                            w.insert_dca_target.execute((
+                                dca_id,
+                                TARGET_BUS,
+                                None::<PortId>,
+                                Some(id),
+                            ))?;
+                        }
+                    }
+                }
             }
             Op::UpsertBusInput {
                 bus_id,
@@ -1134,6 +1398,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                             None::<BusId>,
                             None::<PortId>,
                             None::<PortId>,
+                            None::<DcaId>,
                         ))?;
                     }
                     ControlTarget::BusInput { bus, port } => {
@@ -1144,6 +1409,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                             Some(bus),
                             Some(port),
                             None::<PortId>,
+                            None::<DcaId>,
                         ))?;
                     }
                     ControlTarget::Bus { id } => {
@@ -1154,6 +1420,18 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                             Some(id),
                             None::<PortId>,
                             None::<PortId>,
+                            None::<DcaId>,
+                        ))?;
+                    }
+                    ControlTarget::Dca { id } => {
+                        w.insert_control_target.execute((
+                            group_id,
+                            TARGET_DCA,
+                            None::<PortId>,
+                            None::<BusId>,
+                            None::<PortId>,
+                            None::<PortId>,
+                            Some(id),
                         ))?;
                     }
                 }
@@ -1172,6 +1450,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                     }
                     ControlTarget::Bus { id } => {
                         w.delete_bus_target_all.execute((id,))?;
+                    }
+                    ControlTarget::Dca { id } => {
+                        w.delete_dca_target_all.execute((id,))?;
                     }
                 }
                 w.delete_empty_groups.execute(())?;
@@ -1259,6 +1540,17 @@ fn bus_op(b: &crate::shared::Bus) -> Op {
     }
 }
 
+/// The row for a DCA, as both the event path and the bulk re-sync write it.
+fn dca_op(d: &crate::shared::Dca) -> Op {
+    Op::UpsertDca {
+        id: d.id,
+        ord: d.order as i64,
+        gain: d.state.gain as f64,
+        mute: d.state.mute,
+        solo: d.state.solo,
+    }
+}
+
 /// The row for one source feeding a bus, as both the event path and the bulk
 /// re-sync write it.
 fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op {
@@ -1314,6 +1606,9 @@ fn delete_target_in_group(
         ControlTarget::Bus { id } => {
             w.delete_bus_target.execute((group_id, id))?;
         }
+        ControlTarget::Dca { id } => {
+            w.delete_dca_target.execute((group_id, id))?;
+        }
     }
 
     Ok(())
@@ -1363,8 +1658,20 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter)) =
-        q.next()?
+    while let Some((
+        id,
+        direction,
+        ord,
+        kind,
+        gain,
+        trim,
+        balance,
+        mute,
+        solo,
+        analyze,
+        meter,
+        monitor,
+    )) = q.next()?
     {
         ports.push(Port {
             direction,
@@ -1383,6 +1690,11 @@ fn load_all(r: &mut Read) -> Result<Config> {
             solo: solo != 0,
             analyze: analyze != 0,
             meter,
+            // A monitor is somewhere a signal leaves for, so the flag means
+            // nothing on an input port; a row that carries one anyway (hand
+            // patched, or a port that changed direction) is read as off rather
+            // than becoming a monitor nothing can hear.
+            monitor: monitor != 0 && direction == Direction::Output,
         });
     }
 
@@ -1474,6 +1786,59 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
     }
 
+    let mut dcas = BTreeMap::new();
+    let mut q = r.select_dcas.query()?;
+
+    while let Some((id, ord, gain, mute, solo)) = q.next()? {
+        dcas.insert(
+            id,
+            Dca {
+                id,
+                name: String::new(),
+                style: Style::default(),
+                order: ord as u32,
+                gain: gain as f32,
+                mute: mute != 0,
+                solo: solo != 0,
+                targets: BTreeSet::new(),
+            },
+        );
+    }
+
+    let mut q = r.select_dcas_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(dca) = dcas.get_mut(&id) else {
+            continue;
+        };
+
+        dca.set_config(key, &value);
+    }
+
+    let mut q = r.select_dca_targets.query()?;
+
+    while let Some((dca_id, kind, port_id, bus_id)) = q.next()? {
+        let target = match kind {
+            TARGET_PORT => {
+                let Some(id) = port_id else {
+                    continue;
+                };
+                DcaTarget::Port { id }
+            }
+            TARGET_BUS => {
+                let Some(id) = bus_id else {
+                    continue;
+                };
+                DcaTarget::Bus { id }
+            }
+            _ => continue,
+        };
+
+        if let Some(dca) = dcas.get_mut(&dca_id) {
+            dca.targets.insert(target);
+        }
+    }
+
     let mut groups = BTreeMap::new();
     let mut q = r.select_groups.query()?;
 
@@ -1491,7 +1856,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     // `to_port` is only ever written by a target kind that names a destination;
     // none does today, so it is read past.
-    while let Some((group_id, kind, port_id, bus_id, from, _)) = q.next()? {
+    while let Some((group_id, kind, port_id, bus_id, from, _, dca_id)) = q.next()? {
         let target = match kind {
             TARGET_PORT => {
                 let Some(id) = port_id else {
@@ -1510,6 +1875,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
                     continue;
                 };
                 ControlTarget::Bus { id }
+            }
+            TARGET_DCA => {
+                let Some(id) = dca_id else {
+                    continue;
+                };
+                ControlTarget::Dca { id }
             }
             _ => continue,
         };
@@ -1601,6 +1972,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         session_config,
         ports,
         buses,
+        dcas,
         control_groups,
         graph_links,
         plugins,
@@ -1709,6 +2081,65 @@ mod tests {
         Ok(())
     }
 
+    /// An empty database is built by the base schema alone, and every later
+    /// migration is recorded without being run.
+    ///
+    /// That the open *succeeded* is most of the assertion: the base schema is
+    /// complete, so every migration after it adds something the base already
+    /// declares, and running one against a fresh database would fail on a
+    /// duplicate column or an existing table. The rest checks the schema is
+    /// actually there rather than merely claimed.
+    #[tokio::test]
+    async fn an_empty_database_takes_only_the_base_schema() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        let db = Db::open(&path)?;
+        drop(db);
+
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+
+        let mut q = c.prepare("SELECT count(*) FROM pragma_table_info('ports') WHERE name = ?")?;
+        q.bind("monitor")?;
+        assert_eq!(
+            q.next::<i64>()?,
+            Some(1),
+            "the base schema declares monitor"
+        );
+
+        let mut q =
+            c.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")?;
+        q.bind("dcas")?;
+        assert_eq!(q.next::<i64>()?, Some(1), "the base schema declares dcas");
+
+        // And there is more than one migration, or none of the above says
+        // anything about the two routes being different.
+        assert!(Migrations::iter().count() > 1);
+        Ok(())
+    }
+
+    /// Which route a database takes is decided by whether it holds anything at
+    /// all, asked before the bookkeeping table exists so the question is not
+    /// circular.
+    #[test]
+    fn emptiness_is_decided_by_what_is_actually_there() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        let c = OpenOptions::new()
+            .read_write()
+            .create()
+            .no_mutex()
+            .open(&path)?;
+
+        assert!(is_empty(&c)?, "a database with nothing in it is empty");
+
+        c.execute("CREATE TABLE anything (id INTEGER PRIMARY KEY)")?;
+        assert!(!is_empty(&c)?, "one table is enough to hold a schema");
+
+        Ok(())
+    }
+
     #[tokio::test]
     async fn layout_and_insertion_columns_default() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -1786,6 +2217,7 @@ mod tests {
                         solo: false,
                         analyze: true,
                         meter: Insertion::PreFader,
+                        monitor: false,
                     },
                     // Name, channel and the colours are keyed rather than
                     // columned, so they are written as their own rows.
@@ -1859,6 +2291,7 @@ mod tests {
                     solo: false,
                     analyze: false,
                     meter: Insertion::PostFader,
+                    monitor: false,
                 }],
             )?;
             apply_ops(&mut w, vec![Op::AssignTarget(group, target)])?;
@@ -1900,6 +2333,7 @@ mod tests {
             solo: false,
             analyze: false,
             meter: Insertion::PostFader,
+            monitor: false,
         }
     }
 
@@ -2165,6 +2599,7 @@ mod tests {
             solo: false,
             analyze: false,
             meter: Insertion::PostFader,
+            monitor: false,
         };
 
         {

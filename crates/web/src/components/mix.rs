@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{BusId, ChainHost, ControlTarget, Direction, Insertion, Kind, PluginId, PortId};
+use api::{BusId, ChainHost, ControlTarget, DcaId, Direction, Insertion, Kind, PluginId, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -20,6 +20,7 @@ use crate::ui::{GraphFilter, OpenWindows, RoutingFilter, WindowId};
 pub(crate) enum Strip {
     Port(Direction, PortId),
     Bus(BusId),
+    Dca(DcaId),
 }
 
 /// The run of strips a [`Strip`] is ordered within. Only strips sharing one can
@@ -28,6 +29,7 @@ pub(crate) enum Strip {
 pub(crate) enum Group {
     Ports(Direction),
     Buses,
+    Dcas,
 }
 
 impl Strip {
@@ -36,6 +38,7 @@ impl Strip {
         match *self {
             Strip::Port(direction, _) => Group::Ports(direction),
             Strip::Bus(_) => Group::Buses,
+            Strip::Dca(_) => Group::Dcas,
         }
     }
 }
@@ -45,6 +48,7 @@ impl Strip {
 enum Add {
     Port(Direction),
     Bus,
+    Dca,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,10 +90,13 @@ pub(crate) enum Msg {
     /// Take a strip off the surface. The strip has already asked whether to.
     RemovePort(Direction, PortId),
     RemoveBus(BusId),
+    RemoveDca(DcaId),
     /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction),
     /// Add a bus, with a default configuration.
     AddBus,
+    /// Add a DCA. It carries no signal, so there is no layout to choose.
+    AddDca,
     /// A strip was picked up, hovered over, released, or let go of.
     DragStart(Strip),
     DragOver(Strip),
@@ -113,6 +120,7 @@ pub(crate) struct Mix {
     _ports: Listener<Change<PortId>>,
     _order: Listener<()>,
     _buses: Listener<Change<BusId>>,
+    _dcas: Listener<Change<DcaId>>,
     _plugins: Listener<Change<ChainHost>>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
@@ -155,6 +163,7 @@ impl Component for Mix {
         let _ports = global.on_ports(link.callback(|_| Msg::Redraw));
         let _order = global.on_order(link.callback(|()| Msg::Redraw));
         let _buses = global.on_buses(link.callback(|_| Msg::Redraw));
+        let _dcas = global.on_dcas(link.callback(|_| Msg::Redraw));
         let _plugins = global.on_plugins(link.callback(|_| Msg::Redraw));
 
         let (open_windows, _open_windows_handle) = ctx
@@ -178,6 +187,7 @@ impl Component for Mix {
             _ports,
             _order,
             _buses,
+            _dcas,
             _plugins,
             open_windows,
             _open_windows_handle,
@@ -315,6 +325,10 @@ impl Component for Mix {
                 self.global.remove_bus(bus_id);
                 false
             }
+            Msg::RemoveDca(dca_id) => {
+                self.global.remove_dca(dca_id);
+                false
+            }
             Msg::OpenRoutes(id) => {
                 // Opens rather than toggles: pressing it on a different strip is
                 // asking to see that strip's wiring, and a window already up on
@@ -333,6 +347,10 @@ impl Component for Mix {
                 // A bus is a mix, and a mix is stereo unless there is a reason
                 // for it not to be.
                 self.global.add_bus(Kind::Stereo);
+                false
+            }
+            Msg::AddDca => {
+                self.global.add_dca();
                 false
             }
             Msg::DragStart(strip) => {
@@ -376,6 +394,7 @@ impl Component for Mix {
                         self.global.reorder_port(direction, port_id, delta)
                     }
                     Strip::Bus(bus_id) => self.global.reorder_bus(bus_id, delta),
+                    Strip::Dca(dca_id) => self.global.reorder_dca(dca_id, delta),
                 }
 
                 true
@@ -739,6 +758,64 @@ impl Component for Mix {
             sliders
         };
 
+        // A DCA is a fader and nothing else: no channel, no meter, no analyzer,
+        // no chain, and nowhere it is wired to. What it *does* have — the strips
+        // under it — is not a thing beside it on the surface, it is a list, and
+        // that lives in the edit window with everything else set once.
+        let dca_slider = |dca: &&crate::state::Dca| -> Html {
+            let dca_id = dca.id;
+            let target = ControlTarget::Dca { id: dca_id };
+
+            let base = MixPortState {
+                gain: dca.fader.gain,
+                mute: dca.fader.mute,
+                solo: dca.fader.solo,
+            };
+
+            let ongain = ctx
+                .link()
+                .callback(move |gain| Msg::UpdateState(target, MixPortState { gain, ..base }));
+            let onmute = ctx
+                .link()
+                .callback(move |mute| Msg::UpdateState(target, MixPortState { mute, ..base }));
+            let onsolo = ctx
+                .link()
+                .callback(move |solo| Msg::UpdateState(target, MixPortState { solo, ..base }));
+            let onconfig = ctx
+                .link()
+                .callback(move |_| Msg::OpenConfig(ConfigTarget::Dca(dca_id)));
+            let onremove = Some(ctx.link().callback(move |()| Msg::RemoveDca(dca_id)));
+
+            let strip = Strip::Dca(dca_id);
+            let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
+            let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
+            let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
+            let ondragend = ctx.link().callback(|()| Msg::DragEnd);
+
+            html! {
+                <Slider
+                    key={format!("dca-{dca_id}")}
+                    {ongain}
+                    gain={dca.fader.gain}
+                    signal={false}
+                    disabled={!ctx.props().ready}
+                    name={dca.name.clone()}
+                    style={dca.style}
+                    {onmute}
+                    mute={dca.fader.mute}
+                    {onsolo}
+                    solo={dca.fader.solo}
+                    {onconfig}
+                    {onremove}
+                    reorder={self.reorder_of(strip)}
+                    {ondragstart}
+                    {ondragend}
+                    {ondragover}
+                    {ondrop}
+                    control_target={target} />
+            }
+        };
+
         let mut inner = VList::default();
         inner.extend(direction_sliders(Direction::Input));
 
@@ -774,6 +851,32 @@ impl Component for Mix {
 
         inner.extend(direction_sliders(Direction::Output));
 
+        // Last on the surface, because a DCA is not a stage of the signal path
+        // and putting it between two that are would read as though it were.
+        let dcas = self.global.dcas().borrow();
+        let all_dcas = dcas.values().collect::<Vec<_>>();
+
+        if config.show_dcas {
+            let (dca_page, shown_dcas) = self.page_of(Group::Dcas, &all_dcas);
+            let (previous, next) = self.pager(ctx, Group::Dcas, dca_page, all_dcas.len());
+
+            inner.push(html! {
+                <group>
+                    <h4 class="group-title">
+                        {previous}
+                        <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
+                        {next}
+                    </h4>
+                    <sliders>
+                        {for shown_dcas.iter().map(dca_slider)}
+                        if editing {
+                            {self.add_strip(ctx, Add::Dca)}
+                        }
+                    </sliders>
+                </group>
+            });
+        }
+
         // Nothing but strips. Unlocking the surface is the mixer's titlebar's
         // to offer, and which groups are on show and how many at a time are the
         // mixer settings page's: those are decided once and then left alone, and
@@ -806,6 +909,12 @@ impl Mix {
                 .borrow()
                 .values()
                 .position(|b| b.id == bus_id),
+            Strip::Dca(dca_id) => self
+                .global
+                .dcas()
+                .borrow()
+                .values()
+                .position(|d| d.id == dca_id),
         }
     }
 
@@ -826,6 +935,7 @@ impl Mix {
         let onclick = ctx.link().callback(move |_: MouseEvent| match what {
             Add::Port(direction) => Msg::AddPort(direction),
             Add::Bus => Msg::AddBus,
+            Add::Dca => Msg::AddDca,
         });
 
         let title = match what {
@@ -834,6 +944,7 @@ impl Mix {
                 &args([("direction", direction.port_name())]),
             ),
             Add::Bus => self.l10n.text("mix-add-bus-hint"),
+            Add::Dca => self.l10n.text("mix-add-dca-hint"),
         };
 
         // The group's heading already says what this run holds, so the slot only

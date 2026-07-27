@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId,
-    SessionId, Style,
+    ControlTarget, DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
+    PortId, SessionId, Style,
 };
 
 use crate::shared;
@@ -28,6 +28,8 @@ pub(crate) struct Config {
     pub(crate) ports: Vec<Port>,
     /// Buses.
     pub(crate) buses: BTreeMap<BusId, Bus>,
+    /// DCAs.
+    pub(crate) dcas: BTreeMap<DcaId, Dca>,
     /// Control groups.
     pub(crate) control_groups: Vec<ControlGroup>,
     /// Persistent links to external PipeWire ports.
@@ -56,6 +58,7 @@ impl Config {
             )]),
             ports: Vec::new(),
             buses: BTreeMap::new(),
+            dcas: BTreeMap::new(),
             control_groups: Vec::new(),
             graph_links: Vec::new(),
             plugins: BTreeMap::new(),
@@ -171,6 +174,9 @@ pub(crate) struct Port {
     pub(crate) analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
+    /// Whether this port is somewhere the solo cue is heard. Only meaningful for
+    /// an output port; an input port leaves it off.
+    pub(crate) monitor: bool,
 }
 
 impl Port {
@@ -220,6 +226,59 @@ impl Port {
             self.balance,
             self.analyze,
             self.meter,
+            self.monitor,
+        )
+    }
+}
+
+/// A DCA as it was stored: a fader, a name, and the strips it rides.
+#[derive(Clone, Debug)]
+pub(crate) struct Dca {
+    pub(crate) id: DcaId,
+    pub(crate) name: String,
+    pub(crate) style: Style,
+    pub(crate) order: u32,
+    pub(crate) gain: f32,
+    pub(crate) mute: bool,
+    pub(crate) solo: bool,
+    /// The strips under it. A set rather than a list: a strip is either under a
+    /// DCA or it is not, and being under it twice would double its gain.
+    pub(crate) targets: BTreeSet<DcaTarget>,
+}
+
+impl Dca {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Name => {
+                if let Some(name) = api::as_name(value) {
+                    self.name = name.to_owned();
+                }
+            }
+            ConfigField::Color | ConfigField::TextColor => {
+                self.style.set_config(field, value);
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Dca {
+        shared::Dca::from_state(
+            self.id,
+            self.order,
+            self.name.clone(),
+            self.style,
+            shared::State {
+                gain: self.gain,
+                mute: self.mute,
+                solo: self.solo,
+            },
+            self.targets.clone(),
         )
     }
 }

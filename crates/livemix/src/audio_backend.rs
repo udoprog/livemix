@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
 use std::ptr;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
@@ -32,7 +33,7 @@ use crate::mixer::{
     Scratch, Transport, entry,
 };
 use crate::plugins::{ConfigKey, Inserts};
-use crate::shared::{ClientEvent, ExternalPort, RuntimeLink, Timings};
+use crate::shared::{AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings};
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
 const WANTED_DEFAULT_RATE: u32 = 48000;
@@ -57,6 +58,10 @@ struct Bridge {
     /// Reconciles persistent graph links against the live PipeWire graph.
     graph: GraphLinkReconciler,
     stats: Stats,
+    /// Scratch for the DCA handles riding one strip, reused across every strip
+    /// this pass reconciles so a reconcile is one allocation rather than one per
+    /// strip. Control plane only.
+    dcas: Vec<Arc<AtomicState>>,
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -234,6 +239,7 @@ where
                 // counters and never calls `Stats::report`, so identifying each
                 // peer would hash on the audio thread for nobody to read.
                 stats: Stats::counters_only(),
+                dcas: Vec::new(),
             },
             inner: Processor::new(),
             shutdown_token,
@@ -727,6 +733,12 @@ impl Bridge {
         // handled.
         let mut attach: Vec<ChainHost> = Vec::new();
 
+        // A DCA appearing, going, or picking up a strip changes what every strip
+        // it rides is heading for. Rebuilt once after the loop rather than per
+        // event: several events imply the same membership, and the answer is a
+        // read of shared state either way.
+        let mut dcas_dirty = false;
+
         // Where a change came from is only of interest to the sockets, which use
         // it to recognise their own work. The backend applies everything.
         while let Some((_, ev)) = client.next() {
@@ -837,6 +849,13 @@ impl Bridge {
                     // stored gain, an existing one ramps. The meter and
                     // spectrum cells are where the levels computed each cycle
                     // are published.
+                    // Read before the strip is touched, so `attach` below folds
+                    // them in and a strip seen for the first time snaps to where
+                    // its DCAs actually leave it rather than sliding there a
+                    // cycle later. A live assignment takes the other route; see
+                    // `ClientEvent::DcaAssigned`.
+                    shared.dcas_riding(api::DcaTarget::Port { id }, &mut self.dcas);
+
                     let (data_channels, dynamics, analysis, balance, trim) = match p.direction {
                         api::Direction::Input => {
                             let data = entry(&mut mixer.inputs, slot);
@@ -854,6 +873,11 @@ impl Bridge {
                         api::Direction::Output => {
                             let data = entry(&mut mixer.outputs, slot);
                             data.id = p.id;
+                            // Only an output port can be a monitor, and this is
+                            // the one flag that changes what a *different*
+                            // strip's routing does: while anything is soloed
+                            // this port carries the cue instead of its mix.
+                            data.monitor = p.monitor;
                             (
                                 &mut data.channels,
                                 &mut data.dynamics,
@@ -864,7 +888,8 @@ impl Bridge {
                         }
                     };
 
-                    dynamics.attach(&p.control, p.state.gain, p.state.mute, p.state.solo, is_new);
+                    dynamics.set_dcas(&self.dcas);
+                    dynamics.attach(&p.control, p.state, is_new);
                     analysis.attach(&p.meter, &p.spectrum, p.meter_insertion, p.analyze);
                     balance.attach(&p.balance_control, p.balance, is_new);
 
@@ -959,6 +984,8 @@ impl Bridge {
 
                     let analyze = bus.analyze;
 
+                    shared.dcas_riding(api::DcaTarget::Bus { id: bus_id }, &mut self.dcas);
+
                     let index = match mixer.to_bus.get(&bus_id) {
                         Some(id) => id.index(),
                         None => {
@@ -990,15 +1017,11 @@ impl Bridge {
                     // A bus is a fader like any other: attached to its
                     // lock-free cell once, then polled and ramped every cycle.
                     // A freshly seen bus snaps to its gain, an existing one
-                    // ramps.
+                    // ramps. The DCAs riding it go on first, for the same reason
+                    // a port's do.
                     let is_new = d.dynamics.control.is_none();
-                    d.dynamics.attach(
-                        &bus.control,
-                        bus.state.gain,
-                        bus.state.mute,
-                        bus.state.solo,
-                        is_new,
-                    );
+                    d.dynamics.set_dcas(&self.dcas);
+                    d.dynamics.attach(&bus.control, bus.state, is_new);
 
                     d.balance.attach(&bus.balance_control, bus.balance, is_new);
 
@@ -1067,15 +1090,12 @@ impl Bridge {
                     // Attach the lock-free control handle; gain/mute/solo are
                     // polled from it each process cycle. Snap on first attach,
                     // ramp on subsequent updates.
+                    // A send carries no DCA: it is a route into a bus rather
+                    // than a strip, which is exactly what `DcaTarget` leaves no
+                    // room to say.
                     let is_new = data.dynamics.control.is_none();
 
-                    data.dynamics.attach(
-                        &bi.control,
-                        bi.state.gain,
-                        bi.state.mute,
-                        bi.state.solo,
-                        is_new,
-                    );
+                    data.dynamics.attach(&bi.control, bi.state, is_new);
 
                     data.balance.attach(&bi.balance_control, bi.balance, is_new);
 
@@ -1152,11 +1172,25 @@ impl Bridge {
                     // Always followed by a `PluginsChanged` for the same host,
                     // which is what adopts the chain the removal left behind.
                 }
+                // A DCA moving its fader needs no event at all: every strip
+                // under it polls the same lock-free cell. What these carry is
+                // the *membership* changing, which is a change to the strips.
+                ClientEvent::DcaUpdated(_)
+                | ClientEvent::DcaRemoved(_)
+                | ClientEvent::DcaAssigned(..) => {
+                    dcas_dirty = true;
+                }
                 // The wanted quantum is the one application setting the graph
                 // cares about. Enforcement is re-evaluated rather than applied:
                 // the setting may just as well have been switched off.
                 ClientEvent::ConfigChanged(key) if key.as_str() == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
+                }
+                // Where a soloed strip is tapped. Read here rather than every
+                // cycle so the process path finds it already decided, exactly
+                // as it finds every fader already polled.
+                ClientEvent::ConfigChanged(key) if key.as_str() == api::SoloConfig::KEY => {
+                    mixer.solo.insertion = client.shared().solo_config().insertion;
                 }
                 ClientEvent::ConfigChanged(_) => { /* not interested */ }
                 ClientEvent::ForceQuantum(quantum) => {
@@ -1172,6 +1206,8 @@ impl Bridge {
                 // a port's channel, which reaches it through `PortUpdated`.
                 ClientEvent::PortConfigChanged(..) => { /* not interested */ }
                 ClientEvent::BusConfigChanged(..) => { /* not interested */ }
+                ClientEvent::DcaConfigChanged(..) => { /* not interested */ }
+                ClientEvent::DcasReordered => { /* not interested */ }
                 // A session is a way of looking at the mixer. Nothing about one
                 // reaches the graph.
                 ClientEvent::SessionUpdated(..)
@@ -1224,6 +1260,36 @@ impl Bridge {
                     // Produced by this backend from the graph model; ignore the
                     // echo.
                 }
+            }
+        }
+
+        if dcas_dirty {
+            let shared = client.shared();
+
+            // Every strip a DCA can ride, restated. The smoother is deliberately
+            // left where it is: putting a strip under a DCA that is pulled down,
+            // or taking one back out, is a fader move and ramps like one.
+            for (&id, mapping) in self.to_port.iter() {
+                let Some(slot) = mapping.slot() else {
+                    continue;
+                };
+
+                let dynamics = match mapping.direction {
+                    Direction::Input => mixer.inputs.get_mut(slot).map(|d| &mut d.dynamics),
+                    Direction::Output => mixer.outputs.get_mut(slot).map(|d| &mut d.dynamics),
+                };
+
+                let Some(dynamics) = dynamics else {
+                    continue;
+                };
+
+                shared.dcas_riding(api::DcaTarget::Port { id }, &mut self.dcas);
+                dynamics.set_dcas(&self.dcas);
+            }
+
+            for bus in mixer.buses.iter_mut() {
+                shared.dcas_riding(api::DcaTarget::Bus { id: bus.id }, &mut self.dcas);
+                bus.dynamics.set_dcas(&self.dcas);
             }
         }
 

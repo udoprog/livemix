@@ -323,6 +323,53 @@ async fn handler(
                         orders: buses.values().map(|b| (b.id, b.order)).collect(),
                     }))?;
                 }
+                ClientEvent::DcaUpdated(dca_id) => {
+                    let dcas = shared.dcas().lock();
+
+                    let Some(dca) = dcas.get(&dca_id) else {
+                        continue;
+                    };
+
+                    server.broadcast(dca_event(dca_id, dca))?;
+
+                    for field in api::ConfigField::DCA {
+                        if let Some(value) = dca.config(field) {
+                            server.broadcast(dca_config_event(dca_id, field, value))?;
+                        }
+                    }
+                }
+                ClientEvent::DcaConfigChanged(dca_id, key) => {
+                    let dcas = shared.dcas().lock();
+
+                    let Some(value) = dcas
+                        .get(&dca_id)
+                        .and_then(|d| api::ConfigField::from_key(&key).and_then(|f| d.config(f)))
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::DcaConfigUpdated(
+                        api::DcaConfigUpdatedEvent { dca_id, key, value },
+                    ))?;
+                }
+                ClientEvent::DcaRemoved(dca_id) => {
+                    server
+                        .broadcast(api::StateEvent::DcaRemoved(api::DcaRemovedEvent { dca_id }))?;
+                }
+                ClientEvent::DcasReordered => {
+                    let dcas = shared.dcas().lock();
+
+                    server.broadcast(api::StateEvent::DcasOrdered(api::DcasOrderedEvent {
+                        orders: dcas.values().map(|d| (d.id, d.order)).collect(),
+                    }))?;
+                }
+                ClientEvent::DcaAssigned(dca_id, target, assigned) => {
+                    server.broadcast(api::StateEvent::DcaAssigned(api::DcaAssignedEvent {
+                        dca_id,
+                        target,
+                        assigned,
+                    }))?;
+                }
                 ClientEvent::ControlTargetAssigned(group_id, target) => {
                     server.broadcast(api::StateEvent::ControlGroupUpdated(
                         api::ControlGroupUpdatedEvent {
@@ -492,6 +539,24 @@ async fn handler(
 
             drop(buses);
 
+            // A DCA is nothing but a fader, so a knob-rate change to one is
+            // exactly what this flag exists to batch. Its assignments are not
+            // restated: they are not knob-rate, and a client that made one has
+            // already applied it.
+            let dcas = shared.dcas().lock();
+
+            for d in dcas.values() {
+                server.broadcast(dca_event(d.id, d))?;
+
+                for field in api::ConfigField::DCA {
+                    if let Some(value) = d.config(field) {
+                        server.broadcast(dca_config_event(d.id, field, value))?;
+                    }
+                }
+            }
+
+            drop(dcas);
+
             let plugins = shared.plugins().lock();
 
             for (&host, chain) in plugins.iter() {
@@ -519,6 +584,31 @@ async fn handler(
             solo: p.state.solo,
             analyze: p.analyze,
             meter: p.meter_insertion,
+            monitor: p.monitor,
+        })
+    }
+
+    /// The wire form of a DCA's columns. Its configuration travels separately,
+    /// one event per key, exactly as a port's or a bus's does.
+    fn dca_event(dca_id: api::DcaId, d: &shared::Dca) -> api::StateEvent {
+        api::StateEvent::DcaUpdated(api::DcaUpdatedEvent {
+            dca_id,
+            order: d.order,
+            gain: d.state.gain,
+            mute: d.state.mute,
+            solo: d.state.solo,
+        })
+    }
+
+    fn dca_config_event(
+        dca_id: api::DcaId,
+        field: api::ConfigField,
+        value: api::ConfigValue,
+    ) -> api::StateEvent {
+        api::StateEvent::DcaConfigUpdated(api::DcaConfigUpdatedEvent {
+            dca_id,
+            key: field.key(),
+            value,
         })
     }
 
@@ -1007,6 +1097,57 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.reorder_bus(request.bus_id, request.delta);
+                outgoing.write(api::Empty);
+            }
+            api::Request::AddDca => {
+                // Read for its side effect of validating the body: a DCA has
+                // nothing to say about itself on the way in, so there is no
+                // field to bind.
+                if incoming.read::<api::AddDcaRequest>().is_none() {
+                    return Ok(());
+                }
+
+                shared.add_dca();
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetDcaConfig => {
+                let Some(request) = incoming.read::<api::SetDcaConfigRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_dca_config(request.dca_id, request.key, request.value);
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveDca => {
+                let Some(request) = incoming.read::<api::RemoveDcaRequest>() else {
+                    return Ok(());
+                };
+
+                shared.remove_dca(request.dca_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::ReorderDca => {
+                let Some(request) = incoming.read::<api::ReorderDcaRequest>() else {
+                    return Ok(());
+                };
+
+                shared.reorder_dca(request.dca_id, request.delta);
+                outgoing.write(api::Empty);
+            }
+            api::Request::AssignDca => {
+                let Some(request) = incoming.read::<api::AssignDcaRequest>() else {
+                    return Ok(());
+                };
+
+                shared.assign_dca(request.dca_id, request.target, request.assigned);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortMonitor => {
+                let Some(request) = incoming.read::<api::SetPortMonitorRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_monitor(request.port_id, request.monitor);
                 outgoing.write(api::Empty);
             }
             api::Request::UpdateState => {

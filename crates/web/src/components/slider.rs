@@ -6,7 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ControlGroupMembers, Meter, Readout, Rotary, SampleSource};
+use crate::components::{Meter, Readout, Rotary, SampleSource};
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -96,6 +96,16 @@ pub(crate) struct Props {
     /// Whether spectrum analysis is enabled for this slider's target.
     #[prop_or_default]
     pub(crate) analyze: bool,
+    /// Whether a signal actually passes through this strip.
+    ///
+    /// A DCA is the one that none does: it moves other faders and carries
+    /// nothing itself, so it has no channel to name, no level to meter and
+    /// nothing to analyze. Those slots are kept and drawn unavailable rather
+    /// than dropped, for the same reason trim and balance are on a strip that
+    /// has neither: every strip has to have the same geometry, or a row of them
+    /// cannot be read across.
+    #[prop_or(true)]
+    pub(crate) signal: bool,
     /// The target's input trim, as a linear gain, when it has one. Only an
     /// input port does: trim is the head of a capture channel strip.
     #[prop_or_default]
@@ -406,10 +416,14 @@ impl Component for Slider {
         let mute = ctx.props().mute;
         let solo = ctx.props().solo;
         let analyze = ctx.props().analyze;
+        let signal = ctx.props().signal;
 
         let mute_classes = classes!(mute.then_some("active"));
         let solo_classes = classes!(solo.then_some("active"));
-        let analyze_classes = classes!(analyze.then_some("active"));
+        let analyze_classes = classes!(
+            analyze.then_some("active"),
+            (!signal).then_some("unavailable")
+        );
 
         let onmute = ctx.props().onmute.reform(move |_: MouseEvent| !mute);
         let onsolo = ctx.props().onsolo.reform(move |_: MouseEvent| !solo);
@@ -418,8 +432,12 @@ impl Component for Slider {
         let onconfig = ctx.props().onconfig.reform(|_: MouseEvent| ());
 
         // A stereo target has no single channel mapping of its own, it is a
-        // left/right pair, so it is labelled as one.
-        let channel = if ctx.props().channels > 1 {
+        // left/right pair, so it is labelled as one. A strip carrying no signal
+        // has no channel at all, and says so rather than reporting the default
+        // one it never uses.
+        let channel = if !signal {
+            Cow::Borrowed("—")
+        } else if ctx.props().channels > 1 {
             Cow::Borrowed("L/R")
         } else {
             ctx.props().channel.as_repr()
@@ -680,16 +698,20 @@ impl Component for Slider {
             Some(ControlTarget::Port { .. }) => "port",
             Some(ControlTarget::BusInput { .. }) => "bus-input",
             Some(ControlTarget::Bus { .. }) => "bus",
+            Some(ControlTarget::Dca { .. }) => "dca",
             _ => "unknown",
         };
 
         // A bus is the one strip in its group that everything else in the group
         // passes through, so it is tinted apart from them rather than being
-        // told apart by reading the labels.
+        // told apart by reading the labels. A DCA is tinted for the opposite
+        // reason: nothing passes through it at all.
         let classes = classes!(
             format!("slider-{}", ctx.props().channels),
             matches!(ctx.props().control_target, Some(ControlTarget::Bus { .. }))
                 .then_some("slider-bus"),
+            matches!(ctx.props().control_target, Some(ControlTarget::Dca { .. }))
+                .then_some("slider-dca"),
             match ctx.props().reorder {
                 Some(Reorder::Source) => Some("slider-dragging"),
                 Some(Reorder::Target) => Some("slider-drop"),
@@ -844,6 +866,12 @@ impl Component for Slider {
             None => (None, None),
         };
 
+        // Pressing the readout and double-clicking the fader are the same
+        // gesture: put it back to unity. The fader carries it because that is
+        // where the hand already is, and because every other console offers it
+        // there. The first click of the pair has moved the fader by then, so
+        // what the second one undoes is its own overshoot as much as the
+        // original position.
         let unary_gain = ctx
             .link()
             .callback(|_: MouseEvent| Msg::SetInput(gain::UNARY));
@@ -889,15 +917,12 @@ impl Component for Slider {
                 onchange={ctx.props().onbalance.reform(gain::balance_to_value)} />
         };
 
-        // Only the groups the strip is actually in, and nothing at all when it
-        // is in none: an empty row on every strip would cost the surface more
-        // than the reminder is worth. Assigning one is done from the strip's
-        // settings, with everything else that is set once.
-        let control_groups = ctx
-            .props()
-            .control_target
-            .map(|target| html! { <ControlGroupMembers {target} /> });
-
+        // Which groups a strip is in and which DCAs ride it are *settings*, and
+        // are read in the strip's own edit window with everything else that is
+        // decided once. They sat here, one row each, costing every strip on the
+        // surface that height for a reminder that only matters while the
+        // assignment is being made.
+        //
         // Only while the surface is unlocked, which is what `reorder` says: the
         // same state that lets a strip be dragged out of its place lets it be
         // taken off the surface entirely. At the very top, above the name, so
@@ -1009,18 +1034,22 @@ impl Component for Slider {
                     </solo>
                 </states>
 
-                {control_groups}
-
                 <span
                     class="gain-value clickable"
                     title={self.l10n.text("strip-gain-unity")}
-                    onclick={unary_gain}
+                    onclick={unary_gain.clone()}
                 >
                     {gain_display}
                 </span>
 
                 <controls>
-                    <Meter sample_source={ctx.props().sample_source} channel={0} />
+                    // A strip with no signal keeps its meter and dims it, so a
+                    // fader that never moves a bar is visibly one that has none
+                    // to move rather than one that is not working.
+                    <Meter
+                        sample_source={ctx.props().sample_source}
+                        channel={0}
+                        class={classes!((!signal).then_some("unavailable"))} />
 
                     <input
                         ref={&self.node}
@@ -1029,6 +1058,7 @@ impl Component for Slider {
                         min="0"
                         max={MAX_STRING}
                         disabled={ctx.props().disabled}
+                        ondblclick={unary_gain}
                         {onwheel}
                         {oninput}
                         {onchange}
@@ -1042,14 +1072,24 @@ impl Component for Slider {
                 // The analyzer reads what the meter beside the fader reads, so
                 // its toggle sits under them rather than up among the controls
                 // that shape the signal on the way in.
-                <analyze
-                    class={analyze_classes}
-                    data-test="analyze"
-                    title={self.l10n.text("strip-analyze")}
-                    onclick={onanalyze}
-                >
-                    <span class="icon chart-bar" />
-                </analyze>
+                if signal {
+                    <analyze
+                        class={analyze_classes}
+                        data-test="analyze"
+                        title={self.l10n.text("strip-analyze")}
+                        onclick={onanalyze}
+                    >
+                        <span class="icon chart-bar" />
+                    </analyze>
+                } else {
+                    <analyze
+                        class={analyze_classes}
+                        aria-disabled="true"
+                        title={self.l10n.text("strip-analyze-none")}
+                    >
+                        <span class="icon chart-bar" />
+                    </analyze>
+                }
             </slider>
 
             {confirm}

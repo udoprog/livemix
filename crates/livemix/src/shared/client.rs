@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{
-    BusId, ChainHost, ConfigKey, ControlGroupId, ControlTarget, GraphLinkId, MeterLevels, PluginId,
-    PortId, SampleTarget, SessionId,
+    BusId, ChainHost, ConfigKey, ControlGroupId, ControlTarget, DcaId, DcaTarget, GraphLinkId,
+    MeterLevels, PluginId, PortId, SampleTarget, SessionId,
 };
 use musli_web::api::ChannelId;
 use parking_lot::Mutex;
@@ -87,6 +87,18 @@ pub enum ClientEvent {
     BusRemoved(BusId),
     /// Buses have been reordered.
     BusesReordered,
+    /// A DCA has been added or its fader has moved beyond a knob-rate change.
+    DcaUpdated(DcaId),
+    /// One of a DCA's configuration values changed.
+    DcaConfigChanged(DcaId, ConfigKey),
+    /// A DCA has been removed. Every strip it was riding goes back to its own
+    /// fader, which is a change to those strips, so the audio backend rebuilds
+    /// their DCA lists from this rather than from anything said about them.
+    DcaRemoved(DcaId),
+    /// DCAs have been reordered.
+    DcasReordered,
+    /// A strip was put under a DCA, or taken back out.
+    DcaAssigned(DcaId, DcaTarget, bool),
     /// A source feeding a bus was added or changed.
     BusInputUpdated(BusId, PortId),
     /// A destination the bus mix is delivered to was added or changed.
@@ -361,6 +373,20 @@ impl SharedClient {
 
         push(ClientEvent::SessionPresenceChanged);
 
+        // Ahead of the strips they ride, because a strip adopts the DCAs riding
+        // it as it is created and snaps its fader to where that actually leaves
+        // it. A DCA announced afterwards would leave every strip under it
+        // sliding to its real level on the cycle after it appeared.
+        for dca in shared.dcas().lock().values() {
+            push(ClientEvent::DcaUpdated(dca.id));
+
+            for field in api::ConfigField::DCA {
+                if dca.config(field).is_some() {
+                    push(ClientEvent::DcaConfigChanged(dca.id, field.key()));
+                }
+            }
+        }
+
         for port in shared.ports().lock().values() {
             push(ClientEvent::PortUpdated(port.id));
         }
@@ -374,6 +400,16 @@ impl SharedClient {
 
             for &port in bus.outputs.keys() {
                 push(ClientEvent::BusOutputUpdated(bus.id, port));
+            }
+        }
+
+        // Membership comes after both ends of it exist. The audio backend does
+        // not need these — a strip reads the DCAs riding it as it is created —
+        // but a browser has nothing to draw the assignment against until it has
+        // been told about the strip.
+        for dca in shared.dcas().lock().values() {
+            for &target in &dca.targets {
+                push(ClientEvent::DcaAssigned(dca.id, target, true));
             }
         }
 

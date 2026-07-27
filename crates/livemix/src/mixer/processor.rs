@@ -14,7 +14,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, ChannelIndex, Delivery, Format, InputPort,
-    OutputPort, PortChannel, PortIndex, Transport,
+    OutputPort, PortChannel, PortIndex, SoloBus, Transport,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -69,6 +69,8 @@ pub(crate) struct Processor {
     pub(crate) inputs: Vec<InputPort>,
     pub(crate) outputs: Vec<OutputPort>,
     pub(crate) buses: Vec<BusData>,
+    /// What the monitors hear while anything is soloed.
+    pub(crate) solo: SoloBus,
     /// Reverse index from a transport input port to the (slot, channel) it
     /// backs.
     pub(crate) input_channels: ChannelIndex,
@@ -113,6 +115,121 @@ pub(crate) struct Processor {
     pub(crate) health: Health,
 }
 
+/// Walk one output port's strip: its chains, its fader, its taps and its mute.
+///
+/// Lifted out of [`Processor::write_outputs`] because it is run twice over
+/// disjoint halves of the same list, monitors last; see that method.
+fn finish_output(
+    d: &mut OutputPort,
+    ctx: &Ctx,
+    aux: &Aux,
+    bypass: &mut Bypass,
+    spectrum: &SpectrumConfig,
+    solo: &mut SoloBus,
+) {
+    let OutputPort {
+        channels,
+        ready,
+        monitor,
+        dynamics,
+        balance,
+        analysis,
+        inserts,
+        ..
+    } = d;
+
+    if !*ready {
+        return;
+    }
+
+    let count = channels.len();
+
+    // An output port's only consumer of the signal ahead of its pre-fader chain
+    // is its own tap, so unlike an input port it never has to keep a copy: the
+    // tap is offered each point in turn as the strip is walked, and reads the
+    // one it sits at in place.
+    //
+    // Two points either side of a chain that is empty are the same block, so a
+    // tap at either sees the same signal. An output with no plugins behaves
+    // exactly as it did before there were any.
+    let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
+        if !analysis.taps(at) {
+            return;
+        }
+
+        for (channel, c) in channels.iter().enumerate() {
+            analysis.feed(channel, &c.buffer, 1.0, spectrum);
+        }
+    };
+
+    // A monitor never feeds the cue, whatever its solo switch says: it is
+    // already carrying it, so what it would be contributing is itself.
+    let soloed = dynamics.solo && !*monitor;
+
+    let cue = |solo: &mut SoloBus, channels: &[PortChannel], at| {
+        if !soloed || !solo.taps(at) {
+            return;
+        }
+
+        for (channel, c) in channels.iter().enumerate() {
+            solo.feed(channel, count, &c.buffer, 1.0, 1.0);
+        }
+    };
+
+    tap(analysis, channels, Insertion::PreFader);
+    cue(solo, channels, Insertion::PreFader);
+
+    // The pre-fader chain runs over the finished mix.
+    if inserts.pre.is_active() {
+        let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+        inserts.pre.process(&mut blocks, aux, ctx, bypass);
+    }
+
+    tap(analysis, channels, Insertion::PreFaderEffects);
+    cue(solo, channels, Insertion::PreFaderEffects);
+
+    let (fader_start, fader_end) = dynamics.ramp();
+
+    for (channel, c) in channels.iter_mut().enumerate() {
+        // Balance rides along with the fader: it is a per-channel trim of the
+        // same finished mix, so folding it in costs nothing over applying the
+        // fader alone, and a post-fader tap sees it for the same reason it sees
+        // the fader.
+        let (balance_start, balance_end) = balance.ramp(channel, count);
+        let gain_start = fader_start * balance_start;
+        let gain_end = fader_end * balance_end;
+
+        // The output fader ramps across the finished mix, and carries mute with
+        // it, so muting fades out over the smoother's time constant instead of
+        // stepping to zero at this block's edge.
+        math::scale_ramp(&mut c.buffer, gain_start, gain_end);
+    }
+
+    tap(analysis, channels, Insertion::PostFader);
+    cue(solo, channels, Insertion::PostFader);
+
+    // The post-fader chain is the last thing to touch the signal, so a limiter
+    // placed here governs what actually leaves.
+    if inserts.post.is_active() {
+        let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
+        inserts.post.process(&mut blocks, aux, ctx, bypass);
+    }
+
+    tap(analysis, channels, Insertion::PostFaderEffects);
+    cue(solo, channels, Insertion::PostFaderEffects);
+
+    // Mute has to be exactly silent, and a chain that was handed silence is not
+    // obliged to hand silence back: an equalizer rings on past its input for as
+    // long as its filters take to settle. Once the fade has actually reached
+    // zero the block is replaced outright, which costs a memset on a port that
+    // is already delivering nothing and never truncates the fade itself.
+    if dynamics.is_muted() {
+        for c in channels.iter_mut() {
+            c.buffer.fill(0.0);
+        }
+    }
+}
+
 /// Whether the negotiated `format` on a channel is one we can process this
 /// cycle, given the driver clock's sample rate.
 ///
@@ -148,6 +265,7 @@ impl Processor {
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
+            solo: SoloBus::default(),
             input_channels: ChannelIndex::default(),
             output_channels: ChannelIndex::default(),
             to_bus: HashMap::new(),
@@ -232,7 +350,10 @@ impl Processor {
     /// its meter by the wall-clock time of a single process cycle.
     ///
     /// Called exactly once per cycle, before any audio is touched, so every gain
-    /// used below is the one belonging to this block.
+    /// used below is the one belonging to this block — and so whether anything
+    /// is soloed is settled for the whole cycle rather than discovered part-way
+    /// through it, which is what lets a monitor know it is carrying the cue
+    /// before the mix has reached it.
     pub(crate) fn advance_dynamics(&mut self, cycle_nanos: u64) {
         // Plugin parameters are polled in the same pass as every fader, so all
         // of a block's configuration is settled before any of it is processed.
@@ -249,12 +370,18 @@ impl Processor {
         let meter_decay = self.meter_decay;
         let smoothing_alpha = self.smoothing_alpha;
 
+        // Every strip that carries a solo switch contributes to this, which is
+        // every strip the surface draws one on: both sides of the graph, every
+        // bus, and every send into a bus.
+        let mut soloed = false;
+
         for d in self.inputs.iter_mut() {
             d.dynamics.advance(cycle_nanos, smoothing_alpha);
             d.trim.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+            soloed |= d.dynamics.solo;
         }
 
         for d in self.outputs.iter_mut() {
@@ -262,6 +389,9 @@ impl Processor {
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+            // A monitor soloed into itself is a feedback path rather than a
+            // cue, so it does not count as something being soloed either.
+            soloed |= d.dynamics.solo && !d.monitor;
         }
 
         for bus in self.buses.iter_mut() {
@@ -269,6 +399,7 @@ impl Processor {
             bus.balance.advance(cycle_nanos, smoothing_alpha);
             bus.analysis.decay(meter_decay);
             bus.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+            soloed |= bus.dynamics.solo;
 
             // A disabled route needs only let any visible meter settle. Poll
             // controls exclusively for the sparse enabled ones.
@@ -283,8 +414,12 @@ impl Processor {
 
                 link.dynamics.advance(cycle_nanos, smoothing_alpha);
                 link.balance.advance(cycle_nanos, smoothing_alpha);
+                soloed |= link.dynamics.solo;
             }
         }
+
+        self.solo.active = soloed;
+        self.solo.begin(self.duration);
     }
 
     /// Phase 1: give every input port exactly one `duration`-long block of
@@ -309,6 +444,7 @@ impl Processor {
             input_channels,
             window,
             bypass,
+            solo,
             ..
         } = self;
 
@@ -548,6 +684,32 @@ impl Processor {
             }
         }
 
+        // A soloed input is copied into the cue at whichever of the four points
+        // the setting names, read exactly as a route into a bus reads its
+        // source — so a pre-fader cue keeps hearing a muted channel and a
+        // post-fader one follows it down, which is what makes solo a way of
+        // finding a signal rather than of hearing the mix twice.
+        //
+        // A pass of its own because the walk above holds every field of a port
+        // borrowed apart, and `source_block` is the whole port answering where
+        // one of its four points ended up.
+        if solo.active {
+            let insertion = solo.insertion;
+
+            for d in inputs.iter().filter(|d| d.active && d.dynamics.solo) {
+                let count = d.channels.len();
+                let (start, end) = d.source_ramp(insertion);
+
+                for channel in 0..count {
+                    let Some(block) = d.source_block(insertion, channel) else {
+                        continue;
+                    };
+
+                    solo.feed(channel, count, block, start, end);
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -698,11 +860,12 @@ impl Processor {
             outputs,
             buses,
             bypass,
+            solo,
             ..
         } = self;
 
         for bus in buses.iter_mut() {
-            bus.mix(inputs, outputs, duration, spectrum, bypass);
+            bus.mix(inputs, outputs, duration, spectrum, bypass, solo);
         }
     }
 
@@ -712,6 +875,13 @@ impl Processor {
     /// Runs in two passes. The first finishes each port as a whole, because a
     /// stereo plugin needs both of its channels at once and the acquired buffers
     /// arrive one channel at a time; the second is nothing but the handover.
+    ///
+    /// The first pass itself goes round twice: every port that is not a monitor,
+    /// and then every port that is. A soloed output feeds the cue as its own
+    /// strip is walked, so the cue is only complete once all of them have been;
+    /// a monitor handed it any earlier would carry whatever part of it had
+    /// arrived by then, which would depend on nothing but the order the ports
+    /// happened to be in.
     pub(crate) fn write_outputs(
         &mut self,
         transport: &mut dyn Transport,
@@ -725,6 +895,7 @@ impl Processor {
             outputs,
             window,
             bypass,
+            solo,
             ..
         } = self;
 
@@ -735,90 +906,21 @@ impl Processor {
 
         let aux = Aux::default();
 
-        for d in outputs.iter_mut() {
-            let OutputPort {
-                channels,
-                ready,
-                dynamics,
-                balance,
-                analysis,
-                inserts,
-                ..
-            } = d;
+        for d in outputs.iter_mut().filter(|d| !d.monitor) {
+            finish_output(d, &ctx, &aux, bypass, spectrum, solo);
+        }
 
-            if !*ready {
-                continue;
+        for d in outputs.iter_mut().filter(|d| d.monitor) {
+            // The cue replaces whatever was mixed into this port rather than
+            // being added to it: while something is soloed, a monitor is not
+            // carrying the mix. A cue that nothing actually fed is still the
+            // cue, and the monitor carries that silence, because solo is
+            // engaged and silence is what it sounds like.
+            if d.ready && solo.active {
+                solo.deliver(&mut d.channels);
             }
 
-            let count = channels.len();
-
-            // An output port's only consumer of the signal ahead of its
-            // pre-fader chain is its own tap, so unlike an input port it never
-            // has to keep a copy: the tap is offered each point in turn as the
-            // strip is walked, and reads the one it sits at in place.
-            //
-            // Two points either side of a chain that is empty are the same
-            // block, so a tap at either sees the same signal. An output with no
-            // plugins behaves exactly as it did before there were any.
-            let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
-                if !analysis.taps(at) {
-                    return;
-                }
-
-                for (channel, c) in channels.iter().enumerate() {
-                    analysis.feed(channel, &c.buffer, 1.0, spectrum);
-                }
-            };
-
-            tap(analysis, channels, Insertion::PreFader);
-
-            // The pre-fader chain runs over the finished mix.
-            if inserts.pre.is_active() {
-                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.pre.process(&mut blocks, &aux, &ctx, bypass);
-            }
-
-            tap(analysis, channels, Insertion::PreFaderEffects);
-
-            let (fader_start, fader_end) = dynamics.ramp();
-
-            for (channel, c) in channels.iter_mut().enumerate() {
-                // Balance rides along with the fader: it is a per-channel trim
-                // of the same finished mix, so folding it in costs nothing over
-                // applying the fader alone, and a post-fader tap sees it for
-                // the same reason it sees the fader.
-                let (balance_start, balance_end) = balance.ramp(channel, count);
-                let gain_start = fader_start * balance_start;
-                let gain_end = fader_end * balance_end;
-
-                // The output fader ramps across the finished mix, and carries
-                // mute with it, so muting fades out over the smoother's time
-                // constant instead of stepping to zero at this block's edge.
-                math::scale_ramp(&mut c.buffer, gain_start, gain_end);
-            }
-
-            tap(analysis, channels, Insertion::PostFader);
-
-            // The post-fader chain is the last thing to touch the signal, so a
-            // limiter placed here governs what actually leaves.
-            if inserts.post.is_active() {
-                let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.post.process(&mut blocks, &aux, &ctx, bypass);
-            }
-
-            tap(analysis, channels, Insertion::PostFaderEffects);
-
-            // Mute has to be exactly silent, and a chain that was handed silence
-            // is not obliged to hand silence back: an equalizer rings on past
-            // its input for as long as its filters take to settle. Once the fade
-            // has actually reached zero the block is replaced outright, which
-            // costs a memset on a port that is already delivering nothing and
-            // never truncates the fade itself.
-            if dynamics.is_muted() {
-                for c in channels.iter_mut() {
-                    c.buffer.fill(0.0);
-                }
-            }
+            finish_output(d, &ctx, &aux, bypass, spectrum, solo);
         }
 
         for Output {
@@ -953,7 +1055,7 @@ impl Processor {
     /// are ready, mix, then write. Every buffer involved is exactly
     /// `node.duration` samples long, so the phases can be reasoned about, and
     /// metered, independently of each other.
-    #[cfg_attr(feature = "timings", tracing::instrument(skip(self, alloc, node)))]
+    #[cfg_attr(feature = "timings", tracing::instrument(skip(self, alloc, transport)))]
     pub(crate) fn process(
         &mut self,
         alloc: &bumpalo::Bump,

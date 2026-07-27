@@ -10,6 +10,13 @@ CREATE TABLE config (
 INSERT INTO config (key, payload)
 VALUES ('graph', '{"version":1,"quantum":null,"enforce":false}');
 
+-- A solo is heard as the strip leaves it, matching every other insertion default
+-- in livemix. The point is stored as the short string it is written as
+-- everywhere else rather than as the integer the columns use, because a config
+-- payload is read by people.
+INSERT INTO config (key, payload)
+VALUES ('solo', '{"version":1,"insertion":"post-fx"}');
+
 -- A session is a saved way of looking at the mixer: which windows are open,
 -- which groups of strips are on show, how many at a time. The model itself is
 -- shared by everyone connected; only the view is not, which is why a session
@@ -59,7 +66,10 @@ CREATE TABLE ports (
     balance REAL NOT NULL DEFAULT 0.0,
     analyze INTEGER NOT NULL DEFAULT 0,
     meter INTEGER NOT NULL DEFAULT 0,
-    kind INTEGER NOT NULL DEFAULT 0
+    kind INTEGER NOT NULL DEFAULT 0,
+    -- Whether this port is somewhere the solo cue is heard. Only meaningful on
+    -- an output port: a monitor is somewhere a signal leaves for.
+    monitor INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE TABLE buses (
@@ -115,6 +125,39 @@ CREATE TABLE bus_output_links (
     PRIMARY KEY (bus_id, to_port)
 ) STRICT;
 
+-- A fader that carries no signal, only the strips assigned to it. Its gain
+-- multiplies theirs and its mute and solo are theirs; it has no channel layout
+-- because there is nothing passing through it to have one.
+CREATE TABLE dcas (
+    id INTEGER PRIMARY KEY,
+    ord INTEGER NOT NULL DEFAULT 0,
+    gain REAL NOT NULL DEFAULT 1.0,
+    mute INTEGER NOT NULL DEFAULT 0,
+    solo INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- What a DCA *is*: its name and colours. Keyed exactly as a port's or a bus's
+-- configuration is.
+CREATE TABLE dcas_config (
+    dca_id INTEGER NOT NULL REFERENCES dcas (id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value ANY NOT NULL,
+    PRIMARY KEY (dca_id, key)
+) STRICT;
+
+-- Which strips a DCA rides. `kind` carries the same discriminants
+-- `control_targets` uses for the two it shares, so the two tables read alike; a
+-- bus input (1) is not a DCA target, because a send carries no fader of its own
+-- for a DCA to ride.
+CREATE TABLE dca_targets (
+    dca_id INTEGER NOT NULL REFERENCES dcas (id) ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    port_id INTEGER REFERENCES ports (id) ON DELETE CASCADE,
+    bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
+
 CREATE TABLE control_groups (
     id INTEGER PRIMARY KEY
 ) STRICT;
@@ -125,7 +168,9 @@ CREATE TABLE control_targets (
     port_id INTEGER REFERENCES ports (id) ON DELETE CASCADE,
     bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE,
     from_port INTEGER REFERENCES ports (id) ON DELETE CASCADE,
-    to_port INTEGER REFERENCES ports (id) ON DELETE CASCADE
+    to_port INTEGER REFERENCES ports (id) ON DELETE CASCADE,
+    -- A DCA is a fader, so it can be grouped with other faders like any strip.
+    dca_id INTEGER REFERENCES dcas (id) ON DELETE CASCADE
 ) STRICT;
 
 CREATE TABLE graph_links (

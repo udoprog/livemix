@@ -1221,7 +1221,7 @@ fn label_of(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use api::PluginKind;
-    use dsp::{ParamDesc, compressor, descriptor, eq};
+    use dsp::{ParamDesc, Unit, compressor, descriptor, eq};
 
     use super::{
         DEEP_SHARE, STEPS, Section, format_value, from_slider, is_deep_db,
@@ -1254,15 +1254,31 @@ mod tests {
         }
     }
 
+    /// A gain deep enough to need the taper, which no shipped parameter is: the
+    /// equalizer's gains stop at a symmetric ±24 dB, well above the line, and a
+    /// threshold runs up to zero rather than past it.
+    const DEEP: ParamDesc = ParamDesc {
+        key: "deep.gain",
+        min: dsp::SILENCE_DB,
+        max: 24.0,
+        default: 0.0,
+        unit: Unit::Db,
+    };
+
     #[test]
     fn only_a_bipolar_gain_that_reaches_silence_is_tapered() {
-        // A threshold runs from silence up to zero and is dialled across its
-        // whole span, so it stays linear like every other console's.
-        assert!(is_deep_db(param(PluginKind::Eq, eq::OUTPUT_GAIN)));
-        assert!(is_deep_db(param(
+        assert!(is_deep_db(&DEEP));
+
+        // The equalizer's gains are dialled across the whole of their span, so
+        // they stay linear: nothing below the deep line to keep out of the way.
+        assert!(!is_deep_db(param(PluginKind::Eq, eq::OUTPUT_GAIN)));
+        assert!(!is_deep_db(param(
             PluginKind::Eq,
             eq::band(0, eq::BAND_GAIN)
         )));
+
+        // A threshold runs from silence up to zero and is dialled across its
+        // whole span, so it stays linear like every other console's.
         assert!(!is_deep_db(param(
             PluginKind::Compressor,
             compressor::THRESHOLD
@@ -1276,7 +1292,7 @@ mod tests {
 
     #[test]
     fn a_tapered_gain_keeps_its_useful_region_at_full_resolution() {
-        let p = param(PluginKind::Eq, eq::band(0, eq::BAND_GAIN));
+        let p = &DEEP;
 
         // Unity sits where the deep tail leaves off plus its share of what
         // remains, not at 120/144 of the travel.
@@ -1290,11 +1306,15 @@ mod tests {
         assert_ne!(to_slider(p, 0.0), to_slider(p, -1.0));
     }
 
+    /// An untapered gain is linear from end to end, and both ends read as the
+    /// number they are: only a value that has actually reached the silence floor
+    /// reads as gone.
     #[test]
-    fn the_bottom_of_a_gain_reads_as_silence() {
+    fn the_bottom_of_a_gain_reads_as_its_value() {
         let p = param(PluginKind::Eq, eq::OUTPUT_GAIN);
-        assert_eq!(format_value(p, p.min), "-∞ dB");
+        assert_eq!(format_value(p, p.min), "-24.0 dB");
         assert_eq!(format_value(p, 0.0), "0.0 dB");
+        assert_eq!(format_value(&DEEP, dsp::SILENCE_DB), "-∞ dB");
     }
 
     #[test]

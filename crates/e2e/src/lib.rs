@@ -186,6 +186,22 @@ macro_rules! common {
             .await
         }
 
+        /// Wait until exactly `expected` nodes match `by`.
+        ///
+        /// The counting counterpart of `wait_texts`, for a row whose presence is
+        /// the whole of what it says: a group a target is in is *marked*, not
+        /// named, so there is no text to compare.
+        pub async fn wait_count(&self, by: impl IntoBy, expected: usize) -> Result<()> {
+            let by = by.into_by();
+
+            tracing::info!(?by, expected, "Waiting for count");
+
+            self.wait_until(format_args!("{by} to match {expected} nodes"), async || {
+                Ok(self.find_all(by.clone()).await?.len() == expected)
+            })
+            .await
+        }
+
         /// Find the text contents of all nodes match the given [`By`].
         #[inline]
         pub async fn find_all_texts(&self, by: impl IntoBy) -> Result<Vec<String>> {
@@ -288,6 +304,16 @@ impl TestElement {
         Ok(self.inner.text().await?)
     }
 
+    /// The element's `value` property.
+    ///
+    /// The property and not the attribute: a range input's position is only
+    /// ever the former, because nothing writes a moved fader back into the
+    /// markup it was rendered from.
+    pub async fn value(&self) -> Result<String> {
+        tracing::info!("Getting element value");
+        Ok(self.inner.prop("value").await?.unwrap_or_default())
+    }
+
     /// Clear the element contents.
     pub async fn clear(&self) -> Result<()> {
         tracing::info!("Clearing element text");
@@ -330,24 +356,10 @@ impl TestDriver {
         .await
     }
 
-    /// Navigate to the given page.
-    pub async fn navigate_to(&self, id: &str, name: &str) -> Result<()> {
-        let items = self.find_all(By::Css(".nav-item")).await?;
-
-        let item = 'item: {
-            for item in items {
-                if item.text().await? == name {
-                    break 'item item;
-                }
-            }
-
-            bail!("Missing navigation for name `{name}`")
-        };
-
-        item.click().await?;
-        self.wait_page(id).await?;
-        Ok(())
-    }
+    // There is no `navigate_to`, because there is nothing to navigate. Every
+    // page this used to reach is a window in the workspace now, opened from the
+    // status bar or from the strip that owns it, so a test presses the same
+    // thing a hand would.
 
     common!();
 }

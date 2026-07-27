@@ -9,8 +9,8 @@ use crate::error::{Error, ErrorSink, Message};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginLevels, PortId, SampleTarget, SessionId, Style,
+    ControlTarget, DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels,
+    PluginId, PluginKind, PluginLevels, PortId, SampleTarget, SessionId, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -311,6 +311,40 @@ impl Bus {
     }
 }
 
+/// A fader that carries no signal, only the strips assigned to it.
+///
+/// Everything a DCA has is a fader and a name: no channel layout, no meter, no
+/// analyzer and no plugin chain, which is what makes it the one strip the
+/// surface draws with nothing above the fader.
+#[derive(Debug)]
+pub(crate) struct Dca {
+    pub(crate) id: DcaId,
+    pub(crate) order: u32,
+    pub(crate) name: String,
+    /// The colours the DCA is drawn with.
+    pub(crate) style: Style,
+    /// The strips under it.
+    pub(crate) targets: BTreeSet<DcaTarget>,
+    /// The DCA fader, carrying the same state as any other fader.
+    pub(crate) fader: Fader,
+}
+
+impl Dca {
+    /// Apply one configuration value, reporting whether it changed anything.
+    /// See [`Bus::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => set(&mut self.name, api::as_name(value).map(str::to_owned)),
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Port {
     /// The direction of the port.
@@ -336,6 +370,9 @@ pub(crate) struct Port {
     /// How the port's signal sits between its channels. Only a stereo port
     /// applies it.
     pub(crate) balance: f32,
+    /// Whether this port is somewhere the solo cue is heard. Only an output port
+    /// can be one.
+    pub(crate) monitor: bool,
     /// The knob associated with the port.
     pub(crate) fader: Fader,
 }
@@ -675,11 +712,6 @@ impl ControlGroups {
     }
 
     #[inline]
-    pub(crate) fn get(&self, group_id: ControlGroupId) -> Option<&LocalControlGroup> {
-        self.groups.get(&group_id)
-    }
-
-    #[inline]
     pub(crate) fn create_group(&mut self, group_id: ControlGroupId, target: ControlTarget) {
         let group = LocalControlGroup {
             targets: std::iter::once(target).collect(),
@@ -897,6 +929,18 @@ impl Identifiable<PortId> for Port {
 impl Identifiable<BusId> for Bus {
     #[inline]
     fn id(&self) -> &BusId {
+        &self.id
+    }
+
+    #[inline]
+    fn order(&self) -> u32 {
+        self.order
+    }
+}
+
+impl Identifiable<DcaId> for Dca {
+    #[inline]
+    fn id(&self) -> &DcaId {
         &self.id
     }
 
@@ -1155,6 +1199,7 @@ struct GlobalState {
     session_presence: RefCell<BTreeMap<SessionId, u32>>,
     ports: RefCell<ById<PortId, Port>>,
     buses: RefCell<ById<BusId, Bus>>,
+    dcas: RefCell<ById<DcaId, Dca>>,
     timings: RefCell<GlobalTimings>,
     clock: RefCell<GlobalClock>,
     autostart: RefCell<GlobalAutostart>,
@@ -1194,6 +1239,10 @@ struct GlobalState {
     ports_changed: Rc<Topic<Change<PortId>>>,
     order_changed: Rc<Topic<()>>,
     buses_changed: Rc<Topic<Change<BusId>>>,
+    /// A DCA moved, appeared, went, or picked up a strip. Membership rides the
+    /// same topic as the fader: a strip changing hands is a change to the DCA,
+    /// and the only thing that draws either is the DCA's own strip.
+    dcas_changed: Rc<Topic<Change<DcaId>>>,
     plugins_changed: Rc<Topic<Change<ChainHost>>>,
     graph_changed: Rc<Topic<()>>,
     control_groups_changed: Rc<Topic<()>>,
@@ -1270,6 +1319,7 @@ impl GlobalState {
             ports_changed: Topic::new(),
             order_changed: Topic::new(),
             buses_changed: Topic::new(),
+            dcas_changed: Topic::new(),
             plugins_changed: Topic::new(),
             graph_changed: Topic::new(),
             control_groups_changed: Topic::new(),
@@ -1288,6 +1338,7 @@ impl GlobalState {
             session_presence: RefCell::new(BTreeMap::new()),
             ports: RefCell::new(ById::new()),
             buses: RefCell::new(ById::new()),
+            dcas: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
             clock: RefCell::new(GlobalClock::default()),
             autostart: RefCell::new(GlobalAutostart::default()),
@@ -1387,6 +1438,13 @@ impl Global {
         self.state.buses_changed.listen(callback)
     }
 
+    /// Watch one DCA changing, by identifier. Covers its fader, its settings,
+    /// and the strips assigned to it.
+    #[inline]
+    pub(crate) fn on_dcas(&self, callback: Callback<Change<DcaId>>) -> Listener<Change<DcaId>> {
+        self.state.dcas_changed.listen(callback)
+    }
+
     /// Watch one host's plugin chain changing.
     #[inline]
     pub(crate) fn on_plugins(
@@ -1464,6 +1522,12 @@ impl Global {
     #[inline]
     pub(crate) fn bus_changed(&self, change: Change<BusId>) {
         self.state.buses_changed.emit(change);
+    }
+
+    /// Report that one DCA moved.
+    #[inline]
+    pub(crate) fn dca_changed(&self, change: Change<DcaId>) {
+        self.state.dcas_changed.emit(change);
     }
 
     /// Report that one host's chain moved.
@@ -1564,6 +1628,25 @@ impl Global {
         target: ControlTarget,
         action: api::ControlGroupAction,
     ) {
+        // Applied here as it goes; see `set_port_analyze`. The group is already
+        // named, so unlike `create_control_group` there is nothing to wait for:
+        // the report that would have moved this copy is the one stamped with its
+        // own channel and dropped, which is a row that ticks and then unticks.
+        {
+            let mut groups = self.control_groups().borrow_mut();
+
+            match action {
+                api::ControlGroupAction::Assign => {
+                    groups.assign_to_control_group(group_id, target)
+                }
+                api::ControlGroupAction::Unassign => {
+                    groups.unassign_from_control_group(group_id, target)
+                }
+            }
+        }
+
+        self.control_groups_changed();
+
         self.send(
             Message::UpdatingControlGroups,
             api::UpdateControlGroupRequest {
@@ -1577,6 +1660,13 @@ impl Global {
     /// Take a target out of every group it is in.
     #[inline]
     pub(crate) fn remove_control_group(&self, target: ControlTarget) {
+        // Applied here as it goes; see `update_control_group`.
+        self.control_groups()
+            .borrow_mut()
+            .remove_target_from_all_groups(target);
+
+        self.control_groups_changed();
+
         self.send(
             Message::UpdatingControlGroups,
             api::RemoveControlGroupRequest { target },
@@ -1807,8 +1897,72 @@ impl Global {
     }
 
     /// Move a fader, or mute or solo what it carries.
+    ///
+    /// Applied here as it goes; see `set_port_analyze`. Knob-rate, so the
+    /// server coalesces a burst into one re-broadcast attributed to us and
+    /// dropped — which makes this copy the *only* record of where the fader
+    /// was left.
+    ///
+    /// It has to be, because this request carries all three values at once and
+    /// the surface reads the other two out of this copy when it sends any one
+    /// of them. A drag that never landed here left the model holding the gain
+    /// from before it, and the next press of mute or solo sent that stale gain
+    /// back alongside the flag it meant to change — so the server was told, in
+    /// so many words, to put the fader back where it had been. The fader
+    /// jumping to its pre-drag position on an unrelated press is what that
+    /// looks like from the outside.
     #[inline]
     pub(crate) fn update_state(&self, target: ControlTarget, gain: f32, mute: bool, solo: bool) {
+        let fader = Fader { gain, mute, solo };
+
+        match target {
+            ControlTarget::Port { id } => {
+                let changed = self
+                    .ports()
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .is_some_and(|port| set(&mut port.fader, Some(fader)));
+
+                if changed {
+                    self.port_changed(Change::One(id));
+                }
+            }
+            ControlTarget::Bus { id } => {
+                let changed = self
+                    .buses()
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .is_some_and(|bus| set(&mut bus.fader, Some(fader)));
+
+                if changed {
+                    self.bus_changed(Change::One(id));
+                }
+            }
+            ControlTarget::BusInput { bus, port } => {
+                let changed = self
+                    .buses()
+                    .borrow_mut()
+                    .get_mut(&bus)
+                    .and_then(|bus| bus.inputs.get_mut(&port))
+                    .is_some_and(|input| set(&mut input.fader, Some(fader)));
+
+                if changed {
+                    self.bus_changed(Change::One(bus));
+                }
+            }
+            ControlTarget::Dca { id } => {
+                let changed = self
+                    .dcas()
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .is_some_and(|dca| set(&mut dca.fader, Some(fader)));
+
+                if changed {
+                    self.dca_changed(Change::One(id));
+                }
+            }
+        }
+
         self.send(
             Message::UpdatingMix,
             api::UpdateStateRequest {
@@ -1988,6 +2142,124 @@ impl Global {
     #[inline]
     pub(crate) fn add_bus(&self, kind: Kind) {
         self.send(Message::UpdatingMix, api::AddBusRequest { kind });
+    }
+
+    /// Add a DCA, likewise named by the server. A DCA carries no signal, so
+    /// there is no layout to choose for it.
+    #[inline]
+    pub(crate) fn add_dca(&self) {
+        self.send(Message::UpdatingMix, api::AddDcaRequest);
+    }
+
+    /// Remove a DCA. Every strip under it goes back to its own fader.
+    #[inline]
+    pub(crate) fn remove_dca(&self, dca_id: DcaId) {
+        // Applied here as it goes; see `set_port_analyze`.
+        if self.dcas().borrow_mut().remove(&dca_id).is_some() {
+            self.dca_changed(Change::One(dca_id));
+        }
+
+        self.send(Message::UpdatingMix, api::RemoveDcaRequest { dca_id });
+    }
+
+    /// Move a DCA by a signed number of places.
+    #[inline]
+    pub(crate) fn reorder_dca(&self, dca_id: DcaId, delta: i32) {
+        // See `reorder_bus`. DCAs are one run, like buses.
+        let changed = {
+            let mut dcas = self.dcas().borrow_mut();
+
+            let run = dcas.values().map(|d| (d.order, d.id)).collect::<Vec<_>>();
+
+            let mut changed = false;
+
+            for (id, order) in reordered(run, dca_id, delta) {
+                if let Some(d) = dcas.get_mut(&id) {
+                    changed |= set(&mut d.order, Some(order));
+                }
+            }
+
+            changed
+        };
+
+        if changed {
+            self.order_changed();
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::ReorderDcaRequest { dca_id, delta },
+        );
+    }
+
+    /// Store one of a DCA's configuration values.
+    #[inline]
+    pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: ConfigValue) {
+        // Applied here as it goes; see `set_port_config`.
+        let changed = self
+            .dcas()
+            .borrow_mut()
+            .get_mut(&dca_id)
+            .is_some_and(|d| d.set_config(key.clone(), &value));
+
+        if changed {
+            self.dca_changed(Change::One(dca_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetDcaConfigRequest { dca_id, key, value },
+        );
+    }
+
+    /// Put a strip under a DCA, or take it back out.
+    ///
+    /// States the membership rather than toggling it, so pressing the same thing
+    /// on two surfaces at once settles on one answer instead of cancelling out.
+    #[inline]
+    pub(crate) fn assign_dca(&self, dca_id: DcaId, target: DcaTarget, assigned: bool) {
+        // Applied here as it goes; see `set_port_analyze`.
+        let changed = self.dcas().borrow_mut().get_mut(&dca_id).is_some_and(|d| {
+            if assigned {
+                d.targets.insert(target)
+            } else {
+                d.targets.remove(&target)
+            }
+        });
+
+        if changed {
+            self.dca_changed(Change::One(dca_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::AssignDcaRequest {
+                dca_id,
+                target,
+                assigned,
+            },
+        );
+    }
+
+    /// Designate an output port as somewhere the solo cue is heard, or stop it
+    /// being one.
+    #[inline]
+    pub(crate) fn set_port_monitor(&self, port_id: PortId, monitor: bool) {
+        // Applied here as it goes; see `set_port_analyze`.
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.monitor, Some(monitor)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortMonitorRequest { port_id, monitor },
+        );
     }
 
     /// Move a port by a signed number of places within its own group.
@@ -2518,6 +2790,11 @@ impl Global {
     #[inline]
     pub(crate) fn buses(&self) -> &RefCell<ById<BusId, Bus>> {
         &self.state.buses
+    }
+
+    #[inline]
+    pub(crate) fn dcas(&self) -> &RefCell<ById<DcaId, Dca>> {
+        &self.state.dcas
     }
 
     #[inline]

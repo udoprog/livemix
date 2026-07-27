@@ -1,24 +1,22 @@
 //! Control groups: which faders move together, and who else moves with them.
 //!
-//! There are two views of the same thing here, and they are deliberately split.
-//! [`ControlGroups`] is where the assignment is *made*, and lives in the
-//! target's settings dialog alongside everything else that is set once and then
-//! left alone. [`ControlGroupMembers`] is where it is *read*, on the strip
-//! itself, and is never anything but a list: a fader that moves other faders has
-//! to say which ones without being asked, because finding out by moving it is
-//! the whole problem.
+//! [`ControlGroups`] is where the assignment is made, and lives in the target's
+//! settings window alongside everything else that is set once and then left
+//! alone. It is the only view of it: which faders move together is a setting,
+//! and the surface is faders, so a strip does not carry a list of one. The same
+//! reasoning keeps the DCAs riding a strip off it; see [`super::dcas`].
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use api::{BusId, ControlGroupId, ControlTarget, PortId};
+use api::{BusId, ControlGroupId, ControlTarget, DcaId, PortId};
 use musli_web::web03::prelude::*;
 use yew::prelude::*;
 
 use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
-use crate::state::{Change, Listener, use_changes};
+use crate::state::{Change, Listener};
 
 pub(crate) enum Msg {
     /// Something this component reads moved.
@@ -59,6 +57,8 @@ pub(crate) struct ControlGroups {
     _groups: Listener<()>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
+    /// A group can hold a DCA, and a token is its name.
+    _dcas: Listener<Change<DcaId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
@@ -79,6 +79,7 @@ impl Component for ControlGroups {
         let _groups = global.on_control_groups(ctx.link().callback(|()| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
+        let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -96,6 +97,7 @@ impl Component for ControlGroups {
             _groups,
             _ports,
             _buses,
+            _dcas,
             l10n,
             _l10n_handle,
             errors,
@@ -155,7 +157,6 @@ impl Component for ControlGroups {
                 <section
                     class={classes!("group", "clickable", is_assigned.then_some("active"))}
                     data-test="control-group-item"
-                    style={format!("--group-color: {}", group_color(group_id))}
                     {onclick}
                 >
                     <span class="member-tokens">
@@ -214,59 +215,6 @@ impl Component for ControlGroups {
     }
 }
 
-#[derive(Properties, PartialEq)]
-pub(crate) struct MembersProps {
-    pub(crate) target: ControlTarget,
-}
-
-/// What a strip says about the groups it is in: every one of them, with every
-/// other member named.
-///
-/// Read-only and always open. Which faders a fader takes with it is not
-/// something to go looking for behind a button; it is part of what the strip is.
-#[function_component]
-pub(crate) fn ControlGroupMembers(props: &MembersProps) -> Html {
-    let global = use_context::<Global>().expect("missing global");
-
-    // Group membership, and the strips whose names are read out of it.
-    use_changes(|on| global.on_control_groups(on));
-    use_changes(|on| global.on_ports(on));
-    use_changes(|on| global.on_buses(on));
-    let l10n = use_context::<L10n>().expect("missing l10n");
-    let control_groups = global.control_groups();
-    let groups = control_groups.borrow();
-
-    let assigned = groups.groups_of(props.target);
-
-    if assigned.is_empty() {
-        return html! {};
-    }
-
-    let rows = assigned.iter().filter_map(|&group_id| {
-        let group = groups.get(group_id)?;
-
-        Some(html! {
-            <section
-                class="control-group-row"
-                data-test="control-group-badge"
-                style={format!("--group-color: {}", group_color(group_id))}
-                title={l10n.msg(
-                    "control-group-members",
-                    &args([("count", group.targets.len().saturating_sub(1))]),
-                )}
-            >
-                {render_member_tokens(&global, &l10n, &group.targets, Some(props.target))}
-            </section>
-        })
-    });
-
-    html! {
-        <control-group class="control-group-members">
-            { for rows }
-        </control-group>
-    }
-}
-
 /// A group's members, named the short way, shared by the strip that reads them
 /// and the dialog that assigns them.
 ///
@@ -318,6 +266,17 @@ fn render_member_tokens(
 
                 html! {
                     <span class={classes!(classes, "bus-token")} {title}>
+                        {summarize(name).to_string()}
+                    </span>
+                }
+            }
+            ControlTarget::Dca { id } => {
+                let dcas = global.dcas().borrow();
+                let name = dcas.get(id).map(|d| d.name.as_str()).unwrap_or("?");
+                let title = l10n.msg("control-group-dca", &args([("name", name)]));
+
+                html! {
+                    <span class={classes!(classes, "dca-token")} {title}>
                         {summarize(name).to_string()}
                     </span>
                 }
@@ -385,11 +344,3 @@ fn summarize(text: &str) -> Summarize<'_> {
     Summarize { text }
 }
 
-fn group_color(group_id: ControlGroupId) -> String {
-    let uuid_str = group_id.to_string();
-    let hash = uuid_str
-        .chars()
-        .fold(0u32, |acc, c| acc.wrapping_mul(31).wrapping_add(c as u32));
-    let hue = hash % 360;
-    format!("hsl({}, 45%, 45%)", hue)
-}

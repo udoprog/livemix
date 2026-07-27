@@ -8,8 +8,8 @@ use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PortId, SampleTarget, SessionId, Style,
+    ControlTarget, DcaId, DcaTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind,
+    MeterLevels, PluginId, PluginKind, PortId, SampleTarget, SessionId, Style,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard, RwLock};
@@ -159,6 +159,12 @@ impl Shared {
             buses.insert(bus.id, bus);
         }
 
+        let dcas = config
+            .dcas
+            .values()
+            .map(|d| (d.id, d.to_shared()))
+            .collect::<HashMap<_, _>>();
+
         let mut control_groups = ControlGroups::default();
 
         for cg in &config.control_groups {
@@ -207,6 +213,14 @@ impl Shared {
                 session_config: Mutex::new(config.session_config.clone()),
                 ports: Mutex::new(ports),
                 buses: Mutex::new(buses),
+                dcas: Mutex::new(dcas),
+                solo_config: Mutex::new(
+                    config
+                        .config
+                        .get(api::SoloConfig::KEY)
+                        .and_then(|payload| api::SoloConfig::decode(payload))
+                        .unwrap_or_default(),
+                ),
                 control_groups: RwLock::new(control_groups),
                 graph_links: Mutex::new(graph_links),
                 external_ports: Mutex::new(BTreeMap::new()),
@@ -313,6 +327,39 @@ impl<'a> SharedState<'a> {
         &self.inner.buses
     }
 
+    /// Get DCAs.
+    #[inline]
+    pub(crate) fn dcas(&self) -> &Mutex<HashMap<DcaId, Dca>> {
+        &self.inner.dcas
+    }
+
+    /// How soloing listens.
+    #[inline]
+    pub(crate) fn solo_config(&self) -> api::SoloConfig {
+        *self.inner.solo_config.lock()
+    }
+
+    /// Collect the lock-free handle of every DCA riding `target` into `out`.
+    ///
+    /// Ordered by identifier rather than by however the map happens to iterate,
+    /// so a membership that has not changed produces the same list twice and the
+    /// audio backend can tell one from the other by comparing them. What the
+    /// order *is* does not matter — the gains multiply — only that it is stable.
+    pub(crate) fn dcas_riding(&self, target: DcaTarget, out: &mut Vec<Arc<AtomicState>>) {
+        out.clear();
+
+        let dcas = self.inner.dcas.lock();
+
+        let mut riding = dcas
+            .values()
+            .filter(|d| d.targets.contains(&target))
+            .map(|d| (d.id, &d.control))
+            .collect::<Vec<_>>();
+
+        riding.sort_unstable_by_key(|&(id, _)| id);
+        out.extend(riding.into_iter().map(|(_, control)| control.clone()));
+    }
+
     /// Get control groups.
     #[inline]
     pub(crate) fn control_groups(&self) -> &RwLock<ControlGroups> {
@@ -359,13 +406,19 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            // The one key the server acts on rather than merely stores is
-            // decoded here, where it is written, so that everything downstream,
-            // including the audio backend's control plane, reads a typed value.
-            // A payload this build cannot read falls back to wanting nothing,
-            // which leaves the graph alone.
+            // The two keys the server acts on rather than merely stores are
+            // decoded here, where they are written, so that everything
+            // downstream, including the audio backend's control plane, reads a
+            // typed value. A payload this build cannot read falls back to the
+            // default, which for the graph means wanting nothing and leaving it
+            // alone, and for solo means the tap it ships with.
             if key == GraphConfig::KEY {
                 *self.inner.graph_config.lock() = GraphConfig::decode(&payload).unwrap_or_default();
+            }
+
+            if key == api::SoloConfig::KEY {
+                *self.inner.solo_config.lock() =
+                    api::SoloConfig::decode(&payload).unwrap_or_default();
             }
 
             config.insert(key.clone(), payload);
@@ -632,6 +685,7 @@ impl<'a> SharedState<'a> {
         {
             let mut ports = self.inner.ports.lock();
             let mut buses = self.inner.buses.lock();
+            let mut dcas = self.inner.dcas.lock();
             let control_groups = self.inner.control_groups.read();
 
             let targets = if let Some(targets) = control_groups.assignments.get(&target) {
@@ -664,6 +718,17 @@ impl<'a> SharedState<'a> {
                         if let Some(bus) = buses.get_mut(&id) {
                             f(&mut bus.state);
                             bus.control.store(bus.state);
+                            changed = true;
+                        }
+                    }
+                    // A DCA is mirrored exactly as every other fader is, and
+                    // nothing else happens here: the strips under it hold a
+                    // clone of this same handle, so the move reaches all of them
+                    // the moment it lands rather than being fanned out.
+                    ControlTarget::Dca { id } => {
+                        if let Some(dca) = dcas.get_mut(&id) {
+                            f(&mut dca.state);
+                            dca.control.store(dca.state);
                             changed = true;
                         }
                     }
@@ -800,6 +865,7 @@ impl<'a> SharedState<'a> {
                 }
             }
 
+            self.drop_dca_assignments(DcaTarget::Port { id: port_id });
             self.drop_chain(ChainHost::Port { id: port_id });
         }
     }
@@ -1157,6 +1223,7 @@ impl<'a> SharedState<'a> {
         if buses.remove(&bus_id).is_some() {
             drop(buses);
             self.notify(ClientEvent::BusRemoved(bus_id));
+            self.drop_dca_assignments(DcaTarget::Bus { id: bus_id });
             self.drop_chain(ChainHost::Bus { id: bus_id });
         }
     }
@@ -1200,6 +1267,168 @@ impl<'a> SharedState<'a> {
         if changed {
             self.notify(ClientEvent::BusesReordered);
         }
+    }
+
+    /// Add a DCA, named after the lowest number not already spoken for.
+    pub(crate) fn add_dca(&self) {
+        let mut dcas = self.inner.dcas.lock();
+
+        let taken = dcas
+            .values()
+            .map(|d| d.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name("dca", &taken);
+
+        let dca_id = DcaId::random();
+        let order = dcas.len() as u32;
+        dcas.insert(dca_id, Dca::new(dca_id, order, name));
+
+        drop(dcas);
+
+        // See `add_port`.
+        self.notify_created(ClientEvent::DcaUpdated(dca_id));
+
+        for field in ConfigField::DCA {
+            self.notify_created(ClientEvent::DcaConfigChanged(dca_id, field.key()));
+        }
+    }
+
+    /// Store one of a DCA's configuration values.
+    pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: ConfigValue) {
+        {
+            let mut dcas = self.inner.dcas.lock();
+
+            let Some(dca) = dcas.get_mut(&dca_id) else {
+                return;
+            };
+
+            if !dca.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::DcaConfigChanged(dca_id, key));
+    }
+
+    /// Remove the given DCA.
+    ///
+    /// Every strip it was riding goes back to its own fader, so the removal has
+    /// to reach the audio backend as a change to those strips and not only as
+    /// the DCA's disappearance. `DcaRemoved` is that change: the backend
+    /// rebuilds every strip's list of DCAs from what is left.
+    pub(crate) fn remove_dca(&self, dca_id: DcaId) {
+        let mut dcas = self.inner.dcas.lock();
+
+        if dcas.remove(&dca_id).is_some() {
+            drop(dcas);
+            self.notify(ClientEvent::DcaRemoved(dca_id));
+        }
+    }
+
+    /// Reorder the given DCA.
+    pub(crate) fn reorder_dca(&self, dca_id: DcaId, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        let mut dcas = self.inner.dcas.lock();
+
+        let mut sort = dcas.values().map(|d| (d.order, d.id)).collect::<Vec<_>>();
+        sort.sort();
+
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == dca_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
+            return;
+        };
+
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
+
+        let mut changed = false;
+
+        for (new_order, (order, id)) in sort.into_iter().enumerate() {
+            let new_order = new_order as u32;
+
+            if order != new_order
+                && let Some(d) = dcas.get_mut(&id)
+            {
+                d.order = new_order;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.notify(ClientEvent::DcasReordered);
+        }
+    }
+
+    /// Put a strip under a DCA, or take it back out.
+    ///
+    /// Stating the membership rather than toggling it, so the request is
+    /// idempotent and two surfaces pressing the same button cannot undo each
+    /// other.
+    pub(crate) fn assign_dca(&self, dca_id: DcaId, target: DcaTarget, assigned: bool) {
+        {
+            let mut dcas = self.inner.dcas.lock();
+
+            let Some(dca) = dcas.get_mut(&dca_id) else {
+                return;
+            };
+
+            let changed = if assigned {
+                dca.targets.insert(target)
+            } else {
+                dca.targets.remove(&target)
+            };
+
+            if !changed {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::DcaAssigned(dca_id, target, assigned));
+    }
+
+    /// Drop every DCA assignment naming a strip that has gone.
+    ///
+    /// Mirrors the database's cascade. No event per assignment: observers key
+    /// these on the strip, which they have already been told is gone, so the
+    /// only client that has to hear about it is the audio backend, and it
+    /// rebuilds from the strip's own removal.
+    fn drop_dca_assignments(&self, target: DcaTarget) {
+        let mut dcas = self.inner.dcas.lock();
+
+        for dca in dcas.values_mut() {
+            dca.targets.remove(&target);
+        }
+    }
+
+    /// Designate an output port as somewhere the solo cue is heard, or stop it
+    /// being one.
+    ///
+    /// Reuses `PortUpdated` so the change reaches the audio backend, the web
+    /// observers and persistence alike. Only an output port can be a monitor: a
+    /// monitor is somewhere a signal leaves for, and an input port is not.
+    pub(crate) fn set_port_monitor(&self, port_id: PortId, monitor: bool) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Output || port.monitor == monitor {
+                return;
+            }
+
+            port.monitor = monitor;
+        }
+
+        self.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Edit one source feeding a bus, creating it if this is the first thing
@@ -1548,9 +1777,26 @@ impl<'a> SharedState<'a> {
     }
 
     /// Create a new control group with the given target in it.
+    ///
+    /// Livemix names the group, so the requester is told about it too; see
+    /// `notify_created`. Assigning to a group the client already knows the name
+    /// of stays attributed, because there the client has applied it itself and a
+    /// report coming back would land on top of a newer edit.
     pub(crate) fn create_control_group(&self, target: ControlTarget) {
         let group_id = ControlGroupId::random();
-        self.assign_to_control_group(group_id, target);
+
+        {
+            let mut control_groups = self.inner.control_groups.write();
+            let group = control_groups.groups.entry(group_id).or_default();
+
+            if !group.targets.insert(target) {
+                return;
+            }
+
+            control_groups.rebuild_all_assignments();
+        }
+
+        self.notify_created(ClientEvent::ControlTargetAssigned(group_id, target));
     }
 
     /// Assign a target to an existing control group.
@@ -1736,6 +1982,12 @@ pub(super) struct Inner {
     session_config: Mutex<BTreeMap<SessionId, BTreeMap<String, String>>>,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
+    // Faders that carry no signal, only the strips assigned to them.
+    dcas: Mutex<HashMap<DcaId, Dca>>,
+    // How soloing listens, kept typed beside the JSON it is stored as for the
+    // same reason `graph_config` is: the audio backend reads it every time it
+    // reconciles, and should never have to parse anything to do so.
+    solo_config: Mutex<api::SoloConfig>,
     // Control groups.
     control_groups: RwLock<ControlGroups>,
     // Persistent links to external PipeWire ports.
@@ -2122,6 +2374,105 @@ impl Bus {
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectrum: AtomicSpectrum::shared(),
         }
+    }
+}
+
+/// A DCA: a fader that carries no signal, only the strips assigned to it.
+///
+/// Its gain multiplies theirs, its mute is theirs, and soloing it is the same as
+/// soloing each of them — which is the whole of what a DCA is. Nothing passes
+/// through it, so it has no channel layout, no meter, no analyzer and no plugin
+/// chain: the audio thread never sees a DCA as a stage, only as one more
+/// [`AtomicState`] folded into the fader of each strip under it.
+pub struct Dca {
+    /// The identifier of the DCA.
+    pub(crate) id: DcaId,
+    /// The order of the DCA.
+    pub(crate) order: u32,
+    /// The name of the DCA.
+    pub(crate) name: String,
+    /// The colours the DCA is drawn with.
+    pub(crate) style: Style,
+    /// The state of the DCA: the gain every strip under it is scaled by, plus
+    /// its mute and solo. A DCA is a fader like any other, so it carries the
+    /// same [`State`] a port or a bus does.
+    pub(crate) state: State,
+    /// The strips under it.
+    pub(crate) targets: BTreeSet<DcaTarget>,
+    /// Lock-free mirror of `state` read by the audio backend.
+    ///
+    /// Every strip under this DCA holds a clone of this one handle, so a DCA
+    /// fader move is a single store no matter how many strips it rides, and
+    /// costs each of them one relaxed load per cycle.
+    pub(crate) control: Arc<AtomicState>,
+}
+
+impl Dca {
+    #[inline]
+    fn new(id: DcaId, order: u32, name: String) -> Self {
+        Self::from_state(
+            id,
+            order,
+            name,
+            Style::default(),
+            State {
+                gain: 1.0,
+                mute: false,
+                solo: false,
+            },
+            BTreeSet::new(),
+        )
+    }
+
+    pub(crate) fn from_state(
+        id: DcaId,
+        order: u32,
+        name: String,
+        style: Style,
+        state: State,
+        targets: BTreeSet<DcaTarget>,
+    ) -> Self {
+        Self {
+            id,
+            order,
+            name,
+            style,
+            state,
+            targets,
+            control: AtomicState::shared(state),
+        }
+    }
+
+    /// Store one configuration value, reporting whether it changed anything.
+    /// See [`Bus::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &ConfigValue) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => match api::as_name(value) {
+                Some(name) if name != self.name => {
+                    self.name = name.to_owned();
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
+            // A DCA is a fader and nothing else: no channel, no layout.
+            _ => false,
+        }
+    }
+
+    /// This DCA's configuration, as it would be stored.
+    pub(crate) fn config(&self, field: ConfigField) -> Option<ConfigValue> {
+        let value = match field {
+            ConfigField::Name => self.name.clone(),
+            ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            _ => return None,
+        };
+
+        Some(ConfigValue::Text(value))
     }
 }
 
@@ -2536,6 +2887,11 @@ pub struct Port {
     pub(crate) analyze: bool,
     /// Where this port's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
+    /// Whether this port is somewhere the solo cue is heard. While anything is
+    /// soloed a monitor carries the cue instead of whatever is normally routed
+    /// into it, so it is the one property of a port that changes what a *different*
+    /// strip's routing does. Only an output port can be one.
+    pub(crate) monitor: bool,
     /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free mirror of `trim` read by the audio backend.
@@ -2577,6 +2933,7 @@ impl Port {
             0.0,
             false,
             Insertion::PostFaderEffects,
+            false,
         )
     }
 
@@ -2596,6 +2953,7 @@ impl Port {
         balance: f32,
         analyze: bool,
         meter_insertion: Insertion,
+        monitor: bool,
     ) -> Self {
         Self {
             direction,
@@ -2607,6 +2965,7 @@ impl Port {
             style,
             analyze,
             meter_insertion,
+            monitor,
             control: AtomicState::shared(state),
             trim_control: AtomicValue::shared(trim),
             balance_control: AtomicValue::shared(balance),

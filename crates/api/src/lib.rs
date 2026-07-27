@@ -23,6 +23,9 @@ pub use self::config_key::{
 mod graph_config;
 pub use self::graph_config::GraphConfig;
 
+mod solo_config;
+pub use self::solo_config::SoloConfig;
+
 mod language;
 pub use self::language::{Language, ParseLanguageErr};
 
@@ -96,6 +99,42 @@ api::define! {
     pub type ReorderBus;
     impl Endpoint for ReorderBus {
         impl Request for ReorderBusRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type AddDca;
+    impl Endpoint for AddDca {
+        impl Request for AddDcaRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetDcaConfig;
+    impl Endpoint for SetDcaConfig {
+        impl Request for SetDcaConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveDca;
+    impl Endpoint for RemoveDca {
+        impl Request for RemoveDcaRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type ReorderDca;
+    impl Endpoint for ReorderDca {
+        impl Request for ReorderDcaRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type AssignDca;
+    impl Endpoint for AssignDca {
+        impl Request for AssignDcaRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPortMonitor;
+    impl Endpoint for SetPortMonitor {
+        impl Request for SetPortMonitorRequest;
         type Response<'de> = Empty;
     }
 
@@ -465,6 +504,9 @@ id! {
     pub struct PluginId;
     /// One saved way of looking at the mixer.
     pub struct SessionId;
+    /// A fader that carries no signal of its own, only the strips assigned to
+    /// it.
+    pub struct DcaId;
 }
 
 impl SessionId {
@@ -514,6 +556,38 @@ pub enum ControlTarget {
     BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
+    /// A DCA. It carries no signal, but it carries a fader, and everything that
+    /// moves a fader moves this one the same way — which is what lets one
+    /// request shape serve every strip on the surface.
+    #[musli(Text, name = "dca")]
+    Dca { id: DcaId },
+}
+
+/// What a DCA is assigned to.
+///
+/// A narrower set than [`ControlTarget`] on purpose: a DCA rides a strip's own
+/// fader, and a bus's input side is a send rather than a strip, so there is no
+/// fader there for a DCA to be riding. Making that a fact about the type rather
+/// than a rule enforced at each layer is what keeps the four of them agreeing.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type")]
+pub enum DcaTarget {
+    #[musli(Text, name = "port")]
+    Port { id: PortId },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+}
+
+impl DcaTarget {
+    /// The control target this assignment names, which is the same strip seen
+    /// from the side that carries its fader.
+    #[inline]
+    pub fn control_target(self) -> ControlTarget {
+        match self {
+            DcaTarget::Port { id } => ControlTarget::Port { id },
+            DcaTarget::Bus { id } => ControlTarget::Bus { id },
+        }
+    }
 }
 
 /// The target of a sample.
@@ -2284,6 +2358,9 @@ pub struct PortUpdatedEvent {
     pub analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
     pub meter: Insertion,
+    /// Whether this port is a monitor: somewhere the solo cue is heard. Only an
+    /// output port can be one, so an input port always reports `false`.
+    pub monitor: bool,
 }
 
 /// One source feeding a bus has changed.
@@ -2529,6 +2606,117 @@ pub struct ReorderBusRequest {
     pub bus_id: BusId,
     /// Where to move the bus.
     pub delta: i32,
+}
+
+/// Add a DCA.
+///
+/// Carries nothing: a DCA has no channel layout to choose, because it carries no
+/// signal. It is a fader and a name.
+#[derive(Debug, Encode, Decode)]
+pub struct AddDcaRequest;
+
+/// Remove a DCA.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveDcaRequest {
+    /// The DCA to remove.
+    pub dca_id: DcaId,
+}
+
+/// Rename a DCA, or recolour it.
+#[derive(Debug, Encode, Decode)]
+pub struct SetDcaConfigRequest {
+    /// The DCA to configure.
+    pub dca_id: DcaId,
+    /// Which setting is being changed.
+    pub key: ConfigKey,
+    /// What to store against it.
+    pub value: ConfigValue,
+}
+
+/// Move a DCA within the DCAs.
+#[derive(Debug, Encode, Decode)]
+pub struct ReorderDcaRequest {
+    /// The DCA to move.
+    pub dca_id: DcaId,
+    /// Where to move the DCA.
+    pub delta: i32,
+}
+
+/// Put a strip under a DCA, or take it back out.
+///
+/// One request for both directions rather than a pair, because assignment is a
+/// membership rather than an action: what is being stated is where the strip
+/// ends up, and a request that says so is idempotent.
+#[derive(Debug, Encode, Decode)]
+pub struct AssignDcaRequest {
+    /// The DCA whose membership is changing.
+    pub dca_id: DcaId,
+    /// The strip being assigned or unassigned.
+    pub target: DcaTarget,
+    /// Whether the strip should be under this DCA afterwards.
+    pub assigned: bool,
+}
+
+/// Designate an output port as a monitor, or stop it being one.
+///
+/// A monitor is where solo is heard: while anything is soloed, every monitor
+/// carries the cue mix instead of whatever is normally routed into it. Only an
+/// output port can be one, since a monitor is somewhere a signal leaves for.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortMonitorRequest {
+    /// The port to update.
+    pub port_id: PortId,
+    /// Whether the port is a monitor.
+    pub monitor: bool,
+}
+
+/// A DCA, as the server now holds it.
+#[derive(Debug, Encode, Decode)]
+pub struct DcaUpdatedEvent {
+    /// The DCA being updated.
+    pub dca_id: DcaId,
+    /// The order of the DCA.
+    pub order: u32,
+    /// The gain every strip under it is scaled by.
+    pub gain: f32,
+    /// Whether the DCA is muted, which silences every strip under it.
+    pub mute: bool,
+    /// Whether the DCA is soloed, which is the same as soloing every strip
+    /// under it.
+    pub solo: bool,
+}
+
+/// One of a DCA's configuration values, as the server now holds it.
+#[derive(Debug, Encode, Decode)]
+pub struct DcaConfigUpdatedEvent {
+    pub dca_id: DcaId,
+    pub key: ConfigKey,
+    pub value: ConfigValue,
+}
+
+/// A DCA has been removed.
+#[derive(Debug, Encode, Decode)]
+pub struct DcaRemovedEvent {
+    /// The DCA being removed.
+    pub dca_id: DcaId,
+}
+
+/// Update the order of a collection of DCAs.
+#[derive(Debug, Encode, Decode)]
+pub struct DcasOrderedEvent {
+    /// DCA orders to update.
+    pub orders: Vec<(DcaId, u32)>,
+}
+
+/// One strip has been put under a DCA, or taken back out.
+#[derive(Debug, Encode, Decode)]
+pub struct DcaAssignedEvent {
+    /// The DCA whose membership changed.
+    pub dca_id: DcaId,
+    /// The strip that was assigned or unassigned.
+    pub target: DcaTarget,
+    /// Whether the strip is under this DCA now.
+    pub assigned: bool,
 }
 
 /// Enable or disable spectrum analysis for a port.
@@ -3237,10 +3425,26 @@ pub enum StateEvent {
     BusInputUpdated(BusInputUpdatedEvent),
     /// A destination the bus mix is delivered to has been updated.
     BusOutputUpdated(BusOutputUpdatedEvent),
+    /// A DCA has been added or changed.
+    #[musli(Text, name = "dca-updated")]
+    DcaUpdated(DcaUpdatedEvent),
+    /// One of a DCA's configuration values changed. Always follows the
+    /// `DcaUpdated` that introduced the DCA.
+    #[musli(Text, name = "dca-config-updated")]
+    DcaConfigUpdated(DcaConfigUpdatedEvent),
+    /// A DCA has been removed.
+    #[musli(Text, name = "dca-removed")]
+    DcaRemoved(DcaRemovedEvent),
+    /// A strip has been put under a DCA, or taken back out.
+    #[musli(Text, name = "dca-assigned")]
+    DcaAssigned(DcaAssignedEvent),
     /// Update ports order.
     PortsOrdered(PortsOrderedEvent),
     /// Update buses order.
     BusesOrdered(BusesOrderedEvent),
+    /// Update DCAs order.
+    #[musli(Text, name = "dcas-ordered")]
+    DcasOrdered(DcasOrderedEvent),
     /// Control group created.
     ControlGroupCreated(ControlGroupCreatedEvent),
     /// Control group updated.
@@ -3302,8 +3506,13 @@ impl StateEvent {
             StateEvent::BusRemoved(_) => "bus-removed",
             StateEvent::BusInputUpdated(_) => "bus-input-updated",
             StateEvent::BusOutputUpdated(_) => "bus-output-updated",
+            StateEvent::DcaUpdated(_) => "dca-updated",
+            StateEvent::DcaConfigUpdated(_) => "dca-config-updated",
+            StateEvent::DcaRemoved(_) => "dca-removed",
+            StateEvent::DcaAssigned(_) => "dca-assigned",
             StateEvent::PortsOrdered(_) => "ports-ordered",
             StateEvent::BusesOrdered(_) => "buses-ordered",
+            StateEvent::DcasOrdered(_) => "dcas-ordered",
             StateEvent::ControlGroupCreated(_) => "control-group-created",
             StateEvent::ControlGroupUpdated(_) => "control-group-updated",
             StateEvent::ControlTargetRemoved(_) => "control-target-removed",

@@ -1,12 +1,12 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, Direction, Insertion, Kind,
-    PortId, Style,
+    BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, DcaId, DcaTarget, Direction,
+    Insertion, Kind, PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ChannelSelect, ColorInput, ControlGroups, KindSelect};
+use crate::components::{ChannelSelect, ColorInput, ControlGroups, DcaRides, Dcas, KindSelect};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows};
@@ -22,6 +22,9 @@ pub(crate) enum ConfigTarget {
     BusInput(BusId, PortId),
     /// A bus configuration.
     Bus(BusId),
+    /// A DCA: a fader with no signal, so the one target here that has neither a
+    /// layout nor a meter.
+    Dca(DcaId),
 }
 
 impl ConfigTarget {
@@ -32,6 +35,20 @@ impl ConfigTarget {
             ConfigTarget::Port(id) => ControlTarget::Port { id },
             ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
             ConfigTarget::Bus(id) => ControlTarget::Bus { id },
+            ConfigTarget::Dca(id) => ControlTarget::Dca { id },
+        }
+    }
+
+    /// The same target, as the thing a DCA rides, when it is one.
+    ///
+    /// A send is a route rather than a strip and a DCA does not ride itself, so
+    /// neither answers here.
+    #[inline]
+    fn dca_target(self) -> Option<DcaTarget> {
+        match self {
+            ConfigTarget::Port(id) => Some(DcaTarget::Port { id }),
+            ConfigTarget::Bus(id) => Some(DcaTarget::Bus { id }),
+            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => None,
         }
     }
 }
@@ -52,6 +69,9 @@ pub(crate) enum Msg {
     SetChannel(Channel),
     SetColor(Color),
     SetTextColor(Color),
+    /// Make this output port somewhere the solo cue is heard, or stop it being
+    /// one.
+    SetMonitor(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -68,6 +88,7 @@ pub(crate) struct Config {
     /// listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
+    _dcas: Listener<Change<DcaId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
@@ -90,6 +111,7 @@ impl Component for Config {
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
+        let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -106,6 +128,7 @@ impl Component for Config {
             _global_handle,
             _ports,
             _buses,
+            _dcas,
             l10n,
             _l10n_handle,
             open_windows,
@@ -149,6 +172,9 @@ impl Component for Config {
                         self.global.set_bus_input_meter(bus_id, from_port, meter)
                     }
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
+                    // A DCA has no meter, so its page never draws the control
+                    // this comes from.
+                    ConfigTarget::Dca(..) => (),
                 }
 
                 false
@@ -203,6 +229,13 @@ impl Component for Config {
                 self.set_config(ctx, ConfigField::TextColor, color.to_string());
                 false
             }
+            Msg::SetMonitor(monitor) => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.global.set_port_monitor(port_id, monitor);
+                }
+
+                false
+            }
         }
     }
 
@@ -246,18 +279,31 @@ impl Component for Config {
         });
 
         // A route has no chain of its own for a tap to sit after, so its meter
-        // only offers the two fader-relative points.
-        let (meter_toggle, meter_hint) = if meter_effects {
-            (
-                insertion_toggle(meter, on_meter),
-                self.l10n.text("config-meter-hint-effects"),
-            )
-        } else {
-            (
-                fader_toggle(meter, on_meter),
-                self.l10n.text("config-meter-hint"),
-            )
-        };
+        // only offers the two fader-relative points. A DCA has no meter at all,
+        // so the field is absent rather than present and inert.
+        let meter_field = meter.map(|meter| {
+            let (toggle, hint) = if meter_effects {
+                (
+                    insertion_toggle(meter, on_meter),
+                    self.l10n.text("config-meter-hint-effects"),
+                )
+            } else {
+                (
+                    fader_toggle(meter, on_meter),
+                    self.l10n.text("config-meter-hint"),
+                )
+            };
+
+            html! {
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-meter")}
+                        <Help text={hint} />
+                    </label>
+                    {toggle}
+                </div>
+            }
+        });
 
         // A port is the only target this dialog can define rather than merely
         // configure: a bus is edited on the buses page, and a route is nothing
@@ -279,7 +325,6 @@ impl Component for Config {
             // writes nothing when they already agree, which is the whole of what
             // "leave the field alone" needed to be.
             let name = self.name.clone().unwrap_or(id.name);
-            let is_port = id.port.is_some();
 
             let oninput = ctx.link().callback(|e: InputEvent| {
                 let input: HtmlInputElement = e.target_unchecked_into();
@@ -296,23 +341,79 @@ impl Component for Config {
 
             let onkind = ctx.link().callback(Msg::SetKind);
 
-            // Only a port sits somewhere in the graph; a bus is a mix, and has
-            // no single position to be mapped to.
-            let channel_field = id.port.filter(|_| !id.kind.is_stereo()).map(|port| {
-                let onchannel = ctx.link().callback(Msg::SetChannel);
+            // A DCA carries no signal, so it has no layout to choose. The field
+            // is absent rather than present and meaningless.
+            let layout_field = id.kind.map(|kind| {
+                let layout_hint = self.l10n.text(match id.noun {
+                    "config-noun-port" => "config-layout-hint-port",
+                    _ => "config-layout-hint-bus",
+                });
 
                 html! {
                     <div class="form-field">
                         <label class="form-label">
-                            {self.l10n.text("config-channel")}
-                            <Help text={self.l10n.text("config-channel-hint")} />
+                            {self.l10n.text("config-layout")}
+                            <Help text={layout_hint} />
                         </label>
-                        <div class="form-options">
-                            <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
+                        <div class="btn-group">
+                            <KindSelect value={kind} onchange={onkind} />
                         </div>
                     </div>
                 }
             });
+
+            // Only a port sits somewhere in the graph; a bus is a mix, and has
+            // no single position to be mapped to.
+            let channel_field = id
+                .port
+                .filter(|_| !id.kind.is_some_and(Kind::is_stereo))
+                .map(|port| {
+                    let onchannel = ctx.link().callback(Msg::SetChannel);
+
+                    html! {
+                        <div class="form-field">
+                            <label class="form-label">
+                                {self.l10n.text("config-channel")}
+                                <Help text={self.l10n.text("config-channel-hint")} />
+                            </label>
+                            <div class="form-options">
+                                <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
+                            </div>
+                        </div>
+                    }
+                });
+
+            // A monitor is where solo is heard, so only somewhere a signal
+            // leaves for can be one: the field is absent on an input port
+            // rather than there and refusing to do anything.
+            let monitor_field = id
+                .port
+                .filter(|port| matches!(port.direction, Direction::Output))
+                .map(|port| {
+                    let monitor = port.monitor;
+                    let onclick = ctx
+                        .link()
+                        .callback(move |_: MouseEvent| Msg::SetMonitor(!monitor));
+
+                    html! {
+                        <div class="form-field">
+                            <label class="form-label">
+                                {self.l10n.text("config-monitor")}
+                                <Help text={self.l10n.text("config-monitor-hint")} />
+                            </label>
+                            <button
+                                type="button"
+                                class={classes!("form-toggle", monitor.then_some("active"))}
+                                data-test="config-monitor"
+                                aria-pressed={monitor.to_string()}
+                                {onclick}
+                            >
+                                <span class={classes!("icon", if monitor { "speaker-wave" } else { "speaker-x-mark" })} />
+                                <span>{self.l10n.text(if monitor { "config-monitor-on" } else { "config-monitor-off" })}</span>
+                            </button>
+                        </div>
+                    }
+                });
 
             // Both a port and a bus are drawn in colours of their own: one the
             // band beside the name, one the name itself. Either can be cleared
@@ -320,11 +421,7 @@ impl Component for Config {
             let oncolor = ctx.link().callback(Msg::SetColor);
             let ontextcolor = ctx.link().callback(Msg::SetTextColor);
 
-            let noun = self.l10n.text(if is_port {
-                "config-noun-port"
-            } else {
-                "config-noun-bus"
-            });
+            let noun = self.l10n.text(id.noun);
 
             let colour_fields = html! {
                 <>
@@ -352,18 +449,13 @@ impl Component for Config {
                 </>
             };
 
-            let layout_hint = self.l10n.text(if is_port {
-                "config-layout-hint-port"
-            } else {
-                "config-layout-hint-bus"
-            });
-
             html! {
                 <>
                     <div class="form-field">
                         <label class="form-label">{self.l10n.text("config-name")}</label>
                         <input
                             class="input-text"
+                            data-test="config-name"
                             type="text"
                             value={name}
                             {oninput}
@@ -371,19 +463,44 @@ impl Component for Config {
                             {onkeydown} />
                     </div>
 
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-layout")}
-                            <Help text={layout_hint} />
-                        </label>
-                        <div class="btn-group">
-                            <KindSelect value={id.kind} onchange={onkind} />
-                        </div>
-                    </div>
-
+                    {layout_field}
                     {channel_field}
+                    {monitor_field}
                     {colour_fields}
                 </>
+            }
+        });
+
+        // Which DCAs ride this strip, set beside the groups it is in for the
+        // same reason and read as the other half of the same question: a group
+        // moves this fader, a DCA scales what passes it.
+        let dcas_field = ctx.props().target.dca_target().map(|target| {
+            html! {
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-dcas")}
+                        <Help text={self.l10n.text("config-dcas-hint")} />
+                    </label>
+                    <Dcas {target} />
+                </div>
+            }
+        });
+
+        // The other end of the same membership: a DCA has no strip of its own
+        // to point at, so its page is where what it rides is listed.
+        let rides_field = matches!(ctx.props().target, ConfigTarget::Dca(_)).then(|| {
+            let ConfigTarget::Dca(dca_id) = ctx.props().target else {
+                return Html::default();
+            };
+
+            html! {
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-dca-rides")}
+                        <Help text={self.l10n.text("config-dca-rides-hint")} />
+                    </label>
+                    <DcaRides {dca_id} />
+                </div>
             }
         });
 
@@ -395,17 +512,11 @@ impl Component for Config {
                 <h5 class="config-heading">{title}</h5>
                 <div class="form">
                     {identity_fields}
-
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-meter")}
-                            <Help text={meter_hint} />
-                        </label>
-                        {meter_toggle}
-                    </div>
-
+                    {meter_field}
                     {trim_field}
                     {insertion_field}
+                    {rides_field}
+                    {dcas_field}
 
                     // Which faders this one moves is a property of the target
                     // like any other, so it is set here rather than from a menu
@@ -431,17 +542,24 @@ impl Component for Config {
 #[derive(Clone, PartialEq)]
 struct Identity {
     name: String,
-    kind: Kind,
-    /// The band beside the name, and the colour the name is written in. Both a
-    /// port and a bus carry them.
+    /// The channel layout, when the target has one. A DCA does not: no signal
+    /// passes through it, so there is nothing to be wide.
+    kind: Option<Kind>,
+    /// The band beside the name, and the colour the name is written in. A port,
+    /// a bus and a DCA all carry them.
     style: Style,
     port: Option<PortIdentity>,
+    /// Which noun the colour hints name this target by.
+    noun: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct PortIdentity {
     channel: Channel,
     direction: Direction,
+    /// Whether this port is somewhere the solo cue is heard. Only an output
+    /// port can be one, so an input never offers it.
+    monitor: bool,
 }
 
 impl Config {
@@ -457,12 +575,14 @@ impl Config {
 
                 Some(Identity {
                     name: p.name.clone(),
-                    kind: p.kind,
+                    kind: Some(p.kind),
                     style: p.style,
                     port: Some(PortIdentity {
                         channel: p.channel,
                         direction: p.direction,
+                        monitor: p.monitor,
                     }),
+                    noun: "config-noun-port",
                 })
             }
             ConfigTarget::Bus(bus_id) => {
@@ -471,9 +591,25 @@ impl Config {
 
                 Some(Identity {
                     name: b.name.clone(),
-                    kind: b.kind,
+                    kind: Some(b.kind),
                     style: b.style,
                     port: None,
+                    noun: "config-noun-bus",
+                })
+            }
+            ConfigTarget::Dca(dca_id) => {
+                let dcas = self.global.dcas().borrow();
+                let d = dcas.get(&dca_id)?;
+
+                Some(Identity {
+                    name: d.name.clone(),
+                    // A DCA carries no signal, so it has no layout: the layout
+                    // field is simply not there rather than being there and
+                    // meaning nothing.
+                    kind: None,
+                    style: d.style,
+                    port: None,
+                    noun: "config-noun-dca",
                 })
             }
             ConfigTarget::BusInput(..) => None,
@@ -490,8 +626,9 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),
-            // A route through a bus is neither, and has no configuration of its
-            // own to set.
+            ConfigTarget::Dca(dca_id) => self.global.set_dca_config(dca_id, field.key(), value),
+            // A route through a bus is none of these, and has no configuration
+            // of its own to set.
             ConfigTarget::BusInput(..) => (),
         }
     }
@@ -511,7 +648,7 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_kind(port_id, kind),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_kind(bus_id, kind),
-            ConfigTarget::BusInput(..) => (),
+            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => (),
         }
     }
 }
@@ -519,7 +656,9 @@ impl Config {
 /// The settings the dialog shows for whatever it was opened on.
 struct Current {
     title: AttrValue,
-    meter: Insertion,
+    /// Where the target's meter taps, or `None` for a target with no signal to
+    /// meter. Only a DCA has none.
+    meter: Option<Insertion>,
     /// Whether the meter tap can sit either side of a plugin chain, which it can
     /// only do on a target that has chains: a port or a bus, not a single route
     /// through one.
@@ -540,7 +679,7 @@ impl Config {
                 let Some(p) = ports.get(&port_id) else {
                     return Current {
                         title: AttrValue::from(self.l10n.text("config-noun-port-heading")),
-                        meter: Insertion::PostFaderEffects,
+                        meter: Some(Insertion::PostFaderEffects),
                         meter_effects: true,
                         insertion: None,
                         trim: None,
@@ -549,7 +688,7 @@ impl Config {
 
                 Current {
                     title: AttrValue::from(p.name.clone()),
-                    meter: p.meter,
+                    meter: Some(p.meter),
                     meter_effects: true,
                     insertion: None,
                     trim: matches!(p.direction, Direction::Input).then_some(p.trim),
@@ -572,7 +711,7 @@ impl Config {
 
                 Current {
                     title,
-                    meter: bi.map(|l| l.meter).unwrap_or_default(),
+                    meter: Some(bi.map(|l| l.meter).unwrap_or_default()),
                     meter_effects: false,
                     insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
                     trim: None,
@@ -588,8 +727,26 @@ impl Config {
                         .unwrap_or_else(|| {
                             AttrValue::from(self.l10n.text("config-noun-bus-heading"))
                         }),
-                    meter: b.map(|b| b.meter).unwrap_or_default(),
+                    meter: Some(b.map(|b| b.meter).unwrap_or_default()),
                     meter_effects: true,
+                    insertion: None,
+                    trim: None,
+                }
+            }
+            ConfigTarget::Dca(dca_id) => {
+                let dcas = self.global.dcas().borrow();
+                let d = dcas.get(&dca_id);
+
+                Current {
+                    title: d
+                        .map(|d| AttrValue::from(d.name.clone()))
+                        .unwrap_or_else(|| {
+                            AttrValue::from(self.l10n.text("config-noun-dca-heading"))
+                        }),
+                    // Nothing passes a DCA, so there is nothing to meter, no
+                    // trim to correct on the way in, and no route to place.
+                    meter: None,
+                    meter_effects: false,
                     insertion: None,
                     trim: None,
                 }

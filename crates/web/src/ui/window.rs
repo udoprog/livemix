@@ -817,6 +817,7 @@ enum StoredConfigTarget {
     Port { port: String },
     Bus { bus: String },
     BusInput { bus: String, port: String },
+    Dca { dca: String },
 }
 
 impl StoredConfigTarget {
@@ -832,6 +833,9 @@ impl StoredConfigTarget {
                 bus: bus.to_string(),
                 port: port.to_string(),
             },
+            ConfigTarget::Dca(dca) => Self::Dca {
+                dca: dca.to_string(),
+            },
         }
     }
 
@@ -845,6 +849,7 @@ impl StoredConfigTarget {
             Self::BusInput { bus, port } => {
                 ConfigTarget::BusInput(bus.parse().ok()?, port.parse().ok()?)
             }
+            Self::Dca { dca } => ConfigTarget::Dca(dca.parse().ok()?),
         })
     }
 }
@@ -1649,6 +1654,7 @@ pub(crate) struct Props {
     /// this is only the frame the window sits in.
     pub(crate) meters: MeterConfig,
     pub(crate) graph: api::GraphConfig,
+    pub(crate) solo: api::SoloConfig,
     /// The session being looked through. Moving to another one is the only
     /// thing that puts the surface back to what it ships as, which is why the
     /// window manager is told which it is rather than inferring it from a layout
@@ -1680,6 +1686,9 @@ pub(crate) struct WindowManager {
     /// Held because dropping a listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
+    /// The edit window can be aimed at a DCA, so its title and whether it still
+    /// has anything to show follow the DCAs as they do the other strips.
+    _dcas: Listener<Change<api::DcaId>>,
     _config: Listener<Change<String>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
@@ -2142,6 +2151,7 @@ impl WindowManager {
                     tab={self.settings_tab}
                     meters={ctx.props().meters}
                     graph={ctx.props().graph}
+                    solo={ctx.props().solo}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
                 />
@@ -2332,6 +2342,7 @@ impl WindowManager {
         match target {
             ConfigTarget::Port(id) => self.global.ports().borrow().get(&id).is_some(),
             ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id).is_some(),
+            ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).is_some(),
             // A route outlives neither end of it.
             ConfigTarget::BusInput(bus, port) => self
                 .global
@@ -2377,6 +2388,9 @@ impl WindowManager {
             ConfigTarget::Bus(bus_id) => {
                 Some(self.global.buses().borrow().get(&bus_id)?.name.clone())
             }
+            ConfigTarget::Dca(dca_id) => {
+                Some(self.global.dcas().borrow().get(&dca_id)?.name.clone())
+            }
         }
     }
 
@@ -2401,7 +2415,10 @@ impl WindowManager {
                 RoutingFilter::bus(bus_id),
                 self.l10n.text("config-noun-bus"),
             )),
-            ConfigTarget::BusInput(..) => None,
+            // A DCA is wired to nothing — it carries no signal — so it has no
+            // routes for the titlebar's button to show. It is still a thing to
+            // delete, which the strip's own danger button does.
+            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => None,
         }
     }
 
@@ -2609,6 +2626,7 @@ impl Component for WindowManager {
         let link = ctx.link();
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
+        let _dcas = global.on_dcas(link.callback(|_| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
@@ -2636,6 +2654,7 @@ impl Component for WindowManager {
             _global_handle,
             _ports,
             _buses,
+            _dcas,
             _config,
             l10n,
             _l10n_handle,
@@ -2911,6 +2930,7 @@ impl Component for WindowManager {
                             }
                         }
                         ConfigTarget::Bus(bus_id) => self.global.remove_bus(bus_id),
+                        ConfigTarget::Dca(dca_id) => self.global.remove_dca(dca_id),
                         ConfigTarget::BusInput(..) => {}
                     }
 
@@ -3920,7 +3940,7 @@ mod tests {
         let decoded = decode_layout(r#"{"version":3,"windows":[]}"#).unwrap();
 
         assert_eq!(decoded.rta_attack, Attack::Fast);
-        assert_eq!(decoded.rta_release, Release::Medium);
+        assert_eq!(decoded.rta_release, Release::Slow);
         assert_eq!(decoded.dock_widths, [super::DEFAULT_DOCK_PERCENT; 2]);
         assert_eq!(decoded.settings_tab, SettingsTab::Meters);
         assert_eq!(decoded, DecodedLayout::default());

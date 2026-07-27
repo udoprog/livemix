@@ -333,6 +333,79 @@ impl Rig {
         });
     }
 
+    pub fn set_solo(&mut self, target: Target, gain: f32, solo: bool) {
+        let c = self.controls(target);
+        c.state.store(State {
+            gain,
+            mute: false,
+            solo,
+        });
+    }
+
+    /// Solo one source feeding a bus, which has no [`Target`] of its own: it is
+    /// addressed by the bus it feeds and the slot it arrives on.
+    pub fn set_send_solo(&mut self, bus: usize, input: usize, gain: f32, solo: bool) {
+        let slot = self.inputs[input].slot;
+
+        if let Some(link) = self
+            .mixer
+            .buses
+            .get_mut(bus)
+            .and_then(|b| b.inputs.get_mut(slot))
+            && let Some(control) = &link.dynamics.control
+        {
+            control.store(State {
+                gain,
+                mute: false,
+                solo,
+            });
+        }
+    }
+
+    /// Make an output port a monitor, or stop it being one. The control plane's
+    /// job in the real backend; here it is set directly, as every other
+    /// non-knob property of a port is.
+    pub fn set_monitor(&mut self, output: usize, monitor: bool) {
+        let slot = self.outputs[output].slot;
+
+        if let Some(d) = self.mixer.outputs.get_mut(slot) {
+            d.monitor = monitor;
+        }
+    }
+
+    /// Where a soloed strip is tapped.
+    pub fn set_solo_insertion(&mut self, insertion: Insertion) {
+        self.mixer.solo.insertion = insertion;
+    }
+
+    /// Put a strip under a DCA, returning the cell that moves it.
+    ///
+    /// The backend rebuilds a strip's whole list on any membership change, so
+    /// this does the same: it hands over the list rather than appending to it.
+    pub fn attach_dca(
+        &mut self,
+        targets: &[Target],
+        gain: f32,
+        mute: bool,
+        solo: bool,
+    ) -> Arc<AtomicState> {
+        let dca = AtomicState::shared(State { gain, mute, solo });
+
+        for &target in targets {
+            let dynamics = match target {
+                Target::Input(i) => &mut self.mixer.inputs[self.inputs[i].slot].dynamics,
+                Target::Bus(i) => &mut self.mixer.buses[i].dynamics,
+                Target::Output(i) => &mut self.mixer.outputs[self.outputs[i].slot].dynamics,
+            };
+
+            let mut dcas = dynamics.dcas.clone();
+            dcas.push(dca.clone());
+            dynamics.set_dcas(&dcas);
+        }
+
+        dca
+    }
+
     pub fn set_trim(&mut self, target: Target, trim: f32) {
         self.controls(target).trim.store(trim);
     }
@@ -766,7 +839,15 @@ fn attach_input(
         d.channels.push(c);
     }
 
-    d.dynamics.attach(&state, 1.0, false, false, true);
+    d.dynamics.attach(
+        &state,
+        State {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        },
+        true,
+    );
     d.trim.attach(&trim, 1.0, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
@@ -804,7 +885,15 @@ fn attach_output(
         d.channels.push(c);
     }
 
-    d.dynamics.attach(&state, 1.0, false, false, true);
+    d.dynamics.attach(
+        &state,
+        State {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        },
+        true,
+    );
     d.balance.attach(&balance, 0.0, true);
     d.analysis
         .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
@@ -842,7 +931,15 @@ fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> 
     let bus = &mut mixer.buses[index];
     bus.id = id;
     bus.kind = kind;
-    bus.dynamics.attach(&state, 1.0, false, false, true);
+    bus.dynamics.attach(
+        &state,
+        State {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        },
+        true,
+    );
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis
         .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
@@ -876,7 +973,15 @@ fn attach_route(
     link.enabled = true;
     link.insertion = insertion;
     link.channels = channels;
-    link.dynamics.attach(&state, 1.0, false, false, true);
+    link.dynamics.attach(
+        &state,
+        State {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+        },
+        true,
+    );
     link.balance.attach(&balance, 0.0, true);
     link.analysis.attach(&meter, &spectrum, insertion, false);
 }

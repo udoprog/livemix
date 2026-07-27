@@ -118,6 +118,9 @@ pub(crate) struct OutputPort {
     /// Whether any channel acquired a PipeWire buffer for this cycle. An output
     /// that was not instantly ready takes no part in the cycle.
     pub(crate) ready: bool,
+    /// Whether this port is somewhere the solo cue is heard. While anything is
+    /// soloed, this port carries the cue instead of whatever was mixed into it.
+    pub(crate) monitor: bool,
     pub(crate) dynamics: Dynamics,
     /// Applied with the output fader, over the finished mix.
     pub(crate) balance: Balance,
@@ -131,6 +134,7 @@ impl OutputPort {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
         self.ready = false;
+        self.monitor = false;
         self.dynamics = Dynamics::default();
         self.analysis.clear();
         self.inserts.clear();

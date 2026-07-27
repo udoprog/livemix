@@ -719,3 +719,318 @@ fn engaging_a_plugin_crosses_rather_than_steps() {
         "engaging stepped {largest} within the block"
     );
 }
+
+/// Solo is a cue, not a change to the mix: the monitor carries the soloed strip
+/// and everything else goes on exactly as it was.
+#[test]
+fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    // The second output is where the cue is heard; the first carries the mix.
+    rig.set_monitor(1, true);
+
+    let a = vec![0.25f32; 64];
+    let b = vec![0.5f32; 64];
+    rig.feed(0, &a);
+    rig.feed(1, &b);
+
+    // Nothing soloed: both outputs carry the same bus mix.
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.75f32; 64][..]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    // The mix is untouched — the soloed input is still feeding the bus — and
+    // the monitor has stopped carrying it and carries the cue instead.
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &a[..]);
+}
+
+/// Two soloed strips are summed into the one cue, which is what makes solo a
+/// bus rather than a selection.
+#[test]
+fn solos_sum_into_one_cue() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.set_solo(Target::Input(1), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+}
+
+/// Where the cue is taken from is the setting's to decide: a pre-fader cue
+/// hears a strip wherever its fader is sitting, which is what makes solo a way
+/// of finding a signal.
+#[test]
+fn a_pre_fader_cue_ignores_the_soloed_faders_position() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+
+    let block = vec![0.5f32; 64];
+    rig.feed(0, &block);
+    rig.set_solo(Target::Input(0), 0.25, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+}
+
+/// And a post-fader cue hears it as it is being mixed.
+#[test]
+fn a_post_fader_cue_follows_the_soloed_fader() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PostFaderEffects);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_solo(Target::Input(0), 0.25, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.125f32; 64][..]);
+}
+
+/// A monitor with nothing soloed is an ordinary output. This is the state the
+/// cue has to return to, and the one a suppressed route must not be stuck in.
+#[test]
+fn releasing_the_last_solo_gives_the_monitor_its_mix_back() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.feed(0, &vec![0.5f32; 64]);
+
+    rig.set_solo(Target::Input(0), 0.25, true);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.125f32; 64][..]);
+
+    rig.set_solo(Target::Input(0), 0.25, false);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.125f32; 64][..]);
+
+    // With the solo released the fader is what is being heard, so moving it
+    // moves the output — which it would not if the cue were still in circuit.
+    rig.set_gain(Target::Input(0), 1.0);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// A DCA multiplies the fader it rides rather than replacing it.
+#[test]
+fn a_dca_scales_the_fader_it_rides() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Bus(0), 0.5);
+    let dca = rig.attach_dca(&[Target::Bus(0)], 0.5, false, false);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+
+    // The bus fader has not moved; the DCA has.
+    dca.store(crate::shared::State {
+        gain: 1.0,
+        mute: false,
+        solo: false,
+    });
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// Two DCAs on one strip compose the way stacked faders do.
+#[test]
+fn two_dcas_on_one_strip_multiply() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.attach_dca(&[Target::Bus(0)], 0.5, false, false);
+    rig.attach_dca(&[Target::Bus(0)], 0.5, false, false);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+}
+
+/// Muting a DCA silences everything under it, and reaches exact silence rather
+/// than merely approaching it.
+#[test]
+fn a_muted_dca_silences_what_it_rides() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.attach_dca(&[Target::Bus(0)], 1.0, true, false);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+}
+
+/// "Soloing a DCA is the same as soloing each of its associated buses": the cue
+/// carries what is under the DCA, not the DCA itself, which carries nothing.
+#[test]
+fn soloing_a_dca_solos_what_it_rides() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_monitor(1, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    // The DCA rides the first input only, and is soloed rather than moved.
+    rig.attach_dca(&[Target::Input(0)], 1.0, false, true);
+    settle(&mut rig);
+
+    // The mix still holds both; the cue holds only what the DCA rides.
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
+}
+
+/// A send carries a solo of its own, heard as the send rather than as its
+/// source: the source fader is in it, and so is the send's own.
+#[test]
+fn a_soloed_send_is_heard_as_the_send() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PostFaderEffects);
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_gain(Target::Input(0), 0.5);
+    rig.set_send_solo(0, 0, 0.5, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+}
+
+/// A monitor soloed into itself would be a feedback path rather than a cue, so
+/// it does not count as anything being soloed at all.
+#[test]
+fn a_soloed_monitor_does_not_engage_the_cue() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_solo(Target::Output(0), 1.0, true);
+    settle(&mut rig);
+
+    // Still the mix, not a cue of itself and not silence.
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// A mono strip soloed onto a stereo monitor reaches both sides, by the same
+/// natural fold every route through a bus takes.
+#[test]
+fn a_mono_solo_reaches_both_sides_of_a_stereo_monitor() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+
+    let block = vec![0.5f32; 64];
+    rig.feed(0, &block);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &block[..]);
+    assert_eq!(rig.published(0, 1), &block[..]);
+}
