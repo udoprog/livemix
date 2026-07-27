@@ -132,6 +132,18 @@ pub enum ClientEvent {
     /// A plugin has been removed. Always followed by a `PluginsChanged` for the
     /// same host, so the deletion lands before the chain is re-stated.
     PluginRemoved(ChainHost, PluginId),
+    /// A plugin has been instantiated.
+    ///
+    /// Reported unattributed — see [`Inner::send`] — where every other change to
+    /// a chain carries the channel that asked for it. Livemix names the plugin,
+    /// so the client that asked for one cannot have put it into its own model,
+    /// and reporting it back cannot be applied over the top of a newer edit: a
+    /// plugin that did not exist a moment ago has nothing newer to lose.
+    ///
+    /// That is also why this is not simply a `PluginsChanged`: re-stating the
+    /// whole chain to whoever asked *would* clobber a setting they have applied
+    /// locally and not yet had confirmed.
+    PluginAdded(ChainHost, PluginId),
 }
 
 #[derive(Default)]

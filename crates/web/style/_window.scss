@@ -4,13 +4,17 @@
 // A dock: a column of the workspace row that holds docked panels and collapses
 // to nothing when empty. There are three; the two sides are each given a share
 // of the viewport and the centre takes what they leave over.
+//
+// A dock spaces the panels it holds and nothing else. What is around it — the
+// seam it shares with the next dock, and the frame around all three — is the
+// workspace row's, which is the only way one gap is one gap: a dock that padded
+// itself would meet the dock beside it and make the seam twice the gap.
 .window-dock {
     position: relative;
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 0.5em;
-    padding: 0.5em;
+    gap: $workspace-gap;
     min-width: 0;
     min-height: 0;
     max-width: 100vw;
@@ -89,24 +93,17 @@
         opacity: 1;
     }
 
-    // Two things in the centre take turns rather than sharing the room, so the
-    // dock carries the row of titles that says whose turn it is. Only the centre
-    // has these: it is the one dock whose whole point is that what is in it gets
-    // everything going.
-    &-tabs {
-        display: flex;
-        flex: 0 0 auto;
-        flex-direction: row;
-        flex-wrap: wrap;
-        gap: 0.25em;
-    }
-
     // The dock a drag is currently offering to put the window in.
+    //
+    // Drawn just inside its own edge rather than set in from it: the dock is
+    // exactly the region a drop would land in now that the gutter around it
+    // belongs to the workspace, so an outline standing off from it would be
+    // claiming less ground than the drop actually takes.
     &-targeted {
         min-width: min(20rem, calc(100vw - 1rem));
         min-height: 5rem;
         outline: 1px dashed rgba($primary-color, 0.55);
-        outline-offset: -0.5em;
+        outline-offset: -1px;
     }
 
     // Where a window being dragged would land in a side dock. Big enough to be
@@ -240,6 +237,8 @@
     position: absolute;
     z-index: 2;
 
+    // An edge runs the length of the side it is on, held clear of both corners
+    // so that what is on a corner is the corner's own handle.
     &.window-resize-north,
     &.window-resize-south {
         left: 0.45rem;
@@ -254,26 +253,8 @@
         width: 0.55rem;
     }
 
-    &.window-resize-north {
-        top: 0;
-        cursor: ns-resize;
-    }
-
-    &.window-resize-south {
-        bottom: 0;
-        cursor: ns-resize;
-    }
-
-    &.window-resize-west {
-        left: 0;
-        cursor: ew-resize;
-    }
-
-    &.window-resize-east {
-        right: 0;
-        cursor: ew-resize;
-    }
-
+    // A corner is a square, and bigger than an edge is thick: it is the smallest
+    // of the eight and the only one that has to be hit rather than swept into.
     &.window-resize-north-west,
     &.window-resize-north-east,
     &.window-resize-south-west,
@@ -281,29 +262,50 @@
         width: 0.8rem;
         height: 0.8rem;
     }
+}
 
-    &.window-resize-north-west {
-        top: 0;
-        left: 0;
-        cursor: nwse-resize;
+// Which sides of the window each of the eight stands against. A corner names
+// two and stands against both, which is the whole of the difference between a
+// corner and an edge once the sizes above are given.
+$resize-sides: (
+    'north': top,
+    'south': bottom,
+    'west': left,
+    'east': right,
+    'north-west': top left,
+    'north-east': top right,
+    'south-west': bottom left,
+    'south-east': bottom right,
+);
+
+// What the pointer says over each. Said once for the handle on the window and
+// for the overlay that holds the pointer for the length of the drag: they are
+// two elements spelling the same eight directions two ways, and a diagonal that
+// disagreed between them would be a cursor that flipped the moment the drag
+// began.
+$resize-cursors: (
+    'north': ns-resize,
+    'south': ns-resize,
+    'west': ew-resize,
+    'east': ew-resize,
+    'north-west': nwse-resize,
+    'north-east': nesw-resize,
+    'south-west': nesw-resize,
+    'south-east': nwse-resize,
+);
+
+@each $edge, $sides in $resize-sides {
+    .window-resize-handle.window-resize-#{$edge} {
+        @each $side in $sides {
+            #{$side}: 0;
+        }
     }
+}
 
-    &.window-resize-north-east {
-        top: 0;
-        right: 0;
-        cursor: nesw-resize;
-    }
-
-    &.window-resize-south-west {
-        bottom: 0;
-        left: 0;
-        cursor: nesw-resize;
-    }
-
-    &.window-resize-south-east {
-        right: 0;
-        bottom: 0;
-        cursor: nwse-resize;
+@each $edge, $cursor in $resize-cursors {
+    .window-resize-handle.window-resize-#{$edge},
+    .window-drag-catcher.window-resizing-#{$edge} {
+        cursor: $cursor;
     }
 }
 
@@ -316,6 +318,11 @@
 
 // Full-viewport transparent overlay active only while a window is being
 // dragged, so pointer movement is captured no matter what it passes over.
+//
+// Moving a window is what it says by itself; a resize says which edge is being
+// held, and that comes from `$resize-cursors` above rather than from here, so
+// the handle that started the drag and the overlay that took the pointer off it
+// cannot say two different things.
 .window-drag-catcher {
     position: fixed;
     inset: 0;
@@ -323,24 +330,4 @@
     z-index: 1050;
     cursor: grabbing;
     background: transparent;
-
-    &.window-resizing-north,
-    &.window-resizing-south {
-        cursor: ns-resize;
-    }
-
-    &.window-resizing-west,
-    &.window-resizing-east {
-        cursor: ew-resize;
-    }
-
-    &.window-resizing-north-west,
-    &.window-resizing-south-east {
-        cursor: nwse-resize;
-    }
-
-    &.window-resizing-north-east,
-    &.window-resizing-south-west {
-        cursor: nesw-resize;
-    }
 }

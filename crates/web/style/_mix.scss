@@ -1,5 +1,4 @@
 @use 'sass:color';
-@use 'sass:map';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -224,11 +223,6 @@ slider {
             min-width: 0;
         }
     }
-}
-
-.map-arrow {
-    margin-top: $gap;
-    margin-bottom: $gap;
 }
 
 groups {
@@ -600,27 +594,27 @@ workspace {
     min-height: 0;
 
     channel, config, analyze, plugins, sources {
-        @include block-variant($button-color, slider-channel);
+        @include block-variant($button-color);
     }
 
     solo {
         cursor: pointer;
-        @include block-variant($solo-color, slider-solo, $hover: true);
+        @include block-variant($solo-color, $hover: true);
     }
 
     mute {
         cursor: pointer;
-        @include block-variant($mute-color, slider-mute, $hover: true);
+        @include block-variant($mute-color, $hover: true);
     }
 
     analyze {
         cursor: pointer;
-        @include block-variant($analyze-color, slider-analyze, $hover: true);
+        @include block-variant($analyze-color, $hover: true);
     }
 
     config {
         cursor: pointer;
-        @include block-variant($button-color, slider-config, $hover: true);
+        @include block-variant($button-color, $hover: true);
     }
 
     // Revealing a bus's sources is a change of what the surface shows, not of
@@ -628,13 +622,13 @@ workspace {
     // grouped under rather than with a control colour.
     sources {
         cursor: pointer;
-        @include block-variant($bus-color, slider-sources, $hover: true);
+        @include block-variant($bus-color, $hover: true);
     }
 
     plugins {
         cursor: pointer;
         gap: 0.5em;
-        @include block-variant($button-color, slider-plugins, $hover: true);
+        @include block-variant($button-color, $hover: true);
 
         // The chain rail sits directly beneath, so the button is the head of it
         // rather than a separate tile above it.

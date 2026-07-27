@@ -392,6 +392,31 @@ pub(crate) struct Plugin {
     pub(crate) settings: BTreeMap<String, ConfigValue>,
 }
 
+/// The chain-arranging rules are `api`'s, shared with the server: this copy is
+/// rearranged as a move is sent, and a move the two ends read differently is a
+/// plugin that jumps back when the server's word arrives.
+impl api::ChainPlugin for Plugin {
+    #[inline]
+    fn plugin_id(&self) -> PluginId {
+        self.id
+    }
+
+    #[inline]
+    fn insertion(&self) -> Insertion {
+        self.insertion
+    }
+
+    #[inline]
+    fn set_insertion(&mut self, insertion: Insertion) {
+        self.insertion = insertion;
+    }
+
+    #[inline]
+    fn set_order(&mut self, order: u32) {
+        self.order = order;
+    }
+}
+
 impl Plugin {
     /// This plugin's parameters, in the order the server indexes them.
     #[inline]
@@ -458,16 +483,47 @@ impl Plugins {
     }
 
     /// Remove a plugin, and its host's chain if that was the last of it.
-    pub(crate) fn remove(&mut self, host: ChainHost, id: PluginId) {
+    ///
+    /// Reports whether the plugin was there to remove, so that a removal applied
+    /// here as it is sent can tell whether it is announcing anything.
+    pub(crate) fn remove(&mut self, host: ChainHost, id: PluginId) -> bool {
         let Some(chain) = self.chains.get_mut(&host) else {
-            return;
+            return false;
         };
 
+        let before = chain.len();
         chain.retain(|p| p.id != id);
+
+        if chain.len() == before {
+            return false;
+        }
+
+        // Closing the gap the same way the server does, so that a chain edited
+        // here and a chain re-stated from there are numbered alike.
+        api::renumber_chain(chain);
 
         if chain.is_empty() {
             self.chains.remove(&host);
         }
+
+        true
+    }
+
+    /// Move a plugin to one of the visible gaps around its host's fader.
+    ///
+    /// By `api::place_plugin`, the same arithmetic the server does it with.
+    pub(crate) fn place(
+        &mut self,
+        host: ChainHost,
+        id: PluginId,
+        insertion: Insertion,
+        position: u32,
+    ) -> bool {
+        let Some(chain) = self.chains.get_mut(&host) else {
+            return false;
+        };
+
+        api::place_plugin(chain, id, insertion, position)
     }
 
     /// Drop everything a host had.
@@ -1573,6 +1629,11 @@ impl Global {
     }
 
     /// Put an effect into a host's chain, on one side of its fader.
+    ///
+    /// The one chain edit not applied here as it goes: the server names the
+    /// plugin, so there is nothing to put in the model until it says what it
+    /// called it. That report is the one it does send back to whoever asked
+    /// (`ClientEvent::PluginAdded`), precisely because of this.
     #[inline]
     pub(crate) fn add_plugin(&self, host: ChainHost, kind: PluginKind, insertion: Insertion) {
         self.send(
@@ -1588,6 +1649,13 @@ impl Global {
     /// Take an effect out of a host's chain.
     #[inline]
     pub(crate) fn remove_plugin(&self, host: ChainHost, plugin_id: PluginId) {
+        // Gone here as it goes; see `remove_port`. The chain is re-stated to
+        // everyone else, but never to us, so this copy is the only one that will
+        // ever drop it.
+        if self.plugins().borrow_mut().remove(host, plugin_id) {
+            self.plugins_changed(Change::One(host));
+        }
+
         self.send(
             Message::UpdatingPlugins,
             api::RemovePluginRequest { host, plugin_id },
@@ -1603,6 +1671,18 @@ impl Global {
         insertion: Insertion,
         position: u32,
     ) {
+        // Moved here as it goes; see `remove_plugin`. The server normalizes the
+        // insertion point to one of the two chains before placing, so this does
+        // too — placing against `PreFaderEffects` and being re-stated against
+        // `PreFader` would be the same plugin in two places.
+        if self
+            .plugins()
+            .borrow_mut()
+            .place(host, plugin_id, insertion.to_chain(), position)
+        {
+            self.plugins_changed(Change::One(host));
+        }
+
         self.send(
             Message::UpdatingPlugins,
             api::ReorderPluginRequest {
@@ -1617,6 +1697,17 @@ impl Global {
     /// Engage or bypass one effect.
     #[inline]
     pub(crate) fn set_plugin_enabled(&self, host: ChainHost, plugin_id: PluginId, enabled: bool) {
+        // Applied here as it goes; see `remove_plugin`.
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .is_some_and(|plugin| set(&mut plugin.enabled, Some(enabled)));
+
+        if changed {
+            self.plugins_changed(Change::One(host));
+        }
+
         self.send(
             Message::UpdatingPlugins,
             api::SetPluginEnabledRequest {

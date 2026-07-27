@@ -56,6 +56,12 @@ $diagonal-header-height: 6em;
 $input-height: 32px;
 $input-height-touch: 48px;
 $gap: 10px;
+// One distance for the whole window surface: between two panels stacked in a
+// dock, between two docks, and around the outside of all of them. Named because
+// it is stated in three places that have to agree — `.workspace-row` sets the
+// outer frame and the seam between docks, `.window-dock` the seam between the
+// panels it holds.
+$workspace-gap: 0.5em;
 $slider-width: 64px;
 $knob-width: 64px - 8px;
 

@@ -1,5 +1,4 @@
 @use 'sass:color';
-@use 'sass:map';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -92,14 +91,24 @@ h6 {
 // The row the three docks share. A flex row rather than grid columns because
 // each side dock's width is a share of the viewport, and a percentage only means
 // a share when it is measured against a definite width.
+//
+// The spacing between panels is *this* element's, not the docks'. A dock that
+// pads itself pays the gutter twice wherever two of them meet — 0.5em of left
+// dock plus 0.5em of centre — so the seam between docks came out at double the
+// gap between two panels stacked in one of them. Owning both here is what makes
+// one number mean one distance everywhere on the surface.
 .workspace-row {
     grid-area: workspace;
     // The frame a maximized window is placed against, so that filling the
-    // workspace means exactly that and not covering the status bar too.
+    // workspace means exactly that and not covering the status bar too. It is
+    // the padding box that frames it, so a maximized window keeps the same
+    // margin from the edges as a docked one.
     position: relative;
     display: flex;
     flex-direction: row;
     align-items: stretch;
+    gap: $workspace-gap;
+    padding: $workspace-gap;
     min-width: 0;
     min-height: 0;
 }
@@ -116,10 +125,6 @@ h6 {
     align-items: stretch;
     min-width: 0;
     min-height: 0;
-}
-
-.contents {
-    padding: 1em;
 }
 
 .link {
@@ -186,8 +191,8 @@ h6 {
         cursor: pointer;
     }
 
-    @include block-variant($button-color, btn, $hover: true);
-    @include block-variants(btn, $hover: true);
+    @include block-variant($button-color, $hover: true);
+    @include block-variants($hover: true);
 
     &-input {
         background-color: $input-background;
@@ -196,16 +201,6 @@ h6 {
     @include on-mobile {
         height: $input-height-touch;
     }
-}
-
-.text-block {
-    display: block;
-
-    @include color-variants();
-
-    padding-left: $input-padding;
-    padding-right: $input-padding;
-    white-space: nowrap;
 }
 
 .text {
@@ -255,7 +250,16 @@ status {
 // buttons, so only the ends of the row are rounded.
 .window-tabs {
     display: flex;
+    // Never squashed by what is under it: the strip is measured to decide how
+    // far down the centre's drop region reaches, so a row that gave up height to
+    // a tall panel would be a target that shrank as the window it names grew.
+    flex: 0 0 auto;
     flex-direction: row;
+
+    // Dragged like the titlebar it stands in for, so it says so the same way.
+    > .tab {
+        cursor: grab;
+    }
 
     > .tab:not(:first-child) {
         border-top-left-radius: 0 !important;
@@ -336,5 +340,5 @@ status {
     font-size: 1.2em;
     font-weight: bold;
     text-align: center;
-    @include block-variants(banner);
+    @include block-variants();
 }

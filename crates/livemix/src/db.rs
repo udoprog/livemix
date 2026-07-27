@@ -824,7 +824,7 @@ impl Db {
                     }
                 }
                 ClientEvent::SessionRemoved(id) => ops.push(Op::RemoveSession(id)),
-                ClientEvent::PluginsChanged(host) => {
+                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
                     // A structural change re-states the whole chain rather than
                     // a delta: a chain is a handful of rows, and re-stating it
                     // is what keeps `ord` consistent after a reorder without

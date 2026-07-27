@@ -39,76 +39,33 @@ use crate::config::{self, Config};
 use super::spectra::SpectraFrame;
 use super::{ClientEvent, ClientNotify, SharedClient, client};
 
-/// Renumber a chain so a plugin's stored order matches its position.
-///
 /// Order is a position in the host's whole chain, not within one of its two
 /// halves: the insertion point is what splits them when processing, so a single
 /// sequence is enough to describe both and cannot get out of step with itself.
-fn renumber(chain: &mut [Plugin]) {
-    for (index, plugin) in chain.iter_mut().enumerate() {
-        plugin.order = index as u32;
-    }
-}
-
-/// Put a plugin in one of the visible gaps around the fader.
 ///
-/// `position` addresses a gap in the chain before the dragged plugin is
-/// removed. Moving an item toward the tail of its current side therefore needs
-/// one index taken back after removal.
-fn place_plugin(
-    chain: &mut Vec<Plugin>,
-    plugin_id: PluginId,
-    insertion: Insertion,
-    position: u32,
-) -> bool {
-    let Some(source) = chain.iter().position(|plugin| plugin.id == plugin_id) else {
-        return false;
-    };
-
-    let source_insertion = chain[source].insertion.to_chain();
-    let source_position = chain[..source]
-        .iter()
-        .filter(|plugin| plugin.insertion.to_chain() == source_insertion)
-        .count();
-    let mut target_position = usize::try_from(position).unwrap_or(usize::MAX);
-
-    if source_insertion == insertion && source_position < target_position {
-        target_position = target_position.saturating_sub(1);
+/// Arranging one is `api::place_plugin` rather than anything here, because the
+/// frontend rearranges its own copy of a chain by the same rules as it sends a
+/// move — see `api::ChainPlugin`.
+impl api::ChainPlugin for Plugin {
+    #[inline]
+    fn plugin_id(&self) -> PluginId {
+        self.id
     }
 
-    if source_insertion == insertion && source_position == target_position {
-        return false;
+    #[inline]
+    fn insertion(&self) -> Insertion {
+        self.insertion
     }
 
-    let mut plugin = chain.remove(source);
-    plugin.insertion = insertion;
+    #[inline]
+    fn set_insertion(&mut self, insertion: Insertion) {
+        self.insertion = insertion;
+    }
 
-    let destination = chain
-        .iter()
-        .enumerate()
-        .filter(|(_, plugin)| plugin.insertion.to_chain() == insertion)
-        .nth(target_position)
-        .map(|(index, _)| index)
-        .or_else(|| {
-            chain
-                .iter()
-                .rposition(|plugin| plugin.insertion.to_chain() == insertion)
-                .map(|index| index + 1)
-        })
-        .unwrap_or_else(|| {
-            if insertion.is_post_fader() {
-                chain.len()
-            } else {
-                chain
-                    .iter()
-                    .position(|plugin| plugin.insertion.is_post_fader())
-                    .unwrap_or(chain.len())
-            }
-        });
-
-    chain.insert(destination, plugin);
-    renumber(chain);
-    true
+    #[inline]
+    fn set_order(&mut self, order: u32) {
+        self.order = order;
+    }
 }
 
 #[derive(Default)]
@@ -313,6 +270,17 @@ impl<'a> SharedState<'a> {
     #[inline]
     fn notify(&self, event: ClientEvent) {
         self.inner.notify(self.origin, event);
+    }
+
+    /// Report a change to every client, including whoever asked for it.
+    ///
+    /// For the part of a request livemix decides by itself: the identity it
+    /// gives a thing that has just been created. Nobody can be holding a newer
+    /// copy of that, so there is nothing for the report to arrive over the top
+    /// of — and the client that asked has no other way of learning it.
+    #[inline]
+    fn notify_created(&self, event: ClientEvent) {
+        self.inner.notify(ChannelId::NONE, event);
     }
 
     /// Get application-level JSON configuration.
@@ -745,13 +713,17 @@ impl<'a> SharedState<'a> {
         );
 
         drop(ports);
-        self.notify(ClientEvent::PortUpdated(port_id));
+
+        // Reported to whoever asked as well; see `notify_created`. The name is
+        // as much livemix's to decide as the identifier, so a client cannot have
+        // put this strip on screen for itself.
+        self.notify_created(ClientEvent::PortUpdated(port_id));
 
         // The name, channel and colours are configuration rather than columns,
         // so they are stated as such, the same way a later edit to any of them
         // will be.
         for field in ConfigField::PORT {
-            self.notify(ClientEvent::PortConfigChanged(port_id, field.key()));
+            self.notify_created(ClientEvent::PortConfigChanged(port_id, field.key()));
         }
     }
 
@@ -1134,10 +1106,12 @@ impl<'a> SharedState<'a> {
         buses.insert(bus_id, Bus::new(bus_id, order, name, kind));
 
         drop(buses);
-        self.notify(ClientEvent::BusUpdated(bus_id));
+
+        // See `add_port`.
+        self.notify_created(ClientEvent::BusUpdated(bus_id));
 
         for field in ConfigField::BUS {
-            self.notify(ClientEvent::BusConfigChanged(bus_id, field.key()));
+            self.notify_created(ClientEvent::BusConfigChanged(bus_id, field.key()));
         }
     }
 
@@ -1366,14 +1340,19 @@ impl<'a> SharedState<'a> {
             return;
         }
 
+        let plugin_id = PluginId::random();
+
         {
             let mut plugins = self.inner.plugins.lock();
             let chain = plugins.entry(host).or_default();
             let order = chain.len() as u32;
-            chain.push(Plugin::new(PluginId::random(), kind, insertion, order));
+            chain.push(Plugin::new(plugin_id, kind, insertion, order));
         }
 
-        self.notify(ClientEvent::PluginsChanged(host));
+        // An append moves nothing else in the chain, so the one new plugin is
+        // the whole of the change. See `ClientEvent::PluginAdded` for why it is
+        // reported back to whoever asked, unlike everything else here.
+        self.notify_created(ClientEvent::PluginAdded(host, plugin_id));
     }
 
     /// Remove a plugin, and with it everything stored for it.
@@ -1390,7 +1369,7 @@ impl<'a> SharedState<'a> {
             };
 
             chain.remove(position);
-            renumber(chain);
+            api::renumber_chain(chain);
         }
 
         // The removal has to land before the chain is re-stated, or persistence
@@ -1414,7 +1393,7 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            place_plugin(chain, plugin_id, insertion.to_chain(), position)
+            api::place_plugin(chain, plugin_id, insertion.to_chain(), position)
         };
 
         if changed {
@@ -2811,9 +2790,9 @@ impl Health {
 
 #[cfg(test)]
 mod tests {
-    use api::{ConfigValue, Insertion, MeterLevels, PluginId, PluginKind};
+    use api::{ConfigValue, Insertion, MeterLevels, PluginId, PluginKind, place_plugin};
 
-    use super::{AtomicMeter, AtomicState, Plugin, State, place_plugin};
+    use super::{AtomicMeter, AtomicState, Plugin, State};
     use crate::plugins::ConfigKey;
 
     #[test]

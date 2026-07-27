@@ -107,12 +107,6 @@ input {
     @include helped;
 }
 
-// A field with nothing to name takes the whole width rather than leaving an
-// empty column beside it.
-.form-field.form-wide > * {
-    grid-column: 1 / -1;
-}
-
 // A hint about the form as a whole rather than about one field.
 .form > .form-hint {
     grid-column: 1 / -1;

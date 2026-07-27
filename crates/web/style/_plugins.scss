@@ -24,11 +24,6 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
 
-    .plugin-slots {
-        flex-direction: row;
-        flex-wrap: wrap;
-    }
-
     // A row of slots across the top is as much of the window as it needs; what
     // is being edited gets the rest.
     .plugin-chains {

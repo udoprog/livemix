@@ -50,16 +50,6 @@ td, .table-cell {
     & > * {
         vertical-align: middle;
     }
-
-    .input-grid {
-        width: 2em;
-        height: 2em;
-    }
-}
-
-.table-fill {
-    display: table-cell;
-    width: 100%;
 }
 
 // Icon-based connection toggle (`Toggle` component) used in the patchbay

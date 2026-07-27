@@ -41,7 +41,17 @@
     }
 }
 
-@mixin colorize($color, $hover: false) {
+// The four things a control can be saying, named once. Both sets of variants
+// below are the same four in the same order; spelling them out twice was two
+// lists to keep in step and two places for one of them to be missing a colour.
+$variants: (
+    'success': $success-color,
+    'danger': $danger-color,
+    'warning': $warning-color,
+    'primary': $primary-color,
+);
+
+@mixin colorize($color) {
     color: $color;
 
     &.active {
@@ -50,8 +60,8 @@
     }
 }
 
-@mixin block-variant($color, $base, $hover: false) {
-    @include colorize($color, $hover: $hover);
+@mixin block-variant($color, $hover: false) {
+    @include colorize($color);
 
     @if $hover {
         &:not(.disabled):not(.active):hover {
@@ -61,52 +71,20 @@
 
     background-color: color.scale($color, $lightness: -70%);
     border-width: 0;
+}
 
-    @keyframes #{$base}-blink {
-        to {
-            color: $color;
-            background-color: color.scale($color, $lightness: -70%);
+@mixin block-variants($hover: false) {
+    @each $name, $color in $variants {
+        &-#{$name} {
+            @include block-variant($color, $hover: $hover);
         }
     }
-
-    &.active.blink-active {
-        animation: #{$base}-blink 1s steps(2, jump-none) 2;
-        -webkit-animation: #{$base}-blink 1s steps(2, jump-none) 2;
-    }
 }
 
-@mixin block-variants($base, $hover: false) {
-    &-success {
-        @include block-variant($success-color, #{$base}-success, $hover: $hover);
-    }
-
-    &-danger {
-        @include block-variant($danger-color, #{$base}-danger, $hover: $hover);
-    }
-
-    &-warning {
-        @include block-variant($warning-color, #{$base}-warning, $hover: $hover);
-    }
-
-    &-primary {
-        @include block-variant($primary-color, #{$base}-primary, $hover: $hover);
-    }
-}
-
-@mixin color-variants($hover: false) {
-    &-success {
-        @include colorize($success-color, $hover: $hover);
-    }
-
-    &-danger {
-        @include colorize($danger-color, $hover: $hover);
-    }
-
-    &-warning {
-        @include colorize($warning-color, $hover: $hover);
-    }
-
-    &-primary {
-        @include colorize($primary-color, $hover: $hover);
+@mixin color-variants() {
+    @each $name, $color in $variants {
+        &-#{$name} {
+            @include colorize($color);
+        }
     }
 }

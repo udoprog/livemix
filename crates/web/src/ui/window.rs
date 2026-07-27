@@ -160,7 +160,7 @@ impl DockSide {
     }
 
     /// Whether a drag at this point over the workspace is asking to be docked
-    /// here, given how far in from this dock's edge `band` reaches.
+    /// here, given how far in from this dock's edges the drop region reaches.
     ///
     /// Measured against the workspace rather than against the dock's own box, so
     /// that a dock which is not on screen can still be aimed at without a drag
@@ -175,15 +175,29 @@ impl DockSide {
     /// the sides do not need to be narrow: each takes the entire strip it
     /// occupies, so a window is dropped into one by pulling it roughly over
     /// where it is going rather than all the way to the edge of the screen.
-    fn contains_pointer(self, rect: &web_sys::DomRect, x: f64, y: f64, band: f64) -> bool {
+    ///
+    /// The centre's two edges are not alike, which is why there are two numbers:
+    /// `near` is its top, where a tabbed centre reaches all the way down past
+    /// its tab strip, since a row of tabs is a thing to aim at and hitting it
+    /// should not mean hitting a hairline above it. `far` is its bottom, which
+    /// has nothing to aim at and stays the bare deadzone edge. A side dock has
+    /// one edge and uses `near` for it.
+    fn contains_pointer(
+        self,
+        rect: &web_sys::DomRect,
+        x: f64,
+        y: f64,
+        near: f64,
+        far: f64,
+    ) -> bool {
         if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() {
             return false;
         }
 
         match self {
-            DockSide::Left => x <= rect.left() + band,
-            DockSide::Right => x >= rect.right() - band,
-            DockSide::Center => y <= rect.top() + band || y >= rect.bottom() - band,
+            DockSide::Left => x <= rect.left() + near,
+            DockSide::Right => x >= rect.right() - near,
+            DockSide::Center => y <= rect.top() + near || y >= rect.bottom() - far,
         }
     }
 }
@@ -769,6 +783,18 @@ impl Default for DecodedLayout {
     }
 }
 
+/// What a drag was taken hold of by, which is what the window hangs from while
+/// it is being dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragFrom {
+    /// The window's own titlebar, so the pointer keeps its place in the window.
+    Titlebar,
+    /// A tab in the centre's row. The window a tab names is usually *not* the
+    /// one showing, so there is no panel of its own to take an offset from — and
+    /// the tab is what was taken hold of, so it is what the window follows from.
+    Tab,
+}
+
 /// An in-progress titlebar drag.
 #[derive(Debug, Clone, Copy)]
 struct Drag {
@@ -782,6 +808,11 @@ struct Drag {
     start_y: f64,
     /// A docked titlebar only pops out once the pointer actually moves.
     undock: bool,
+    /// Whether this has become a drag rather than a press being held. What is
+    /// shown *for* a drag — the centre's tabs standing out as a target — must not
+    /// flash on every click of a titlebar, and a press that never moves is a
+    /// click.
+    moved: bool,
 }
 
 /// The edge or corner being used to resize a floating window.
@@ -863,6 +894,17 @@ fn default_dock_percent() -> f64 {
 /// How far in from its edge the centre offers itself as a drop, and the floor
 /// under a side dock's own strip. See [`DockSide::contains_pointer`].
 const DOCK_EDGE: f64 = 36.0;
+
+/// How far in from its edge a side dock that is holding nothing offers itself.
+///
+/// A dock is aimed at over the whole strip it occupies, which is right for one
+/// that is on screen and wrong for one that is not: an empty dock occupies
+/// nothing, and letting it go on claiming its stored share means a fifth of the
+/// viewport that a centre window cannot be dragged across, reserved for a panel
+/// that is not there. Its own edge is enough to aim at, and generous enough to
+/// hit — where `DOCK_EDGE` is a deadzone boundary to be crossed, this is a
+/// target to be arrived at.
+const EMPTY_DOCK_EDGE: f64 = 128.0;
 
 /// The most of the viewport a window is given the first time it is popped out.
 ///
@@ -1163,13 +1205,16 @@ fn dock_window_at(
     ui.minimized = false;
 }
 
-/// Select an insertion position from the vertical midpoints of the docked
-/// windows, which makes the top and bottom half of each panel target the gap on
-/// that side.
-fn dock_insertion_index(pointer_y: f64, midpoints: &[f64]) -> usize {
+/// Select an insertion position from the midpoints of what is already in a
+/// dock, which makes each half of a thing target the gap on that side.
+///
+/// The measurement is one-dimensional and the caller says which dimension: down
+/// the panels for a dock that stacks them, across the tabs for the centre, which
+/// is a row.
+fn dock_insertion_index(pointer: f64, midpoints: &[f64]) -> usize {
     midpoints
         .iter()
-        .position(|midpoint| pointer_y < *midpoint)
+        .position(|midpoint| pointer < *midpoint)
         .unwrap_or(midpoints.len())
 }
 
@@ -1232,8 +1277,9 @@ pub(crate) enum Msg {
     SetRtaAttack(Attack),
     /// Persist the main analyzer's falling-bar speed.
     SetRtaRelease(Release),
-    /// Begin dragging a window from its titlebar. Docked windows pop out first.
-    DragStart(WindowId, MouseEvent),
+    /// Begin dragging a window from its titlebar or its tab. Docked windows pop
+    /// out first.
+    DragStart(WindowId, DragFrom, MouseEvent),
     /// Update the dragged window's position.
     DragMove(MouseEvent),
     /// Finish the current drag. `true` allows dropping into the active dock
@@ -1331,6 +1377,11 @@ pub(crate) struct WindowManager {
     windows: HashMap<WindowId, WinUi>,
     /// DOM roots used to measure a window's docked box.
     window_refs: RefCell<HashMap<WindowId, NodeRef>>,
+    /// The centre's tabs, used to measure where across the row a drop lands.
+    tab_refs: RefCell<HashMap<WindowId, NodeRef>>,
+    /// The tab strip itself, which is both how far down the centre's drop region
+    /// reaches and whether there is a row to read a position across at all.
+    tabs_ref: NodeRef,
     /// The workspace row, which is what a title drag is hit-tested against. The
     /// docks themselves are not: an empty one is not on screen, and it still has
     /// to be possible to aim at.
@@ -1390,6 +1441,10 @@ impl WindowManager {
         self.window_refs.borrow_mut().entry(id).or_default().clone()
     }
 
+    fn tab_ref(&self, id: WindowId) -> NodeRef {
+        self.tab_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
     /// The share of the viewport a dock is drawn at, if it has one of its own.
     fn dock_width(&self, side: DockSide) -> Option<f64> {
         Some(self.dock_widths[side.width_index()?])
@@ -1429,31 +1484,85 @@ impl WindowManager {
         let row = self.row_ref.cast::<HtmlElement>()?;
         let rect = row.get_bounding_client_rect();
 
+        // The centre's tab strip, when it has one. It answers two questions at
+        // once — how far down the centre's drop region reaches, and whether
+        // there is a row to read a position across — so it is measured here and
+        // its presence is what the rest of this reads "tabbed" off. That is the
+        // arrangement actually on screen rather than a second statement of the
+        // condition that put it there.
+        let tabs = self
+            .tabs_ref
+            .cast::<HtmlElement>()
+            .map(|el| el.get_bounding_client_rect())
+            // A ref outlives the element it was set on, and a node that has been
+            // taken out of the document measures zero. Taking up room is what
+            // says the strip is still there to be aimed at.
+            .filter(|tabs| tabs.height() > 0.0);
+
         let side = DockSide::HIT_ORDER.into_iter().find(|side| {
-            // A side dock is aimed at over the whole strip it occupies; the
-            // centre only over an edge, which is what leaves the middle of the
-            // screen free to drag through. Never less than `DOCK_EDGE`, so a
-            // dock dragged down to nothing can still be dropped into.
-            let band = match side.width_index() {
+            // A side dock holding something is aimed at over the whole strip it
+            // occupies; the centre only over an edge, which is what leaves the
+            // middle of the screen free to drag through. Never less than
+            // `DOCK_EDGE`, so a dock dragged down to nothing can still be
+            // dropped into.
+            //
+            // An empty side dock claims only its edge; see `EMPTY_DOCK_EDGE`.
+            // The window being dragged does not count as holding it, so pulling
+            // the last panel out of a dock hands the room back at once rather
+            // than leaving its share reserved for the rest of the drag.
+            //
+            // A tabbed centre reaches down past its tabs instead: the whole row
+            // is the target, and which tab a drop lands beside is said by the
+            // ghost tab rather than by having to hit a band above them.
+            let near = match side.width_index() {
+                Some(_) if self.docked_window_ids(*side, Some(dragged)).is_empty() => {
+                    EMPTY_DOCK_EDGE
+                }
                 Some(index) => (rect.width() * self.dock_widths[index] / 100.0).max(DOCK_EDGE),
-                None => DOCK_EDGE,
+                None => tabs.as_ref().map_or(DOCK_EDGE, |tabs| {
+                    (tabs.bottom() - rect.top()).max(DOCK_EDGE)
+                }),
             };
 
-            side.contains_pointer(&rect, x, y, band)
+            side.contains_pointer(&rect, x, y, near, DOCK_EDGE)
         })?;
 
-        let midpoints = self
-            .docked_window_ids(side, Some(dragged))
-            .into_iter()
-            .filter_map(|id| {
-                self.window_ref(id).cast::<HtmlElement>().map(|window| {
-                    let rect = window.get_bounding_client_rect();
-                    rect.top() + rect.height() / 2.0
-                })
-            })
-            .collect::<Vec<_>>();
+        // In the same order as the tabs and panels are rendered, and without the
+        // window being dragged, which is exactly what is on screen to drop
+        // between while a drag is in progress.
+        let ids = self.docked_window_ids(side, Some(dragged));
 
-        Some((side, dock_insertion_index(y, &midpoints)))
+        // A tabbed centre is a row, so the position is read across it. Reading
+        // it down the panels would be reading it against the one window showing,
+        // which is a whole dock's worth of height and says nothing about where
+        // in a row of tabs the drop goes.
+        let index = if side == DockSide::Center && tabs.is_some() {
+            let midpoints = ids
+                .into_iter()
+                .filter_map(|id| {
+                    self.tab_ref(id).cast::<HtmlElement>().map(|tab| {
+                        let rect = tab.get_bounding_client_rect();
+                        rect.left() + rect.width() / 2.0
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            dock_insertion_index(x, &midpoints)
+        } else {
+            let midpoints = ids
+                .into_iter()
+                .filter_map(|id| {
+                    self.window_ref(id).cast::<HtmlElement>().map(|window| {
+                        let rect = window.get_bounding_client_rect();
+                        rect.top() + rect.height() / 2.0
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            dock_insertion_index(y, &midpoints)
+        };
+
+        Some((side, index))
     }
 
     /// The size a window asks for when it is popped out.
@@ -1600,7 +1709,8 @@ impl WindowManager {
         let on_minimize = link.callback(move |_| Msg::Minimize(id));
         let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
         let on_close = link.callback(move |_| Msg::Close(id));
-        let on_drag_start = link.callback(move |e: MouseEvent| Msg::DragStart(id, e));
+        let on_drag_start =
+            link.callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
 
         let body = match id {
             WindowId::Mix => html! {
@@ -1942,6 +2052,8 @@ impl Component for WindowManager {
             viewport_listener: None,
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
+            tab_refs: RefCell::new(HashMap::new()),
+            tabs_ref: NodeRef::default(),
             row_ref: NodeRef::default(),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
             layout_payload: None,
@@ -2216,7 +2328,7 @@ impl Component for WindowManager {
                 self.persist_layout();
                 true
             }
-            Msg::DragStart(id, e) => {
+            Msg::DragStart(id, from, e) => {
                 self.remember_docked_geometry(id);
                 let ui = self.ui(id);
 
@@ -2230,8 +2342,16 @@ impl Component for WindowManager {
                 let (origin_x, origin_y) = if ui.floating {
                     (ui.x, ui.y)
                 } else {
-                    self.window_ref(id)
-                        .cast::<HtmlElement>()
+                    // What was taken hold of, not what it names: a background
+                    // tab's window is not on screen at all, so measuring its
+                    // panel would be measuring a node that has been taken out of
+                    // the document and pinning the window to the corner.
+                    let held = match from {
+                        DragFrom::Titlebar => self.window_ref(id),
+                        DragFrom::Tab => self.tab_ref(id),
+                    };
+
+                    held.cast::<HtmlElement>()
                         .map(|el| {
                             let rect = el.get_bounding_client_rect();
                             (rect.left(), rect.top())
@@ -2246,12 +2366,13 @@ impl Component for WindowManager {
                     start_x: e.client_x() as f64,
                     start_y: e.client_y() as f64,
                     undock: !ui.floating,
+                    moved: false,
                 });
 
                 true
             }
             Msg::DragMove(e) => {
-                let Some(drag) = self.drag else {
+                let Some(mut drag) = self.drag else {
                     return false;
                 };
 
@@ -2268,6 +2389,14 @@ impl Component for WindowManager {
                     // Dragged out rather than pressed out, so the pointer says
                     // where it goes and only the size comes from the window.
                     ui = self.float_geometry(drag.id, ui);
+                }
+
+                // Past here it is a drag: either the pointer cleared the
+                // threshold, or the window was already floating and has just
+                // been moved.
+                if !drag.moved {
+                    drag.moved = true;
+                    self.drag = Some(drag);
                 }
 
                 let (viewport_width, viewport_height) = viewport_size();
@@ -2568,9 +2697,18 @@ impl Component for WindowManager {
                 // tabs come out for it even when there is only one so far: what a
                 // drop there does is add a tab, and that is where it should be seen
                 // about to happen.
+                //
+                // They stay out for the whole of a drag rather than only while it
+                // is over them, because the strip is the target: one that appears
+                // when aimed at and vanishes when missed is one whose region moves
+                // while it is being aimed for. The drag that shows it is often the
+                // strip's own tab being pulled out of it, which is what leaves a
+                // single window here.
                 let tabbed = side == DockSide::Center
                     && !present.is_empty()
-                    && (present.len() > 1 || dropping.is_some());
+                    && (present.len() > 1
+                        || dropping.is_some()
+                        || self.drag.is_some_and(|drag| drag.moved));
 
                 let front = tabbed
                     .then(|| present.iter().max_by_key(|(id, ui)| (ui.z, *id)))
@@ -2587,11 +2725,24 @@ impl Component for WindowManager {
 
                         let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Focus(id));
 
+                        // A tab is the window, so it is dragged like its
+                        // titlebar: the same drag, the same ghost tab saying
+                        // where it lands, and the same drop that would have
+                        // moved it to another dock moves it along this row
+                        // instead. Below the drag threshold nothing is pulled
+                        // out and the press is still just a press, which is what
+                        // leaves `onclick` doing what it did.
+                        let ondrag = ctx
+                            .link()
+                            .callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Tab, e));
+
                         tabs.push(html! {
                             <button
                                 type="button"
+                                ref={self.tab_ref(id)}
                                 class={classes!("tab", (front == Some(id)).then_some("active"))}
                                 aria-pressed={(front == Some(id)).to_string()}
+                                onmousedown={ondrag}
                                 {onclick}
                             >
                                 <span class={classes!("icon", id.icon())} aria-hidden="true" />
@@ -2604,7 +2755,7 @@ impl Component for WindowManager {
                         tabs.push(html! { <span class="tab tab-drop" /> });
                     }
 
-                    html! { <div class="window-tabs">{ for tabs }</div> }
+                    html! { <div class="window-tabs" ref={self.tabs_ref.clone()}>{ for tabs }</div> }
                 });
 
                 let nodes = present

@@ -981,6 +981,100 @@ impl Insertion {
     }
 }
 
+/// One plugin, as the chain-placement rules below see it.
+///
+/// Both ends of the wire arrange a chain: the server because it owns it, the
+/// client because it applies a move to its own copy as it sends it, the change
+/// never being reported back to whoever made it. Two implementations of the
+/// arithmetic would be a plugin that jumps when the server's word arrives, so
+/// there is one, here, and each end says only what its own plugin is.
+pub trait ChainPlugin {
+    fn plugin_id(&self) -> PluginId;
+    fn insertion(&self) -> Insertion;
+    fn set_insertion(&mut self, insertion: Insertion);
+    fn set_order(&mut self, order: u32);
+}
+
+/// Number a chain by its own order, which is what `ord` means.
+pub fn renumber_chain<P>(chain: &mut [P])
+where
+    P: ChainPlugin,
+{
+    for (index, plugin) in chain.iter_mut().enumerate() {
+        plugin.set_order(index as u32);
+    }
+}
+
+/// Put a plugin in one of the visible gaps around the fader.
+///
+/// `position` addresses a gap in the chain before the dragged plugin is
+/// removed. Moving an item toward the tail of its current side therefore needs
+/// one index taken back after removal.
+///
+/// Reports whether anything moved, so a move onto the gap a plugin already
+/// occupies costs nothing.
+pub fn place_plugin<P>(
+    chain: &mut Vec<P>,
+    plugin_id: PluginId,
+    insertion: Insertion,
+    position: u32,
+) -> bool
+where
+    P: ChainPlugin,
+{
+    let Some(source) = chain
+        .iter()
+        .position(|plugin| plugin.plugin_id() == plugin_id)
+    else {
+        return false;
+    };
+
+    let source_insertion = chain[source].insertion().to_chain();
+    let source_position = chain[..source]
+        .iter()
+        .filter(|plugin| plugin.insertion().to_chain() == source_insertion)
+        .count();
+    let mut target_position = usize::try_from(position).unwrap_or(usize::MAX);
+
+    if source_insertion == insertion && source_position < target_position {
+        target_position = target_position.saturating_sub(1);
+    }
+
+    if source_insertion == insertion && source_position == target_position {
+        return false;
+    }
+
+    let mut plugin = chain.remove(source);
+    plugin.set_insertion(insertion);
+
+    let destination = chain
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| plugin.insertion().to_chain() == insertion)
+        .nth(target_position)
+        .map(|(index, _)| index)
+        .or_else(|| {
+            chain
+                .iter()
+                .rposition(|plugin| plugin.insertion().to_chain() == insertion)
+                .map(|index| index + 1)
+        })
+        .unwrap_or_else(|| {
+            if insertion.is_post_fader() {
+                chain.len()
+            } else {
+                chain
+                    .iter()
+                    .position(|plugin| plugin.insertion().is_post_fader())
+                    .unwrap_or(chain.len())
+            }
+        });
+
+    chain.insert(destination, plugin);
+    renumber_chain(chain);
+    true
+}
+
 impl FromStr for Insertion {
     type Err = ();
 

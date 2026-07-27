@@ -419,7 +419,9 @@ async fn handler(
                         }
                     }
                 }
-                ClientEvent::PluginSettingChanged {
+                // Both name exactly one plugin, so both restate exactly one.
+                ClientEvent::PluginAdded(host, plugin_id)
+                | ClientEvent::PluginSettingChanged {
                     host, plugin_id, ..
                 } => {
                     let plugins = shared.plugins().lock();

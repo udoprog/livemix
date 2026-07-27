@@ -654,7 +654,9 @@ impl Component for App {
                         }
                     }
                     api::StateEvent::PluginRemoved(api::PluginRemovedEvent { host, id }) => {
-                        self.global.plugins().borrow_mut().remove(host, id);
+                        if !self.global.plugins().borrow_mut().remove(host, id) {
+                            return false;
+                        }
                     }
                     api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
                         key,

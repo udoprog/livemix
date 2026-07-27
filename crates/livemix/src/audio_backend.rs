@@ -1127,7 +1127,9 @@ impl Bridge {
 
                     bus_data.rebuild_routes();
                 }
-                ClientEvent::PluginsChanged(host) => attach.push(host),
+                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
+                    attach.push(host)
+                }
                 ClientEvent::PluginSettingChanged {
                     host,
                     plugin_id,
