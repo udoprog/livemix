@@ -3,23 +3,14 @@
 //! popover positioned just below the trigger and clamped to the viewport,
 //! revealed only once measured to avoid a first-frame flash.
 //!
-//! It is rendered into the document body through a portal rather than where it
-//! is written. `position: fixed` escapes an ancestor's *overflow*, but not an
-//! ancestor's **stacking context** — and a floating window is one, having both a
-//! position and a `z-index` of its own. A menu opened from inside a window was
-//! therefore painted within that window, so any other window in front of it
-//! covered the menu too, however high the menu's own `z-index` was. Under the
-//! body it competes with the windows directly, which is what its `z-index` was
-//! always written to mean.
-//!
-//! Contexts still reach the children: a portal moves where a node is *painted*,
-//! not where it sits in the component tree.
+//! It is drawn through the [`PortalHost`] rather than where it is written; see
+//! there for why, and for what a menu painted inside a window looks like.
 
-use web_sys::{Element, HtmlElement, MouseEvent};
+use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
-use crate::ui::popover;
+use crate::ui::{PortalHost, popover};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -52,6 +43,7 @@ pub(crate) struct ContextMenu {
     /// the body's own size, so a change here is the only thing that can shift it.
     placed: Option<(f64, f64)>,
     errors: ErrorSink,
+    portal: PortalHost,
 }
 
 impl Component for ContextMenu {
@@ -64,10 +56,16 @@ impl Component for ContextMenu {
             .context::<ErrorSink>(Callback::noop())
             .expect("Expected error sink in context");
 
+        let (portal, _) = ctx
+            .link()
+            .context::<PortalHost>(Callback::noop())
+            .expect("Expected portal host in context");
+
         Self {
             menu: NodeRef::default(),
             placed: None,
             errors,
+            portal,
         }
     }
 
@@ -133,17 +131,6 @@ impl Component for ContextMenu {
             </div>
         };
 
-        // Drawn in place if there is somehow no body to portal into: a menu in
-        // the wrong stacking order is still a menu, where none at all is a
-        // button that does nothing.
-        let Some(body) = body() else {
-            return menu;
-        };
-
-        create_portal(menu, body)
+        self.portal.draw(menu)
     }
-}
-
-fn body() -> Option<Element> {
-    Some(web_sys::window()?.document()?.body()?.into())
 }

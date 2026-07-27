@@ -23,8 +23,8 @@ use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, Listener, use_changes};
 use crate::ui::{
-    ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, Press, RoutingFilter,
-    SessionSelector, WindowId, WindowManager,
+    ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost, Press,
+    RoutingFilter, SessionSelector, WindowId, WindowManager,
 };
 
 use self::components::{
@@ -188,6 +188,8 @@ struct App {
     l10n: L10n,
     /// Where components send errors they cannot handle; shared through context.
     errors: ErrorSink,
+    /// Where every popover is drawn, decided once here; see `PortalHost`.
+    portal: PortalHost,
     onclearerror: Callback<()>,
     onsetlang: Callback<Locale>,
     /// Which of the windows that are opened by a press are open. View state, so
@@ -354,6 +356,7 @@ impl Component for App {
             samples: GlobalSamples::new(),
             l10n: L10n::new(l10n::load()),
             errors,
+            portal: PortalHost::body(),
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
             open_windows: Rc::new(BTreeSet::new()),
@@ -1169,6 +1172,7 @@ impl Component for App {
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<MeterConfig> context={self.meters}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
+                    <ContextProvider<PortalHost> context={self.portal.clone()}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<MixView> context={mix_view}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
@@ -1199,6 +1203,7 @@ impl Component for App {
                     </ContextProvider<L10n>>
                     </ContextProvider<MixView>>
                     </ContextProvider<OpenWindows>>
+                    </ContextProvider<PortalHost>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<MeterConfig>>
                 </ContextProvider<GlobalSamples>>

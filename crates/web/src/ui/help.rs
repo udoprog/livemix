@@ -6,11 +6,11 @@
 //! in the meantime. The sentence is therefore kept a hover away from the label
 //! it explains rather than set permanently under the control it applies to.
 
-use web_sys::{Element, HtmlElement};
+use web_sys::HtmlElement;
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
-use crate::ui::popover;
+use crate::ui::{PortalHost, popover};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -39,6 +39,7 @@ pub(crate) struct Help {
     /// itself writes, so comparing size avoids a re-place feedback loop.
     placed: Option<(f64, f64)>,
     errors: ErrorSink,
+    portal: PortalHost,
 }
 
 impl Help {
@@ -49,17 +50,13 @@ impl Help {
         self.hover || self.focus
     }
 
-    /// The bubble, rendered into the document body rather than beside the mark.
+    /// The bubble, drawn through the [`PortalHost`] rather than beside the mark.
     ///
-    /// Same reason [`crate::ui::ContextMenu`] is portaled: `position: fixed`
-    /// escapes an ancestor's overflow but not its *stacking context*, and a
-    /// floating window is one. A bubble clamped past the edge of the window it
-    /// belongs to would otherwise be painted underneath whatever window is in
-    /// front of that one, however high its own `z-index`.
-    ///
-    /// The placement is unaffected: `popover::place` writes its coordinates onto
-    /// the bubble's own style, so nothing about them is inherited from where the
-    /// bubble used to sit.
+    /// A bubble clamped past the edge of the window it belongs to would
+    /// otherwise be painted underneath whatever window is in front of that one;
+    /// see `PortalHost` for why. The placement is unaffected either way:
+    /// `popover::place` writes its coordinates onto the bubble's own style, so
+    /// none of them are inherited from where the bubble sits.
     fn bubble(&self, text: &AttrValue) -> Html {
         if !self.open() {
             return Html::default();
@@ -71,18 +68,8 @@ impl Help {
             </span>
         };
 
-        // Drawn in place if there is somehow no body to portal into; see
-        // `ContextMenu`.
-        let Some(body) = body() else {
-            return bubble;
-        };
-
-        create_portal(bubble, body)
+        self.portal.draw(bubble)
     }
-}
-
-fn body() -> Option<Element> {
-    Some(web_sys::window()?.document()?.body()?.into())
 }
 
 impl Component for Help {
@@ -95,6 +82,11 @@ impl Component for Help {
             .context::<ErrorSink>(Callback::noop())
             .expect("Expected error sink in context");
 
+        let (portal, _) = ctx
+            .link()
+            .context::<PortalHost>(Callback::noop())
+            .expect("Expected portal host in context");
+
         Self {
             anchor: NodeRef::default(),
             bubble: NodeRef::default(),
@@ -102,6 +94,7 @@ impl Component for Help {
             focus: false,
             placed: None,
             errors,
+            portal,
         }
     }
 

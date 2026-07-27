@@ -493,6 +493,47 @@ impl WindowId {
         }
     }
 
+    /// A stable identity for the virtual DOM.
+    ///
+    /// Without one, Yew reconciles a list of windows *by position*: a dock whose
+    /// contents shift — the centre changing which tab is up, a drop slot
+    /// appearing mid-drag, a window being minimized — has every window after the
+    /// change diffed against a different window's markup, and the whole run
+    /// re-rendered to sort it out. Keyed, each is matched against itself and the
+    /// ones that did not move are left alone.
+    ///
+    /// Derived from the identity rather than from a counter, because that is
+    /// exactly what has to be stable across renders: two routing windows on
+    /// different parts of the graph are different windows and must not be
+    /// reconciled against each other.
+    fn key(self) -> String {
+        match self {
+            WindowId::Mix => "mix".to_owned(),
+            WindowId::Rta => "rta".to_owned(),
+            WindowId::Settings => "settings".to_owned(),
+            WindowId::Config => "config".to_owned(),
+            WindowId::Graph(graph) => format!(
+                "graph:{}:{}",
+                match graph.direction {
+                    Direction::Input => "in",
+                    Direction::Output => "out",
+                },
+                graph.port,
+            ),
+            WindowId::Routing(filter) => format!(
+                "routing:{}:{}:{}",
+                filter.from,
+                filter.to,
+                match filter.bus {
+                    Some(bus) => bus.to_string(),
+                    None => String::new(),
+                },
+            ),
+            WindowId::Plugins(ChainHost::Port { id }) => format!("plugins:port:{id}"),
+            WindowId::Plugins(ChainHost::Bus { id }) => format!("plugins:bus:{id}"),
+        }
+    }
+
     /// The same window showing everything, when this one is showing a part.
     ///
     /// `None` for a window that is not filtered — either because it already
@@ -1658,6 +1699,22 @@ pub(crate) struct WindowManager {
     window_refs: RefCell<HashMap<WindowId, NodeRef>>,
     /// The centre's tabs, used to measure where across the row a drop lands.
     tab_refs: RefCell<HashMap<WindowId, NodeRef>>,
+    /// Callbacks handed down to window bodies, made once and reused.
+    ///
+    /// A `Callback` compares by pointer identity, so one built fresh in `view`
+    /// is a prop that never equals its predecessor — and a child whose props
+    /// "changed" re-renders. Built per render, focusing one window re-rendered
+    /// the analyzer, the settings and every plugin editor on screen, none of
+    /// which had been given anything new. Built once, an untouched window stays
+    /// untouched.
+    ///
+    /// The plugin editors are keyed by host, since what their callback carries
+    /// is which host it belongs to; the rest are one apiece.
+    plugin_selects: RefCell<HashMap<ChainHost, Callback<Option<PluginId>>>>,
+    on_rta_attack: Callback<Attack>,
+    on_rta_release: Callback<Release>,
+    on_settings_tab: Callback<SettingsTab>,
+    on_reset_layout: Callback<()>,
     /// The tab strip itself, which is both how far down the centre's drop region
     /// reaches and whether there is a row to read a position across at all.
     tabs_ref: NodeRef,
@@ -1722,6 +1779,21 @@ impl WindowManager {
 
     fn tab_ref(&self, id: WindowId) -> NodeRef {
         self.tab_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    /// One host's plugin editor's selection callback, made once. Memoised the
+    /// same way the node refs are, and for the same reason: what a render hands
+    /// down has to be the same thing it handed down last time, or the child
+    /// reads it as news. See `plugin_selects`.
+    fn plugin_select(&self, ctx: &Context<Self>, host: ChainHost) -> Callback<Option<PluginId>> {
+        self.plugin_selects
+            .borrow_mut()
+            .entry(host)
+            .or_insert_with(|| {
+                ctx.link()
+                    .callback(move |plugin| Msg::SelectPlugin(host, plugin))
+            })
+            .clone()
     }
 
     /// The share of the viewport a dock is drawn at, if it has one of its own.
@@ -2042,12 +2114,14 @@ impl WindowManager {
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
+            // Every callback below is cloned rather than made: see
+            // `plugin_selects` for what building one here costs.
             WindowId::Rta => html! {
                 <Rta
                     attack={Some(self.rta_attack)}
                     release={Some(self.rta_release)}
-                    onattack={link.callback(Msg::SetRtaAttack)}
-                    onrelease={link.callback(Msg::SetRtaRelease)}
+                    onattack={self.on_rta_attack.clone()}
+                    onrelease={self.on_rta_release.clone()}
                 />
             },
             WindowId::Settings => html! {
@@ -2055,8 +2129,8 @@ impl WindowManager {
                     tab={self.settings_tab}
                     meters={ctx.props().meters}
                     graph={ctx.props().graph}
-                    ontab={link.callback(Msg::SetSettingsTab)}
-                    onresetlayout={link.callback(|()| Msg::ResetLayout)}
+                    ontab={self.on_settings_tab.clone()}
+                    onresetlayout={self.on_reset_layout.clone()}
                 />
             },
             WindowId::Plugins(host) => {
@@ -2065,7 +2139,7 @@ impl WindowManager {
                 // somebody naming an effect *now*, where the remembered one is
                 // only what was named last time.
                 let focus = self.open_windows.focus_of(host).or(ui.selected);
-                let onselect = link.callback(move |plugin| Msg::SelectPlugin(host, plugin));
+                let onselect = self.plugin_select(ctx, host);
                 html! { <Plugins {host} {focus} {onselect} /> }
             }
             // One window aimed at one strip at a time. It can be open with
@@ -2169,7 +2243,7 @@ impl WindowManager {
         });
 
         html! {
-            <div {class} style={style} ref={self.window_ref(id)} onmousedown={on_focus}>
+            <div key={id.key()} {class} style={style} ref={self.window_ref(id)} onmousedown={on_focus}>
                 <div class="window-title" onmousedown={on_drag_start}>
                     <span class={classes!("icon", id.icon())} aria-hidden="true" />
                     <span class="window-title-text">{self.window_title(id)}</span>
@@ -2425,7 +2499,7 @@ impl WindowManager {
         });
 
         html! {
-            <div class="window window-minimized" ref={self.window_ref(id)}>
+            <div key={id.key()} class="window window-minimized" ref={self.window_ref(id)}>
                 <div class="window-title" onclick={on_restore} title={self.l10n.text("window-expand")}>
                     <span class={classes!("icon", id.icon())} aria-hidden="true" />
                     <span class="window-title-text">{self.window_title(id)}</span>
@@ -2543,6 +2617,11 @@ impl Component for WindowManager {
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
+            plugin_selects: RefCell::new(HashMap::new()),
+            on_rta_attack: link.callback(Msg::SetRtaAttack),
+            on_rta_release: link.callback(Msg::SetRtaRelease),
+            on_settings_tab: link.callback(Msg::SetSettingsTab),
+            on_reset_layout: link.callback(|()| Msg::ResetLayout),
             tabs_ref: NodeRef::default(),
             row_ref: NodeRef::default(),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
@@ -3386,14 +3465,18 @@ impl Component for WindowManager {
 
                 for (index, node) in nodes.into_iter().enumerate() {
                     if slots == Some(index) {
-                        with_slots.push(html! { <div class="window-dock-drop-slot" /> });
+                        with_slots.push(html! {
+                            <div key="drop-slot" class="window-dock-drop-slot" />
+                        });
                     }
 
                     with_slots.push(node);
                 }
 
                 if slots.is_some_and(|index| index >= count) {
-                    with_slots.push(html! { <div class="window-dock-drop-slot" /> });
+                    with_slots.push(html! {
+                            <div key="drop-slot" class="window-dock-drop-slot" />
+                        });
                 }
 
                 // The dock the window was lifted out of keeps its room for the

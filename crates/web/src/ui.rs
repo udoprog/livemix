@@ -1,5 +1,8 @@
 mod popover;
 
+mod portal;
+pub(crate) use self::portal::PortalHost;
+
 mod context_menu;
 pub(crate) use self::context_menu::ContextMenu;
 
