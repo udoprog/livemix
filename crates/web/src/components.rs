@@ -20,7 +20,7 @@ mod toggle;
 pub(crate) use self::toggle::Toggle;
 
 mod links;
-pub(crate) use self::links::{ButtonLink, PortLink};
+pub(crate) use self::links::PortLink;
 
 mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};

@@ -113,7 +113,6 @@ slider {
     >controls {
         display: flex;
         flex-direction: row;
-        background-color: $input-background;
         gap: 0.125em;
 
         $height: round(calc(($knob-width * $slider-base-height) / $slider-base-width));
@@ -143,7 +142,7 @@ slider {
 
             vertical-align: bottom;
 
-            background-color: $input-background;
+            background-color: transparent;
             background-image: url('/assets/notches.svg');
             background-repeat: no-repeat;
             background-position-x: center;
@@ -190,6 +189,28 @@ slider {
         height: $input-height;
         border-radius: $border-radius;
         user-select: none;
+    }
+
+    // Taking the strip off the surface. Only there while the surface is
+    // unlocked, and drawn in the danger colour throughout rather than only on
+    // hover: it is the one control on a strip that does not change the mix but
+    // ends it, and it sits at the top, a whole strip's height away from the
+    // fader and the mutes that get used.
+    remove {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: $input-height;
+        border-radius: $border-radius;
+        user-select: none;
+        cursor: pointer;
+
+        @include block-variant($danger-color, $hover: true);
+
+        > .icon {
+            height: 60%;
+            --icon-color: currentColor;
+        }
     }
 
     // Mute and solo are read as a pair, so they are drawn as one: two halves of

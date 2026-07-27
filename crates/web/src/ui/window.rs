@@ -47,6 +47,7 @@ use crate::components::{
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
+use crate::ui::ContextMenu;
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
@@ -347,6 +348,12 @@ impl OpenWindows {
     #[inline]
     fn asked_for(&self) -> Option<WindowId> {
         self.shown
+    }
+
+    /// Make any press on a window, for a caller that already knows which.
+    #[inline]
+    fn press(&self, id: WindowId, press: Press) {
+        self.press.emit((id, press));
     }
 
     /// Replace one window with another, in its place. See [`Press::Retarget`].
@@ -1514,10 +1521,15 @@ pub(crate) enum Msg {
     SetSettingsTab(SettingsTab),
     /// Remember which effect a host's plugin window is editing.
     SelectPlugin(ChainHost, Option<PluginId>),
-    /// Point the edit window at a strip, or at nothing.
-    AimConfig(Option<ConfigTarget>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
     Retarget(WindowId, WindowId),
+    /// Any press this manager makes on a window, forwarded as-is.
+    Press(WindowId, Press),
+    /// Open or dismiss the confirmation for deleting what the edit window is
+    /// aimed at.
+    ArmRemove(bool),
+    /// Delete what the edit window is aimed at, having been asked twice.
+    RemoveTarget,
     /// A press that was handled by being ignored — a middle click on a tab,
     /// which must not become a drag.
     Nothing,
@@ -1633,6 +1645,11 @@ pub(crate) struct WindowManager {
     /// same reason as the settings page: it is what that window is *showing*,
     /// and a session is meant to put the surface back as it was left.
     config_target: Option<ConfigTarget>,
+    /// Whether the edit window is asking whether to delete what it is aimed at.
+    /// Never stored: a question in flight is not part of an arrangement.
+    confirm_remove: bool,
+    /// The button that question hangs off, measured to place the menu.
+    remove_anchor: NodeRef,
     /// Held for as long as the manager is on screen; see [`ViewportListener`].
     viewport_listener: Option<ViewportListener>,
     /// Placement state per window, created lazily on first interaction.
@@ -2058,8 +2075,7 @@ impl WindowManager {
             // nothing.
             WindowId::Config => match self.open_windows.config_of().or(self.config_target) {
                 Some(target) => {
-                    let onremoved = link.callback(|()| Msg::AimConfig(None));
-                    html! { <Config {target} {onremoved} /> }
+                    html! { <Config {target} /> }
                 }
                 None => html! {
                     <p class="config-empty">{self.l10n.text("config-empty")}</p>
@@ -2202,6 +2218,31 @@ impl WindowManager {
     /// costing it that much height for good. What is left of it is the one
     /// decision made while mixing rather than once — unlocking the surface —
     /// and a cog onto the page holding the rest.
+    /// What the edit window's own buttons act on: the routes of whatever it is
+    /// aimed at, and the noun to call it when asking whether to delete it.
+    ///
+    /// `None` for a route through a bus, which is neither a port nor a bus — it
+    /// has no routes of its own to show and nothing to delete, being the pairing
+    /// of two things that do.
+    fn config_actions(&self, target: ConfigTarget) -> Option<(RoutingFilter, String)> {
+        match target {
+            ConfigTarget::Port(port_id) => {
+                let ports = self.global.ports().borrow();
+                let direction = ports.get(&port_id)?.direction;
+
+                Some((
+                    RoutingFilter::port(direction, port_id),
+                    self.l10n.text("config-noun-port"),
+                ))
+            }
+            ConfigTarget::Bus(bus_id) => Some((
+                RoutingFilter::bus(bus_id),
+                self.l10n.text("config-noun-bus"),
+            )),
+            ConfigTarget::BusInput(..) => None,
+        }
+    }
+
     fn window_tools(&self, ctx: &Context<Self>, id: WindowId) -> Html {
         let link = ctx.link();
 
@@ -2220,6 +2261,72 @@ impl WindowManager {
                 >
                     <span class="icon backspace" />
                 </span>
+            };
+        }
+
+        // The edit window's two acts that are not edits: following the strip to
+        // its routes, and deleting it. Neither changes a field, and both end
+        // what the window is doing, so they belong with the window's own buttons
+        // rather than in the form among the settings they are not.
+        if id == WindowId::Config
+            && let Some(target) = self.config_target
+            && let Some((routes, noun)) = self.config_actions(target)
+        {
+            let confirm = self.confirm_remove.then(|| {
+                html! {
+                    <ContextMenu
+                        icon="trash"
+                        prompt={self.l10n.text("config-remove-prompt")}
+                        anchor={self.remove_anchor.clone()}
+                        on_close={link.callback(|()| Msg::ArmRemove(false))}
+                    >
+                        <p class="form-hint">
+                            {self.l10n.msg(
+                                "config-remove-cascade",
+                                &args([("noun", noun.as_str())]),
+                            )}
+                        </p>
+                        <button
+                            class="btn btn-danger"
+                            data-test="config-remove-confirm"
+                            onclick={link.callback(|_: MouseEvent| Msg::RemoveTarget)}
+                        >
+                            <span class="icon trash" />
+                            <span>{self.l10n.text("config-remove")}</span>
+                        </button>
+                    </ContextMenu>
+                }
+            });
+
+            return html! {
+                <>
+                    <span
+                        class="window-btn"
+                        title={self.l10n.msg(
+                            "config-routes-hint",
+                            &args([("noun", noun.as_str())]),
+                        )}
+                        data-test="config-routes"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Press(WindowId::Routing(routes), Press::Show)
+                        })}
+                    >
+                        <span class={classes!("icon", WindowId::Routing(routes).icon())} />
+                    </span>
+                    <span
+                        ref={self.remove_anchor.clone()}
+                        class={classes!("window-btn", self.confirm_remove.then_some("active"))}
+                        title={self.l10n.msg(
+                            "config-remove-hint",
+                            &args([("noun", noun.as_str())]),
+                        )}
+                        data-test="config-remove"
+                        onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
+                    >
+                        <span class="icon trash" />
+                    </span>
+                    {confirm}
+                </>
             };
         }
 
@@ -2378,6 +2485,8 @@ impl Component for WindowManager {
             _view_handle,
             settings_tab: SettingsTab::default(),
             config_target: None,
+            confirm_remove: false,
+            remove_anchor: NodeRef::default(),
             viewport_listener: None,
             windows: HashMap::new(),
             window_refs: RefCell::new(HashMap::new()),
@@ -2597,20 +2706,46 @@ impl Component for WindowManager {
                 true
             }
             Msg::Nothing => false,
+            Msg::Press(id, press) => {
+                self.open_windows.press(id, press);
+                false
+            }
+            Msg::ArmRemove(armed) => {
+                self.confirm_remove = armed;
+                true
+            }
+            Msg::RemoveTarget => {
+                self.confirm_remove = false;
+
+                // Gone, so the window stops being aimed at it — and says so, as
+                // it does whenever it is aimed at nothing.
+                if let Some(target) = self.config_target.take() {
+                    match target {
+                        ConfigTarget::Port(port_id) => {
+                            let direction = self
+                                .global
+                                .ports()
+                                .borrow()
+                                .get(&port_id)
+                                .map(|port| port.direction);
+
+                            if let Some(direction) = direction {
+                                self.global.remove_port(direction, port_id);
+                            }
+                        }
+                        ConfigTarget::Bus(bus_id) => self.global.remove_bus(bus_id),
+                        ConfigTarget::BusInput(..) => {}
+                    }
+                }
+
+                self.persist_layout();
+                true
+            }
             Msg::Retarget(from, to) => {
                 // Through the same press everything else goes through, so the
                 // open set and the box move together; see `Press::Retarget`.
                 self.open_windows.retarget(from, to);
                 false
-            }
-            Msg::AimConfig(target) => {
-                if self.config_target == target {
-                    return false;
-                }
-
-                self.config_target = target;
-                self.persist_layout();
-                true
             }
             Msg::SelectPlugin(host, plugin) => {
                 // `entry` conjures the window's own defaults if it has never

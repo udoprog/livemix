@@ -10,6 +10,7 @@ use crate::components::{ControlGroupMembers, Meter, Readout, Rotary, SampleSourc
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
+use crate::ui::ContextMenu;
 use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";
@@ -30,6 +31,10 @@ pub(crate) enum Msg {
     ChainHoverDrop(Insertion, u32),
     ChainLeaveDrop(Insertion, u32),
     ChainDrop(Insertion, u32),
+    /// Open or dismiss this strip's removal prompt.
+    ArmRemove(bool),
+    /// Remove this strip, having been asked twice.
+    ConfirmRemove,
 }
 
 /// One effect of a strip's chain, as the strip itself shows it.
@@ -124,6 +129,14 @@ pub(crate) struct Props {
     /// Fired when the routes button is clicked.
     #[prop_or_default]
     pub(crate) onroutes: Callback<()>,
+    /// Removes this strip, once the prompt has been answered. `None` for a strip
+    /// that is not a thing to remove: a route through a bus is unrouted, not
+    /// deleted, being the pairing of two things that outlive it.
+    ///
+    /// The button only appears while the surface is unlocked, which is what
+    /// `reorder` already says.
+    #[prop_or_default]
+    pub(crate) onremove: Option<Callback<()>>,
     /// Whether the sources feeding this strip are on show, when it has any to
     /// show. Only a bus does: it is the one strip other strips are summed into.
     #[prop_or_default]
@@ -192,6 +205,12 @@ pub(crate) struct Slider {
     /// this strip has any use for it until it is dropped.
     chain_drag: Option<PluginId>,
     chain_over: Option<(Insertion, u32)>,
+    /// Whether this strip is asking whether to remove it. Local, and the prompt
+    /// is drawn here too, because it hangs off *this* strip's own button — a
+    /// menu owned by the surface would need a handle on every button on it to
+    /// know where to put itself.
+    confirm_remove: bool,
+    remove_anchor: NodeRef,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
 }
@@ -211,6 +230,8 @@ impl Component for Slider {
             gain: Knob::new(gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS)),
             chain_drag: None,
             chain_over: None,
+            confirm_remove: false,
+            remove_anchor: NodeRef::default(),
             l10n,
             _l10n_handle,
         }
@@ -290,6 +311,19 @@ impl Component for Slider {
                     .emit((plugin_id, insertion, position));
                 true
             }
+            Msg::ArmRemove(armed) => {
+                self.confirm_remove = armed;
+                true
+            }
+            Msg::ConfirmRemove => {
+                self.confirm_remove = false;
+
+                if let Some(onremove) = &ctx.props().onremove {
+                    onremove.emit(());
+                }
+
+                true
+            }
         }
     }
 
@@ -328,8 +362,10 @@ impl Component for Slider {
 
     #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
         let oninput = Callback::from({
-            let link = ctx.link().clone();
+            let link = link.clone();
 
             move |e: InputEvent| {
                 let input: HtmlInputElement = e.target_unchecked_into();
@@ -344,7 +380,7 @@ impl Component for Slider {
         });
 
         let onchange = Callback::from({
-            let link = ctx.link().clone();
+            let link = link.clone();
 
             move |e: Event| {
                 let input: HtmlInputElement = e.target_unchecked_into();
@@ -361,7 +397,7 @@ impl Component for Slider {
         let onwheel = {
             let value = self.gain.get();
 
-            ctx.link().batch_callback(move |e: WheelEvent| {
+            link.batch_callback(move |e: WheelEvent| {
                 let steps = NOTCH.steps(&e)?;
                 Some(Msg::SetInput(value.saturating_add_signed(steps).min(MAX)))
             })
@@ -516,7 +552,7 @@ impl Component for Slider {
                     "pre-fader"
                 };
 
-                let ondragstart = ctx.link().callback(move |event: DragEvent| {
+                let ondragstart = link.callback(move |event: DragEvent| {
                     // A drag that carries nothing never starts in Firefox.
                     if let Some(transfer) = event.data_transfer() {
                         transfer.set_effect_allowed("move");
@@ -526,7 +562,7 @@ impl Component for Slider {
                     Msg::ChainDragStart(id)
                 });
 
-                let ondragend = ctx.link().callback(|_: DragEvent| Msg::ChainDragEnd);
+                let ondragend = link.callback(|_: DragEvent| Msg::ChainDragEnd);
 
                 html! {
                     <chain-slot
@@ -552,7 +588,7 @@ impl Component for Slider {
             // something is being carried, then opening under the pointer, the
             // same gesture the editor's chain uses, in the width a strip has.
             let zone = |insertion: Insertion, position: u32| {
-                let link = ctx.link();
+                let link = link;
 
                 let ondragover = link.callback(move |event: DragEvent| {
                     // Without this the browser refuses the drop outright; and
@@ -662,7 +698,7 @@ impl Component for Slider {
         );
 
         let onmousedown = Callback::from({
-            let link = ctx.link().clone();
+            let link = link.clone();
 
             move |e: MouseEvent| {
                 const LIMIT: f32 = 30.0;
@@ -835,7 +871,7 @@ impl Component for Slider {
                 step={10}
                 disabled={ctx.props().disabled || !has_trim}
                 class={classes!((!has_trim).then_some("unavailable"))}
-                onchange={ctx.link().callback(Msg::SetTrim)} />
+                onchange={link.callback(Msg::SetTrim)} />
         };
 
         let has_balance = ctx.props().balance.is_some();
@@ -862,8 +898,69 @@ impl Component for Slider {
             .control_target
             .map(|target| html! { <ControlGroupMembers {target} /> });
 
+        // Only while the surface is unlocked, which is what `reorder` says: the
+        // same state that lets a strip be dragged out of its place lets it be
+        // taken off the surface entirely. At the very top, above the name, so
+        // that a row of strips has its destructive control in one line well away
+        // from the faders and the mutes underneath.
+        let remove = ctx
+            .props()
+            .onremove
+            .as_ref()
+            .filter(|_| ctx.props().reorder.is_some())
+            .map(|_| {
+                let name = ctx.props().name.clone();
+
+                html! {
+                    <>
+                        <remove
+                            ref={self.remove_anchor.clone()}
+                            data-test="strip-remove"
+                            class={classes!(self.confirm_remove.then_some("active"))}
+                            title={self.l10n.msg(
+                                "strip-remove-hint",
+                                &args([("name", name.as_str())]),
+                            )}
+                            onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
+                        >
+                            <span class="icon trash" />
+                        </remove>
+                    </>
+                }
+            });
+
+        let confirm = self.confirm_remove.then(|| {
+            let name = ctx.props().name.clone();
+
+            html! {
+                <ContextMenu
+                    icon="trash"
+                    prompt={self.l10n.text("strip-remove-prompt")}
+                    anchor={self.remove_anchor.clone()}
+                    on_close={link.callback(|()| Msg::ArmRemove(false))}
+                >
+                    <p class="form-hint">
+                        {self.l10n.msg(
+                            "strip-remove-cascade",
+                            &args([("name", name.as_str())]),
+                        )}
+                    </p>
+                    <button
+                        class="btn btn-danger"
+                        data-test="strip-remove-confirm"
+                        onclick={link.callback(|_: MouseEvent| Msg::ConfirmRemove)}
+                    >
+                        <span class="icon trash" />
+                        <span>{self.l10n.text("strip-remove")}</span>
+                    </button>
+                </ContextMenu>
+            }
+        });
+
         html! {
+            <>
             <slider data-test="slider" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
+                {remove}
                 {ports}
 
                 // What the strip carries, one channel or two, and which side a
@@ -954,6 +1051,9 @@ impl Component for Slider {
                     <span class="icon chart-bar" />
                 </analyze>
             </slider>
+
+            {confirm}
+            </>
         }
     }
 }

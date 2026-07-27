@@ -83,6 +83,9 @@ pub(crate) enum Msg {
     OpenConfig(ConfigTarget),
     /// Show where a strip is wired: a port's own patchbay, a bus's routes.
     OpenRoutes(WindowId),
+    /// Take a strip off the surface. The strip has already asked whether to.
+    RemovePort(Direction, PortId),
+    RemoveBus(BusId),
     /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction),
     /// Add a bus, with a default configuration.
@@ -304,6 +307,14 @@ impl Component for Mix {
                 self.open_windows.edit(target);
                 false
             }
+            Msg::RemovePort(direction, port_id) => {
+                self.global.remove_port(direction, port_id);
+                false
+            }
+            Msg::RemoveBus(bus_id) => {
+                self.global.remove_bus(bus_id);
+                false
+            }
             Msg::OpenRoutes(id) => {
                 // Opens rather than toggles: pressing it on a different strip is
                 // asking to see that strip's wiring, and a window already up on
@@ -451,6 +462,12 @@ impl Component for Mix {
                             let routes = WindowId::Graph(GraphFilter::port(direction, port_id));
                             let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
 
+                            // The strip asks first and only calls this once it
+                            // has an answer; see `Slider::onremove`.
+                            let onremove = Some(ctx.link().callback(move |()| {
+                                Msg::RemovePort(direction, port_id)
+                            }));
+
                             let control_target = Some(ControlTarget::Port { id: port_id });
                             let host = ChainHost::Port { id: port_id };
                             let onplugins = ctx.link().callback(move |focus| Msg::TogglePlugins(host, focus));
@@ -490,6 +507,7 @@ impl Component for Mix {
                                     {onconfig}
                                     routes_icon={Some(routes.icon())}
                                     {onroutes}
+                                    {onremove}
                                     chain_host={host}
                                     plugins_open={self.open_windows.is_open(host)}
                                     {enabled_plugins}
@@ -583,6 +601,9 @@ impl Component for Mix {
                 let routes = WindowId::Routing(RoutingFilter::bus(bus_id));
                 let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
 
+                // See the port strip's.
+                let onremove = Some(ctx.link().callback(move |()| Msg::RemoveBus(bus_id)));
+
                 let onplugins = ctx
                     .link()
                     .callback(move |focus| Msg::TogglePlugins(host, focus));
@@ -627,6 +648,7 @@ impl Component for Mix {
                         {onconfig}
                         routes_icon={Some(routes.icon())}
                         {onroutes}
+                        {onremove}
                         sources={Some(inputs_shown)}
                         {onsources}
                         chain_host={host}

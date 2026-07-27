@@ -19,8 +19,8 @@ use web_sys::Performance;
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Release {
     Fast,
-    #[default]
     Medium,
+    #[default]
     Slow,
 }
 
