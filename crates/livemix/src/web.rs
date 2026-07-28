@@ -477,7 +477,19 @@ async fn handler(
         // not per-change events, so a knob drag doesn't queue up work. On any
         // change re-broadcast current state; the mixer state is small, so a full
         // re-sync per burst is cheap and naturally coalesced.
-        if client.take_state_dirty() {
+        //
+        // Attributed like everything above it, and this is the one place it
+        // matters most: a fader drag is coalesced *because* it moves faster than
+        // it can be reported, so a re-sync going back to the browser that caused
+        // it restates a gain the hand has already moved past. Whoever asked
+        // drops this, exactly as they drop the events in the drain, and their
+        // own local copy is what the control is left showing.
+        if let Some(origin) = client.take_state_dirty() {
+            let server = &mut Reporting {
+                server: &mut *server,
+                origin,
+            };
+
             let ports = shared.ports().lock();
 
             // Configuration goes out with it: this is also the re-sync a client

@@ -32,14 +32,14 @@ use crate::{Global, GlobalSamples};
 const VB_W: f64 = 1000.0;
 const VB_H: f64 = 300.0;
 
-const BAND1: f32 = -40.0;
-const BAND2: f32 = -20.0;
+const BAND1: f32 = -36.0;
+const BAND2: f32 = -18.0;
 
 /// Dynamic range of a *spectrum*, in dB below full scale: `0 dB` at the top of
 /// the plot, `-FLOOR_DB` at the bottom, whatever the labelled scale beside it
 /// says. Also the default of that scale, which is the analyzer's own use of this
 /// plot — where the two coincide. See [`Props::floor_db`].
-const FLOOR_DB: f64 = 60.0;
+const FLOOR_DB: f64 = 54.0;
 
 static NEXT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
 

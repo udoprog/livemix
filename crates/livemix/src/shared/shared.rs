@@ -268,6 +268,20 @@ impl<'a> SharedState<'a> {
         self.inner.notify(self.origin, event);
     }
 
+    /// Report a knob-rate change (gain, mute, solo, trim, balance) to every
+    /// observer, attributed to whoever asked for it.
+    ///
+    /// The coalescing counterpart of [`Self::notify`], and attributed for
+    /// exactly the same reason: a fader drag is the one change most likely to
+    /// have moved again before the report of it goes out, so a re-sync that
+    /// arrives back at the surface that caused it is a fader jumping backwards
+    /// under the hand still moving it. Here rather than on `Inner` so that a
+    /// mutator cannot mark state dirty without saying whose change it was.
+    #[inline]
+    fn mark_state_dirty(&self) {
+        self.inner.mark_observers_state_dirty(self.origin);
+    }
+
     /// Report a change to every client, including whoever asked for it.
     ///
     /// For the part of a request livemix decides by itself: the identity it
@@ -801,7 +815,7 @@ impl<'a> SharedState<'a> {
         // DB write) per update. This keeps a rapid knob drag from starving the
         // task that also drives audio.
         if changed {
-            self.inner.mark_observers_state_dirty();
+            self.mark_state_dirty();
         }
     }
 
@@ -1085,7 +1099,7 @@ impl<'a> SharedState<'a> {
             port.trim_control.store(trim);
         }
 
-        self.inner.mark_observers_state_dirty();
+        self.mark_state_dirty();
     }
 
     /// Set the balance of a port.
@@ -1110,7 +1124,7 @@ impl<'a> SharedState<'a> {
             port.balance_control.store(balance);
         }
 
-        self.inner.mark_observers_state_dirty();
+        self.mark_state_dirty();
     }
 
     /// Set the balance of a bus, across its own channels.
@@ -1136,7 +1150,7 @@ impl<'a> SharedState<'a> {
             bus.balance_control.store(balance);
         }
 
-        self.inner.mark_observers_state_dirty();
+        self.mark_state_dirty();
     }
 
     /// Set the balance of one source feeding a bus.
@@ -1163,7 +1177,7 @@ impl<'a> SharedState<'a> {
             input.balance_control.store(balance);
         }
 
-        self.inner.mark_observers_state_dirty();
+        self.mark_state_dirty();
     }
 
     /// Reorder the given port.
@@ -2268,7 +2282,12 @@ impl Inner {
     /// mirror each process cycle, so it needs no notification at all. Observers
     /// only need to know *that* something changed (a single coalescing flag
     /// rather than a queued event per change) and then re-sync current state.
-    pub(super) fn mark_observers_state_dirty(&self) {
+    ///
+    /// `origin` travels with the flag for the same reason it travels with a
+    /// queued event: the re-sync is a report of somebody's change, and one that
+    /// arrives back at the surface that made it lands on top of wherever the
+    /// hand has moved the control since.
+    pub(super) fn mark_observers_state_dirty(&self, origin: ChannelId) {
         for (_, client) in self.clients.lock().iter() {
             let Some(inner) = client.upgrade() else {
                 continue;
@@ -2278,7 +2297,7 @@ impl Inner {
                 continue;
             }
 
-            inner.mark_state_dirty();
+            inner.mark_state_dirty(origin);
         }
     }
 }

@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-musli-web = { version = "0.4.3", default-features = false, features = ["web03", "yew023"] }
+musli-web = { version = "0.4.4", default-features = false, features = ["web03", "yew023"] }
 api = { path = "../api", default-features = false, features = ["yew"] }
 # The same coefficients and curves the audio backend runs, so a plugin's
 # visualization is derived from the DSP rather than restating it.

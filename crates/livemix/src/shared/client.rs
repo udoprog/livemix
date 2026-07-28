@@ -7,7 +7,7 @@ use api::{
     BusId, ChainHost, ConfigKey, DcaId, DcaTarget, GraphLinkId, MeterLevels, PluginId, PortId,
     SampleTarget, SessionId,
 };
-use musli_web::api::ChannelId;
+use musli_web::api::{AtomicChannelId, ChannelId};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
@@ -177,6 +177,16 @@ pub(super) struct Inner {
     // knob) into a single wake-up and a single re-sync, instead of one queued
     // event and one round of locked work per update.
     state_dirty: AtomicBool,
+    // Who asked for what the flag above stands for, exactly as a queued event
+    // carries it (see [`Inner::send`]): the re-sync is a report of a change like
+    // any other and has to be recognisable by whoever caused it.
+    //
+    // Two cells rather than one, because [`ChannelId::NONE`] is a *dirty* value
+    // here — it is what a change livemix made itself is attributed to, and what
+    // a burst more than one channel contributed to collapses to — so it cannot
+    // also stand for having nothing to report. The flag is what says there is
+    // something; this says whose. See [`Inner::mark_state_dirty`].
+    state_origin: AtomicChannelId,
     // Input samples sent from the audio backend.
     sampling: Mutex<ClientSampling>,
     // Notification send when samples have been updated.
@@ -201,24 +211,58 @@ impl Inner {
         self.notify.notify();
     }
 
-    /// Mark the client's control state as dirty and wake it.
+    /// Mark the client's control state as dirty and wake it, attributed to the
+    /// channel whose request caused it.
     ///
     /// Idempotent while already dirty: the wake-up only fires on the clean ->
     /// dirty transition, so a stream of updates collapses to a single pending
     /// notification. Safe because the producer stores the new state before
     /// marking and the consumer reads the latest state after clearing the flag
     /// (see [`Inner::take_state_dirty`]).
+    ///
+    /// What does *not* collapse is the attribution. A knob-rate re-sync restates
+    /// gain, mute and solo whole, so a client that drops it as its own work must
+    /// have caused every change in it — one more channel's move folded into the
+    /// same burst makes the whole re-sync everybody's, and it goes out
+    /// unattributed rather than being withheld from the one client that has to
+    /// hear about it. That is the rare case (two hands on two browsers inside one
+    /// drain); the common one is a single drag, which keeps its channel and is
+    /// never echoed back at the surface it came from.
+    ///
+    /// The two cells are written in this order, and only this order: the channel
+    /// is published *before* the flag that claims the burst, so a mark racing
+    /// this one swaps out a settled channel rather than the empty one a take
+    /// leaves behind. Only one caller can win the flag, and every caller that
+    /// loses it collapses the pair unless it swapped out its own channel — so a
+    /// burst two channels reached ends unattributed whichever order they
+    /// arrived in. The collapse is only ever *towards* `NONE`, which is what
+    /// makes a race conservative rather than wrong: the worst a lost one costs
+    /// is a re-sync nobody drops.
     #[inline]
-    pub(crate) fn mark_state_dirty(&self) {
-        if !self.state_dirty.swap(true, Ordering::AcqRel) {
+    pub(crate) fn mark_state_dirty(&self, origin: ChannelId) {
+        let previous = self.state_origin.replace(origin, Ordering::AcqRel);
+        let was_clean = !self.state_dirty.swap(true, Ordering::AcqRel);
+
+        if !was_clean && previous != origin {
+            self.state_origin.store(ChannelId::NONE, Ordering::Release);
+        }
+
+        if was_clean {
             self.notify.notify();
         }
     }
 
-    /// Clear and return the control-state dirty flag.
+    /// Clear the control-state dirty flag, answering the channel the change is
+    /// attributed to, or `None` when there was nothing to report.
+    ///
+    /// The flag is cleared first: a mark landing between the two is then carried
+    /// by the next drain, where clearing the channel first could strand one
+    /// whose flag had not yet been set.
     #[inline]
-    pub(crate) fn take_state_dirty(&self) -> bool {
-        self.state_dirty.swap(false, Ordering::AcqRel)
+    pub(crate) fn take_state_dirty(&self) -> Option<ChannelId> {
+        let dirty = self.state_dirty.swap(false, Ordering::AcqRel);
+        let origin = self.state_origin.take(Ordering::AcqRel);
+        dirty.then_some(origin)
     }
 
     /// The session this client is in, if it is in one.
@@ -299,6 +343,7 @@ impl SharedClient {
                 queue: Mutex::new(VecDeque::new()),
                 session: Mutex::new(None),
                 state_dirty: AtomicBool::new(false),
+                state_origin: AtomicChannelId::NONE,
                 sampling: Mutex::new(ClientSampling::default()),
                 samples_notify: Notify::new(),
                 spectra: SpectraExchange::default(),
@@ -451,10 +496,16 @@ impl SharedClient {
         self.inner.queue.lock().pop_front()
     }
 
-    /// Clear and return whether control state (gain/mute/solo) changed since the
-    /// last check, signalling the client to re-sync current state.
+    /// Clear the control-state (gain/mute/solo) dirty flag, signalling the
+    /// client to re-sync current state.
+    ///
+    /// Answers the channel that asked for the change, so that the re-sync is
+    /// reported like every other change: attributed to whoever caused it, and
+    /// so recognisable as their own work rather than landing on their surface
+    /// on top of a newer move. [`ChannelId::NONE`] for a change livemix made by
+    /// itself, or one that more than one channel contributed to.
     #[inline]
-    pub(crate) fn take_state_dirty(&self) -> bool {
+    pub(crate) fn take_state_dirty(&self) -> Option<ChannelId> {
         self.inner.take_state_dirty()
     }
 
@@ -539,14 +590,76 @@ impl SharedClient {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::atomic::Ordering;
 
     use api::{
         ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain,
     };
+    use musli_web::api::ChannelId;
 
     use super::ClientEvent;
     use crate::config::{Config, Plugin};
     use crate::shared::Shared;
+
+    /// A knob-rate change is reported like every other change: attributed to
+    /// whoever asked for it, so the surface that moved the control drops the
+    /// re-sync instead of taking back a value the hand has already moved past.
+    #[test]
+    fn a_knob_rate_change_carries_the_channel_that_asked() {
+        let config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+        let channel = ChannelId::from_u16(7);
+
+        client.shared_from(channel).set_bus_balance(bus_id, 0.25);
+
+        assert_eq!(client.take_state_dirty(), Some(channel));
+        // Taking it leaves the client clean, so a drain that found nothing to
+        // do does not restate the mix to everyone a second time.
+        assert_eq!(client.take_state_dirty(), None);
+    }
+
+    /// A change livemix made by itself belongs to nobody, and everyone hears it.
+    #[test]
+    fn a_change_livemix_made_itself_is_unattributed() {
+        let config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+
+        client.shared().set_bus_balance(bus_id, 0.25);
+
+        assert_eq!(client.take_state_dirty(), Some(ChannelId::NONE));
+    }
+
+    /// The re-sync restates the mix whole, so one that two channels contributed
+    /// to is nobody's to drop: attributing it to either would withhold the
+    /// other's move from the one client that has to be told about it.
+    #[test]
+    fn two_channels_in_one_burst_leave_the_re_sync_unattributed() {
+        let config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+
+        let first = ChannelId::from_u16(7);
+        let second = ChannelId::from_u16(9);
+
+        client.shared_from(first).set_bus_balance(bus_id, 0.25);
+        // Still one hand: a burst from one channel keeps it, which is the whole
+        // of a fader drag.
+        client.shared_from(first).set_bus_balance(bus_id, 0.5);
+        assert_eq!(
+            client.inner.state_origin.load(Ordering::Acquire),
+            first,
+            "one channel's burst stays that channel's"
+        );
+
+        client.shared_from(second).set_bus_balance(bus_id, 0.75);
+
+        assert_eq!(client.take_state_dirty(), Some(ChannelId::NONE));
+    }
 
     #[test]
     fn initialize_announces_existing_plugin_chains_after_their_hosts() {

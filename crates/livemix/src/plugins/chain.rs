@@ -468,7 +468,7 @@ mod tests {
 
     use api::{ConfigValue, PluginId, PluginKind, Sidechain};
 
-    use crate::shared::AtomicPluginLevels;
+    use crate::shared::{AtomicPluginLevels, AtomicSpectrum};
 
     use super::{Chain, Slot};
     use crate::plugins::ConfigKey;
@@ -481,6 +481,7 @@ mod tests {
             Sidechain::NONE,
             BTreeMap::new(),
             AtomicPluginLevels::shared(),
+            AtomicSpectrum::shared(),
         );
         slot.configured = true;
         slot

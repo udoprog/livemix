@@ -19,7 +19,7 @@ protocol = { path = "../protocol" }
 client = { path = "../client" }
 system = { path = "../system" }
 
-musli-web = { version = "0.4.3", default-features = false, features = ["axum08"] }
+musli-web = { version = "0.4.4", default-features = false, features = ["axum08"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 dsp = { path = "../dsp" }
 systray = { path = "../systray" }

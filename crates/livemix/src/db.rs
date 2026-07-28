@@ -990,7 +990,7 @@ impl Db {
         // Control state (gain/mute/solo) arrives via a coalescing dirty flag
         // rather than per-change events, so a knob drag is persisted as one
         // batched write per burst instead of one exclusive write per update.
-        if client.take_state_dirty() {
+        if client.take_state_dirty().is_some() {
             let ports = state.ports().lock();
 
             for p in ports.values() {
