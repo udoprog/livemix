@@ -74,8 +74,9 @@ dsp-health-output-inactive-hint = An output port took no part in the cycle becau
 
 mix-edit-hint = Unlock the surface: add, remove and drag strips into place
 mix-editing-hint = Lock the surface again
-mix-page-previous = Previous strips — page { $page } of { $pages }
-mix-page-next = More strips — page { $page } of { $pages }
+mix-page-hint = Show strips { $from } to { $to }
+# Appended to the above while the surface is unlocked, like strip-name-drag.
+mix-page-drop = { " " }— or drop a strip here to put it last on this page
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
@@ -357,8 +358,8 @@ window-graph-port = { $side } · { $name }
 window-settings = Settings
 window-config = Edit
 window-config-target = Edit · { $name }
-window-fx-port = FX · { $direction } · { $name }
-window-fx-bus = FX · { $name }
+window-fx-port = { $direction } · { $name }
+window-fx-bus = { $name }
 window-clear-filter = Show everything
 window-dock = Dock
 window-float = Pop out

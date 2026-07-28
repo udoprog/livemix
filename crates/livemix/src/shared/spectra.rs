@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use api::SampleTarget;
+use api::{Insertion, SampleTarget};
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
@@ -24,6 +24,9 @@ use super::shared::AtomicSpectrum;
 pub(crate) struct SpectraHeader {
     /// The target these magnitudes belong to.
     pub(crate) target: SampleTarget,
+    /// Where on that target the analyzer tapped. A target analysed at more than
+    /// one point contributes an entry each, and this is what tells them apart.
+    pub(crate) insertion: Insertion,
     /// Start of this target's magnitudes within the frame's data buffer.
     offset: usize,
     /// Number of values, spread evenly across `channels`.
@@ -65,10 +68,13 @@ impl SpectraFrame {
 
     /// Iterate the frame's entries as `(target, channels, bands, values)`.
     #[inline]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (SampleTarget, usize, usize, &[f32])> {
+    pub(crate) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (SampleTarget, Insertion, usize, usize, &[f32])> {
         self.headers.iter().map(|h| {
             (
                 h.target,
+                h.insertion,
                 h.channels,
                 h.bands,
                 self.data
@@ -81,11 +87,17 @@ impl SpectraFrame {
     /// Append `target`'s latest magnitudes, read from its shared cell onto the
     /// end of the contiguous data buffer.
     #[inline]
-    pub(crate) fn push_cell(&mut self, target: SampleTarget, cell: &AtomicSpectrum) {
+    pub(crate) fn push_cell(
+        &mut self,
+        target: SampleTarget,
+        insertion: Insertion,
+        cell: &AtomicSpectrum,
+    ) {
         let offset = self.data.len();
         let (len, channels, bands) = cell.extend_into(&mut self.data);
         self.headers.push(SpectraHeader {
             target,
+            insertion,
             offset,
             len,
             channels,
@@ -179,6 +191,7 @@ impl SpectraExchange {
 
 #[cfg(test)]
 mod tests {
+    use api::Insertion;
     use api::{PortId, SampleTarget};
 
     use super::{SpectraFrame, SpectraHeader};
@@ -196,6 +209,7 @@ mod tests {
             let offset = frame.data.len();
             frame.data.extend_from_slice(bins);
             frame.headers.push(SpectraHeader {
+                insertion: Insertion::PostFaderEffects,
                 target: *target,
                 offset,
                 len: bins.len(),
@@ -208,7 +222,7 @@ mod tests {
     fn collect(frame: &SpectraFrame) -> Vec<(SampleTarget, usize, Vec<f32>)> {
         frame
             .iter()
-            .map(|(t, channels, _, bins)| (t, channels, bins.to_vec()))
+            .map(|(t, _, channels, _, bins)| (t, channels, bins.to_vec()))
             .collect()
     }
 

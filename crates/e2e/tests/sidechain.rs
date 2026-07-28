@@ -60,8 +60,10 @@ async fn add_inputs(driver: &mut TestDriver, count: usize) -> Result<()> {
 /// Press the FX button of the first input port, which is `input1`: ports are
 /// ordered as they were created, so the first strip is the first one made.
 async fn press_effects(driver: &mut TestDriver) -> Result<()> {
-    driver.find_all(By::Css(PORT_FX)).await?[0].click().await?;
-    Ok(())
+    // Retried rather than found-then-clicked: this is pressed straight after a
+    // reload, where the surface is still arriving and can replace the button
+    // between the two. See [`TestDriver::press_nth`].
+    driver.press_nth(PORT_FX, 0).await
 }
 
 /// Put a compressor on `input1` and open the link it offers.

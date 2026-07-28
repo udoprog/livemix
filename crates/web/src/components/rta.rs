@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use api::{BusId, ChainHost, ConfigValue, PortId, SampleTarget};
+use api::{BusId, ChainHost, ConfigValue, Insertion, PortId, SampleTarget};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Element, MouseEvent, ResizeObserver};
@@ -192,6 +192,14 @@ pub(crate) struct Props {
     /// which combines every target whose analyzer is enabled.
     #[prop_or_default]
     pub(crate) target: Option<SampleTarget>,
+    /// Where on that target to read.
+    ///
+    /// The view's own rather than the strip's: an analyzer inside a plugin has
+    /// to read where the plugin sits, which neither is where the strip's meter
+    /// reads nor should follow it when it moves. The strip's own RTA passes the
+    /// strip's setting and so is unchanged.
+    #[prop_or_default]
+    pub(crate) insertion: Insertion,
     /// Explicit response curves for an embedded equalizer editor.
     #[prop_or_default]
     pub(crate) equalizers: Vec<crate::state::Plugin>,
@@ -366,6 +374,7 @@ impl Component for Rta {
                 self.global.set_analyzer_setting(
                     self.view_id,
                     ctx.props().target,
+                    ctx.props().insertion,
                     "bands",
                     ConfigValue::Int(bands as i64),
                 );
@@ -459,17 +468,28 @@ impl Component for Rta {
         // Hover position is a fraction across the plot width (0..1), or None.
         let hover = self.hover;
 
-        // Collect the analyzed targets, in a stable order, with a display name.
-        let mut targets: Vec<(SampleTarget, String)> = Vec::new();
+        // Collect the analyzed targets, in a stable order, with a display name
+        // and the point each is read at.
+        //
+        // A view aimed at one target reads where that view asked to — a plugin's
+        // analyzer reads where the plugin sits. The aggregate analyzer is the
+        // other case: it shows each strip's *own* analyzer, which reads where
+        // that strip's meter does, so the point comes from the strip rather than
+        // from here.
+        let mut targets: Vec<(SampleTarget, Insertion, String)> = Vec::new();
         if let Some(target) = ctx.props().target {
-            targets.push((target, target_name(global, &self.l10n, target)));
+            targets.push((
+                target,
+                ctx.props().insertion,
+                target_name(global, &self.l10n, target),
+            ));
         } else {
             let ports = global.ports().borrow();
             let buses = global.buses().borrow();
 
             for p in ports.values() {
                 if p.analyze {
-                    targets.push((SampleTarget::Port { id: p.id }, p.name.clone()));
+                    targets.push((SampleTarget::Port { id: p.id }, p.meter, p.name.clone()));
                 }
             }
 
@@ -478,7 +498,7 @@ impl Component for Rta {
                 // toggles, so one can be examined without the rest of the bus
                 // drawing traces beside it.
                 if b.analyze {
-                    targets.push((SampleTarget::Bus { id: b.id }, b.name.clone()));
+                    targets.push((SampleTarget::Bus { id: b.id }, b.meter, b.name.clone()));
                 }
 
                 // Sort links for a stable trace order across frames.
@@ -486,18 +506,18 @@ impl Component for Rta {
                     .inputs
                     .iter()
                     .filter(|(_, l)| l.enabled && l.analyze)
-                    .map(|(&port, _)| port)
+                    .map(|(&port, l)| (port, l.meter))
                     .collect();
 
                 links.sort();
 
-                for port in links {
+                for (port, meter) in links {
                     let name = match ports.get(&port) {
                         Some(from) => format!("{} · {}", b.name, from.name),
                         None => b.name.clone(),
                     };
 
-                    targets.push((SampleTarget::BusInput { bus: b.id, port }, name));
+                    targets.push((SampleTarget::BusInput { bus: b.id, port }, meter, name));
                 }
             }
         }
@@ -508,10 +528,11 @@ impl Component for Rta {
         // Expand each target into one entry per channel it published, so a stereo
         // source draws a trace per side rather than being summarized by one. The
         // channel count comes from the frame itself, so it always matches the data.
-        let traces: Vec<(SampleTarget, usize, String)> = targets
+        let traces: Vec<(SampleTarget, Insertion, usize, String)> = targets
             .iter()
-            .flat_map(|(target, name)| {
-                let channels = borrow.spectrum_channels(*target);
+            .flat_map(|(target, at, name)| {
+                let at = *at;
+                let channels = borrow.spectrum_channels(*target, at);
 
                 (0..channels).map(move |channel| {
                     // A mono target is just its name; a stereo one names its sides,
@@ -523,14 +544,14 @@ impl Component for Rta {
                         name.clone()
                     };
 
-                    (*target, channel, name)
+                    (*target, at, channel, name)
                 })
             })
             .collect();
 
         let published_count = traces
             .iter()
-            .filter_map(|(t, channel, ..)| borrow.spectrum(*t, *channel))
+            .filter_map(|(t, at, channel, ..)| borrow.spectrum(*t, *at, *channel))
             .map(<[f32]>::len)
             .find(|&n| n >= 3);
 
@@ -588,8 +609,8 @@ impl Component for Rta {
         let series: Vec<Series> = traces
             .iter()
             .enumerate()
-            .filter_map(|(i, (target, channel, name))| {
-                let magnitudes = borrow.spectrum(*target, *channel)?;
+            .filter_map(|(i, (target, at, channel, name))| {
+                let magnitudes = borrow.spectrum(*target, *at, *channel)?;
 
                 if magnitudes.len() < 3 {
                     return None;
@@ -866,7 +887,7 @@ impl Component for Rta {
         let sources = ctx.props().target.is_none().then(|| {
             let rows = targets
                 .iter()
-                .map(|(target, name)| {
+                .map(|(target, _, name)| {
                     let target = *target;
 
                     // The swatch is the colour of the source's first trace, so a

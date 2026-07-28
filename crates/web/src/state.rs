@@ -692,7 +692,10 @@ impl TargetSpectrum {
 #[derive(Debug)]
 pub(crate) struct Samples {
     data: HashMap<SampleTarget, MeterLevels>,
-    spectra: HashMap<SampleTarget, TargetSpectrum>,
+    /// Keyed by target *and* tap point: a target can be analysed at more than
+    /// one at once — where its meter reads, and where a plugin sits — and those
+    /// are different spectra of the same signal.
+    spectra: HashMap<(SampleTarget, usize), TargetSpectrum>,
     /// What each dynamics plugin is doing right now, for its transfer curve.
     /// Arrives alongside the meters because it changes at the same rate.
     plugins: HashMap<PluginId, PluginLevels>,
@@ -760,7 +763,7 @@ impl Samples {
 
         for s in spectra {
             self.spectra.insert(
-                s.target,
+                (s.target, s.insertion.tap_index()),
                 TargetSpectrum {
                     channels: s.channels as usize,
                     magnitudes: s.magnitudes.clone(),
@@ -772,15 +775,23 @@ impl Samples {
     /// How many channels the target published in its latest frame, or zero if it
     /// has not published one.
     #[inline]
-    pub(crate) fn spectrum_channels(&self, id: SampleTarget) -> usize {
-        self.spectra.get(&id).map(|s| s.channels).unwrap_or(0)
+    pub(crate) fn spectrum_channels(&self, id: SampleTarget, at: Insertion) -> usize {
+        self.spectra
+            .get(&(id, at.tap_index()))
+            .map(|s| s.channels)
+            .unwrap_or(0)
     }
 
     /// The latest magnitudes for one channel of a target, if it published that
     /// channel.
     #[inline]
-    pub(crate) fn spectrum(&self, id: SampleTarget, channel: usize) -> Option<&[f32]> {
-        self.spectra.get(&id)?.channel(channel)
+    pub(crate) fn spectrum(
+        &self,
+        id: SampleTarget,
+        at: Insertion,
+        channel: usize,
+    ) -> Option<&[f32]> {
+        self.spectra.get(&(id, at.tap_index()))?.channel(channel)
     }
 
     /// The graph sample rate (Hz) of the latest spectra frame, or `0` if none
@@ -2505,6 +2516,7 @@ impl Global {
         &self,
         view_id: u32,
         target: Option<SampleTarget>,
+        insertion: Insertion,
         key: &'static str,
         value: ConfigValue,
     ) {
@@ -2513,6 +2525,7 @@ impl Global {
             api::SetAnalyzerSettingRequest {
                 view_id,
                 target,
+                insertion,
                 key,
                 value,
             },

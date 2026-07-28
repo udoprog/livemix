@@ -71,6 +71,12 @@ impl api::ChainPlugin for Plugin {
 #[derive(Default)]
 pub(crate) struct AnalyzerView {
     pub(crate) target: Option<SampleTarget>,
+    /// Where on that target this view reads.
+    ///
+    /// The view's own rather than the strip's: a plugin's analyzer has to read
+    /// where the plugin sits, which is neither where the strip's meter reads nor
+    /// something that should follow it when it moves.
+    pub(crate) insertion: Insertion,
     pub(crate) settings: BTreeMap<ConfigKey, ConfigValue>,
 }
 
@@ -1724,6 +1730,7 @@ impl<'a> SharedState<'a> {
         client_id: usize,
         view_id: u32,
         target: Option<SampleTarget>,
+        insertion: Insertion,
         key: &str,
         value: &ConfigValue,
     ) {
@@ -1738,11 +1745,15 @@ impl<'a> SharedState<'a> {
             let mut views = self.inner.analyzer_views.lock();
             let view = views.entry((client_id, view_id)).or_default();
 
-            if view.target == target && view.settings.get(&key) == Some(&value) {
+            if view.target == target
+                && view.insertion == insertion
+                && view.settings.get(&key) == Some(&value)
+            {
                 return;
             }
 
             view.target = target;
+            view.insertion = insertion;
             view.settings.insert(key.clone(), value.clone());
         }
 
@@ -1750,6 +1761,7 @@ impl<'a> SharedState<'a> {
             client_id,
             view_id,
             target,
+            insertion,
             key,
             value,
         });
@@ -2049,7 +2061,12 @@ pub struct BusInput {
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when this link
     /// has analysis enabled.
-    pub(crate) spectrum: Arc<AtomicSpectrum>,
+    /// Where each of the four tap points publishes its magnitudes.
+    ///
+    /// One per point rather than one per target: a strip can be analysed at its
+    /// meter's point and at a plugin's at the same time, and those are different
+    /// spectra of the same signal.
+    pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
 impl BusInput {
@@ -2074,7 +2091,7 @@ impl BusInput {
             control: AtomicState::shared(state),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
-            spectrum: AtomicSpectrum::shared(),
+            spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
             state,
             balance,
         }
@@ -2203,7 +2220,12 @@ pub struct Bus {
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when analysis is
     /// enabled.
-    pub(crate) spectrum: Arc<AtomicSpectrum>,
+    /// Where each of the four tap points publishes its magnitudes.
+    ///
+    /// One per point rather than one per target: a strip can be analysed at its
+    /// meter's point and at a plugin's at the same time, and those are different
+    /// spectra of the same signal.
+    pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
 impl Bus {
@@ -2289,7 +2311,7 @@ impl Bus {
             control: AtomicState::shared(state),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
-            spectrum: AtomicSpectrum::shared(),
+            spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
         }
     }
 }
@@ -2876,7 +2898,12 @@ pub struct Port {
     pub(crate) meter: Arc<AtomicMeter>,
     /// Latest spectrum magnitudes written by the audio backend when analysis is
     /// enabled.
-    pub(crate) spectrum: Arc<AtomicSpectrum>,
+    /// Where each of the four tap points publishes its magnitudes.
+    ///
+    /// One per point rather than one per target: a strip can be analysed at its
+    /// meter's point and at a plugin's at the same time, and those are different
+    /// spectra of the same signal.
+    pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
 impl Port {
@@ -2944,7 +2971,7 @@ impl Port {
             trim_control: AtomicValue::shared(trim),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
-            spectrum: AtomicSpectrum::shared(),
+            spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
             state,
             trim,
             balance,

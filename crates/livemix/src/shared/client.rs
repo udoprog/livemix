@@ -130,6 +130,7 @@ pub enum ClientEvent {
         client_id: usize,
         view_id: u32,
         target: Option<SampleTarget>,
+        insertion: api::Insertion,
         key: crate::plugins::ConfigKey,
         value: api::ConfigValue,
     },
@@ -435,6 +436,7 @@ impl SharedClient {
                     client_id,
                     view_id,
                     target: view.target,
+                    insertion: view.insertion,
                     key: key.clone(),
                     value: value.clone(),
                 });
@@ -593,6 +595,7 @@ mod tests {
             owner.index(),
             7,
             Some(target),
+            Insertion::PreFader,
             "bands",
             &ConfigValue::Int(96),
         );
@@ -607,6 +610,7 @@ mod tests {
                     client_id,
                     view_id: 7,
                     target: Some(event_target),
+                    insertion: Insertion::PreFader,
                     ref key,
                     value: ConfigValue::Int(96),
                 } if client_id == owner.index()

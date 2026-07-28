@@ -370,6 +370,50 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Press the `index`th element matching `by`, re-finding it if the page
+    /// moves underneath.
+    ///
+    /// The counterpart of [`Self::wait_until`] for *doing* something rather than
+    /// looking at something, and it exists for the same reason: every look a
+    /// test takes is a snapshot of a page that is still moving, and so is every
+    /// press. An element is found, the surface re-renders, and the click lands on
+    /// a handle the browser has already replaced — which WebDriver reports as a
+    /// stale reference. `wait_until` cannot express that, because repeating a
+    /// press is not the same as repeating a question. Finding and pressing
+    /// together, and repeating *that*, is.
+    ///
+    /// It matters most straight after [`Self::reload`], where the page renders
+    /// before the model has finished arriving over the websocket, and under
+    /// parallel test load, where every re-render takes longer. A wait for the
+    /// content narrows that window but does not close it: the render can always
+    /// fall between the find and the press.
+    pub async fn press_nth(&self, by: impl IntoBy, index: usize) -> Result<()> {
+        let by = by.into_by();
+
+        tracing::info!(?by, index, "Pressing element");
+
+        let deadline = time::Instant::now() + self.wait_timeout;
+
+        loop {
+            let found = self.find_all(by.clone()).await?;
+
+            if let Some(item) = found.get(index)
+                && item.click().await.is_ok()
+            {
+                return Ok(());
+            }
+
+            if time::Instant::now() >= deadline {
+                bail!(
+                    "Timed out after {:?} pressing {by} at {index}",
+                    self.wait_timeout
+                );
+            }
+
+            time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
     /// Reload the page, which is the only way to ask what the *server* holds.
     ///
     /// Everything a browser shows after an edit is its own local copy — the

@@ -241,7 +241,7 @@ struct Controls {
     trim: Arc<AtomicValue>,
     balance: Arc<AtomicValue>,
     meter: Arc<AtomicMeter>,
-    spectrum: Arc<AtomicSpectrum>,
+    spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
 /// A mixer wired up against a [`Fake`] transport.
@@ -369,6 +369,32 @@ impl Rig {
         self.mixer.refresh_sidechains();
     }
 
+    /// Ask for this target to be analysed at `insertion`, as a rendered view
+    /// does when it names a point of its own.
+    pub fn request_tap(&mut self, target: Target, insertion: Insertion) {
+        let mut wanted = [false; Insertion::TAPS];
+        wanted[insertion.tap_index()] = true;
+
+        self.analysis_of(target).set_taps(wanted);
+    }
+
+    /// The magnitudes one point of a target published, as the UI would read
+    /// them.
+    pub fn spectrum_at(&self, target: Target, insertion: Insertion) -> (Vec<f32>, usize, usize) {
+        let mut out = Vec::new();
+        let cell = &self.controls(target).spectra[insertion.tap_index()];
+        let (channels, bands, _) = cell.extend_into(&mut out);
+        (out, channels, bands)
+    }
+
+    fn analysis_of(&mut self, target: Target) -> &mut Analysis {
+        match target {
+            Target::Input(i) => &mut self.mixer.inputs[self.inputs[i].slot].analysis,
+            Target::Bus(i) => &mut self.mixer.buses[i].analysis,
+            Target::Output(i) => &mut self.mixer.outputs[self.outputs[i].slot].analysis,
+        }
+    }
+
     pub fn set_gain(&mut self, target: Target, gain: f32) {
         let c = self.controls(target);
         c.state.store(State {
@@ -476,7 +502,10 @@ impl Rig {
     /// with how many channels and bands it covers.
     pub fn spectrum(&self, target: Target) -> (Vec<f32>, usize, usize) {
         let mut out = Vec::new();
-        let (channels, bands, _) = self.controls(target).spectrum.extend_into(&mut out);
+        // The rig attaches every target with its meter at the default point, so
+        // that is the tap its own analyzer publishes to.
+        let cell = &self.controls(target).spectra[Insertion::PostFaderEffects.tap_index()];
+        let (channels, bands, _) = cell.extend_into(&mut out);
         (out, channels, bands)
     }
 
@@ -772,7 +801,7 @@ impl Builder {
 
             analysis.attach(
                 &controls.meter,
-                &controls.spectrum,
+                &controls.spectra,
                 Insertion::PostFaderEffects,
                 true,
             );
@@ -859,7 +888,7 @@ type Cells = (
     Arc<AtomicValue>,
     Arc<AtomicValue>,
     Arc<AtomicMeter>,
-    Arc<AtomicSpectrum>,
+    [Arc<AtomicSpectrum>; Insertion::TAPS],
 );
 
 fn cells() -> Cells {
@@ -872,7 +901,7 @@ fn cells() -> Cells {
         AtomicValue::shared(1.0),
         AtomicValue::shared(0.0),
         AtomicMeter::shared(MeterLevels::default()),
-        AtomicSpectrum::shared(),
+        std::array::from_fn(|_| AtomicSpectrum::shared()),
     )
 }
 
@@ -883,7 +912,7 @@ fn attach_input(
     index: usize,
     format: Option<Format>,
 ) -> Controls {
-    let (state, trim, balance, meter, spectrum) = cells();
+    let (state, trim, balance, meter, spectra) = cells();
     let d = entry(&mut mixer.inputs, slot);
 
     d.id = ApiPortId::new(index as u64 + 1);
@@ -907,7 +936,7 @@ fn attach_input(
     d.trim.attach(&trim, 1.0, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
-        .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
+        .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
     d.dry.reserve_limit();
     d.post.reserve_limit();
 
@@ -918,7 +947,7 @@ fn attach_input(
         trim,
         balance,
         meter,
-        spectrum,
+        spectra,
     }
 }
 
@@ -929,7 +958,7 @@ fn attach_output(
     index: usize,
     format: Option<Format>,
 ) -> Controls {
-    let (state, trim, balance, meter, spectrum) = cells();
+    let (state, trim, balance, meter, spectra) = cells();
     let d = entry(&mut mixer.outputs, slot);
 
     d.id = ApiPortId::new(index as u64 + 1);
@@ -952,7 +981,7 @@ fn attach_output(
     );
     d.balance.attach(&balance, 0.0, true);
     d.analysis
-        .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
+        .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
 
     Controls {
         slot,
@@ -961,12 +990,12 @@ fn attach_output(
         trim,
         balance,
         meter,
-        spectrum,
+        spectra,
     }
 }
 
 fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> Controls {
-    let (state, trim, balance, meter, spectrum) = cells();
+    let (state, trim, balance, meter, spectra) = cells();
 
     while mixer.buses.len() <= index {
         mixer.buses.push(BusData {
@@ -998,7 +1027,7 @@ fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> 
     );
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis
-        .attach(&meter, &spectrum, Insertion::PostFaderEffects, false);
+        .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
 
     Controls {
         slot: index,
@@ -1007,7 +1036,7 @@ fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> 
         trim,
         balance,
         meter,
-        spectrum,
+        spectra,
     }
 }
 
@@ -1019,7 +1048,7 @@ fn attach_route(
     channels: ChannelMap,
     insertion: Insertion,
 ) {
-    let (state, _, balance, meter, spectrum) = cells();
+    let (state, _, balance, meter, spectra) = cells();
     let Some(bus) = mixer.buses.get_mut(bus) else {
         return;
     };
@@ -1039,7 +1068,7 @@ fn attach_route(
         true,
     );
     link.balance.attach(&balance, 0.0, true);
-    link.analysis.attach(&meter, &spectrum, insertion, false);
+    link.analysis.attach(&meter, &spectra, insertion, false);
 }
 
 fn attach_send(

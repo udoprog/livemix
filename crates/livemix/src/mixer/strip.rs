@@ -271,26 +271,14 @@ impl Balance {
     }
 }
 
-/// Peak metering and optional frequency-domain analysis of a single signal.
+/// One filter bank, at one point in the signal flow.
 ///
-/// A stereo target is metered and analyzed a channel at a time, which is what
-/// the mixer shows as a pair of meters beside one fader, and what the RTA draws
-/// as a trace per side.
+/// A bank is *stateful* — each ring carries its own filter memory — so a target
+/// analysed at two points needs two of these. There is no reading a different
+/// block from one bank.
 #[derive(Default, Clone)]
-pub(crate) struct Analysis {
-    /// Peak-meter envelope per channel, advanced inline while processing. A mono
-    /// target only ever attacks the first, leaving the second at silence.
-    pub(crate) meters: [PeakMeter; MAX_CHANNELS],
-    /// Lock-free cell the meter levels are published to for the UI.
-    pub(crate) meter_cell: Option<Arc<AtomicMeter>>,
-    /// Where the meter and the analyzer tap their signal.
-    pub(crate) insertion: Insertion,
-    /// Whether the target's persistent RTA toggle is enabled.
-    pub(crate) configured: bool,
-    /// Whether at least one transient analyzer view currently needs this target.
-    pub(crate) requested: bool,
-    /// Fractional-octave filter bank per channel, advanced when analysis is
-    /// enabled.
+pub(crate) struct SpectrumTap {
+    /// Fractional-octave filter bank per channel.
     pub(crate) rings: [SpectrumRing; MAX_CHANNELS],
     /// How many channels were fed this cycle.
     ///
@@ -309,34 +297,90 @@ pub(crate) struct Analysis {
     pub(crate) cell: Option<Arc<AtomicSpectrum>>,
 }
 
-impl Analysis {
-    #[inline]
-    pub(crate) fn enabled(&self) -> bool {
-        self.configured || self.requested
-    }
+/// Peak metering and optional frequency-domain analysis of a single signal.
+///
+/// A stereo target is metered and analyzed a channel at a time, which is what
+/// the mixer shows as a pair of meters beside one fader, and what the RTA draws
+/// as a trace per side.
+///
+/// The meter has one tap point and the analyzer has as many as anything asks
+/// for. They were the same point for as long as the only analyzer was the
+/// strip's own; a plugin's has to read where the *plugin* sits, which does not
+/// follow the meter when it moves and does not go quiet when the fader does.
+#[derive(Default, Clone)]
+pub(crate) struct Analysis {
+    /// Peak-meter envelope per channel, advanced inline while processing. A mono
+    /// target only ever attacks the first, leaving the second at silence.
+    pub(crate) meters: [PeakMeter; MAX_CHANNELS],
+    /// Lock-free cell the meter levels are published to for the UI.
+    pub(crate) meter_cell: Option<Arc<AtomicMeter>>,
+    /// Where the *meter* taps its signal, which is the strip's own setting.
+    pub(crate) insertion: Insertion,
+    /// Whether the target's persistent RTA toggle is enabled. It reads where the
+    /// meter does.
+    pub(crate) configured: bool,
+    /// How many channels the meter was fed this cycle.
+    pub(crate) channels: usize,
+    /// One bank per point anything is analysing this strip at, indexed by
+    /// [`Insertion::tap_index`]. A point nothing asks for holds nothing and
+    /// costs nothing.
+    pub(crate) taps: [Option<SpectrumTap>; Insertion::TAPS],
+    /// Where each point publishes, held whether or not a bank exists for it.
+    ///
+    /// Kept rather than handed to a bank at birth because banks come and go as
+    /// views open and close, and one allocated after the target was attached
+    /// still has to have somewhere to publish.
+    pub(crate) cells: Option<[Arc<AtomicSpectrum>; Insertion::TAPS]>,
+}
 
-    /// Provision analyzer state on the control plane before it can be fed.
-    pub(crate) fn reserve_spectrum(&mut self) {
+impl SpectrumTap {
+    /// Provision this bank's storage before the process callback can reach it.
+    fn reserve(&mut self) {
         for ring in &mut self.rings {
             ring.reserve();
         }
     }
+}
 
-    pub(crate) fn set_requested(&mut self, requested: bool) {
-        if requested {
-            self.reserve_spectrum();
+impl Analysis {
+    /// Establish exactly which points are wanted, allocating a bank for each and
+    /// dropping the banks for points nothing asks for any more.
+    ///
+    /// Control plane only: this allocates. A bank that survives keeps its filter
+    /// memory, so a view opening elsewhere on the same strip does not restart
+    /// the analyzer the strip's own RTA was already running.
+    pub(crate) fn set_taps(&mut self, wanted: [bool; Insertion::TAPS]) {
+        // The strip's own toggle reads where its meter does, and is a want like
+        // any other rather than a case of its own.
+        let mut wanted = wanted;
+
+        if self.configured {
+            wanted[self.insertion.tap_index()] = true;
         }
 
-        self.requested = requested;
+        for (index, (tap, wanted)) in self.taps.iter_mut().zip(wanted).enumerate() {
+            match (tap.is_some(), wanted) {
+                (false, true) => {
+                    let mut fresh = SpectrumTap::default();
+                    fresh.reserve();
+                    fresh.cell = self.cells.as_ref().map(|cells| cells[index].clone());
+                    *tap = Some(fresh);
+                }
+                (true, false) => *tap = None,
+                _ => {}
+            }
+        }
     }
 
     /// Release every channel's meter over the elapsed cycle, before this cycle's
     /// peak is folded in during processing.
     #[inline]
     pub(crate) fn decay(&mut self, multiplier: f32) {
-        if self.meter_cell.is_none() && self.idle_channels == 0 {
+        let idle = self.taps.iter().flatten().any(|tap| tap.idle_channels != 0);
+
+        if self.meter_cell.is_none() && !idle {
             self.channels = 0;
-            self.idling = false;
+            self.reset_cycle();
             return;
         }
 
@@ -345,67 +389,85 @@ impl Analysis {
         }
 
         self.channels = 0;
-        self.idling = false;
+        self.reset_cycle();
     }
 
-    /// Whether this tap sits at the point `at` in the signal flow.
+    /// Forget what each bank was fed last cycle, without touching its filters.
+    #[inline]
+    fn reset_cycle(&mut self) {
+        for tap in self.taps.iter_mut().flatten() {
+            tap.channels = 0;
+            tap.idling = false;
+        }
+    }
+
+    /// Whether anything reads the signal at the point `at`.
     ///
-    /// A host offers each of its four points in turn and feeds the one that
-    /// answers here, so a stage the tap is not at costs a comparison. Two points
-    /// that a host cannot tell apart (either side of a chain that is empty)
-    /// are the same block, so a tap at either reads the same signal without
-    /// needing a fallback.
+    /// A host offers each of its four points in turn and feeds the ones that
+    /// answer here, so a stage nothing taps costs a comparison. Two points that
+    /// a host cannot tell apart (either side of a chain that is empty) are the
+    /// same block, and [`Insertion::tap_index`] gives them the same slot.
     #[inline]
     pub(crate) fn taps(&self, at: Insertion) -> bool {
-        self.insertion.is_post_fader() == at.is_post_fader()
-            && self.insertion.has_effects() == at.has_effects()
+        self.meters_at(at) || self.taps[at.tap_index()].is_some()
     }
 
-    /// The scale this tap applies, given the fader `gain` of the signal being
-    /// tapped: a post-fader tap includes the fader, a pre-fader tap does not.
+    /// Whether the *meter* reads the signal at the point `at`.
+    #[inline]
+    pub(crate) fn meters_at(&self, at: Insertion) -> bool {
+        self.insertion.tap_index() == at.tap_index()
+    }
+
+    /// The scale a tap at `at` applies, given the fader `gain` of the signal
+    /// being tapped: a post-fader tap includes the fader, a pre-fader tap does
+    /// not.
     ///
     /// Used where the faded signal is never written anywhere and the tap has to
     /// account for the fader itself: a peak and a filter bank are both linear
     /// in the signal, so scaling as they accumulate is exact.
     #[inline]
-    pub(crate) fn tap(&self, gain: f32) -> f32 {
-        if self.insertion.is_post_fader() {
-            gain.abs()
-        } else {
-            1.0
-        }
+    pub(crate) fn tap(&self, at: Insertion, gain: f32) -> f32 {
+        if at.is_post_fader() { gain.abs() } else { 1.0 }
     }
 
-    /// Fold `block`, channel `channel` of the signal scaled by `scale`, into
-    /// that channel's meter and, when analysis is enabled, into that channel's
-    /// analysis window.
+    /// Fold `block`, channel `channel` of the signal at `at` scaled by `scale`,
+    /// into the meter if the meter reads there, and into the bank at that point
+    /// if one exists.
     ///
     /// A peak scales linearly (`peak(x * g) == peak(x) * |g|`) and the ring
     /// applies the scale as it accumulates, so a scaled copy of the block is
     /// never materialized.
     pub(crate) fn feed(
         &mut self,
+        at: Insertion,
         channel: usize,
         block: &[f32],
         scale: f32,
         config: &SpectrumConfig,
     ) {
-        self.feed_meter(channel, block, scale);
-
-        if self.enabled()
-            && let Some(ring) = self.rings.get_mut(channel)
-        {
-            if scale == 1.0 {
-                ring.push(block, config);
-            } else {
-                ring.push_scaled(block, scale, config);
-            }
-
-            self.idle_channels = self.idle_channels.max(channel + 1);
+        if self.meters_at(at) {
+            self.feed_meter(channel, block, scale);
         }
+
+        let Some(tap) = self.taps[at.tap_index()].as_mut() else {
+            return;
+        };
+
+        let Some(ring) = tap.rings.get_mut(channel) else {
+            return;
+        };
+
+        if scale == 1.0 {
+            ring.push(block, config);
+        } else {
+            ring.push_scaled(block, scale, config);
+        }
+
+        tap.channels = tap.channels.max(channel + 1);
+        tap.idle_channels = tap.idle_channels.max(channel + 1);
     }
 
-    /// Advance the analyzer over a cycle that fed it nothing.
+    /// Advance every bank over a cycle that fed it nothing.
     ///
     /// A target stops being fed for all sorts of ordinary reasons: an input
     /// that lost its format, a route whose source went muted, a bus whose only
@@ -416,26 +478,28 @@ impl Analysis {
     /// the signal had simply gone quiet, and once it is there [`Analysis::compute`]
     /// stops it, so an idle target settles back to costing nothing.
     pub(crate) fn idle(&mut self, duration: usize, config: &SpectrumConfig) {
-        if !self.enabled() || self.channels != 0 || self.idle_channels == 0 {
-            return;
+        for tap in self.taps.iter_mut().flatten() {
+            if tap.channels != 0 || tap.idle_channels == 0 {
+                continue;
+            }
+
+            for channel in 0..tap.idle_channels.min(MAX_CHANNELS) {
+                let Some(ring) = tap.rings.get_mut(channel) else {
+                    break;
+                };
+
+                ring.push_silence(duration, config);
+            }
+
+            tap.channels = tap.idle_channels;
+            tap.idling = true;
         }
-
-        for channel in 0..self.idle_channels.min(MAX_CHANNELS) {
-            let Some(ring) = self.rings.get_mut(channel) else {
-                break;
-            };
-
-            ring.push_silence(duration, config);
-        }
-
-        self.channels = self.idle_channels;
-        self.idling = true;
     }
 
-    /// Fold `block` into the channel's meter, leaving the analysis window alone.
+    /// Fold `block` into the channel's meter, leaving every bank alone.
     ///
-    /// The meter half of [`Analysis::feed`], which is all a target that has
-    /// analysis disabled pays for.
+    /// The meter half of [`Analysis::feed`], which is all a target that nothing
+    /// is analysing pays for.
     pub(crate) fn feed_meter(&mut self, channel: usize, block: &[f32], scale: f32) {
         let Some(meter) = self.meters.get_mut(channel) else {
             return;
@@ -458,64 +522,76 @@ impl Analysis {
         }
     }
 
-    /// Publish every channel whose logarithmic filter bank has advanced by a
-    /// full hop. Costs nothing when analysis is disabled.
+    /// Publish every channel of every bank whose logarithmic filter bank has
+    /// advanced by a full hop. Costs nothing where nothing is analysing.
     ///
     /// The channels are fed the same number of samples each cycle, so they come
     /// ready together; a channel that is not is simply left out of the count
     /// rather than publishing a window that is not full yet.
     pub(crate) fn compute(&mut self, engine: &mut SpectrumEngine) {
-        if !self.enabled() {
-            return;
-        }
+        for tap in self.taps.iter_mut().flatten() {
+            let mut ready = 0;
 
-        let mut ready = 0;
+            for channel in 0..tap.channels.min(MAX_CHANNELS) {
+                let Some(ring) = tap.rings.get_mut(channel) else {
+                    break;
+                };
 
-        for channel in 0..self.channels.min(MAX_CHANNELS) {
-            let Some(ring) = self.rings.get_mut(channel) else {
-                break;
-            };
+                if !ring.take_ready() {
+                    break;
+                }
 
-            if !ring.take_ready() {
-                break;
+                engine.analyze(ring, channel);
+                ready = channel + 1;
             }
 
-            engine.analyze(ring, channel);
-            ready = channel + 1;
-        }
+            if ready == 0 {
+                continue;
+            }
 
-        if ready == 0 {
-            return;
-        }
+            if let Some(cell) = &tap.cell {
+                cell.store(engine.mags(ready), ready, engine.bands());
+            }
 
-        if let Some(cell) = &self.cell {
-            cell.store(engine.mags(ready), ready, engine.bands());
-        }
-
-        // A target that has been running down to silence has now published a
-        // frame at the floor. There is nothing below it to decay to, so it stops
-        // being advanced until real audio reaches it again.
-        if self.idling && self.rings.iter().take(ready).all(SpectrumRing::is_silent) {
-            self.idle_channels = 0;
+            // A bank that has been running down to silence has now published a
+            // frame at the floor. There is nothing below it to decay to, so it
+            // stops being advanced until real audio reaches it again.
+            if tap.idling && tap.rings.iter().take(ready).all(SpectrumRing::is_silent) {
+                tap.idle_channels = 0;
+            }
         }
     }
 
     /// Adopt the shared cells and settings published for this target.
+    ///
+    /// One spectrum cell per point, because a frame carries each separately;
+    /// they are handed over together so a bank allocated later still has
+    /// somewhere to publish.
     pub(crate) fn attach(
         &mut self,
         meter: &Arc<AtomicMeter>,
-        spectrum: &Arc<AtomicSpectrum>,
+        spectra: &[Arc<AtomicSpectrum>; Insertion::TAPS],
         insertion: Insertion,
         analyze: bool,
     ) {
         self.meter_cell = Some(meter.clone());
-        self.cell = Some(spectrum.clone());
         self.insertion = insertion;
         self.configured = analyze;
 
-        if analyze {
-            self.reserve_spectrum();
+        for (tap, cell) in self.taps.iter_mut().zip(spectra) {
+            if let Some(tap) = tap {
+                tap.cell = Some(cell.clone());
+            }
         }
+
+        self.cells = Some(spectra.clone());
+
+        // The strip's own analyzer exists from the moment it is attached, rather
+        // than waiting for the next reconciliation of the views. Whatever a view
+        // had already asked for is kept: re-attaching a target is not a reason to
+        // restart a filter bank somebody is watching.
+        let existing = std::array::from_fn(|index| self.taps[index].is_some());
+        self.set_taps(existing);
     }
 
     pub(crate) fn clear(&mut self) {
@@ -523,15 +599,8 @@ impl Analysis {
         self.meter_cell = None;
         self.insertion = Insertion::PostFaderEffects;
         self.configured = false;
-        self.requested = false;
-
-        for ring in &mut self.rings {
-            ring.reset();
-        }
-
         self.channels = 0;
-        self.idle_channels = 0;
-        self.idling = false;
-        self.cell = None;
+        self.taps = Default::default();
+        self.cells = None;
     }
 }

@@ -41,6 +41,17 @@ enum Feeding {
     Dca(DcaId),
 }
 
+/// What a drag is currently over, and so what a release would mean.
+///
+/// A strip is a place to land *beside*; a page is a place to land at the *end*
+/// of. One field rather than one per kind of target, because a drag is over
+/// exactly one thing and two fields would have to be kept from both being set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Over {
+    Strip(StripKey),
+    Page(Group, usize),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
     pub(crate) gain: f32,
@@ -103,6 +114,11 @@ pub(crate) enum Msg {
     DragOver(StripKey),
     Drop(StripKey),
     DragEnd,
+    /// A strip was carried over one of a group's pages, off it again, or
+    /// released on it — which sends it to the end of that page.
+    DragOverPage(Group, usize),
+    DragLeavePage(Group, usize),
+    DropOnPage(Group, usize),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -145,10 +161,10 @@ pub(crate) struct Mix {
     /// Which page each group is turned to. Not remembered anywhere: a page is
     /// where you happen to be looking, not a setting.
     pages: BTreeMap<Group, usize>,
-    /// The strip being dragged, and the one it is currently over. A drop moves
-    /// the first into the second's place.
+    /// The strip being dragged, and what it is currently over. A drop moves the
+    /// first to where the second stands.
     drag: Option<StripKey>,
-    over: Option<StripKey>,
+    over: Option<Over>,
 }
 
 impl Component for Mix {
@@ -420,7 +436,7 @@ impl Component for Mix {
                 let over = self
                     .drag
                     .filter(|drag| *drag != strip && drag.group() == strip.group())
-                    .map(|_| strip);
+                    .map(|_| Over::Strip(strip));
 
                 if self.over == over {
                     return false;
@@ -445,14 +461,7 @@ impl Component for Mix {
                     return true;
                 };
 
-                match source {
-                    StripKey::Port(direction, port_id) => {
-                        self.global.reorder_port(direction, port_id, delta)
-                    }
-                    StripKey::Bus(bus_id) => self.global.reorder_bus(bus_id, delta),
-                    StripKey::Dca(dca_id) => self.global.reorder_dca(dca_id, delta),
-                }
-
+                self.reorder(source, delta);
                 true
             }
             Msg::DragEnd => {
@@ -462,6 +471,55 @@ impl Component for Mix {
 
                 self.drag = None;
                 self.over = None;
+                true
+            }
+            Msg::DragOverPage(group, page) => {
+                // A page belongs to one run of strips, so only a strip of that
+                // run can be sent to it.
+                let over = self
+                    .drag
+                    .filter(|drag| drag.group() == group)
+                    .map(|_| Over::Page(group, page));
+
+                if self.over == over {
+                    return false;
+                }
+
+                self.over = over;
+                true
+            }
+            Msg::DragLeavePage(group, page) => {
+                // Only if it is still this page: the pointer leaves one button
+                // by entering the next, and the two events arrive in that order.
+                if self.over != Some(Over::Page(group, page)) {
+                    return false;
+                }
+
+                self.over = None;
+                true
+            }
+            Msg::DropOnPage(group, page) => {
+                let source = self.drag.take();
+                self.over = None;
+
+                let Some(source) = source.filter(|s| s.group() == group) else {
+                    return true;
+                };
+
+                let Some(delta) = self.distance_to_page(ctx, group, page, source) else {
+                    return true;
+                };
+
+                // A strip already standing last on the page it was dropped on
+                // has nowhere to go. Unlike a drop on a strip, which cannot be
+                // a strip's own place, this is a drop the surface will happily
+                // offer — so it is refused here rather than sent as a move of
+                // no places.
+                if delta == 0 {
+                    return true;
+                }
+
+                self.reorder(source, delta);
                 true
             }
         }
@@ -798,18 +856,17 @@ impl Component for Mix {
                 .collect::<Vec<_>>();
 
             let (page, on_page) = self.page_of(ctx, group, &of_direction);
-            let (previous, next) = self.pager(ctx, group, page, of_direction.len());
 
             Some(html! {
                 <group>
                     <h4 class="group-title">
                         <span class={classes!("icon", group.icon())} aria-hidden="true" />
-                        {previous}
                         <span class="group-name">{direction.long()}</span>
-                        {next}
                     </h4>
 
                     <strips>
+                        {self.page_column(ctx, group, page, of_direction.len())}
+
                         {for on_page.iter().map(|p| {
                             let port_id = p.id;
 
@@ -1159,17 +1216,14 @@ impl Component for Mix {
         // the first one lives in it. Hiding the buses hides it too: a run of
         // strips nobody asked to see should not be held open by its own slot.
         if config.show_buses || !bus_group.is_empty() {
-            let (previous, next) = self.pager(ctx, Group::Buses, bus_page, all_buses.len());
-
             inner.push(html! {
                 <group>
                     <h4 class="group-title">
                         <span class={classes!("icon", Group::Buses.icon())} aria-hidden="true" />
-                        {previous}
                         <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
-                        {next}
                     </h4>
                     <strips>
+                        {self.page_column(ctx, Group::Buses, bus_page, all_buses.len())}
                         {for bus_group}
                         if config.show_buses && editing {
                             {self.add_strip(ctx, Add::Bus)}
@@ -1191,17 +1245,15 @@ impl Component for Mix {
 
         if config.show_dcas {
             let (dca_page, shown_dcas) = self.page_of(ctx, Group::Dcas, &all_dcas);
-            let (previous, next) = self.pager(ctx, Group::Dcas, dca_page, all_dcas.len());
 
             inner.push(html! {
                 <group>
                     <h4 class="group-title">
                         <span class={classes!("icon", Group::Dcas.icon())} aria-hidden="true" />
-                        {previous}
                         <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
-                        {next}
                     </h4>
                     <strips>
+                        {self.page_column(ctx, Group::Dcas, dca_page, all_dcas.len())}
                         {for shown_dcas.iter().map(dca_strip)}
                         if editing {
                             {self.add_strip(ctx, Add::Dca)}
@@ -1281,6 +1333,7 @@ impl Mix {
             html! {
                 <button
                     type="button"
+                    data-test={format!("page-size-{size}")}
                     class={classes!("form-toggle", (config.page_size == size).then_some("active"))}
                     aria-pressed={(config.page_size == size).to_string()}
                     {onclick}
@@ -1369,11 +1422,68 @@ impl Mix {
         }
     }
 
+    /// How long the run a group is ordered within is, counted over exactly what
+    /// [`Self::index`] counts positions in.
+    fn run_len(&self, group: Group) -> usize {
+        match group {
+            Group::Ports(direction) => self
+                .global
+                .ports()
+                .borrow()
+                .values()
+                .filter(|p| p.direction == direction)
+                .count(),
+            Group::Buses => self.global.buses().borrow().values().count(),
+            Group::Dcas => self.global.dcas().borrow().values().count(),
+        }
+    }
+
     /// How far `source` has to move to land where `target` stands.
     fn distance(&self, source: StripKey, target: StripKey) -> Option<i32> {
         let source = i32::try_from(self.index(source)?).ok()?;
         let target = i32::try_from(self.index(target)?).ok()?;
         Some(target - source)
+    }
+
+    /// How far `source` has to move to land in the last place on `page`.
+    ///
+    /// Dropping on a page is "put this at the end of it", and everything
+    /// between here and there shifting up to make room is what a plain signed
+    /// move already does — a strip is taken out of the run before it is put
+    /// back in, so the last place on a page is the same index whichever side
+    /// the strip is coming from.
+    ///
+    /// The run is the whole of the group rather than what is on screen. That is
+    /// only true because a strip can be dragged only while the surface is
+    /// unlocked, and an unlocked surface hides none of them.
+    fn distance_to_page(
+        &self,
+        ctx: &Context<Self>,
+        group: Group,
+        page: usize,
+        source: StripKey,
+    ) -> Option<i32> {
+        let config = self.view.config(ctx.props().view);
+        let (_, end) = config.page_range(page, self.run_len(group));
+
+        let target = i32::try_from(end.checked_sub(1)?).ok()?;
+        let source = i32::try_from(self.index(source)?).ok()?;
+        Some(target - source)
+    }
+
+    /// Move a strip within its own run, both here and on the server.
+    ///
+    /// One place rather than one per kind of drop: a strip dropped on another
+    /// and a strip dropped on a page differ in the distance they are given, not
+    /// in what is done with it.
+    fn reorder(&self, source: StripKey, delta: i32) {
+        match source {
+            StripKey::Port(direction, port_id) => {
+                self.global.reorder_port(direction, port_id, delta)
+            }
+            StripKey::Bus(bus_id) => self.global.reorder_bus(bus_id, delta),
+            StripKey::Dca(dca_id) => self.global.reorder_dca(dca_id, delta),
+        }
     }
 
     /// The empty slot at the end of a run of strips, standing where the next one
@@ -1450,45 +1560,107 @@ impl Mix {
         (page, &all[start..end])
     }
 
-    /// The two arrows a group is turned by, for the ends of its heading, or
-    /// nothing at all when the group fits on one page.
+    /// The pages of a group, standing where its first strip would, or nothing
+    /// at all when the group fits on one page.
     ///
-    /// Which page of how many is on the arrows' own titles rather than between
-    /// them. It is worth having, but not worth a heading's width, and a
-    /// surface is read by the names of the strips on it, not by a page count.
-    fn pager(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> (Html, Html) {
-        let pages = self.view.config(ctx.props().view).pages(total);
+    /// A button names the strips on its page rather than its own number,
+    /// because a surface is read by where a strip is and not by how the run
+    /// happens to have been cut. It is also where a strip is dropped to send it
+    /// to the end of that page, which is the only way to move one onto a page
+    /// that is not on screen — the chevrons this replaces meant carrying a
+    /// strip to the edge, turning the page, and picking it up again.
+    ///
+    /// Turning a page is not arranging anything, so the column is here whether
+    /// or not the surface is unlocked. Only the dropping is behind the lock,
+    /// which costs nothing, since that is also the only state a strip can be
+    /// picked up in.
+    fn page_column(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> Html {
+        let config = self.view.config(ctx.props().view);
+        let pages = config.pages(total);
 
         if pages <= 1 {
-            return (Html::default(), Html::default());
+            return Html::default();
         }
 
-        let arrow = |to: usize, icon: &'static str, key: &'static str, enabled: bool| {
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetPage(group, to));
+        let link = ctx.link();
+        let editing = self.view.editing();
 
-            html! {
-                <button
-                    class="btn group-page-step"
-                    disabled={!enabled}
-                    title={self.l10n.msg(key, &args([("page", page + 1), ("pages", pages)]))}
-                    {onclick}
-                >
-                    <span class={classes!("icon", icon)} />
-                </button>
+        let button = |to: usize| {
+            let (from, until) = config.page_label(to, total)?;
+
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetPage(group, to));
+
+            let mut title = self
+                .l10n
+                .msg("mix-page-hint", &args([("from", from), ("to", until)]));
+
+            if editing {
+                title.push_str(&self.l10n.text("mix-page-drop"));
             }
+
+            let (ondragover, ondragleave, ondrop) = if editing {
+                let ondragover = link.callback(move |event: DragEvent| {
+                    // Without this the browser refuses the drop outright.
+                    event.prevent_default();
+                    event.stop_propagation();
+
+                    if let Some(transfer) = event.data_transfer() {
+                        transfer.set_drop_effect("move");
+                    }
+
+                    Msg::DragOverPage(group, to)
+                });
+
+                let ondragleave = link.callback(move |_: DragEvent| Msg::DragLeavePage(group, to));
+
+                let ondrop = link.callback(move |event: DragEvent| {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    Msg::DropOnPage(group, to)
+                });
+
+                (Some(ondragover), Some(ondragleave), Some(ondrop))
+            } else {
+                (None, None, None)
+            };
+
+            let active = to == page;
+
+            // One line and one text: a range broken across two of them reads as
+            // two separate numbers. The square is sized from this rather than
+            // the other way round; see `page` in the stylesheet. A page holding
+            // one strip is one number, because `9-9` says twice what `9` does.
+            let label = if from == until {
+                from.to_string()
+            } else {
+                format!("{from}–{until}")
+            };
+
+            Some(html! {
+                <page
+                    key={to}
+                    data-test="mix-page"
+                    class={classes!(
+                        active.then_some("active"),
+                        (self.over == Some(Over::Page(group, to))).then_some("target"),
+                    )}
+                    aria-current={active.then_some("true")}
+                    {title}
+                    {onclick}
+                    {ondragover}
+                    {ondragleave}
+                    {ondrop}
+                >
+                    {label}
+                </page>
+            })
         };
 
-        (
-            arrow(
-                page.saturating_sub(1),
-                "chevron-left",
-                "mix-page-previous",
-                page > 0,
-            ),
-            arrow(page + 1, "chevron-right", "mix-page-next", page + 1 < pages),
-        )
+        html! {
+            <pages>
+                {for (0..pages).filter_map(button)}
+            </pages>
+        }
     }
 
     /// How a strip should draw itself while a drag is in progress, or `None`
@@ -1500,7 +1672,7 @@ impl Mix {
 
         Some(if self.drag == Some(strip) {
             Reorder::Source
-        } else if self.over == Some(strip) {
+        } else if self.over == Some(Over::Strip(strip)) {
             Reorder::Target
         } else {
             Reorder::Idle

@@ -892,7 +892,7 @@ impl Bridge {
 
                     dynamics.set_dcas(&self.dcas);
                     dynamics.attach(&p.control, p.state, is_new);
-                    analysis.attach(&p.meter, &p.spectrum, p.meter_insertion, p.analyze);
+                    analysis.attach(&p.meter, &p.spectra, p.meter_insertion, p.analyze);
                     balance.attach(&p.balance_control, p.balance, is_new);
 
                     // Only an input port has a trim; it is the head of a
@@ -1028,7 +1028,7 @@ impl Bridge {
                     d.balance.attach(&bus.balance_control, bus.balance, is_new);
 
                     d.analysis
-                        .attach(&bus.meter, &bus.spectrum, bus.meter_insertion, analyze);
+                        .attach(&bus.meter, &bus.spectra, bus.meter_insertion, analyze);
 
                     // The channel layout is the one setting that is still
                     // bus-wide: the bus's analyzer toggle is the bus's alone,
@@ -1104,7 +1104,7 @@ impl Bridge {
                     // Each route carries its own analyzer toggle, so one source
                     // through a bus can be examined on its own.
                     data.analysis
-                        .attach(&bi.meter, &bi.spectrum, bi.meter_insertion, bi.analyze);
+                        .attach(&bi.meter, &bi.spectra, bi.meter_insertion, bi.analyze);
 
                     // The enabled slots are what the mix walks, so they are
                     // recomputed here rather than derived every cycle.
@@ -1162,11 +1162,12 @@ impl Bridge {
                     client_id,
                     view_id,
                     target,
+                    insertion,
                     key,
                     value,
                 } => mixer
                     .spectrum
-                    .set_setting(client_id, view_id, target, key, value),
+                    .set_setting(client_id, view_id, target, insertion, key, value),
                 ClientEvent::AnalyzerViewRemoved { client_id, view_id } => {
                     mixer.spectrum.remove_view(client_id, view_id);
                 }

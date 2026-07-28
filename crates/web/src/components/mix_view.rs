@@ -262,6 +262,22 @@ impl MixConfig {
         (start, end)
     }
 
+    /// The strips one page holds, as they are numbered on the surface: 1-based,
+    /// and the end is what the page actually holds rather than what it has room
+    /// for — a page is named after the strips on it, and a last page reading
+    /// `9-12` when there are ten of them names two that are not there.
+    ///
+    /// `None` for a page past the end, which holds nothing to name.
+    pub(crate) fn page_label(&self, page: usize, total: usize) -> Option<(usize, usize)> {
+        let (start, end) = self.page_range(page, total);
+
+        if start == end {
+            return None;
+        }
+
+        Some((start + 1, end))
+    }
+
     fn to_stored(&self) -> StoredView {
         StoredView {
             name: self.name.clone(),
@@ -523,6 +539,32 @@ mod tests {
         // A page past the end shows nothing rather than reaching past it, which
         // is what a group that has just lost its last strips leaves behind.
         assert_eq!(config.page_range(9, 9), (9, 9));
+    }
+
+    #[test]
+    fn a_page_is_named_after_the_strips_on_it() {
+        let config = MixConfig {
+            page_size: 4,
+            ..MixConfig::default()
+        };
+
+        assert_eq!(config.page_label(0, 10), Some((1, 4)));
+        assert_eq!(config.page_label(1, 10), Some((5, 8)));
+
+        // Two of them, so the button says so rather than naming the two slots
+        // beside them that hold nothing.
+        assert_eq!(config.page_label(2, 10), Some((9, 10)));
+
+        // One strip left over reads as one number, which the button draws on a
+        // single line.
+        assert_eq!(config.page_label(2, 9), Some((9, 9)));
+
+        assert_eq!(config.page_label(9, 9), None);
+        assert_eq!(config.page_label(0, 0), None);
+
+        let all = MixConfig::default();
+        assert_eq!(all.page_label(0, 12), Some((1, 12)));
+        assert_eq!(all.page_label(0, 0), None);
     }
 
     #[test]

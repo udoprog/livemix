@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{ConfigValue, MAX_CHANNELS, SampleTarget};
+use api::{ConfigValue, Insertion, MAX_CHANNELS, SampleTarget};
 
 use crate::plugins::ConfigKey;
 
@@ -954,23 +954,14 @@ impl SpectrumRing {
                 .map(magnitude)
         })
     }
-
-    #[inline]
-    pub(crate) fn reset(&mut self) {
-        if let Some(filters) = &mut self.filters {
-            filters.clear();
-        }
-        self.dc = DcBlocker::default();
-        self.rate = 0;
-        self.bands = 0;
-        self.since_hop = 0;
-    }
 }
 
 /// Shared output staging and aggregate configuration for every analyzer view.
 #[derive(Default)]
 struct SpectrumView {
     target: Option<SampleTarget>,
+    /// Where on that target this view reads. See [`shared::AnalyzerView`].
+    insertion: Insertion,
     settings: BTreeMap<ConfigKey, ConfigValue>,
 }
 
@@ -1036,16 +1027,21 @@ impl SpectrumEngine {
         client_id: usize,
         view_id: u32,
         target: Option<SampleTarget>,
+        insertion: Insertion,
         key: ConfigKey,
         value: ConfigValue,
     ) {
         let view = self.views.entry((client_id, view_id)).or_default();
 
-        if view.target == target && view.settings.get(&key) == Some(&value) {
+        if view.target == target
+            && view.insertion == insertion
+            && view.settings.get(&key) == Some(&value)
+        {
             return;
         }
 
         view.target = target;
+        view.insertion = insertion;
         view.settings.insert(key, value);
         self.reconfigure();
     }
@@ -1072,8 +1068,21 @@ impl SpectrumEngine {
     /// Whether any rendered single-target analyzer currently needs this signal,
     /// independently of its persistent RTA toggle.
     #[inline]
-    pub(crate) fn requests(&self, target: SampleTarget) -> bool {
-        self.views.values().any(|view| view.target == Some(target))
+    /// Which points anything currently wants this target analysed at.
+    ///
+    /// A set rather than a flag, because a target can be wanted at more than one
+    /// at once: the strip's own analyzer where its meter reads, and a plugin's
+    /// where that plugin sits.
+    pub(crate) fn requests(&self, target: SampleTarget) -> [bool; Insertion::TAPS] {
+        let mut wanted = [false; Insertion::TAPS];
+
+        for view in self.views.values() {
+            if view.target == Some(target) {
+                wanted[view.insertion.tap_index()] = true;
+            }
+        }
+
+        wanted
     }
 
     pub(crate) fn analyze(&mut self, ring: &SpectrumRing, channel: usize) {
@@ -1100,7 +1109,7 @@ impl SpectrumEngine {
 mod tests {
     use std::sync::Arc;
 
-    use api::ConfigValue;
+    use api::{ConfigValue, Insertion};
 
     use super::{FilterState, HOP, SpectrumEngine, SpectrumRing, normalize_setting};
     use crate::plugins::ConfigKey;
@@ -1437,14 +1446,28 @@ mod tests {
             id: api::PortId::new(7),
         };
 
-        engine.set_setting(1, 1, Some(target), key.clone(), ConfigValue::Int(96));
-        engine.set_setting(1, 2, None, key.clone(), ConfigValue::Int(48));
+        engine.set_setting(
+            1,
+            1,
+            Some(target),
+            Insertion::PostFaderEffects,
+            key.clone(),
+            ConfigValue::Int(96),
+        );
+        engine.set_setting(
+            1,
+            2,
+            None,
+            Insertion::PostFaderEffects,
+            key.clone(),
+            ConfigValue::Int(48),
+        );
         assert_eq!(engine.bands(), 96);
-        assert!(engine.requests(target));
+        assert!(engine.requests(target).into_iter().any(|on| on));
 
         engine.remove_view(1, 1);
         assert_eq!(engine.bands(), 48);
-        assert!(!engine.requests(target));
+        assert!(!engine.requests(target).into_iter().any(|on| on));
         engine.remove_view(1, 2);
         assert_eq!(engine.bands(), api::DEFAULT_SPECTRUM_BANDS);
     }

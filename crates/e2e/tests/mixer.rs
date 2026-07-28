@@ -26,6 +26,14 @@ const SENDS_TITLE: &str = "[data-test='sends-title']";
 const INPUT_STRIPS: &str = "strip[data-target-type='bus-input']";
 const STRIP_LINK: &str = "[data-test='strip-link']";
 
+/// The input strips themselves, as opposed to the sends standing in their place.
+const INPUT_PORTS: &str = "strip[data-target-type='port']";
+
+/// One group's pages, and the one it is turned to. They stand at the head of the
+/// run they page rather than in its heading.
+const PAGE: &str = "[data-test='mix-page']";
+const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
+
 /// The row holding both of the presses about whether a strip is on the surface
 /// at all: hidden from this view, or taken off the mixer entirely.
 ///
@@ -178,6 +186,66 @@ async fn hiding_a_strip_shows_on_the_surface_that_asked() -> Result<()> {
         driver
             .wait_count("[data-test='strip-shown'].hidden", 1)
             .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// A paged group says which strips are on each page and is turned by pressing
+/// one, beside the strips rather than in the heading above them. The buttons are
+/// a way *between* pages rather than part of the arrangement, so unlike the edit
+/// bar they stay once the surface is locked again.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_paged_group_names_its_pages_beside_the_strips() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        // Five inputs at four to a page, so the last page holds the one left
+        // over and has to say so. One at a time: the slot is redrawn as each
+        // port arrives, and a press aimed at the node it replaced is a press
+        // that lands nowhere.
+        for expected in 1..=5 {
+            driver
+                .find_one_by("[data-test='add-input']")
+                .await?
+                .click()
+                .await?;
+
+            driver.wait_count(INPUT_PORTS, expected).await?;
+        }
+
+        // Unpaged, there is nothing to turn.
+        driver.wait_count(PAGE, 0).await?;
+
+        driver
+            .find_one_by("[data-test='page-size-4']")
+            .await?
+            .click()
+            .await?;
+
+        // Two pages, each named for the strips on it, and the last one for the
+        // one strip left over rather than for the four slots it had room for.
+        driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+
+        driver.wait_count(INPUT_PORTS, 4).await?;
+        driver.wait_count(PAGE_ACTIVE, 1).await?;
+
+        // The last page holds the one strip it is named after.
+        driver.find_all(By::Css(PAGE)).await?[1].click().await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+
+        // Locked, the surface is faders — but a fader on another page is still
+        // reachable, so the column stays where the edit bar goes.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.wait_count(EDIT_BAR, 0).await?;
+        driver.wait_count(PAGE, 2).await?;
+
+        driver.find_all(By::Css(PAGE)).await?[0].click().await?;
+        driver.wait_count(INPUT_PORTS, 4).await?;
         Ok(())
     })
     .await?;

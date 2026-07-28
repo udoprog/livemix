@@ -358,6 +358,13 @@ impl Component for EqPlot {
             <div {class}>
                 <crate::components::rta::Rta
                     target={Some(props.target)}
+                    // Where this equalizer sits, not where the strip's meter
+                    // reads. A pre-fader effect is analysed ahead of the fader,
+                    // so its spectrum is the signal arriving at the chain it is
+                    // in — it does not include the equalizer's own work, and it
+                    // does not go quiet when the strip is muted, because the
+                    // signal it is shaping never did.
+                    insertion={props.plugin.insertion.to_chain()}
                     equalizers={vec![props.plugin.clone()]}
                     sample_rate={props.rate}
                     // The plot covers the whole of the gain a band can be

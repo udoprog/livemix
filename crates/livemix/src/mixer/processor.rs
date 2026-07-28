@@ -160,7 +160,7 @@ fn finish_output(
         }
 
         for (channel, c) in channels.iter().enumerate() {
-            analysis.feed(channel, &c.buffer, 1.0, spectrum);
+            analysis.feed(at, channel, &c.buffer, 1.0, spectrum);
         }
     };
 
@@ -684,28 +684,41 @@ impl Processor {
             // reading the block and folding the fader in as the tap
             // accumulates. Mute rides in the fader, so a pre-fader tap keeps
             // reading a muted channel and a post-fader one follows it down.
-            let insertion = analysis.insertion;
+            //
+            // Every point is offered rather than only the meter's, because the
+            // meter is no longer the only thing reading: a plugin's analyzer
+            // taps where the *plugin* sits. That is what keeps a pre-fader
+            // effect's spectrum alive on a muted strip, and what stops it being
+            // drawn over a signal taken after itself.
             let (_, fader) = dynamics.ramp();
 
-            let (source, scale) = if insertion.taps_dry() && *dry_ready {
-                (Some(&*dry), 1.0)
-            } else if insertion.has_effects() && insertion.is_post_fader() && *post_ready {
-                (Some(&*post), 1.0)
-            } else {
-                (None, analysis.tap(fader))
-            };
+            for index in 0..Insertion::TAPS {
+                let at = Insertion::from_tap_index(index);
 
-            for channel in 0..count {
-                let block = match source {
-                    Some(scratch) => scratch.get(channel),
-                    None => channels.get(channel).map(|c| c.buffer.as_slice()),
-                };
-
-                let Some(block) = block else {
+                if !analysis.taps(at) {
                     continue;
+                }
+
+                let (source, scale) = if at.taps_dry() && *dry_ready {
+                    (Some(&*dry), 1.0)
+                } else if at.has_effects() && at.is_post_fader() && *post_ready {
+                    (Some(&*post), 1.0)
+                } else {
+                    (None, analysis.tap(at, fader))
                 };
 
-                analysis.feed(channel, block, scale, spectrum);
+                for channel in 0..count {
+                    let block = match source {
+                        Some(scratch) => scratch.get(channel),
+                        None => channels.get(channel).map(|c| c.buffer.as_slice()),
+                    };
+
+                    let Some(block) = block else {
+                        continue;
+                    };
+
+                    analysis.feed(at, channel, block, scale, spectrum);
+                }
             }
         }
 
@@ -1084,21 +1097,21 @@ impl Processor {
 
         for port in inputs {
             port.analysis
-                .set_requested(spectrum.requests(SampleTarget::Port { id: port.id }));
+                .set_taps(spectrum.requests(SampleTarget::Port { id: port.id }));
         }
 
         for port in outputs {
             port.analysis
-                .set_requested(spectrum.requests(SampleTarget::Port { id: port.id }));
+                .set_taps(spectrum.requests(SampleTarget::Port { id: port.id }));
         }
 
         for bus in buses {
             bus.analysis
-                .set_requested(spectrum.requests(SampleTarget::Bus { id: bus.id }));
+                .set_taps(spectrum.requests(SampleTarget::Bus { id: bus.id }));
 
             for link in bus.inputs.iter_mut() {
                 link.analysis
-                    .set_requested(spectrum.requests(SampleTarget::BusInput {
+                    .set_taps(spectrum.requests(SampleTarget::BusInput {
                         bus: bus.id,
                         port: link.port,
                     }));

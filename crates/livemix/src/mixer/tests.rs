@@ -1216,3 +1216,69 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
         "a key that cannot be resolved still ducked the programme: {with_dead_key}"
     );
 }
+
+/// A pre-fader analyzer keeps reading a muted strip, and a post-fader one does
+/// not.
+///
+/// This is the bug the per-view tap exists for. Mute rides in the fader, so a
+/// tap ahead of it is untouched by one — exactly as a pre-fader insert is. The
+/// analyzer behind an equalizer reads where the *equalizer* sits, so muting the
+/// strip must not blank the picture the band is being dragged over, while the
+/// strip's own analyzer, which reads where its meter does, follows the fader
+/// down as it always did.
+#[test]
+fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
+    let tone = |len: usize| -> Vec<f32> {
+        (0..len)
+            .map(|i| (i as f32 * core::f32::consts::TAU / 48.0).sin() * 0.5)
+            .collect()
+    };
+
+    // The loudest band, rather than whether anything is non-zero: a filter bank
+    // decays exponentially towards its floor, so a tap the mute reached is very
+    // quiet rather than exactly silent, and the two are told apart by how far
+    // below the other one sits.
+    let peak = |mags: &[f32], bands: usize| mags.iter().take(bands).fold(0.0f32, |a, b| a.max(*b));
+
+    let run = |at: Insertion| {
+        let mut rig = Rig::builder()
+            .duration(128)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+
+        rig.request_tap(Target::Input(0), at);
+        rig.feed(0, &tone(128));
+
+        // Muted from the outset, and left long enough for the fade to land and
+        // for a bank that was fed during it to decay back to its floor. A bank
+        // integrates, so a short run measures the fade rather than the mute.
+        rig.set_mute(Target::Input(0), 1.0, true);
+
+        for _ in 0..400 {
+            rig.cycle().expect("cycle");
+        }
+
+        let (mags, _, bands) = rig.spectrum_at(Target::Input(0), at);
+        (mags, bands)
+    };
+
+    let (pre, pre_bands) = run(Insertion::PreFader);
+    let (post, post_bands) = run(Insertion::PostFaderEffects);
+
+    let pre = peak(&pre, pre_bands);
+    let post = peak(&post, post_bands);
+
+    assert!(
+        pre > 0.0,
+        "a pre-fader analyzer went silent with the fader it sits ahead of"
+    );
+
+    assert!(
+        post < pre * 0.01,
+        "a post-fader analyzer kept reading through a mute: {post} against {pre}"
+    );
+}

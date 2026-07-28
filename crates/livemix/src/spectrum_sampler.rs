@@ -1,10 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use api::SampleTarget;
+use api::{Insertion, SampleTarget};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
+use crate::shared::AtomicSpectrum;
 use crate::{Shared, SpectraFrame};
 
 /// Spectrum refresh interval (~30 fps).
@@ -59,8 +61,14 @@ impl SpectrumSampler {
             .analyzer_views()
             .lock()
             .values()
-            .filter_map(|view| view.target)
-            .collect::<BTreeSet<_>>();
+            .filter_map(|view| Some((view.target?, view.insertion)))
+            .fold(
+                BTreeMap::<SampleTarget, [bool; Insertion::TAPS]>::new(),
+                |mut wanted, (target, insertion)| {
+                    wanted.entry(target).or_default()[insertion.tap_index()] = true;
+                    wanted
+                },
+            );
 
         {
             let ports = state.ports().lock();
@@ -68,11 +76,13 @@ impl SpectrumSampler {
             for p in ports.values() {
                 let target = SampleTarget::Port { id: p.id };
 
-                if !p.analyze && !requested.contains(&target) {
-                    continue;
-                }
-
-                self.frame.push_cell(target, &p.spectrum);
+                push_taps(
+                    &mut self.frame,
+                    target,
+                    &requested,
+                    p.analyze.then_some(p.meter_insertion),
+                    &p.spectra,
+                );
             }
         }
 
@@ -82,18 +92,28 @@ impl SpectrumSampler {
             for b in buses.values() {
                 let target = SampleTarget::Bus { id: b.id };
 
-                if b.analyze || requested.contains(&target) {
-                    self.frame.push_cell(target, &b.spectrum);
-                }
+                push_taps(
+                    &mut self.frame,
+                    target,
+                    &requested,
+                    b.analyze.then_some(b.meter_insertion),
+                    &b.spectra,
+                );
 
                 for (&port, bi) in b.inputs.iter() {
                     let target = SampleTarget::BusInput { bus: b.id, port };
 
-                    if !bi.enabled || (!bi.analyze && !requested.contains(&target)) {
+                    if !bi.enabled {
                         continue;
                     }
 
-                    self.frame.push_cell(target, &bi.spectrum);
+                    push_taps(
+                        &mut self.frame,
+                        target,
+                        &requested,
+                        bi.analyze.then_some(bi.meter_insertion),
+                        &bi.spectra,
+                    );
                 }
             }
         }
@@ -105,5 +125,32 @@ impl SpectrumSampler {
 
         state.update_client_spectra(&self.frame);
         Ok(())
+    }
+}
+
+/// Append one entry per point this target is being analysed at.
+///
+/// A strip's own analyzer reads where its meter does; every other want comes
+/// from a view that named its own point. Two views on the same point share the
+/// one entry, since they are asking for the same spectrum.
+fn push_taps(
+    frame: &mut SpectraFrame,
+    target: SampleTarget,
+    requested: &BTreeMap<SampleTarget, [bool; Insertion::TAPS]>,
+    configured: Option<Insertion>,
+    cells: &[Arc<AtomicSpectrum>; Insertion::TAPS],
+) {
+    let mut wanted = requested.get(&target).copied().unwrap_or_default();
+
+    if let Some(insertion) = configured {
+        wanted[insertion.tap_index()] = true;
+    }
+
+    for (index, on) in wanted.into_iter().enumerate() {
+        if !on {
+            continue;
+        }
+
+        frame.push_cell(target, Insertion::from_tap_index(index), &cells[index]);
     }
 }

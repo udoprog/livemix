@@ -1084,6 +1084,40 @@ impl Insertion {
         )
     }
 
+    /// How many distinct points a signal can be tapped at.
+    ///
+    /// Four rather than five: `Unknown` is a decoding sentinel and answers the
+    /// predicates below exactly as [`Insertion::PostFader`] does, so it is the
+    /// same tap rather than one of its own.
+    pub const TAPS: usize = 4;
+
+    /// Which of the [`Insertion::TAPS`] points this one is.
+    ///
+    /// The pair of predicates *is* a tap's identity — two points a host cannot
+    /// tell apart are the same block — so the index is built from them rather
+    /// than from the variant, and two insertions that compare equal for tapping
+    /// cannot land in different slots.
+    #[inline]
+    pub fn tap_index(self) -> usize {
+        (usize::from(self.is_post_fader()) << 1) | usize::from(self.has_effects())
+    }
+
+    /// The insertion point one of the [`Insertion::TAPS`] slots stands for.
+    ///
+    /// The inverse of [`Insertion::tap_index`], for anything that walks the
+    /// slots and has to name the point it is looking at. Out of range answers
+    /// with the default rather than failing, matching how every other stored
+    /// insertion decodes.
+    #[inline]
+    pub fn from_tap_index(index: usize) -> Insertion {
+        match index {
+            0 => Insertion::PreFader,
+            1 => Insertion::PreFaderEffects,
+            2 => Insertion::PostFader,
+            _ => Insertion::PostFaderEffects,
+        }
+    }
+
     /// Whether this insertion point taps the signal ahead of the pre-fader
     /// chain, which is the only point that has to be kept a copy of: the chain
     /// processes in place and everything else is downstream of it.
@@ -3081,6 +3115,15 @@ pub struct SetAnalyzerSettingRequest<'de> {
     /// A single-target analyzer, such as the plot inside an equalizer, requests
     /// live spectrum data without changing that target's persistent RTA toggle.
     pub target: Option<SampleTarget>,
+    /// Where on that target's strip to tap.
+    ///
+    /// The view's own, not the strip's: a plugin's analyzer has to read where
+    /// the plugin sits, which is not where the strip's meter reads and does not
+    /// follow it when it moves. Without this a pre-fader effect is drawn over a
+    /// spectrum taken after itself, the fader and the post-fader chain — and
+    /// goes silent the moment the strip is muted, though the signal it is
+    /// shaping never did.
+    pub insertion: Insertion,
     /// Normalized by the backend using the same structural key parser as plugin
     /// settings.
     pub key: &'de str,
@@ -3654,6 +3697,13 @@ pub fn spectrum_band(index: usize, bands: usize, sample_rate: u32) -> SpectrumBa
 pub struct Spectrum {
     /// The target the magnitudes belong to.
     pub target: SampleTarget,
+    /// Where on that target's strip the analyzer tapped.
+    ///
+    /// A target can be analysed at more than one point at once — a strip's own
+    /// analyzer where its meter reads, and a plugin's where that plugin sits —
+    /// so a frame may carry several entries for one target and this is what
+    /// tells them apart.
+    pub insertion: Insertion,
     /// How many channels' worth of magnitudes `magnitudes` holds.
     pub channels: u32,
     /// Per-band magnitudes, `channels` blocks of equal length.

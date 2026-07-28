@@ -260,9 +260,9 @@ group {
 
     background-color: $group-background;
 
-    // The heading is the whole of a group's chrome: the name in the middle, and
-    // once there is more than a page of strips, the way to the next one at
-    // either end of it.
+    // The heading says what the run is and nothing else. The way between its
+    // pages is down beside the strips themselves (`pages`), where a page is a
+    // place on the surface rather than a number in a title bar.
     //
     // It is told how wide it is and never decides: a group is exactly as wide
     // as the strips in it. A group sizes itself to the widest thing in it,
@@ -281,13 +281,14 @@ group {
         display: flex;
         flex-direction: row;
         align-items: center;
+        justify-content: center;
         gap: 0.25em;
         border-radius: $border-radius;
         background-color: $input-background;
         padding: 0.25em;
 
-        // What the run of strips is, read before the arrows that page it. It
-        // keeps its size while the name beside it is what gives way.
+        // What the run of strips is. It keeps its size while the name beside it
+        // is what gives way.
         > .icon {
             flex: 0 0 auto;
         }
@@ -296,32 +297,11 @@ group {
     // With the heading pinned to the group's width, a name too long for it is
     // cut rather than allowed to overflow.
     .group-name {
-        flex: 1;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
         text-align: center;
-    }
-
-    // An arrow at each end of the heading, not two buttons on a toolbar. `.btn`
-    // is here for its hover and disabled states; the box it would otherwise
-    // draw, a full input's height, and half a rem of padding on every side
-    // squeezing the glyph down to nothing, is taken back off it.
-    .group-page-step {
-        flex: 0 0 auto;
-        padding: 0;
-        height: auto;
-
-        .icon {
-            height: 1.25em;
-            width: 1.25em;
-        }
-
-        &:disabled {
-            opacity: 0.35;
-            cursor: default;
-        }
     }
 }
 
@@ -334,6 +314,64 @@ strips {
     // are the thing that grows.
     flex: 1 1 auto;
     min-height: 0;
+}
+
+// The pages of a group, standing where its first strip would rather than in the
+// heading: a page is a place on the surface, so it is named beside the strips it
+// holds and not in a title bar above them.
+//
+// A column that scrolls rather than one that shrinks. Every button is the same
+// square whatever the run is cut into, because a square that has been squeezed
+// is a page number that cannot be read.
+pages {
+    display: flex;
+    flex-direction: column;
+    gap: $gap * 0.5;
+    flex: 0 0 auto;
+    align-self: stretch;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+// One page, in a square the size of a strip's own buttons: the strips are what
+// the eye is on, and this is only the way between runs of them.
+//
+// `17-24` is one thing to read, so it is never broken: the column is as wide as
+// the longest range in it and every button takes that width, with the height
+// following it. Sizing the square first and letting the text find its own way
+// into it is what put a line break in the middle of a number.
+page {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    min-width: $input-height;
+    aspect-ratio: 1;
+    padding: 0 0.25em;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+    font-weight: bold;
+    border-radius: $border-radius;
+    cursor: pointer;
+    user-select: none;
+
+    // The same three states as every button on a strip, in the same colours and
+    // from the same mixin: a page is pressed like one and reads like one.
+    @include block-variant($primary-color, $hover: true);
+
+    // Let go here. A strip says this with a ring, but a ring is painted outside
+    // the box it belongs to, and this column scrolls — the pages at either end
+    // of it would have theirs shaved off along one edge, which on a rounded
+    // square reads as a mistake rather than as a target. A fill cannot be
+    // clipped, and is the louder of the two anyway.
+    &.target {
+        background-color: color.scale($primary-color, $lightness: 45%);
+        color: $dark-text-color;
+    }
 }
 
 // The empty slot at the end of a run of ports, standing exactly where the next

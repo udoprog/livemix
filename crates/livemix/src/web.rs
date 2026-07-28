@@ -910,7 +910,7 @@ async fn handler(
                         let sample_rate = client.shared().graph_rate();
                         let band_count = spectra
                             .iter()
-                            .map(|(_, _, bands, _)| bands)
+                            .map(|(_, _, _, bands, _)| bands)
                             .filter(|&bands| {
                                 (api::MIN_SPECTRUM_BANDS..=api::MAX_SPECTRUM_BANDS)
                                     .contains(&bands)
@@ -928,9 +928,10 @@ async fn handler(
                                 // A resolution change reaches each target on its
                                 // next audio block. Avoid pairing an older frame
                                 // with the new shared band layout meanwhile.
-                                .filter(|(_, _, bands, _)| *bands == band_count)
-                                .map(|(target, channels, _, magnitudes)| api::Spectrum {
+                                .filter(|(_, _, _, bands, _)| *bands == band_count)
+                                .map(|(target, insertion, channels, _, magnitudes)| api::Spectrum {
                                     target,
+                                    insertion,
                                     channels: channels as u32,
                                     magnitudes: magnitudes.to_vec(),
                                 })
@@ -1358,6 +1359,7 @@ impl ws::Handler for MyHandler {
                     self.client.index(),
                     request.view_id,
                     request.target,
+                    request.insertion,
                     request.key,
                     &request.value,
                 );

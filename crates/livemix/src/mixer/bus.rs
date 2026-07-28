@@ -177,14 +177,17 @@ impl BusData {
             // post-fader route reads zero). Metering the source rather than any
             // folded form of it keeps the meter honest whatever the channel map
             // does with those channels afterwards.
-            let scale = source_end.abs() * link.analysis.tap(link_end);
+            // A route has no chain for a tap to sit either side of, so its meter
+            // and its analyzer share the one point the route itself reads at.
+            let at = link.analysis.insertion;
+            let scale = source_end.abs() * link.analysis.tap(at, link_end);
 
             for s in 0..source_channels {
                 let Some(block) = input.source_block(link.insertion, s) else {
                     continue;
                 };
 
-                link.analysis.feed(s, block, scale, spectrum);
+                link.analysis.feed(at, s, block, scale, spectrum);
             }
 
             // A soloed send is heard as the send, not as the source: the signal
@@ -261,7 +264,7 @@ impl BusData {
                     continue;
                 };
 
-                analysis.feed(channel, block, 1.0, spectrum);
+                analysis.feed(at, channel, block, 1.0, spectrum);
             }
         };
 
