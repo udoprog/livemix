@@ -75,7 +75,13 @@ mix-edit-hint = Unlock the surface: add, remove and drag strips into place
 mix-editing-hint = Lock the surface again
 mix-page-previous = Previous strips — page { $page } of { $pages }
 mix-page-next = More strips — page { $page } of { $pages }
+mix-group-inputs = Inputs
+mix-group-outputs = Outputs
 mix-group-buses = Buses
+mix-group-sends = Sends to { $bus }
+mix-group-rides = { $dca } is riding
+mix-add-view-hint = Open another mixer, showing everything, to narrow into a tab of its own
+mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-group-dcas = DCAs
 mix-add = Add
 mix-add-port-hint = Add an { $direction } port — name, layout and colour are set from its own strip
@@ -92,14 +98,14 @@ strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
-strip-sources-show = Show the sources feeding this bus
-strip-sources-hide = Hide the sources feeding this bus
-strip-sources-none = Only a bus has sources to show
+strip-sources-show = Send to fader — put what each input sends to this bus in place of the inputs
+strip-rides-show = Put the strips this DCA is riding in place of the inputs
+strip-rides-hide = Show the inputs again in place of these strips
+strip-sources-hide = Show the inputs again in place of these sends
 strip-fx = Plugin chain — { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
     } — click to open the editor
-strip-fx-none = Plugins are not available on this route
 strip-chain-slot-engaged = { $effect } — click to open its settings, or the power button to bypass it
 strip-chain-slot-bypassed = { $effect } — click to open its settings, or the power button to engage it
 strip-chain-fader = FADER
@@ -113,17 +119,13 @@ strip-mute-label = M
 strip-solo = Solo
 strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
-strip-analyze-none = Nothing passes a DCA, so there is nothing to analyze
 strip-gain-unity = Click to return the fader to unity
+strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
+strip-show-hint = Show this strip in this mixer again
+strip-link-hint = Send this input to the bus, wired straight across — left to left, right to right, mono to both sides
+strip-unlink-hint = Stop sending this input to the bus
 
-## Control groups (control_groups.rs)
 
-control-group-new = Add new control group
-control-group-remove-all = Remove from all control groups
-control-group-port = Port: { $name }
-control-group-bus = Bus: { $name }
-control-group-bus-input = Bus '{ $bus }': fed by { $port }
-control-group-dca = DCA: { $name }
 
 ## DCAs (dcas.rs)
 
@@ -213,8 +215,6 @@ startup-unsupported = livemix cannot install itself to start with the session on
 
 ## Mixer settings (settings.rs)
 
-mixer-title = Mixer
-mixer-settings-hint = What the mixer is showing — which strips, and how many of each at a time
 mixer-hint = Which groups of strips are on the surface, and how many of each it shows at a time. Every group is independent, so the mixer can be narrowed to exactly what is being worked on. This belongs to the session rather than to the machine: two people on one mixer are expected to be looking at different parts of it.
 mixer-hidden = Hidden
 mixer-shown = Shown
@@ -291,11 +291,9 @@ config-monitor-hint = Whether the solo cue is heard on this port. While anything
 config-monitor-on = Carries the solo cue
 config-monitor-off = Not a monitor
 config-dcas = DCAs
-config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's — which is what makes it different from a control group.
+config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's.
 config-dca-rides = Riding
 config-dca-rides-hint = The strips this DCA is riding. Click one to take it back out; adding one is done from that strip's own settings.
-config-control-groups = Control groups
-config-control-groups-hint = Click a group to join or leave it. Everything in a group moves together, by the same amount, from whichever of them is touched.
 config-routes-hint = See routes for this { $noun }
 config-remove = Remove
 config-remove-armed = Remove?
@@ -390,7 +388,6 @@ err-updating-port = Updating port
 err-updating-bus = Updating bus
 err-updating-routing = Updating routing
 err-updating-graph-links = Updating graph links
-err-updating-control-groups = Updating control groups
 err-saving-layout = Saving mixer layout
 err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum

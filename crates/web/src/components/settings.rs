@@ -30,7 +30,7 @@ use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::MeterConfig;
-use crate::components::mix_view::{MixConfig, MixView, PAGE_ALL, PAGE_SIZES};
+use crate::components::mix_view::MixView;
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
@@ -50,8 +50,6 @@ pub(crate) enum SettingsTab {
     Meters,
     /// What livemix asks of the PipeWire graph clock.
     Graph,
-    /// Which strips the mixer is showing, and how many of each at a time.
-    Mixer,
     /// How soloing listens, and which outputs it is heard on.
     Solo,
     /// Whether livemix starts with the desktop session.
@@ -63,9 +61,8 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Meters,
-        Self::Mixer,
         Self::Solo,
         Self::Graph,
         Self::Startup,
@@ -77,7 +74,6 @@ impl SettingsTab {
     fn label(self) -> &'static str {
         match self {
             Self::Meters => "meters-title",
-            Self::Mixer => "mixer-title",
             Self::Solo => "solo-title",
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
@@ -90,7 +86,6 @@ impl SettingsTab {
     fn icon(self) -> &'static str {
         match self {
             Self::Meters => "adjustments-vertical",
-            Self::Mixer => "adjustments-horizontal",
             Self::Solo => "speaker-wave",
             Self::Graph => "clock",
             Self::Startup => "power",
@@ -117,7 +112,6 @@ pub(crate) enum Msg {
     /// and it comes back as a prop.
     Pick(SettingsTab),
     /// Change which strips the mixer shows, or how many of each at a time.
-    SetMix(MixConfig),
     /// Where a soloed strip is tapped.
     SetSolo(Insertion),
     SetAttack(Attack),
@@ -263,10 +257,6 @@ impl Component for Settings {
                 props.ontab.emit(tab);
                 false
             }
-            Msg::SetMix(config) => {
-                self.view.set_config(config);
-                false
-            }
             Msg::SetSolo(insertion) => {
                 let next = SoloConfig { insertion };
 
@@ -378,7 +368,6 @@ impl Component for Settings {
         let page = match current {
             SettingsTab::Meters => self.meters_page(ctx),
             SettingsTab::Graph => self.graph_page(ctx),
-            SettingsTab::Mixer => self.mixer_page(ctx),
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
@@ -590,86 +579,6 @@ impl Settings {
                             link.callback(|()| Msg::SetAutostart(true)),
                         )}
                     </div>
-                })}
-            </div>
-        }
-    }
-
-    /// Which strips the mixer is showing, and how many of each at a time.
-    ///
-    /// These were a toolbar across the top of the mixer, which cost the surface
-    /// a row of its height permanently to hold three decisions that are made
-    /// once and then left alone. The mixer's titlebar keeps the one that is not
-    /// — unlocking it — and everything else is here, a cog away.
-    fn mixer_page(&self, ctx: &Context<Self>) -> Html {
-        let config = self.view.config();
-        let link = ctx.link();
-
-        // One button per group rather than a hidden/shown pair. There are only
-        // two states, so a pair spends twice the width to say the same thing and
-        // asks which of them is lit to be read before it can be understood.
-        let group = |label: &str, hint: &str, shown: bool, next: MixConfig| {
-            let onclick = link.callback(move |_: MouseEvent| Msg::SetMix(next));
-
-            self.field(
-                label,
-                hint,
-                html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", shown.then_some("active"))}
-                        aria-pressed={shown.to_string()}
-                        {onclick}
-                    >
-                        <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
-                        <span>{self.l10n.text(if shown { "mixer-shown" } else { "mixer-hidden" })}</span>
-                    </button>
-                },
-            )
-        };
-
-        let sizes = PAGE_SIZES.iter().map(|&size| {
-            let label = if size == PAGE_ALL {
-                self.l10n.text("mixer-page-all")
-            } else {
-                size.to_string()
-            };
-
-            let next = MixConfig {
-                page_size: size,
-                ..config
-            };
-
-            self.choice(
-                label,
-                config.page_size == size,
-                link.callback(move |()| Msg::SetMix(next)),
-            )
-        });
-
-        html! {
-            <div class="form">
-                <span class="form-hint">{self.l10n.text("mixer-hint")}</span>
-
-                {group("mixer-inputs", "mixer-inputs-hint", config.show_inputs, MixConfig {
-                    show_inputs: !config.show_inputs,
-                    ..config
-                })}
-                {group("mixer-buses", "mixer-buses-hint", config.show_buses, MixConfig {
-                    show_buses: !config.show_buses,
-                    ..config
-                })}
-                {group("mixer-outputs", "mixer-outputs-hint", config.show_outputs, MixConfig {
-                    show_outputs: !config.show_outputs,
-                    ..config
-                })}
-                {group("mixer-dcas", "mixer-dcas-hint", config.show_dcas, MixConfig {
-                    show_dcas: !config.show_dcas,
-                    ..config
-                })}
-
-                {self.field("mixer-page-size", "mixer-page-size-hint", html! {
-                    <div class="form-toggle-group">{ for sizes }</div>
                 })}
             </div>
         }

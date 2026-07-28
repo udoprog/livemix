@@ -1218,9 +1218,6 @@ impl Bridge {
                 | ClientEvent::JoinSession(..) => { /* not interested */ }
                 ClientEvent::PortsReordered { .. } => { /* not interested */ }
                 ClientEvent::BusesReordered { .. } => { /* not interested */ }
-                ClientEvent::ControlTargetAssigned(_, _) => { /* not interested */ }
-                ClientEvent::ControlTargetUnassigned(_, _) => { /* not interested */ }
-                ClientEvent::ControlTargetRemoved(_) => { /* not interested */ }
                 ClientEvent::GraphLinkUpdated(id) => {
                     let shared = client.shared();
                     let graph_links = shared.graph_links().lock();

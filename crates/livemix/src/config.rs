@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
-    PortId, SessionId, Style,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Style,
 };
 
 use crate::shared;
@@ -31,7 +30,6 @@ pub(crate) struct Config {
     /// DCAs.
     pub(crate) dcas: BTreeMap<DcaId, Dca>,
     /// Control groups.
-    pub(crate) control_groups: Vec<ControlGroup>,
     /// Persistent links to external PipeWire ports.
     pub(crate) graph_links: Vec<GraphLink>,
     /// Plugin chains, keyed by what they are attached to. Each host's plugins
@@ -59,7 +57,6 @@ impl Config {
             ports: Vec::new(),
             buses: BTreeMap::new(),
             dcas: BTreeMap::new(),
-            control_groups: Vec::new(),
             graph_links: Vec::new(),
             plugins: BTreeMap::new(),
         };
@@ -431,12 +428,6 @@ impl Plugin {
             self.settings.clone(),
         )
     }
-}
-
-#[derive(Default, Clone, Debug)]
-pub(crate) struct ControlGroup {
-    pub(crate) id: ControlGroupId,
-    pub(crate) targets: BTreeSet<ControlTarget>,
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.

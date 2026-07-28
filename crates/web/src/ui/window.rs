@@ -22,7 +22,7 @@
 //! about it.
 //!
 //! Dragging reuses the full-viewport "catcher" idiom already used by the
-//! context and control-group menus: while a drag is in progress a transparent
+//! context menus: while a drag is in progress a transparent
 //! overlay captures `mousemove`/`mouseup`, so no manual event-listener
 //! lifecycle is needed. The one listener this does keep is on the browser
 //! window's own resize, because a floating window is placed against a viewport
@@ -41,8 +41,8 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, GraphLinks, MeterConfig, Mix, MixView, Plugins, Release, Routing,
-    Rta, Settings, SettingsTab,
+    Attack, Config, ConfigTarget, DEFAULT_VIEW, GraphLinks, MeterConfig, Mix, MixView, MixViewId,
+    Plugins, Release, Routing, Rta, Settings, SettingsTab,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -62,8 +62,9 @@ use crate::ui::ContextMenu;
 /// once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum WindowId {
-    /// The mixing surface itself.
-    Mix,
+    /// One mixing surface. There may be several, each a saved arrangement of
+    /// the same mixer, so which one is part of the window's identity.
+    Mix(MixViewId),
     /// The realtime analyzer.
     Rta,
     /// The plugin chains of one host.
@@ -431,12 +432,6 @@ impl OpenWindows {
         self.config
     }
 
-    /// Show the settings, or put them away if they are already up.
-    #[inline]
-    pub(crate) fn toggle_settings(&self) {
-        self.toggle_window(WindowId::Settings);
-    }
-
     /// The effect this host's window was last asked to work on.
     #[inline]
     fn focus_of(&self, host: ChainHost) -> Option<PluginId> {
@@ -453,11 +448,6 @@ impl OpenWindows {
     #[inline]
     pub(crate) fn contains(&self, id: WindowId) -> bool {
         self.open.contains(&id)
-    }
-
-    #[inline]
-    pub(crate) fn is_settings_open(&self) -> bool {
-        self.open.contains(&WindowId::Settings)
     }
 
     /// Make the open windows match a saved layout exactly.
@@ -492,7 +482,7 @@ impl WindowId {
         let (width, height) = match self {
             WindowId::Settings => (768.0, 672.0),
             WindowId::Config => (520.0, 640.0),
-            WindowId::Mix => (1024.0, 720.0),
+            WindowId::Mix(_) => (1024.0, 720.0),
             WindowId::Routing(_) | WindowId::Graph(_) => (1024.0, 640.0),
             WindowId::Rta | WindowId::Plugins(_) => (672.0, 608.0),
         };
@@ -521,7 +511,7 @@ impl WindowId {
     /// reconciled against each other.
     fn key(self) -> String {
         match self {
-            WindowId::Mix => "mix".to_owned(),
+            WindowId::Mix(view) => format!("mix:{view}"),
             WindowId::Rta => "rta".to_owned(),
             WindowId::Settings => "settings".to_owned(),
             WindowId::Config => "config".to_owned(),
@@ -578,7 +568,7 @@ impl WindowId {
     /// a position it was dropped at with nothing to dock it against.
     fn default_dock(self) -> DockSide {
         match self {
-            WindowId::Mix | WindowId::Routing(_) | WindowId::Graph(_) => DockSide::Center,
+            WindowId::Mix(_) | WindowId::Routing(_) | WindowId::Graph(_) => DockSide::Center,
             _ => DockSide::Right,
         }
     }
@@ -591,7 +581,7 @@ impl WindowId {
     /// `None`: it is the surface, and in the centre it takes the room.
     fn dock_height_hint(self) -> Option<f64> {
         match self {
-            WindowId::Mix => None,
+            WindowId::Mix(_) => None,
             WindowId::Settings => Some(560.0),
             WindowId::Config => Some(560.0),
             WindowId::Rta => Some(440.0),
@@ -607,7 +597,7 @@ impl WindowId {
     /// appears cannot come to wear different pictures.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            WindowId::Mix => "adjustments-vertical",
+            WindowId::Mix(_) => "adjustments-vertical",
             WindowId::Rta => "chart-bar",
             WindowId::Config => "adjustments-vertical",
             WindowId::Plugins(_) => "puzzle-piece",
@@ -624,7 +614,9 @@ impl WindowId {
     /// surface everything else is arranged around, and closing it would leave
     /// nothing to arrange.
     fn closable(self) -> bool {
-        !matches!(self, WindowId::Mix)
+        // Every mixer but the first: closing the last one would leave nothing in
+        // the middle of the workspace and no obvious way back to it.
+        !matches!(self, WindowId::Mix(DEFAULT_VIEW))
     }
 
     /// The title shown in the window's titlebar.
@@ -634,7 +626,7 @@ impl WindowId {
     /// to say and now nothing else does.
     fn title(self, global: &Global, l10n: &L10n) -> String {
         match self {
-            WindowId::Mix => l10n.text("window-mix"),
+            WindowId::Mix(_) => l10n.text("window-mix"),
             WindowId::Rta => l10n.text("window-rta"),
             WindowId::Settings => l10n.text("window-settings"),
             WindowId::Config => l10n.text("window-config"),
@@ -950,7 +942,7 @@ impl StoredWindow {
         let mut port = None;
 
         let (kind, id) = match id {
-            WindowId::Mix => (StoredWindowKind::Mix, None),
+            WindowId::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
             WindowId::Rta => (StoredWindowKind::Rta, None),
             WindowId::Settings => (StoredWindowKind::Settings, None),
             WindowId::Config => (StoredWindowKind::Config, None),
@@ -999,7 +991,14 @@ impl StoredWindow {
     fn into_ui(self) -> Option<(WindowId, WinUi, bool)> {
         let open = self.open;
         let id = match self.kind {
-            StoredWindowKind::Mix => WindowId::Mix,
+            // A stored mixer whose number does not parse is the default one,
+            // which always exists, rather than a window that fails the load.
+            StoredWindowKind::Mix => WindowId::Mix(
+                self.id
+                    .as_deref()
+                    .and_then(|id| id.parse().ok())
+                    .unwrap_or(DEFAULT_VIEW),
+            ),
             StoredWindowKind::Rta => WindowId::Rta,
             StoredWindowKind::Settings => WindowId::Settings,
             StoredWindowKind::Config => WindowId::Config,
@@ -1438,7 +1437,7 @@ fn encode_layout(
 /// because it was opened. Such a window's presence is never stored: the layout
 /// would be answering a question that is not its to answer.
 fn derived_presence(id: WindowId) -> bool {
-    matches!(id, WindowId::Rta | WindowId::Mix)
+    matches!(id, WindowId::Rta | WindowId::Mix(_))
 }
 
 /// Put `id` after every known window and compact existing z values so repeated
@@ -1574,7 +1573,6 @@ pub(crate) enum Msg {
     /// Unlock or lock the mixing surface, from the mixer's own titlebar.
     SetEditing(bool),
     /// Show the settings, on the page describing whichever window asked.
-    OpenSettings(SettingsTab),
     /// Persist which settings page is on show, so that everyone in the session
     /// is looking at the one that was picked.
     SetSettingsTab(SettingsTab),
@@ -1637,6 +1635,8 @@ pub(crate) enum Msg {
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
+    /// Open another mixer, with everything on show.
+    AddMix,
     WebSocketError(ws::Error),
 }
 
@@ -1829,7 +1829,7 @@ impl WindowManager {
     fn present_windows(&self) -> Vec<(WindowId, WinUi)> {
         // The mixer is always here. Everything else is either derived, like the
         // analyzer, or was opened by a press.
-        let present = [WindowId::Mix]
+        let present = [WindowId::Mix(DEFAULT_VIEW)]
             .into_iter()
             .chain(self.rta_open.then_some(WindowId::Rta))
             .chain(self.open_windows.iter());
@@ -2113,8 +2113,9 @@ impl WindowManager {
             link.callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
 
         let body = match id {
-            WindowId::Mix => html! {
+            WindowId::Mix(view) => html! {
                 <Mix
+                    {view}
                     ready={ctx.props().ready}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
@@ -2361,6 +2362,13 @@ impl WindowManager {
     /// routing window's filter is — so the answer lives here, where the aim is,
     /// rather than being reached for from inside the id.
     fn window_title(&self, id: WindowId) -> String {
+        // A mixer is titled after the view it is showing, which is what tells
+        // two of them apart on a row of tabs. The name is the view's rather than
+        // the window's: renaming a tab is a change to the arrangement it holds.
+        if let WindowId::Mix(view) = id {
+            return self.view.name_of(view);
+        }
+
         let WindowId::Config = id else {
             return id.title(&self.global, &self.l10n);
         };
@@ -2509,7 +2517,7 @@ impl WindowManager {
             };
         }
 
-        if id != WindowId::Mix {
+        if !matches!(id, WindowId::Mix(_)) {
             return html!();
         }
 
@@ -2526,13 +2534,17 @@ impl WindowManager {
                 >
                     <span class="icon pencil-square" />
                 </span>
+                // Another mixer, showing everything, for a tab to be narrowed
+                // down into. Here rather than on the status bar because a mixer
+                // is made from a mixer: what it starts as is what this one would
+                // be with nothing hidden.
                 <span
                     class="window-btn"
-                    title={self.l10n.text("mixer-settings-hint")}
-                    data-test="mix-settings"
-                    onclick={link.callback(|_: MouseEvent| Msg::OpenSettings(SettingsTab::Mixer))}
+                    title={self.l10n.text("mix-add-view-hint")}
+                    data-test="mix-add-view"
+                    onclick={link.callback(|_: MouseEvent| Msg::AddMix)}
                 >
-                    <span class="icon cog-6-tooth" />
+                    <span class="icon plus" />
                 </span>
             </>
         }
@@ -2882,16 +2894,6 @@ impl Component for WindowManager {
             // Opens rather than toggles: a press that names the page to show
             // has asked to see it, and a settings window already up on another
             // page is not an answer to that.
-            Msg::OpenSettings(tab) => {
-                self.settings_tab = tab;
-
-                if !self.open_windows.is_settings_open() {
-                    self.open_windows.toggle_settings();
-                }
-
-                self.persist_layout();
-                true
-            }
             Msg::SetSettingsTab(tab) => {
                 if self.settings_tab == tab {
                     return false;
@@ -3307,6 +3309,11 @@ impl Component for WindowManager {
                 }
                 was.is_some()
             }
+            Msg::AddMix => {
+                let view = self.view.add_view();
+                self.open_windows.press(WindowId::Mix(view), Press::Show);
+                true
+            }
             Msg::Close(id) => {
                 match id {
                     // Closing the analyzer also stops the analysis: leaving the
@@ -3316,6 +3323,14 @@ impl Component for WindowManager {
                     WindowId::Rta => {
                         self.rta_open = false;
                         self.close_rta();
+                    }
+                    // A mixer's arrangement goes with it. It is the window's
+                    // own: leaving it behind would mean the next mixer opened
+                    // inherited a set of hidden strips nobody chose, and there
+                    // would be no way to reach it to clear them.
+                    WindowId::Mix(view) => {
+                        self.open_windows.close(id);
+                        self.view.remove_view(view);
                     }
                     // Closed, not toggled: a close button is only ever reachable
                     // on a window that is up, and asking to toggle it is asking
@@ -3657,10 +3672,10 @@ mod tests {
     use api::{BusId, ChainHost, Direction, PluginId, PortId};
 
     use super::{
-        Attack, ConfigTarget, DecodedLayout, DockSide, GraphFilter, Release, ResizeEdges,
-        RoutingFilter, SettingsTab, WinUi, WindowId, bring_to_front, centered, contained,
-        decode_layout, dock_insertion_index, dock_window_at, docked_height, encode_layout,
-        order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
+        Attack, ConfigTarget, DEFAULT_VIEW, DecodedLayout, DockSide, GraphFilter, Release,
+        ResizeEdges, RoutingFilter, SettingsTab, WinUi, WindowId, bring_to_front, centered,
+        contained, decode_layout, dock_insertion_index, dock_window_at, docked_height,
+        encode_layout, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
     };
 
     fn window() -> WinUi {
@@ -3769,7 +3784,7 @@ mod tests {
     #[test]
     fn layout_roundtrips_dock_side_docked_height_and_a_hand_set_size() {
         let windows = HashMap::from([(
-            WindowId::Mix,
+            WindowId::Mix(DEFAULT_VIEW),
             WinUi {
                 floating: false,
                 dock: DockSide::Left,
@@ -3825,10 +3840,10 @@ mod tests {
     /// would be answering a question nobody asks.
     #[test]
     fn the_mixer_is_never_recorded_as_open() {
-        let open = BTreeSet::from([WindowId::Mix]);
+        let open = BTreeSet::from([WindowId::Mix(DEFAULT_VIEW)]);
 
         let payload = encode_layout(
-            &HashMap::from([(WindowId::Mix, window())]),
+            &HashMap::from([(WindowId::Mix(DEFAULT_VIEW), window())]),
             &open,
             Attack::default(),
             Release::default(),
@@ -3874,7 +3889,7 @@ mod tests {
     #[test]
     fn every_window_opens_docked() {
         for id in [
-            WindowId::Mix,
+            WindowId::Mix(DEFAULT_VIEW),
             WindowId::Rta,
             WindowId::Settings,
             WindowId::Routing(RoutingFilter::default()),
@@ -3891,7 +3906,7 @@ mod tests {
     #[test]
     fn the_centre_takes_the_surface_and_the_matrices() {
         for id in [
-            WindowId::Mix,
+            WindowId::Mix(DEFAULT_VIEW),
             WindowId::Routing(RoutingFilter::default()),
             WindowId::Graph(GraphFilter::side(Direction::Input)),
             WindowId::Graph(GraphFilter::side(Direction::Output)),
@@ -3899,7 +3914,7 @@ mod tests {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        assert_eq!(WindowId::Mix.default_ui().dock_height, None);
+        assert_eq!(WindowId::Mix(DEFAULT_VIEW).default_ui().dock_height, None);
 
         for id in [WindowId::Rta, WindowId::Settings] {
             assert_eq!(id.default_ui().dock, DockSide::Right);

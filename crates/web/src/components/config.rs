@@ -1,12 +1,12 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, DcaId, DcaTarget, Direction,
-    Insertion, Kind, PortId, Style,
+    BusId, Channel, Color, ConfigField, ConfigValue, DcaId, DcaTarget, Direction, Insertion, Kind,
+    PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ChannelSelect, ColorInput, ControlGroups, DcaRides, Dcas, KindSelect};
+use crate::components::{ChannelSelect, ColorInput, DcaRides, Dcas, KindSelect};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows};
@@ -28,17 +28,6 @@ pub(crate) enum ConfigTarget {
 }
 
 impl ConfigTarget {
-    /// The same target, as the thing a control group moves.
-    #[inline]
-    fn control_target(self) -> ControlTarget {
-        match self {
-            ConfigTarget::Port(id) => ControlTarget::Port { id },
-            ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
-            ConfigTarget::Bus(id) => ControlTarget::Bus { id },
-            ConfigTarget::Dca(id) => ControlTarget::Dca { id },
-        }
-    }
-
     /// The same target, as the thing a DCA rides, when it is one.
     ///
     /// A send is a route rather than a strip and a DCA does not ride itself, so
@@ -517,17 +506,6 @@ impl Component for Config {
                     {insertion_field}
                     {rides_field}
                     {dcas_field}
-
-                    // Which faders this one moves is a property of the target
-                    // like any other, so it is set here rather than from a menu
-                    // hanging off the strip.
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-control-groups")}
-                            <Help text={self.l10n.text("config-control-groups-hint")} />
-                        </label>
-                        <ControlGroups target={ctx.props().target.control_target()} />
-                    </div>
                 </div>
             </>
         }

@@ -1,18 +1,17 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::slice;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, DcaId, DcaTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind,
-    MeterLevels, PluginId, PluginKind, PortId, SampleTarget, SessionId, Style,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
+    DcaId, DcaTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
+    PluginKind, PortId, SampleTarget, SessionId, Style,
 };
 use musli_web::api::ChannelId;
-use parking_lot::{Mutex, MutexGuard, RwLock};
+use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 
 /// The name a newly added port or bus takes.
@@ -68,49 +67,11 @@ impl api::ChainPlugin for Plugin {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ControlGroup {
-    pub(crate) targets: BTreeSet<ControlTarget>,
-}
-
 /// Non-persistent requirements owned by one rendered analyzer component.
 #[derive(Default)]
 pub(crate) struct AnalyzerView {
     pub(crate) target: Option<SampleTarget>,
     pub(crate) settings: BTreeMap<ConfigKey, ConfigValue>,
-}
-
-#[derive(Default)]
-pub(crate) struct ControlGroups {
-    pub(crate) groups: BTreeMap<ControlGroupId, ControlGroup>,
-    assignments: HashMap<ControlTarget, Vec<ControlTarget>>,
-}
-
-impl ControlGroups {
-    fn rebuild_all_assignments(&mut self) {
-        self.assignments.clear();
-
-        for group in self.groups.values() {
-            for &target in &group.targets {
-                let assignment = self.assignments.entry(target).or_default();
-                assignment.extend(&group.targets);
-            }
-        }
-
-        for (_, targets) in &mut self.assignments {
-            targets.sort_unstable();
-            targets.dedup();
-        }
-    }
-
-    fn push_config(&mut self, config: &config::ControlGroup) {
-        let group = ControlGroup {
-            targets: config.targets.clone(),
-        };
-
-        self.groups.insert(config.id, group);
-        self.rebuild_all_assignments();
-    }
 }
 
 /// Shared state for the server.
@@ -165,12 +126,6 @@ impl Shared {
             .map(|d| (d.id, d.to_shared()))
             .collect::<HashMap<_, _>>();
 
-        let mut control_groups = ControlGroups::default();
-
-        for cg in &config.control_groups {
-            control_groups.push_config(cg);
-        }
-
         let graph_links = config
             .graph_links
             .iter()
@@ -221,7 +176,6 @@ impl Shared {
                         .and_then(|payload| api::SoloConfig::decode(payload))
                         .unwrap_or_default(),
                 ),
-                control_groups: RwLock::new(control_groups),
                 graph_links: Mutex::new(graph_links),
                 external_ports: Mutex::new(BTreeMap::new()),
                 runtime_links: Mutex::new(Vec::new()),
@@ -358,12 +312,6 @@ impl<'a> SharedState<'a> {
 
         riding.sort_unstable_by_key(|&(id, _)| id);
         out.extend(riding.into_iter().map(|(_, control)| control.clone()));
-    }
-
-    /// Get control groups.
-    #[inline]
-    pub(crate) fn control_groups(&self) -> &RwLock<ControlGroups> {
-        &self.inner.control_groups
     }
 
     /// Get the persistent graph links.
@@ -686,51 +634,47 @@ impl<'a> SharedState<'a> {
             let mut ports = self.inner.ports.lock();
             let mut buses = self.inner.buses.lock();
             let mut dcas = self.inner.dcas.lock();
-            let control_groups = self.inner.control_groups.read();
 
-            let targets = if let Some(targets) = control_groups.assignments.get(&target) {
-                targets
-            } else {
-                slice::from_ref(&target)
-            };
-
-            for target in targets {
-                match *target {
-                    ControlTarget::Port { id } => {
-                        if let Some(port) = ports.get_mut(&id) {
-                            f(&mut port.state);
-                            // Mirror into the lock-free cell the audio backend
-                            // polls each cycle. No event is queued for it.
-                            port.control.store(port.state);
-                            changed = true;
-                        }
+            // One target, and only ever one. This used to fan out across every
+            // strip sharing a control group, which is the thing a DCA does
+            // better: a group moved each member's own fader, so a strip could
+            // not be read on its own afterwards, while a DCA leaves every fader
+            // where its hand left it.
+            match target {
+                ControlTarget::Port { id } => {
+                    if let Some(port) = ports.get_mut(&id) {
+                        f(&mut port.state);
+                        // Mirror into the lock-free cell the audio backend
+                        // polls each cycle. No event is queued for it.
+                        port.control.store(port.state);
+                        changed = true;
                     }
-                    ControlTarget::BusInput { bus: id, port } => {
-                        if let Some(bus) = buses.get_mut(&id) {
-                            if let Some(input) = bus.inputs.get_mut(&port) {
-                                f(&mut input.state);
-                                input.control.store(input.state);
-                                changed = true;
-                            }
-                        }
+                }
+                ControlTarget::BusInput { bus: id, port } => {
+                    if let Some(bus) = buses.get_mut(&id)
+                        && let Some(input) = bus.inputs.get_mut(&port)
+                    {
+                        f(&mut input.state);
+                        input.control.store(input.state);
+                        changed = true;
                     }
-                    ControlTarget::Bus { id } => {
-                        if let Some(bus) = buses.get_mut(&id) {
-                            f(&mut bus.state);
-                            bus.control.store(bus.state);
-                            changed = true;
-                        }
+                }
+                ControlTarget::Bus { id } => {
+                    if let Some(bus) = buses.get_mut(&id) {
+                        f(&mut bus.state);
+                        bus.control.store(bus.state);
+                        changed = true;
                     }
-                    // A DCA is mirrored exactly as every other fader is, and
-                    // nothing else happens here: the strips under it hold a
-                    // clone of this same handle, so the move reaches all of them
-                    // the moment it lands rather than being fanned out.
-                    ControlTarget::Dca { id } => {
-                        if let Some(dca) = dcas.get_mut(&id) {
-                            f(&mut dca.state);
-                            dca.control.store(dca.state);
-                            changed = true;
-                        }
+                }
+                // A DCA is mirrored exactly as every other fader is, and
+                // nothing else happens here: the strips under it hold a
+                // clone of this same handle, so the move reaches all of them
+                // the moment it lands rather than being fanned out.
+                ControlTarget::Dca { id } => {
+                    if let Some(dca) = dcas.get_mut(&id) {
+                        f(&mut dca.state);
+                        dca.control.store(dca.state);
+                        changed = true;
                     }
                 }
             }
@@ -1776,82 +1720,6 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::AnalyzerViewRemoved { client_id, view_id });
     }
 
-    /// Create a new control group with the given target in it.
-    ///
-    /// Livemix names the group, so the requester is told about it too; see
-    /// `notify_created`. Assigning to a group the client already knows the name
-    /// of stays attributed, because there the client has applied it itself and a
-    /// report coming back would land on top of a newer edit.
-    pub(crate) fn create_control_group(&self, target: ControlTarget) {
-        let group_id = ControlGroupId::random();
-
-        {
-            let mut control_groups = self.inner.control_groups.write();
-            let group = control_groups.groups.entry(group_id).or_default();
-
-            if !group.targets.insert(target) {
-                return;
-            }
-
-            control_groups.rebuild_all_assignments();
-        }
-
-        self.notify_created(ClientEvent::ControlTargetAssigned(group_id, target));
-    }
-
-    /// Assign a target to an existing control group.
-    pub(crate) fn assign_to_control_group(&self, group_id: ControlGroupId, target: ControlTarget) {
-        let mut control_groups = self.inner.control_groups.write();
-
-        let group = control_groups.groups.entry(group_id).or_default();
-
-        if group.targets.insert(target) {
-            control_groups.rebuild_all_assignments();
-
-            self.notify(ClientEvent::ControlTargetAssigned(group_id, target));
-        }
-    }
-
-    /// Unassign a target from a control group.
-    pub(crate) fn unassign_from_control_group(
-        &self,
-        group_id: ControlGroupId,
-        target: ControlTarget,
-    ) {
-        let mut control_groups = self.inner.control_groups.write();
-        let mut changed = false;
-
-        if let Some(group) = control_groups.groups.get_mut(&group_id) {
-            changed |= group.targets.remove(&target);
-
-            if group.targets.is_empty() {
-                control_groups.groups.remove(&group_id);
-            }
-        }
-
-        if changed {
-            control_groups.rebuild_all_assignments();
-
-            self.notify(ClientEvent::ControlTargetUnassigned(group_id, target));
-        }
-    }
-
-    /// Remove a target from all control groups.
-    pub(crate) fn remove_from_all_control_groups(&self, target: ControlTarget) {
-        let mut control_groups = self.inner.control_groups.write();
-
-        let mut changed = false;
-
-        for group in control_groups.groups.values_mut() {
-            changed |= group.targets.remove(&target);
-        }
-
-        if changed {
-            control_groups.groups.retain(|_, g| !g.targets.is_empty());
-            self.notify(ClientEvent::ControlTargetRemoved(target));
-        }
-    }
-
     /// Add a persistent link between a livemix port and an external port.
     pub(crate) fn add_graph_link(
         &self,
@@ -1989,7 +1857,6 @@ pub(super) struct Inner {
     // reconciles, and should never have to parse anything to do so.
     solo_config: Mutex<api::SoloConfig>,
     // Control groups.
-    control_groups: RwLock<ControlGroups>,
     // Persistent links to external PipeWire ports.
     graph_links: Mutex<HashMap<GraphLinkId, GraphLink>>,
     // Live, non-persisted set of external ports discovered in the graph,

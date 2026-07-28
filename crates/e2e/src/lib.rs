@@ -304,6 +304,16 @@ impl TestElement {
         Ok(self.inner.text().await?)
     }
 
+    /// One of the element's DOM properties.
+    ///
+    /// `text()` is the *rendered* text and answers nothing at all for an element
+    /// the browser does not consider displayed, which a heading over an empty
+    /// section can be. `textContent` is what the element says regardless.
+    pub async fn prop(&self, name: &str) -> Result<String> {
+        tracing::info!(name, "Getting element property");
+        Ok(self.inner.prop(name).await?.unwrap_or_default())
+    }
+
     /// The element's `value` property.
     ///
     /// The property and not the attribute: a range input's position is only

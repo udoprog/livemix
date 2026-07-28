@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{
-    BusId, ChainHost, ConfigKey, ControlGroupId, ControlTarget, DcaId, DcaTarget, GraphLinkId,
-    MeterLevels, PluginId, PortId, SampleTarget, SessionId,
+    BusId, ChainHost, ConfigKey, DcaId, DcaTarget, GraphLinkId, MeterLevels, PluginId, PortId,
+    SampleTarget, SessionId,
 };
 use musli_web::api::ChannelId;
 use parking_lot::Mutex;
@@ -103,12 +103,6 @@ pub enum ClientEvent {
     BusInputUpdated(BusId, PortId),
     /// A destination the bus mix is delivered to was added or changed.
     BusOutputUpdated(BusId, PortId),
-    /// A control target was assigned to a group.
-    ControlTargetAssigned(ControlGroupId, ControlTarget),
-    /// A control target was unassigned from a group.
-    ControlTargetUnassigned(ControlGroupId, ControlTarget),
-    /// A control target was removed from all groups.
-    ControlTargetRemoved(ControlTarget),
     /// A graph link has been added or updated.
     GraphLinkUpdated(GraphLinkId),
     /// A graph link has been removed.
@@ -410,12 +404,6 @@ impl SharedClient {
         for dca in shared.dcas().lock().values() {
             for &target in &dca.targets {
                 push(ClientEvent::DcaAssigned(dca.id, target, true));
-            }
-        }
-
-        for (&group_id, group) in shared.control_groups().read().groups.iter() {
-            for &target in &group.targets {
-                push(ClientEvent::ControlTargetAssigned(group_id, target));
             }
         }
 

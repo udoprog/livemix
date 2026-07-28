@@ -158,21 +158,6 @@ CREATE TABLE dca_targets (
 
 CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 
-CREATE TABLE control_groups (
-    id INTEGER PRIMARY KEY
-) STRICT;
-
-CREATE TABLE control_targets (
-    group_id INTEGER NOT NULL REFERENCES control_groups (id) ON DELETE CASCADE,
-    kind INTEGER NOT NULL,
-    port_id INTEGER REFERENCES ports (id) ON DELETE CASCADE,
-    bus_id INTEGER REFERENCES buses (id) ON DELETE CASCADE,
-    from_port INTEGER REFERENCES ports (id) ON DELETE CASCADE,
-    to_port INTEGER REFERENCES ports (id) ON DELETE CASCADE,
-    -- A DCA is a fader, so it can be grouped with other faders like any strip.
-    dca_id INTEGER REFERENCES dcas (id) ON DELETE CASCADE
-) STRICT;
-
 CREATE TABLE graph_links (
     id INTEGER PRIMARY KEY,
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,

@@ -1,16 +1,17 @@
 //! DCAs: which fader is riding this strip, and which strips a fader is riding.
 //!
-//! Split the same two ways [`crate::components::control_groups`] is, and for the
-//! same reason. [`Dcas`] is where the assignment is *made*, in the strip's edit
-//! window alongside everything else that is set once and then left alone, and
-//! [`DcaRides`] is the same membership read from the DCA's own end. Both are
+//! Split two ways. [`Dcas`] is where the assignment is *made*, in the strip's
+//! edit window alongside everything else that is set once and then left alone,
+//! and [`DcaRides`] is the same membership read from the DCA's own end. Both are
 //! settings, so neither is on the strip: the surface is faders, and a question
 //! only asked while the wiring is being changed does not belong on it.
 //!
-//! The difference from a control group is what the assignment *does*. A control
-//! group moves every fader in it to the same place; a DCA leaves every fader
-//! where it is and scales what passes it. So a strip can be in both, and the two
-//! lists sit beside each other saying different things.
+//! This is the only way faders are ganged. Control groups did the same job from
+//! the other side — every fader in the group moved to the same place — and the
+//! trouble with that is what it leaves behind: a strip whose fader has been
+//! moved by its group says nothing about where its own hand left it. A DCA
+//! leaves every fader alone and scales what passes it, so a strip can always be
+//! read on its own.
 
 use api::{DcaId, DcaTarget};
 use yew::prelude::*;
@@ -35,9 +36,8 @@ pub(crate) struct Props {
 
 /// The assignment editor: every DCA there is, and which of them ride this strip.
 ///
-/// No button to make one here, unlike a control group: a DCA is a strip, and a
-/// strip is made on the surface with the other strips, from the slot at the end
-/// of its run.
+/// No button to make one here: a DCA is a strip, and a strip is made on the
+/// surface with the other strips, from the slot at the end of its run.
 pub(crate) struct Dcas {
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -115,7 +115,7 @@ impl Component for Dcas {
 
             html! {
                 <section
-                    class={classes!("group", "clickable", is_assigned.then_some("active"))}
+                    class={classes!("assign-row", "clickable", is_assigned.then_some("active"))}
                     data-test="dca-item"
                     style={dca.style.port_style()}
                     {onclick}
@@ -131,11 +131,11 @@ impl Component for Dcas {
         });
 
         html! {
-            <control-group class="control-group-edit" data-test="dca-menu">
-                <div class="control-group-list">
+            <dca-assign class="assign-list" data-test="dca-menu">
+                <div class="assign-rows">
                     { for rows }
                 </div>
-            </control-group>
+            </dca-assign>
         }
     }
 }
@@ -197,7 +197,7 @@ pub(crate) fn DcaRides(props: &RidesProps) -> Html {
 
         html! {
             <section
-                class="group clickable"
+                class="assign-row clickable"
                 data-test="dca-ride"
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                 {onclick}
@@ -211,10 +211,10 @@ pub(crate) fn DcaRides(props: &RidesProps) -> Html {
     });
 
     html! {
-        <control-group class="control-group-edit" data-test="dca-rides">
-            <div class="control-group-list">
+        <dca-assign class="assign-list" data-test="dca-rides">
+            <div class="assign-rows">
                 { for rows }
             </div>
-        </control-group>
+        </dca-assign>
     }
 }

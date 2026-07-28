@@ -103,8 +103,6 @@ pub(crate) enum Message {
     UpdatingRouting,
     #[display("Updating graph links")]
     UpdatingGraphLinks,
-    #[display("Updating control groups")]
-    UpdatingControlGroups,
     #[display("Saving mixer layout")]
     SavingLayout,
     #[display("Updating session")]
@@ -132,7 +130,6 @@ impl Message {
             Message::UpdatingBus => "err-updating-bus",
             Message::UpdatingRouting => "err-updating-routing",
             Message::UpdatingGraphLinks => "err-updating-graph-links",
-            Message::UpdatingControlGroups => "err-updating-control-groups",
             Message::SavingLayout => "err-saving-layout",
             Message::UpdatingSession => "err-updating-session",
             Message::ForcingQuantum => "err-forcing-quantum",

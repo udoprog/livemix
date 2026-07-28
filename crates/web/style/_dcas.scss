@@ -1,17 +1,12 @@
 @use 'variables' as *;
 
-control-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25em;
-}
-
-// The editor, in the target's settings dialog: every group there is, with the
-// ones this target belongs to marked.
-.control-group-edit {
+// The assignment editor, in a strip's settings window: every DCA there is, with
+// the ones riding this strip marked. Also the same list read from the other end,
+// on a DCA's own page, where the rows name the strips it is riding.
+.assign-list {
     gap: $gap;
 
-    .control-group-list {
+    .assign-rows {
         display: flex;
         flex-direction: column;
         gap: 0.125em;
@@ -19,10 +14,10 @@ control-group {
         overflow-y: auto;
     }
 
-    // No rule down the side: the row already carries the group's colour in the
-    // tokens naming its members, and a second copy of it as a border only made
+    // No rule down the side: the row already carries the colour in the token
+    // naming what it stands for, and a second copy of it as a border only made
     // the list look like it was quoting something.
-    .group {
+    .assign-row {
         display: flex;
         flex-direction: row;
         align-items: center;
@@ -49,6 +44,8 @@ control-group {
     }
 }
 
+// A run of tokens read rather than pressed: the monitors a cue is heard on, in
+// the settings window.
 .member-preview {
     display: flex;
     align-items: center;
@@ -71,13 +68,6 @@ control-group {
         height: 0.9em;
         margin: 0 0.125em;
     }
-}
-
-// The strip reading its own groups marks itself in each of them, so what is
-// left of the row is the answer to "who else moves with this".
-.member-self {
-    outline: 1px solid $light-text-color;
-    outline-offset: -1px;
 }
 
 .port-token {

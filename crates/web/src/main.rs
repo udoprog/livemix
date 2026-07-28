@@ -28,7 +28,7 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, DspModal, Load, MeterConfig, MixConfig, MixView,
+    Band, ClockStatus, ConfigTarget, DspModal, Load, MeterConfig, MixConfigs, MixView,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -53,7 +53,7 @@ enum Msg {
     /// the model together.
     ConfigChanged,
     /// Change what the mixer is showing, and remember it.
-    SetMixConfig(MixConfig),
+    SetMixConfig(MixConfigs),
     /// Unlock or lock the mixer for rearranging.
     SetEditing(bool),
     /// Ask to look through another session. What comes back is a
@@ -89,7 +89,6 @@ enum Changed {
     Plugins(Change<api::ChainHost>),
     /// The graph outside livemix: links, the ports they reach, which are live.
     Graph,
-    ControlGroups,
     Sessions,
     Config(Change<String>),
     Clock,
@@ -126,9 +125,6 @@ impl Changed {
             | api::StateEvent::SessionRemoved(..)
             | api::StateEvent::SessionJoined(..)
             | api::StateEvent::SessionsPresence(..) => Changed::Sessions,
-            api::StateEvent::ControlGroupCreated(..)
-            | api::StateEvent::ControlGroupUpdated(..)
-            | api::StateEvent::ControlTargetRemoved(..) => Changed::ControlGroups,
             api::StateEvent::GraphLinkUpdated(..)
             | api::StateEvent::GraphLinkRemoved(..)
             | api::StateEvent::ExternalPortDiscovered(..)
@@ -150,7 +146,6 @@ impl Changed {
                 global.dca_changed(Change::All);
                 global.plugins_changed(Change::All);
                 global.graph_changed();
-                global.control_groups_changed();
                 global.sessions_changed();
                 global.config_changed(Change::All);
                 global.clock_changed();
@@ -163,7 +158,6 @@ impl Changed {
             Changed::Dca(change) => global.dca_changed(change),
             Changed::Plugins(change) => global.plugins_changed(change),
             Changed::Graph => global.graph_changed(),
-            Changed::ControlGroups => global.control_groups_changed(),
             Changed::Sessions => global.sessions_changed(),
             Changed::Config(change) => global.config_changed(change),
             Changed::Clock => global.clock_changed(),
@@ -237,7 +231,7 @@ struct App {
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
-    mix: MixConfig,
+    mix: Rc<MixConfigs>,
     /// Whether the mixer is unlocked for rearranging. Deliberately not
     /// persisted: a mode that outlives the session it was needed in is a mode
     /// nobody remembers turning on.
@@ -294,17 +288,17 @@ impl App {
             .global
             .session_configs()
             .borrow()
-            .get(MixConfig::KEY)
-            .and_then(|payload| MixConfig::decode(payload))
+            .get(MixConfigs::KEY)
+            .and_then(|payload| MixConfigs::decode(payload))
             .unwrap_or_default();
 
         let changed =
-            self.meters != meters || self.graph != graph || self.solo != solo || self.mix != mix;
+            self.meters != meters || self.graph != graph || self.solo != solo || *self.mix != mix;
 
         self.meters = meters;
         self.graph = graph;
         self.solo = solo;
-        self.mix = mix;
+        self.mix = Rc::new(mix);
         changed
     }
 
@@ -388,7 +382,7 @@ impl Component for App {
             meters: MeterConfig::default(),
             graph: api::GraphConfig::default(),
             solo: api::SoloConfig::default(),
-            mix: MixConfig::default(),
+            mix: Rc::new(MixConfigs::default()),
             editing: false,
             session: session::load(),
         }
@@ -855,7 +849,7 @@ impl Component for App {
                         // now: a setting the new session never stored has to
                         // read as its default rather than as what was there.
                         self.global.session_configs().borrow_mut().clear();
-                        self.mix = MixConfig::default();
+                        self.mix = Rc::new(MixConfigs::default());
 
                         self.session = session_id;
                         session::store(session_id);
@@ -966,39 +960,6 @@ impl Component for App {
                     }
                     api::StateEvent::AutostartUpdated(autostart) => {
                         *self.global.autostart().borrow_mut() = autostart;
-                    }
-                    api::StateEvent::ControlGroupCreated(api::ControlGroupCreatedEvent {
-                        group_id,
-                        target,
-                    }) => {
-                        self.global
-                            .control_groups()
-                            .borrow_mut()
-                            .create_group(group_id, target);
-                    }
-                    api::StateEvent::ControlGroupUpdated(api::ControlGroupUpdatedEvent {
-                        group_id,
-                        target,
-                        action,
-                    }) => {
-                        let mut control_groups = self.global.control_groups().borrow_mut();
-
-                        match action {
-                            api::ControlGroupAction::Assign => {
-                                control_groups.assign_to_control_group(group_id, target)
-                            }
-                            api::ControlGroupAction::Unassign => {
-                                control_groups.unassign_from_control_group(group_id, target)
-                            }
-                        }
-                    }
-                    api::StateEvent::ControlTargetRemoved(api::ControlTargetRemovedEvent {
-                        target,
-                    }) => {
-                        self.global
-                            .control_groups()
-                            .borrow_mut()
-                            .remove_target_from_all_groups(target);
                     }
                     api::StateEvent::GraphLinkUpdated(api::GraphLinkUpdatedEvent {
                         id,
@@ -1222,20 +1183,21 @@ impl Component for App {
             }
             Msg::ConfigChanged => self.reload_configs(),
             Msg::SetMixConfig(mix) => {
-                if self.mix == mix {
+                if *self.mix == mix {
                     return false;
                 }
 
-                self.mix = mix;
+                self.mix = Rc::new(mix);
+                let encoded = self.mix.encode();
 
                 // Kept where the rest of the application's settings are, so the
                 // surface comes back the way it was left rather than the way it
                 // ships. Against the session rather than the machine: what is on
                 // show is one person's view of a mixer everyone is sharing.
-                match mix.encode() {
+                match encoded {
                     Ok(payload) => {
                         self.global
-                            .set_config(MixConfig::KEY, payload, MixConfig::SCOPE);
+                            .set_config(MixConfigs::KEY, payload, MixConfigs::SCOPE);
                     }
                     Err(error) => {
                         self.error =
@@ -1283,7 +1245,7 @@ impl Component for App {
         );
 
         let mix_view = MixView::new(
-            self.mix,
+            self.mix.clone(),
             self.editing,
             ctx.link().callback(Msg::SetMixConfig),
             ctx.link().callback(Msg::SetEditing),

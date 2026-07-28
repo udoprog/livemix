@@ -1,14 +1,21 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use api::{BusId, ChainHost, ControlTarget, DcaId, Direction, Insertion, Kind, PluginId, PortId};
+use api::{
+    BusId, ChainHost, ChannelMap, ControlTarget, DcaId, Direction, Insertion, Kind, PluginId,
+    PortId,
+};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::Global;
-use crate::components::{ChainSlot, ConfigTarget, MixView, Reorder, SampleSource, Slider};
+use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
+use crate::components::{
+    ChainSlot, ConfigTarget, MixConfig, MixView, MixViewId, Reorder, SampleSource, Slider, StripKey,
+};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{GraphFilter, OpenWindows, RoutingFilter, WindowId};
@@ -51,6 +58,18 @@ enum Add {
     Dca,
 }
 
+/// What the inputs section has been given over to, when it has been.
+///
+/// Both are the same gesture — a strip asking "what feeds me?" and getting the
+/// answer where the inputs were — and they differ only in what the button on
+/// each strip does when pressed: a bus makes a route, a DCA takes the strip
+/// under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Feeding {
+    Bus(BusId),
+    Dca(DcaId),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixPortState {
     pub(crate) gain: f32,
@@ -74,8 +93,19 @@ pub(crate) enum Msg {
     ReorderPlugin(ChainHost, PluginId, Insertion, u32),
     /// Show or hide the sources feeding one bus.
     ToggleBusInputs(BusId),
+    /// Show or hide the strips one DCA is riding.
+    ToggleDcaTargets(DcaId),
     /// Turn one group to another page of its strips.
     SetPage(Group, usize),
+    /// Change this view's own arrangement: which groups it shows, how many at a
+    /// time, what it is called, and which strips it hides.
+    SetConfig(MixConfig),
+    /// Show or hide one strip in this view.
+    SetStripShown(StripKey, bool),
+    /// Route an input into the bus whose sends are on show, or unroute it.
+    SetSendRouted(BusId, PortId, bool),
+    /// Put a strip under the DCA whose assignments are on show, or take it out.
+    SetDcaRides(DcaId, api::DcaTarget, bool),
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
     SetPortBalance(PortId, f32),
@@ -106,6 +136,9 @@ pub(crate) enum Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
+    /// Which mixer this is. Part of the window's identity, so two mixers are two
+    /// windows with two arrangements.
+    pub(crate) view: MixViewId,
     pub(crate) ready: bool,
     #[prop_or_default]
     pub(crate) bus: Option<BusId>,
@@ -130,10 +163,14 @@ pub(crate) struct Mix {
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// The buses whose sources are shown. A bus in here always shows its own strip
-    /// too: the routes feeding a bus are meaningless without the fader they all
-    /// pass through.
-    show_bus_inputs: BTreeSet<BusId>,
+    /// Whose sends are occupying the inputs section, if any.
+    ///
+    /// One bus at a time, and in the place the input strips would be rather than
+    /// beside the bus: this is a console's "send to fader", where pressing a bus
+    /// puts what each input is sending to it under the same hands that were on
+    /// the inputs a moment ago. Two at once would be two answers to "what am I
+    /// sending", and neither would be where the inputs were.
+    sends: Option<Feeding>,
     /// Which page each group is turned to. Not remembered anywhere: a page is
     /// where you happen to be looking, not a setting.
     pages: BTreeMap<Group, usize>,
@@ -197,7 +234,7 @@ impl Component for Mix {
             _l10n_handle,
             // A `/mix/:bus_id` link opens with that bus's routes already shown,
             // which is the only thing naming a bus in the URL can usefully mean.
-            show_bus_inputs: ctx.props().bus.into_iter().collect(),
+            sends: ctx.props().bus.map(Feeding::Bus),
             pages: BTreeMap::new(),
             drag: None,
             over: None,
@@ -209,14 +246,25 @@ impl Component for Mix {
         if ctx.props().bus != old.bus
             && let Some(bus) = ctx.props().bus
         {
-            self.show_bus_inputs.insert(bus);
+            self.sends = Some(Feeding::Bus(bus));
         }
 
-        ctx.props().ready != old.ready || ctx.props().bus != old.bus
+        // Destructured rather than listed, for the reason in "Changing
+        // something from the browser": a prop added later and left off a list
+        // is a surface that goes on drawing what it had. Nothing here is a
+        // callback, so all of it counts.
+        let Props {
+            view,
+            ready,
+            bus,
+            onwebsocketerror: _,
+        } = ctx.props();
+
+        *view != old.view || *ready != old.ready || *bus != old.bus
     }
 
     #[inline]
-    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Redraw => true,
             Msg::SetOpenWindows(open_windows) => {
@@ -230,7 +278,9 @@ impl Component for Mix {
                 // the first. Hiding a group is not that — the strips have not
                 // moved, only the groups around them — so it leaves the pages
                 // alone.
-                if view.config().page_size != self.view.config().page_size {
+                if view.config(ctx.props().view).page_size
+                    != self.view.config(ctx.props().view).page_size
+                {
                     self.pages.clear();
                 }
 
@@ -258,6 +308,39 @@ impl Component for Mix {
                     .reorder_plugin(host, plugin_id, insertion, position);
                 false
             }
+            Msg::SetConfig(config) => {
+                self.view.set_config(ctx.props().view, config);
+                false
+            }
+            Msg::SetStripShown(strip, shown) => {
+                let config = self.view.config(ctx.props().view);
+                self.view
+                    .set_config(ctx.props().view, config.with_shown(strip, shown));
+                false
+            }
+            Msg::ToggleDcaTargets(dca_id) => {
+                let next = Feeding::Dca(dca_id);
+                self.sends = (self.sends != Some(next)).then_some(next);
+                true
+            }
+            Msg::SetSendRouted(bus_id, port, routed) => {
+                // The natural fold either way: made, it is what every unset
+                // route already means; broken, it is the map that assigns
+                // nothing, which the route keeps rather than falling back to
+                // routing everything again.
+                let channels = if routed {
+                    ChannelMap::AUTO
+                } else {
+                    ChannelMap::NONE
+                };
+
+                self.global.set_bus_input_channels(bus_id, port, channels);
+                false
+            }
+            Msg::SetDcaRides(dca_id, target, rides) => {
+                self.global.assign_dca(dca_id, target, rides);
+                false
+            }
             Msg::SetPage(group, page) => {
                 if self.pages.insert(group, page) == Some(page) {
                     return false;
@@ -266,9 +349,11 @@ impl Component for Mix {
                 true
             }
             Msg::ToggleBusInputs(bus_id) => {
-                if !self.show_bus_inputs.remove(&bus_id) {
-                    self.show_bus_inputs.insert(bus_id);
-                }
+                // Pressing the bus already showing goes back to the inputs;
+                // pressing a different one switches straight to it, without a
+                // press in between where the section says nothing.
+                let next = Feeding::Bus(bus_id);
+                self.sends = (self.sends != Some(next)).then_some(next);
 
                 true
             }
@@ -419,17 +504,306 @@ impl Component for Mix {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let buses = self.global.buses().borrow();
-        let config = self.view.config();
+        let config = self.view.config(ctx.props().view);
         let editing = self.view.editing();
+
+        // The sends feeding one bus, drawn where the input strips would be.
+        //
+        // This is a console's "send to fader": the same hands that were on the
+        // inputs are now on what each of them is sending to the selected bus,
+        // in the same places, so the gesture is a press rather than a hunt
+        // across the surface.
+        //
+        // Locked, only routed sends are here — a send that is not routed has no
+        // fader to ride. Unlocked, *every* input is, each carrying a button that
+        // makes or breaks the route, so the surface that shows the sends is also
+        // the one they are wired up on. An unrouted input's fader is its route's
+        // default, which is what it will be the moment the button is pressed.
+        let send_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
+            let bus_id = bus.id;
+            let ports = self.global.ports().borrow();
+            let default_state = crate::state::BusInput::default();
+            let mut links = Vec::new();
+
+            for from in ports.values().filter(|p| p.direction == Direction::Input) {
+                match bus.inputs.get(&from.id) {
+                    Some(data) if data.enabled => links.push((from, data, true)),
+                    // Not routed. Only worth a strip while the wiring is being
+                    // changed, since there is nothing yet to ride.
+                    _ if editing => links.push((from, &default_state, false)),
+                    _ => {}
+                }
+            }
+
+            links.sort_by_key(|(from, _, _)| (from.order, from.id));
+
+            links
+                .into_iter()
+                .map(|(from, state, routed)| {
+                    let port = from.id;
+                    let target = ControlTarget::BusInput { bus: bus_id, port };
+
+                    let base = MixPortState {
+                        gain: state.fader.gain,
+                        mute: state.fader.mute,
+                        solo: state.fader.solo,
+                    };
+
+                    let ongain = ctx.link().callback(move |gain| {
+                        Msg::UpdateState(target, MixPortState { gain, ..base })
+                    });
+                    let onmute = ctx.link().callback(move |mute| {
+                        Msg::UpdateState(target, MixPortState { mute, ..base })
+                    });
+                    let onsolo = ctx.link().callback(move |solo| {
+                        Msg::UpdateState(target, MixPortState { solo, ..base })
+                    });
+                    let onbalance = ctx
+                        .link()
+                        .callback(move |balance| Msg::SetBusInputBalance(bus_id, port, balance));
+
+                    // Making the route uses the natural fold — left to left, right
+                    // to right, mono to both sides, a pair summed into a mono bus —
+                    // which is what `ChannelMap::AUTO` already means everywhere
+                    // else. Anything finer is the routing matrix's to set; this is
+                    // the press that says "this one feeds that one".
+                    let linked = editing.then_some(routed);
+                    let onlinked = ctx
+                        .link()
+                        .callback(move |linked| Msg::SetSendRouted(bus_id, port, linked));
+                    let onanalyze = ctx
+                        .link()
+                        .callback(move |analyze| Msg::SetBusInputAnalyze(bus_id, port, analyze));
+                    let onconfig = ctx
+                        .link()
+                        .callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
+
+                    // A source feeding a bus is a port, so its wiring is that port's
+                    // own patchbay — the same window its strip in the input column
+                    // opens, since it is the same port.
+                    let routes = WindowId::Graph(GraphFilter::port(Direction::Input, port));
+                    let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
+
+                    // A route is balanced between the channels it is delivered
+                    // into, which is now the bus itself, so it is the bus that has
+                    // to have two sides.
+                    let balance = bus.kind.is_stereo().then_some(state.balance);
+
+                    // These strips stand for the input ports, so they keep what
+                    // an input strip has: taken off the surface, or hidden from
+                    // this view. A reduced strip here meant the same port could
+                    // be removed in one section and not in the other, which is
+                    // this section lying about what it is showing.
+                    let strip = Strip::Port(Direction::Input, port);
+                    let key = StripKey::Port(Direction::Input, port);
+                    let shown = editing.then(|| config.shows(key));
+                    let onshown = ctx
+                        .link()
+                        .callback(move |shown| Msg::SetStripShown(key, shown));
+                    let onremove = Some(
+                        ctx.link()
+                            .callback(move |()| Msg::RemovePort(Direction::Input, port)),
+                    );
+                    let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
+                    let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
+                    let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
+                    let ondragend = ctx.link().callback(|()| Msg::DragEnd);
+
+                    html! {
+                        <Slider
+                            key={format!("bus-input-{bus_id}-{port}")}
+                            {ongain}
+                            gain={state.fader.gain}
+                            {balance}
+                            {onbalance}
+                            disabled={!ctx.props().ready}
+                            name={from.name.clone()}
+                            style={from.style}
+                            feeds={bus.name.clone()}
+                            channels={from.kind.channels()}
+                            sample_source={SampleSource::BusInput(bus_id, port)}
+                            {onmute}
+                            mute={state.fader.mute}
+                            {onsolo}
+                            solo={state.fader.solo}
+                            {onanalyze}
+                            analyze={state.analyze}
+                            {onconfig}
+                            routes_icon={Some(routes.icon())}
+                            {onroutes}
+                            {linked}
+                            {onlinked}
+                            {shown}
+                            {onshown}
+                            {onremove}
+                            reorder={self.reorder_of(strip)}
+                            {ondragstart}
+                            {ondragend}
+                            {ondragover}
+                            {ondrop}
+                            control_target={target} />
+                    }
+                })
+                .collect()
+        };
+
+        // The strips one DCA is riding, drawn where the input strips would be.
+        //
+        // The same gesture as a bus's sends, and the same place, but what a DCA
+        // has is membership rather than a route: there is no per-assignment
+        // fader, so what is drawn here is each strip's own fader with a button
+        // saying whether this DCA rides it. Riding one does not move it, which
+        // is exactly why it is safe to show the real fader.
+        //
+        // Only the input ports. A DCA can ride a bus too, and a bus says so on
+        // its own strip in the group below, which is where a bus already is.
+        let ride_sliders = |dca: &crate::state::Dca| -> Vec<Html> {
+            let dca_id = dca.id;
+            let ports = self.global.ports().borrow();
+
+            let mut on = ports
+                .values()
+                .filter(|p| p.direction == Direction::Input)
+                .filter(|p| editing || dca.targets.contains(&api::DcaTarget::Port { id: p.id }))
+                .collect::<Vec<_>>();
+
+            on.sort_by_key(|p| (p.order, p.id));
+
+            on.into_iter()
+                .map(|p| {
+                    let port_id = p.id;
+                    let target = ControlTarget::Port { id: port_id };
+                    let rides = api::DcaTarget::Port { id: port_id };
+
+                    let base = MixPortState {
+                        gain: p.fader.gain,
+                        mute: p.fader.mute,
+                        solo: p.fader.solo,
+                    };
+
+                    let ongain = ctx.link().callback(move |gain| {
+                        Msg::UpdateState(target, MixPortState { gain, ..base })
+                    });
+                    let onmute = ctx.link().callback(move |mute| {
+                        Msg::UpdateState(target, MixPortState { mute, ..base })
+                    });
+                    let onsolo = ctx.link().callback(move |solo| {
+                        Msg::UpdateState(target, MixPortState { solo, ..base })
+                    });
+                    let onconfig = ctx
+                        .link()
+                        .callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
+
+                    let linked = editing.then(|| dca.targets.contains(&rides));
+                    let onlinked = ctx
+                        .link()
+                        .callback(move |linked| Msg::SetDcaRides(dca_id, rides, linked));
+
+                    // See the sends section: these stand for the input ports,
+                    // so they carry what an input strip carries.
+                    let strip = Strip::Port(Direction::Input, port_id);
+                    let key = StripKey::Port(Direction::Input, port_id);
+                    let shown = editing.then(|| config.shows(key));
+                    let onshown = ctx
+                        .link()
+                        .callback(move |shown| Msg::SetStripShown(key, shown));
+                    let onremove = Some(
+                        ctx.link()
+                            .callback(move |()| Msg::RemovePort(Direction::Input, port_id)),
+                    );
+                    let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
+                    let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
+                    let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
+                    let ondragend = ctx.link().callback(|()| Msg::DragEnd);
+
+                    html! {
+                        <Slider
+                            key={format!("dca-ride-{dca_id}-{port_id}")}
+                            {ongain}
+                            gain={p.fader.gain}
+                            disabled={!ctx.props().ready}
+                            name={p.name.clone()}
+                            style={p.style}
+                            channel={p.channel}
+                            channels={p.kind.channels()}
+                            sample_source={SampleSource::Port(port_id)}
+                            {onmute}
+                            mute={p.fader.mute}
+                            {onsolo}
+                            solo={p.fader.solo}
+                            {onconfig}
+                            {linked}
+                            {onlinked}
+                            {shown}
+                            {onshown}
+                            {onremove}
+                            reorder={self.reorder_of(strip)}
+                            {ondragstart}
+                            {ondragend}
+                            {ondragover}
+                            {ondrop}
+                            control_target={target} />
+                    }
+                })
+                .collect()
+        };
 
         let direction_sliders = |direction: Direction| {
             let shown = match direction {
-                Direction::Input => config.show_inputs,
+                // Sends take the inputs' place, so asking for them is asking for
+                // this section whatever the toggle says: a press that produced
+                // nothing visible would read as a broken button, and the toggle
+                // is about the input strips rather than about the slot they sit
+                // in.
+                Direction::Input => config.show_inputs || self.sends.is_some(),
                 Direction::Output => config.show_outputs,
             };
 
             if !shown {
                 return None;
+            }
+
+            // Send to fader. The section keeps its place and its shape and says
+            // which bus it is showing, so what changed is legible without
+            // hunting for what moved. Not paged: the sends are the routes that
+            // exist rather than a run that grows, and a page control here would
+            // be paging something the inputs beside it are not.
+            if direction == Direction::Input
+                && let Some(feeding) = self.sends
+            {
+                let (title, strips) = match feeding {
+                    Feeding::Bus(bus_id) => {
+                        let bus = buses.get(&bus_id)?;
+
+                        (
+                            self.l10n
+                                .msg("mix-group-sends", &args([("bus", bus.name.as_str())])),
+                            send_sliders(bus),
+                        )
+                    }
+                    Feeding::Dca(dca_id) => {
+                        let dcas = self.global.dcas().borrow();
+                        let dca = dcas.get(&dca_id)?;
+
+                        (
+                            self.l10n
+                                .msg("mix-group-rides", &args([("dca", dca.name.as_str())])),
+                            ride_sliders(dca),
+                        )
+                    }
+                };
+
+                return Some(html! {
+                    <group>
+                        <h4 class="group-title">
+                            <span class="group-name" data-test="sends-title">{title}</span>
+                        </h4>
+
+                        <sliders>
+                            {for strips}
+                        </sliders>
+                    </group>
+                });
             }
 
             let ports = self.global.ports().borrow();
@@ -440,7 +814,16 @@ impl Component for Mix {
                 .filter(|p| p.direction == direction)
                 .collect::<Vec<_>>();
 
-            let (page, on_page) = self.page_of(group, &of_direction);
+            // A hidden strip is drawn while the surface is unlocked, marked, and
+            // gone once it is locked again. Filtering before paging so that a
+            // locked page holds the strips it shows rather than gaps where the
+            // hidden ones were.
+            let of_direction = of_direction
+                .into_iter()
+                .filter(|p| editing || config.shows(StripKey::Port(direction, p.id)))
+                .collect::<Vec<_>>();
+
+            let (page, on_page) = self.page_of(ctx, group, &of_direction);
             let (previous, next) = self.pager(ctx, group, page, of_direction.len());
 
             Some(html! {
@@ -502,6 +885,12 @@ impl Component for Mix {
                             // Only a stereo port has two sides to sit between.
                             let balance = p.kind.is_stereo().then_some(p.balance);
 
+                            // Hiding is the view's, so it is offered only while
+                            // the surface is unlocked.
+                            let key = StripKey::Port(direction, port_id);
+                            let shown = editing.then(|| config.shows(key));
+                            let onshown = ctx.link().callback(move |shown| Msg::SetStripShown(key, shown));
+
                             html! {
                                 <Slider
                                     key={format!("port-{port_id}")}
@@ -527,6 +916,8 @@ impl Component for Mix {
                                     routes_icon={Some(routes.icon())}
                                     {onroutes}
                                     {onremove}
+                                    {shown}
+                                    {onshown}
                                     chain_host={host}
                                     plugins_open={self.open_windows.is_open(host)}
                                     {enabled_plugins}
@@ -551,36 +942,28 @@ impl Component for Mix {
             })
         };
 
-        // A bus on a metering surface is the routes feeding it followed by its
-        // own strip: the signal runs left to right, so the strip everything passes
-        // through comes after the strips that pass through it.
+        // A bus is one strip here, and only one: the sends feeding it are shown
+        // where the inputs are, not beside it. See `sends`.
         //
-        // Showing a bus's routes always shows the bus itself, whatever the
-        // Buses toggle says: a set of sends with no fader to land in is not a bus, and
-        // the bus strip carries the button the routes are revealed from.
+        // A bus whose sends are on show is itself always shown, whatever the
+        // Buses toggle says, because the bus strip carries the button that turns
+        // them off again — hiding it would leave the surface stuck showing sends
+        // with nothing to press.
         let bus_sliders = |bus: &&crate::state::Bus| -> Vec<Html> {
             let bus_id = bus.id;
-            let inputs_shown = self.show_bus_inputs.contains(&bus_id);
 
-            if !inputs_shown && !config.show_buses {
+            if self.sends != Some(Feeding::Bus(bus_id)) && !config.show_buses {
                 return Vec::new();
             }
 
-            let ports = self.global.ports().borrow();
-            let mut links = Vec::new();
-
-            if inputs_shown {
-                for (port_id, data) in bus.inputs.iter() {
-                    if !data.enabled {
-                        continue;
-                    }
-
-                    if let Some(from) = ports.get(port_id) {
-                        links.push((from, data));
-                    }
-                }
-
-                links.sort_by_key(|(from, _)| (from.order, from.id));
+            // Hidden in this view, and the surface locked: nothing to draw. The
+            // bus showing its sends is the exception, since it carries the
+            // button that puts the inputs back.
+            if !editing
+                && self.sends != Some(Feeding::Bus(bus_id))
+                && !config.shows(StripKey::Bus(bus_id))
+            {
+                return Vec::new();
             }
 
             let host = ChainHost::Bus { id: bus_id };
@@ -636,6 +1019,34 @@ impl Component for Mix {
                         });
                 let onsources = ctx.link().callback(move |()| Msg::ToggleBusInputs(bus_id));
 
+                // While a DCA's assignments are on show, every bus says whether
+                // that DCA rides it, in the same place a send says whether it
+                // is routed. A bus is the one strip that cannot appear in the
+                // inputs section, so this is where its answer goes.
+                let rides = api::DcaTarget::Bus { id: bus_id };
+
+                let (linked, onlinked) = match self.sends {
+                    Some(Feeding::Dca(dca_id)) if editing => {
+                        let dcas = self.global.dcas().borrow();
+                        let linked = dcas
+                            .get(&dca_id)
+                            .is_some_and(|dca| dca.targets.contains(&rides));
+
+                        (
+                            Some(linked),
+                            ctx.link()
+                                .callback(move |linked| Msg::SetDcaRides(dca_id, rides, linked)),
+                        )
+                    }
+                    _ => (None, Callback::noop()),
+                };
+
+                let key = StripKey::Bus(bus_id);
+                let shown = editing.then(|| config.shows(key));
+                let onshown = ctx
+                    .link()
+                    .callback(move |shown| Msg::SetStripShown(key, shown));
+
                 let strip = Strip::Bus(bus_id);
                 let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
                 let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
@@ -668,7 +1079,11 @@ impl Component for Mix {
                         routes_icon={Some(routes.icon())}
                         {onroutes}
                         {onremove}
-                        sources={Some(inputs_shown)}
+                        {shown}
+                        {onshown}
+                        {linked}
+                        {onlinked}
+                        sources={Some(self.sends == Some(Feeding::Bus(bus_id)))}
                         {onsources}
                         chain_host={host}
                         plugins_open={self.open_windows.is_open(host)}
@@ -686,76 +1101,7 @@ impl Component for Mix {
                 }
             };
 
-            let mut sliders = Vec::with_capacity(links.len() + 1);
-
-            sliders.extend(links.into_iter().map(|(from, state)| {
-                let port = from.id;
-                let target = ControlTarget::BusInput { bus: bus_id, port };
-
-                let base = MixPortState {
-                    gain: state.fader.gain,
-                    mute: state.fader.mute,
-                    solo: state.fader.solo,
-                };
-
-                let ongain = ctx
-                    .link()
-                    .callback(move |gain| Msg::UpdateState(target, MixPortState { gain, ..base }));
-                let onmute = ctx
-                    .link()
-                    .callback(move |mute| Msg::UpdateState(target, MixPortState { mute, ..base }));
-                let onsolo = ctx
-                    .link()
-                    .callback(move |solo| Msg::UpdateState(target, MixPortState { solo, ..base }));
-                let onbalance = ctx
-                    .link()
-                    .callback(move |balance| Msg::SetBusInputBalance(bus_id, port, balance));
-                let onanalyze = ctx
-                    .link()
-                    .callback(move |analyze| Msg::SetBusInputAnalyze(bus_id, port, analyze));
-                let onconfig = ctx
-                    .link()
-                    .callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
-
-                // A source feeding a bus is a port, so its wiring is that port's
-                // own patchbay — the same window its strip in the input column
-                // opens, since it is the same port.
-                let routes = WindowId::Graph(GraphFilter::port(Direction::Input, port));
-                let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
-
-                // A route is balanced between the channels it is delivered
-                // into, which is now the bus itself, so it is the bus that has
-                // to have two sides.
-                let balance = bus.kind.is_stereo().then_some(state.balance);
-
-                html! {
-                    <Slider
-                        key={format!("bus-input-{bus_id}-{port}")}
-                        {ongain}
-                        gain={state.fader.gain}
-                        {balance}
-                        {onbalance}
-                        disabled={!ctx.props().ready}
-                        name={from.name.clone()}
-                        style={from.style}
-                        feeds={bus.name.clone()}
-                        channels={from.kind.channels()}
-                        sample_source={SampleSource::BusInput(bus_id, port)}
-                        {onmute}
-                        mute={state.fader.mute}
-                        {onsolo}
-                        solo={state.fader.solo}
-                        {onanalyze}
-                        analyze={state.analyze}
-                        {onconfig}
-                        routes_icon={Some(routes.icon())}
-                        {onroutes}
-                        control_target={target} />
-                }
-            }));
-
-            sliders.push(bus_strip);
-            sliders
+            vec![bus_strip]
         };
 
         // A DCA is a fader and nothing else: no channel, no meter, no analyzer,
@@ -786,6 +1132,14 @@ impl Component for Mix {
                 .callback(move |_| Msg::OpenConfig(ConfigTarget::Dca(dca_id)));
             let onremove = Some(ctx.link().callback(move |()| Msg::RemoveDca(dca_id)));
 
+            let onsources = ctx.link().callback(move |()| Msg::ToggleDcaTargets(dca_id));
+
+            let key = StripKey::Dca(dca_id);
+            let shown = editing.then(|| config.shows(key));
+            let onshown = ctx
+                .link()
+                .callback(move |shown| Msg::SetStripShown(key, shown));
+
             let strip = Strip::Dca(dca_id);
             let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
             let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
@@ -807,6 +1161,10 @@ impl Component for Mix {
                     solo={dca.fader.solo}
                     {onconfig}
                     {onremove}
+                    {shown}
+                    {onshown}
+                    sources={Some(self.sends == Some(Feeding::Dca(dca_id)))}
+                    {onsources}
                     reorder={self.reorder_of(strip)}
                     {ondragstart}
                     {ondragend}
@@ -823,7 +1181,7 @@ impl Component for Mix {
         // buses rather than that many strips: paging by strip would cut a bus
         // off from the sends feeding it.
         let all_buses = buses.values().collect::<Vec<_>>();
-        let (bus_page, shown_buses) = self.page_of(Group::Buses, &all_buses);
+        let (bus_page, shown_buses) = self.page_of(ctx, Group::Buses, &all_buses);
         let bus_group = shown_buses.iter().flat_map(bus_sliders).collect::<Vec<_>>();
 
         // The group stands even with no bus in it, because the slot that makes
@@ -854,10 +1212,13 @@ impl Component for Mix {
         // Last on the surface, because a DCA is not a stage of the signal path
         // and putting it between two that are would read as though it were.
         let dcas = self.global.dcas().borrow();
-        let all_dcas = dcas.values().collect::<Vec<_>>();
+        let all_dcas = dcas
+            .values()
+            .filter(|d| editing || config.shows(StripKey::Dca(d.id)))
+            .collect::<Vec<_>>();
 
         if config.show_dcas {
-            let (dca_page, shown_dcas) = self.page_of(Group::Dcas, &all_dcas);
+            let (dca_page, shown_dcas) = self.page_of(ctx, Group::Dcas, &all_dcas);
             let (previous, next) = self.pager(ctx, Group::Dcas, dca_page, all_dcas.len());
 
             inner.push(html! {
@@ -877,12 +1238,17 @@ impl Component for Mix {
             });
         }
 
-        // Nothing but strips. Unlocking the surface is the mixer's titlebar's
-        // to offer, and which groups are on show and how many at a time are the
-        // mixer settings page's: those are decided once and then left alone, and
-        // a toolbar holding them cost the surface a row of its height for good.
+        // Nothing but strips while the surface is locked. Which groups are on
+        // show, how many at a time and what this view is called are decided
+        // once and then left alone, so the row holding them appears only while
+        // the surface is unlocked — the state in which the arrangement is being
+        // made — rather than costing the surface a row of its height for good.
+        // They were on a settings page, which meant changing what the mixer
+        // shows with the mixer hidden behind the thing changing it.
         html! {
             <workspace>
+                {self.edit_bar(ctx, &config)}
+
                 <groups>
                     {inner}
                 </groups>
@@ -892,6 +1258,118 @@ impl Component for Mix {
 }
 
 impl Mix {
+    /// What this view shows, offered only while the surface is unlocked.
+    ///
+    /// Everything here is about the *view* rather than about the mix: a name to
+    /// tell one tab from another, which runs of strips it holds, and how many of
+    /// each it shows at a time. Nothing here changes a signal, which is exactly
+    /// why it is behind the same lock that guards adding and removing strips.
+    fn edit_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
+        if !self.view.editing() {
+            return html!();
+        }
+
+        let link = ctx.link();
+        let view = ctx.props().view;
+
+        // One button per group rather than a hidden/shown pair. There are only
+        // two states, so a pair spends twice the width to say the same thing and
+        // asks which of them is lit to be read before it can be understood.
+        let group = |label: &str, shown: bool, next: MixConfig| {
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("form-toggle", shown.then_some("active"))}
+                    aria-pressed={shown.to_string()}
+                    {onclick}
+                >
+                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
+                    <span>{self.l10n.text(label)}</span>
+                </button>
+            }
+        };
+
+        let sizes = PAGE_SIZES.iter().map(|&size| {
+            let label = if size == PAGE_ALL {
+                self.l10n.text("mixer-page-all")
+            } else {
+                size.to_string()
+            };
+
+            let next = MixConfig {
+                page_size: size,
+                ..config.clone()
+            };
+
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("form-toggle", (config.page_size == size).then_some("active"))}
+                    aria-pressed={(config.page_size == size).to_string()}
+                    {onclick}
+                >
+                    {label}
+                </button>
+            }
+        });
+
+        // The name is the tab's, so it commits as it is typed rather than on a
+        // button: a tab that is only renamed once the field is left is one that
+        // still says the old thing while it is being read.
+        let oninput = {
+            let config = config.clone();
+
+            link.callback(move |e: InputEvent| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+
+                Msg::SetConfig(MixConfig {
+                    name: input.value(),
+                    ..config.clone()
+                })
+            })
+        };
+
+        html! {
+            <mix-edit-bar>
+                <input
+                    class="input-text"
+                    data-test="mix-name"
+                    type="text"
+                    placeholder={self.view.name_of(view)}
+                    value={config.name.clone()}
+                    title={self.l10n.text("mix-name-hint")}
+                    {oninput} />
+
+                <span class="form-toggle-group">
+                    {group("mix-group-inputs", config.show_inputs, MixConfig {
+                        show_inputs: !config.show_inputs,
+                        ..config.clone()
+                    })}
+                    {group("mix-group-buses", config.show_buses, MixConfig {
+                        show_buses: !config.show_buses,
+                        ..config.clone()
+                    })}
+                    {group("mix-group-outputs", config.show_outputs, MixConfig {
+                        show_outputs: !config.show_outputs,
+                        ..config.clone()
+                    })}
+                    {group("mix-group-dcas", config.show_dcas, MixConfig {
+                        show_dcas: !config.show_dcas,
+                        ..config.clone()
+                    })}
+                </span>
+
+                <span class="form-toggle-group" title={self.l10n.text("mixer-page-size-hint")}>
+                    { for sizes }
+                </span>
+            </mix-edit-bar>
+        }
+    }
+
     /// Where a strip sits within its own group, counting only the strips it is
     /// ordered against.
     fn index(&self, strip: Strip) -> Option<usize> {
@@ -950,7 +1428,12 @@ impl Mix {
         // The group's heading already says what this run holds, so the slot only
         // has to say what pressing it does.
         html! {
-            <add-strip data-test="add-strip" {title} {onclick}>
+            <add-strip data-test={match what {
+                Add::Port(Direction::Input) => "add-input",
+                Add::Port(Direction::Output) => "add-output",
+                Add::Bus => "add-bus",
+                Add::Dca => "add-dca",
+            }} {title} {onclick}>
                 <span class="icon plus" />
                 <span>{self.l10n.text("mix-add")}</span>
             </add-strip>
@@ -981,8 +1464,8 @@ impl Mix {
     /// The page is clamped rather than corrected: strips come and go without
     /// anyone turning a page, and a group that has shrunk past where you were
     /// looking should show its last page, not nothing at all.
-    fn page_of<'a, T>(&self, group: Group, all: &'a [T]) -> (usize, &'a [T]) {
-        let config = self.view.config();
+    fn page_of<'a, T>(&self, ctx: &Context<Self>, group: Group, all: &'a [T]) -> (usize, &'a [T]) {
+        let config = self.view.config(ctx.props().view);
         let page = self
             .pages
             .get(&group)
@@ -1001,7 +1484,7 @@ impl Mix {
     /// them. It is worth having, but not worth a heading's width, and a
     /// surface is read by the names of the strips on it, not by a page count.
     fn pager(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> (Html, Html) {
-        let pages = self.view.config().pages(total);
+        let pages = self.view.config(ctx.props().view).pages(total);
 
         if pages <= 1 {
             return (Html::default(), Html::default());

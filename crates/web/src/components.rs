@@ -8,7 +8,9 @@ mod mix;
 pub(crate) use self::mix::Mix;
 
 mod mix_view;
-pub(crate) use self::mix_view::{MixConfig, MixView};
+pub(crate) use self::mix_view::{
+    DEFAULT_VIEW, MixConfig, MixConfigs, MixView, MixViewId, StripKey,
+};
 
 mod routing;
 pub(crate) use self::routing::Routing;
@@ -37,9 +39,6 @@ mod eq;
 
 mod plugins;
 pub(crate) use self::plugins::Plugins;
-
-mod control_groups;
-pub(crate) use self::control_groups::ControlGroups;
 
 mod dcas;
 pub(crate) use self::dcas::{DcaRides, Dcas};

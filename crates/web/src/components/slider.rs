@@ -100,10 +100,12 @@ pub(crate) struct Props {
     ///
     /// A DCA is the one that none does: it moves other faders and carries
     /// nothing itself, so it has no channel to name, no level to meter and
-    /// nothing to analyze. Those slots are kept and drawn unavailable rather
-    /// than dropped, for the same reason trim and balance are on a strip that
-    /// has neither: every strip has to have the same geometry, or a row of them
-    /// cannot be read across.
+    /// nothing to analyze. A control that cannot act is *removed* rather than
+    /// drawn inert: a button that does nothing still asks to be read, and a row
+    /// of strips is quicker to read across when what is on one is what it can
+    /// do. Alignment is kept by the chain rail instead, which expands to take up
+    /// whatever the missing controls would have, so every fader on the surface
+    /// still starts and ends at the same height.
     #[prop_or(true)]
     pub(crate) signal: bool,
     /// The target's input trim, as a linear gain, when it has one. Only an
@@ -148,12 +150,35 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) onremove: Option<Callback<()>>,
     /// Whether the sources feeding this strip are on show, when it has any to
-    /// show. Only a bus does: it is the one strip other strips are summed into.
+    /// show. A bus has its sends; a DCA has the strips it rides.
     #[prop_or_default]
     pub(crate) sources: Option<bool>,
     /// Fired when the sources button is clicked.
     #[prop_or_default]
     pub(crate) onsources: Callback<()>,
+    /// Whether this strip is shown in the mixer it is drawn in, for the strips
+    /// a view may hide. `None` for one that is not the view's to hide — a send
+    /// is shown by the routing that made it, not by a choice about the surface.
+    ///
+    /// Only drawn while the surface is unlocked, and a hidden strip is drawn
+    /// then too, marked: a strip nobody can see is a strip nobody can bring
+    /// back.
+    #[prop_or_default]
+    pub(crate) shown: Option<bool>,
+    /// Fired when the show/hide button is pressed, with what it should become.
+    #[prop_or_default]
+    pub(crate) onshown: Callback<bool>,
+    /// Whether this strip is linked to whatever the mixer is currently showing
+    /// the sends or assignments of, when that is a question about this strip.
+    ///
+    /// A bus's sends ask whether the input feeds it; a DCA's ask whether it
+    /// rides the strip. Both are the same gesture from the surface's point of
+    /// view, so both arrive here.
+    #[prop_or_default]
+    pub(crate) linked: Option<bool>,
+    /// Fired when the link button is pressed, with what it should become.
+    #[prop_or_default]
+    pub(crate) onlinked: Callback<bool>,
     /// How the strip takes part in drag-to-reorder, when its position is its
     /// own to choose. A route feeding a bus has none: it follows the port that
     /// feeds it.
@@ -202,6 +227,140 @@ pub(crate) struct Props {
     pub(crate) onplugins: Callback<Option<PluginId>>,
     #[prop_or_default]
     pub(crate) control_target: Option<ControlTarget>,
+}
+
+/// Everything a strip is *drawn* from, as one comparable value.
+///
+/// This exists to answer `Slider::changed`, and it earns its keep by being
+/// built from an exhaustive destructure of [`Props`]. What it replaced was a
+/// hand-written list of the fields worth redrawing for, and the trouble with
+/// such a list is that nothing makes you update it: a prop added later arrives,
+/// the strip goes on showing the value it had, and it reads exactly like the
+/// change having never been made — a button that does nothing.
+///
+/// Adding a field to `Props` now fails to compile here until it has been placed
+/// on one side or the other: into the comparison, or named and dropped because
+/// it is a callback.
+#[derive(PartialEq)]
+struct Look<'a> {
+    gain: u32,
+    fields: (
+        &'a bool,
+        &'a String,
+        &'a Style,
+        &'a Option<String>,
+        &'a Channel,
+        &'a SampleSource,
+        &'a usize,
+        &'a bool,
+        &'a bool,
+        &'a bool,
+        &'a bool,
+    ),
+    more: (
+        &'a Option<f32>,
+        &'a Option<f32>,
+        &'a Option<&'static str>,
+        bool,
+        &'a Option<bool>,
+        &'a Option<bool>,
+        &'a Option<bool>,
+        &'a Option<Reorder>,
+        &'a Option<ChainHost>,
+        &'a bool,
+        &'a Rc<Vec<ChainSlot>>,
+        &'a usize,
+    ),
+    control_target: &'a Option<ControlTarget>,
+}
+
+impl<'a> Look<'a> {
+    fn of(props: &'a Props) -> Self {
+        // Exhaustive on purpose: no `..`.
+        let Props {
+            gain,
+            disabled,
+            name,
+            style,
+            feeds,
+            channel,
+            sample_source,
+            channels,
+            mute,
+            solo,
+            analyze,
+            signal,
+            trim,
+            balance,
+            routes_icon,
+            onremove,
+            sources,
+            shown,
+            linked,
+            reorder,
+            chain_host,
+            plugins_open,
+            chain,
+            enabled_plugins,
+            control_target,
+            // Rebuilt every render, so never equal, so never a reason to redraw.
+            ongain: _,
+            ontrim: _,
+            onbalance: _,
+            onmute: _,
+            onsolo: _,
+            onanalyze: _,
+            onconfig: _,
+            onroutes: _,
+            onsources: _,
+            onshown: _,
+            onlinked: _,
+            ondragstart: _,
+            ondragend: _,
+            ondragover: _,
+            ondrop: _,
+            onpluginenabled: _,
+            onpluginreorder: _,
+            onplugins: _,
+        } = props;
+
+        Self {
+            // Compared by bits: the fader's own position is what `offer` above
+            // decides, and this is only here so that a gain arriving while the
+            // knob is not owned still counts as a change.
+            gain: gain.to_bits(),
+            fields: (
+                disabled,
+                name,
+                style,
+                feeds,
+                channel,
+                sample_source,
+                channels,
+                mute,
+                solo,
+                analyze,
+                signal,
+            ),
+            more: (
+                trim,
+                balance,
+                routes_icon,
+                // Only whether there is one: the callback inside it is not
+                // something to redraw for.
+                onremove.is_some(),
+                sources,
+                shown,
+                linked,
+                reorder,
+                chain_host,
+                plugins_open,
+                chain,
+                enabled_plugins,
+            ),
+            control_target,
+        }
+    }
 }
 
 pub(crate) struct Slider {
@@ -338,31 +497,19 @@ impl Component for Slider {
     }
 
     #[inline]
+    /// The fader answers to the pointer first, so a gain arriving from the model
+    /// is *offered* rather than applied; everything else decides a redraw.
+    ///
+    /// The callbacks are deliberately left out: they are rebuilt on every render
+    /// of the surface and so never compare equal, and a strip that redrew
+    /// whenever its surface did would redraw on every tick of a fader drag —
+    /// which is the one moment a mixer cannot afford it.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         let gain_moved = self
             .gain
             .offer(gain::from_gain(ctx.props().gain, &gain::SLIDER_STEPS));
 
-        gain_moved
-            || ctx.props().trim != old.trim
-            || ctx.props().balance != old.balance
-            || ctx.props().disabled != old.disabled
-            || ctx.props().name != old.name
-            || ctx.props().style != old.style
-            || ctx.props().feeds != old.feeds
-            || ctx.props().channel != old.channel
-            || ctx.props().sample_source != old.sample_source
-            || ctx.props().channels != old.channels
-            || ctx.props().mute != old.mute
-            || ctx.props().solo != old.solo
-            || ctx.props().analyze != old.analyze
-            || ctx.props().sources != old.sources
-            || ctx.props().reorder != old.reorder
-            || ctx.props().chain_host != old.chain_host
-            || ctx.props().plugins_open != old.plugins_open
-            || ctx.props().enabled_plugins != old.enabled_plugins
-            || ctx.props().chain != old.chain
-            || ctx.props().control_target != old.control_target
+        gain_moved || Look::of(ctx.props()) != Look::of(old)
     }
 
     #[inline]
@@ -431,18 +578,6 @@ impl Component for Slider {
 
         let onconfig = ctx.props().onconfig.reform(|_: MouseEvent| ());
 
-        // A stereo target has no single channel mapping of its own, it is a
-        // left/right pair, so it is labelled as one. A strip carrying no signal
-        // has no channel at all, and says so rather than reporting the default
-        // one it never uses.
-        let channel = if !signal {
-            Cow::Borrowed("—")
-        } else if ctx.props().channels > 1 {
-            Cow::Borrowed("L/R")
-        } else {
-            ctx.props().channel.as_repr()
-        };
-
         // The same icon the global settings dialog is opened with, so "this
         // opens settings" looks the same wherever it appears.
         let config = html! {
@@ -492,15 +627,8 @@ impl Component for Slider {
                     </sources>
                 }
             }
-            None => html! {
-                <sources
-                    class="unavailable"
-                    aria-disabled="true"
-                    title={self.l10n.text("strip-sources-none")}
-                >
-                    <span class="icon view-columns" />
-                </sources>
-            },
+            // Only a bus has sources, so on anything else there is no button.
+            None => html!(),
         };
 
         // A fader with no chain host has no inserts to open: a bus route is a
@@ -523,22 +651,22 @@ impl Component for Slider {
                     </plugins>
                 }
             }
-            None => html! {
-                <plugins
-                    class="plugin-toggle unavailable"
-                    aria-disabled="true"
-                    title={self.l10n.text("strip-fx-none")}
-                >
-                    {"FX"}
-                </plugins>
-            },
+            None => html!(),
         };
 
         // What a strip's signal runs through, in the order it runs through it.
         // Always on show: an effect nobody can see is one nobody remembers is
         // on, and the count on the FX button says how many without saying
         // which.
-        let chain = {
+        //
+        // A strip with nowhere to put an effect still has the rail, empty. It is
+        // what takes up the room the controls this strip does not have would
+        // otherwise have filled, so a DCA beside a port ends up with its fader
+        // at the same height rather than riding six pixels above it. It offers
+        // no drop zones, because there is nothing to drop into.
+        let chain = if ctx.props().chain_host.is_none() {
+            html! { <chain class="empty" /> }
+        } else {
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
                 let enabled = plugin.enabled;
@@ -708,10 +836,6 @@ impl Component for Slider {
         // reason: nothing passes through it at all.
         let classes = classes!(
             format!("slider-{}", ctx.props().channels),
-            matches!(ctx.props().control_target, Some(ControlTarget::Bus { .. }))
-                .then_some("slider-bus"),
-            matches!(ctx.props().control_target, Some(ControlTarget::Dca { .. }))
-                .then_some("slider-dca"),
             match ctx.props().reorder {
                 Some(Reorder::Source) => Some("slider-dragging"),
                 Some(Reorder::Target) => Some("slider-drop"),
@@ -881,41 +1005,49 @@ impl Component for Slider {
         );
 
         // Trim exists only at the head of an input port's strip, and balance
-        // only where there are two channels to sit between. A knob that does
-        // not apply keeps its place all the same: every strip has to have the
-        // same geometry, or a row of them cannot be read across.
-        let has_trim = ctx.props().trim.is_some();
+        // only where there are two channels to sit between. A knob that does not
+        // apply is not drawn: see `signal` on the props for why alignment is the
+        // rail's job rather than every control's.
+        let trim = ctx.props().trim.map(|value| {
+            html! {
+                <Rotary
+                    name={self.l10n.text("strip-trim")}
+                    label={self.l10n.text("strip-trim-label")}
+                    readout={Readout::TrimDb}
+                    value={gain::trim_from_gain(value)}
+                    min={gain::TRIM_MIN}
+                    max={gain::TRIM_MAX}
+                    // A tenth of a dB per notch is too fine to aim with, so the
+                    // wheel steps whole dB, and two tenths on the fine pass.
+                    step={10}
+                    disabled={ctx.props().disabled}
+                    onchange={link.callback(Msg::SetTrim)} />
+            }
+        });
 
-        let trim = html! {
-            <Rotary
-                name={self.l10n.text("strip-trim")}
-                label={self.l10n.text("strip-trim-label")}
-                readout={Readout::TrimDb}
-                value={gain::trim_from_gain(ctx.props().trim.unwrap_or(1.0))}
-                min={gain::TRIM_MIN}
-                max={gain::TRIM_MAX}
-                // A tenth of a dB per notch is too fine to aim with, so the
-                // wheel steps whole dB, and two tenths on the fine pass.
-                step={10}
-                disabled={ctx.props().disabled || !has_trim}
-                class={classes!((!has_trim).then_some("unavailable"))}
-                onchange={link.callback(Msg::SetTrim)} />
-        };
+        let balance = ctx.props().balance.map(|value| {
+            html! {
+                <Rotary
+                    name={self.l10n.text("strip-balance")}
+                    label={self.l10n.text("strip-balance-label")}
+                    readout={Readout::Balance}
+                    value={gain::balance_from_value(value)}
+                    min={gain::BALANCE_MIN}
+                    max={gain::BALANCE_MAX}
+                    disabled={ctx.props().disabled}
+                    onchange={ctx.props().onbalance.reform(gain::balance_to_value)} />
+            }
+        });
 
-        let has_balance = ctx.props().balance.is_some();
-
-        let balance = html! {
-            <Rotary
-                name={self.l10n.text("strip-balance")}
-                label={self.l10n.text("strip-balance-label")}
-                readout={Readout::Balance}
-                value={gain::balance_from_value(ctx.props().balance.unwrap_or(0.0))}
-                min={gain::BALANCE_MIN}
-                max={gain::BALANCE_MAX}
-                disabled={ctx.props().disabled || !has_balance}
-                class={classes!((!has_balance).then_some("unavailable"))}
-                onchange={ctx.props().onbalance.reform(gain::balance_to_value)} />
-        };
+        // The row goes with them: two knobs, one knob, or nothing at all.
+        let knobs = (trim.is_some() || balance.is_some()).then(|| {
+            html! {
+                <knobs>
+                    {trim}
+                    {balance}
+                </knobs>
+            }
+        });
 
         // Which groups a strip is in and which DCAs ride it are *settings*, and
         // are read in the strip's own edit window with everything else that is
@@ -937,22 +1069,75 @@ impl Component for Slider {
                 let name = ctx.props().name.clone();
 
                 html! {
-                    <>
-                        <remove
-                            ref={self.remove_anchor.clone()}
-                            data-test="strip-remove"
-                            class={classes!(self.confirm_remove.then_some("active"))}
-                            title={self.l10n.msg(
-                                "strip-remove-hint",
-                                &args([("name", name.as_str())]),
-                            )}
-                            onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                        >
-                            <span class="icon trash" />
-                        </remove>
-                    </>
+                    <remove
+                        ref={self.remove_anchor.clone()}
+                        data-test="strip-remove"
+                        class={classes!(self.confirm_remove.then_some("active"))}
+                        title={self.l10n.msg(
+                            "strip-remove-hint",
+                            &args([("name", name.as_str())]),
+                        )}
+                        onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
+                    >
+                        <span class="icon trash" />
+                    </remove>
                 }
             });
+
+        // Whether this view draws the strip at all. Sits beside the remove
+        // button rather than above it: the same shape `states` gives mute and
+        // solo, and for the same reason — two presses about whether this strip
+        // is on the surface at all belong on one row, not on one each.
+        let visibility = ctx.props().shown.map(|shown| {
+            let onshown = ctx.props().onshown.reform(move |_: MouseEvent| !shown);
+
+            html! {
+                <strip-shown
+                    data-test="strip-shown"
+                    class={classes!((!shown).then_some("hidden"))}
+                    title={self.l10n.text(if shown {
+                        "strip-hide-hint"
+                    } else {
+                        "strip-show-hint"
+                    })}
+                    aria-pressed={shown.to_string()}
+                    onclick={onshown}
+                >
+                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
+                </strip-shown>
+            }
+        });
+
+        // Taking the strip off the surface and taking it out of this view are
+        // one row, and it is absent entirely when the strip offers neither.
+        let tools = (visibility.is_some() || remove.is_some()).then(|| {
+            html! {
+                <strip-tools>
+                    {visibility}
+                    {remove}
+                </strip-tools>
+            }
+        });
+
+        let link_button = ctx.props().linked.map(|linked| {
+            let onlinked = ctx.props().onlinked.reform(move |_: MouseEvent| !linked);
+
+            html! {
+                <strip-link
+                    data-test="strip-link"
+                    class={classes!(linked.then_some("active"))}
+                    title={self.l10n.text(if linked {
+                        "strip-unlink-hint"
+                    } else {
+                        "strip-link-hint"
+                    })}
+                    aria-pressed={linked.to_string()}
+                    onclick={onlinked}
+                >
+                    <span class={classes!("icon", if linked { "check" } else { "plus" })} />
+                </strip-link>
+            }
+        });
 
         let confirm = self.confirm_remove.then(|| {
             let name = ctx.props().name.clone();
@@ -985,13 +1170,9 @@ impl Component for Slider {
         html! {
             <>
             <slider data-test="slider" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
-                {remove}
                 {ports}
-
-                // What the strip carries, one channel or two, and which side a
-                // mono port is delivered to, belongs with its name: both say
-                // what the strip *is*, ahead of anything that shapes it.
-                <channel>{channel}</channel>
+                {link_button}
+                {tools}
 
                 // What the strip *is* and where it is *wired*, as a pair. Both
                 // open a window about this strip, so they are read together and
@@ -1008,10 +1189,7 @@ impl Component for Slider {
 
                 // Two knobs on one row rather than two labelled sliders on
                 // four.
-                <knobs>
-                    {trim}
-                    {balance}
-                </knobs>
+                {knobs}
 
                 // Mute and solo are one decision each and are read as a pair,
                 // so they sit as a pair, initialled.
@@ -1043,9 +1221,10 @@ impl Component for Slider {
                 </span>
 
                 <controls>
-                    // A strip with no signal keeps its meter and dims it, so a
-                    // fader that never moves a bar is visibly one that has none
-                    // to move rather than one that is not working.
+                    // The meter stays even on a strip with nothing passing
+                    // through it, dimmed. It is a reading rather than a control:
+                    // removing it would take the fader's own scale with it, and
+                    // a fader is read against its meter.
                     <Meter
                         sample_source={ctx.props().sample_source}
                         channel={0}
@@ -1082,11 +1261,7 @@ impl Component for Slider {
                         <span class="icon chart-bar" />
                     </analyze>
                 } else {
-                    <analyze
-                        class={analyze_classes}
-                        aria-disabled="true"
-                        title={self.l10n.text("strip-analyze-none")}
-                    >
+                    <analyze class="unavailable">
                         <span class="icon chart-bar" />
                     </analyze>
                 }

@@ -68,20 +68,6 @@ slider {
 
     width: $slider-width;
 
-    // A bus is the strip every route beside it passes through, so it is tinted
-    // and ruled off rather than left to be told apart by its label. In the
-    // "Buses" section, where several buses run end to end, this is also what
-    // shows where one bus stops and the next begins.
-    &.slider-bus {
-        background-color: color.scale($bus-color, $alpha: -88%);
-    }
-
-    // A DCA carries nothing, so the strips around it are not what it sums; the
-    // tint is what stops it being read as one more thing in the signal path.
-    &.slider-dca {
-        background-color: color.scale($dca-color, $alpha: -88%);
-    }
-
     // The strip being carried is dimmed rather than hidden, so the run it came
     // out of keeps its shape while the drag is under way.
     &.slider-dragging {
@@ -235,6 +221,21 @@ slider {
             height: $input-height;
             font-weight: bold;
             user-select: none;
+        }
+    }
+
+    // Whether the strip is on this surface at all: hidden from this view, or
+    // taken off the mixer entirely. The same shape `states` gives mute and
+    // solo, and a strip offering only one of them gives it the whole row.
+    strip-tools {
+        display: flex;
+        flex-direction: row;
+        gap: 0.125em;
+
+        > strip-shown,
+        > remove {
+            flex: 1 1 0;
+            min-width: 0;
         }
     }
 
@@ -490,6 +491,15 @@ chain {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+
+    // A strip with nowhere to put an effect keeps the rail and leaves it empty,
+    // and it is doing the most work here: it takes up whatever the controls that
+    // strip does not have would have filled, so a DCA and a port side by side
+    // still have their faders at the same height. Nothing is drawn in it, and
+    // nothing can be dropped into it.
+    &.empty {
+        overflow: hidden;
+    }
 }
 
 // One addressable gap in the rail, and the whole of how a drop is aimed. Closed
@@ -627,8 +637,12 @@ chain-slot {
 }
 
 workspace {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr);
+    // A column rather than a one-row grid: the edit bar is a second child when
+    // the surface is unlocked, and a grid with one declared row put it *in*
+    // that row and pushed the strips into an implicit one — which is what made
+    // the bar as tall as the surface and the surface as short as its content.
+    display: flex;
+    flex-direction: column;
     gap: $gap;
     padding: $padding;
     // Every group is as tall as the surface, which only holds if the surface is
@@ -718,4 +732,80 @@ workspace {
         font-weight: bold;
         text-align: center;
     }
+}
+
+// The row that says what one mixer shows: its name, which runs of strips it
+// holds, and how many of each at a time. Only up while the surface is unlocked.
+//
+// A toolbar, not a form. It sits above a surface whose whole job is height, so
+// it is one control tall and no taller, and it borrows the segmented groups the
+// rest of the application uses rather than inventing a look of its own.
+mix-edit-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $gap;
+    flex: 0 0 auto;
+
+    // Named rather than laid out as a form field: a toolbar's field is as wide
+    // as the name it holds, where `.input-text` alone would take a form's
+    // minimum and a whole line of the row with it.
+    .input-text {
+        display: inline-block;
+        min-width: 0;
+        width: 11em;
+    }
+
+    // Toolbar buttons are sized by what they say. `.form-toggle` shares a form
+    // row out between its options, which here stretched four labels across the
+    // whole width of the mixer.
+    .form-toggle {
+        flex: 0 0 auto;
+        min-height: $input-height;
+        padding: 0 0.5em;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25em;
+
+        .icon {
+            height: 0.9em;
+        }
+    }
+}
+
+// Whether this view draws the strip at all, and whether the strip is wired to
+// whatever the mixer is showing the sends of. Both sit above the name with the
+// remove button, because all three are about the surface rather than the sound.
+strip-shown,
+strip-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    border-radius: $border-radius;
+    height: $input-height;
+
+    >.icon {
+        height: 60%;
+    }
+
+    &:hover {
+        background: $alternate-color;
+    }
+}
+
+// A strip hidden in this view is still drawn while the surface is unlocked, and
+// says so by being faded: it is here to be brought back, not to be mixed on.
+strip-shown.hidden {
+    --icon-color: #{$warning-color};
+}
+
+slider:has(> strip-shown.hidden) {
+    opacity: 0.55;
+}
+
+// Routed, or ridden. The tick is the same one the assignment lists use, so a
+// strip that is in and a row that is in look alike.
+strip-link.active {
+    --icon-color: #{$success-color};
 }

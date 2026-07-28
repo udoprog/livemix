@@ -14,17 +14,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind,
-    PortId, SessionId, Style,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 
 use crate::SharedClient;
-use crate::config::{
-    Bus, BusInput, BusOutput, Config, ControlGroup, Dca, GraphLink, Plugin, Port, Session,
-};
+use crate::config::{Bus, BusInput, BusOutput, Config, Dca, GraphLink, Plugin, Port, Session};
 use crate::shared::ClientEvent;
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
@@ -44,17 +41,15 @@ CREATE TABLE IF NOT EXISTS migrations (
 #[folder = "migrations"]
 struct Migrations;
 
-/// Kind discriminant for a [`ControlTarget`] stored in `control_targets.kind`.
+/// Kind discriminant for what a DCA rides, stored in `dca_targets.kind`.
+///
+/// The numbering is wider than the two values written today because it outlived
+/// the `control_targets` table it was shared with. It is left alone rather than
+/// closed up: the values are on disk, and renumbering them would silently point
+/// every stored row at the wrong kind.
 const TARGET_PORT: i64 = 0;
-/// One source feeding a bus. Uses `bus_id` and `from_port`; `to_port` is left
-/// null, as an input link names no destination.
-const TARGET_BUS_INPUT: i64 = 1;
-/// A bus. Uses the same `bus_id` column as a bus input, with both port
-/// columns left null: the row is the bus itself, not a route into it.
+/// A bus. Uses the `bus_id` column, with the port column left null.
 const TARGET_BUS: i64 = 2;
-/// A DCA. Only ever appears in `control_targets`: `dca_targets` names what a DCA
-/// rides, and a DCA riding itself is not a thing.
-const TARGET_DCA: i64 = 3;
 
 /// Read-only prepared statements.
 #[derive(Statements)]
@@ -117,21 +112,6 @@ struct Read {
     select_dcas_config: TypedStatement<(), (DcaId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
-    #[sql = "SELECT id FROM control_groups"]
-    select_groups: TypedStatement<(), (ControlGroupId,)>,
-    #[sql = "SELECT group_id, kind, port_id, bus_id, from_port, to_port, dca_id FROM control_targets"]
-    select_targets: TypedStatement<
-        (),
-        (
-            ControlGroupId,
-            i64,
-            Option<PortId>,
-            Option<BusId>,
-            Option<PortId>,
-            Option<PortId>,
-            Option<DcaId>,
-        ),
-    >,
     #[sql = "SELECT id, port_id, channel, direction, node_name, port_name, object_path, enabled FROM graph_links"]
     select_graph_links: TypedStatement<
         (),
@@ -377,52 +357,16 @@ struct Write {
     #[sql = "UPDATE dcas SET ord = ? WHERE id = ?"]
     update_dca_order: TypedStatement<(i64, DcaId), ()>,
 
-    // `kind` carries the same discriminants `control_targets` uses; see the
-    // schema. An assignment is stated rather than toggled, so the write is a
-    // delete followed by an insert when it is on, which is also what makes
-    // assigning something already assigned cost nothing.
+    // `kind` carries the discriminants above. An assignment is stated rather
+    // than toggled, so the write is a delete followed by an insert when it is
+    // on, which is also what makes assigning something already assigned cost
+    // nothing.
     #[sql = "INSERT INTO dca_targets (dca_id, kind, port_id, bus_id) VALUES (?, ?, ?, ?)"]
     insert_dca_target: TypedStatement<(DcaId, i64, Option<PortId>, Option<BusId>), ()>,
     #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 0 AND port_id = ?"]
     delete_dca_port_target: TypedStatement<(DcaId, PortId), ()>,
     #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 2 AND bus_id = ?"]
     delete_dca_bus_target: TypedStatement<(DcaId, BusId), ()>,
-
-    #[sql = "INSERT INTO control_groups (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
-    insert_control_group: TypedStatement<(ControlGroupId,), ()>,
-    #[sql = "INSERT INTO control_targets (group_id, kind, port_id, bus_id, from_port, to_port, dca_id)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
-    insert_control_target: TypedStatement<
-        (
-            ControlGroupId,
-            i64,
-            Option<PortId>,
-            Option<BusId>,
-            Option<PortId>,
-            Option<PortId>,
-            Option<DcaId>,
-        ),
-        (),
-    >,
-    #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 0 AND port_id = ?"]
-    delete_port_target: TypedStatement<(ControlGroupId, PortId), ()>,
-    #[sql = "DELETE FROM control_targets"]
-    #[sql = "WHERE group_id = ? AND kind = 1 AND bus_id = ? AND from_port = ?"]
-    delete_bus_input_target: TypedStatement<(ControlGroupId, BusId, PortId), ()>,
-    #[sql = "DELETE FROM control_targets WHERE kind = 0 AND port_id = ?"]
-    delete_port_target_all: TypedStatement<(PortId,), ()>,
-    #[sql = "DELETE FROM control_targets WHERE kind = 1 AND bus_id = ? AND from_port = ?"]
-    delete_bus_input_target_all: TypedStatement<(BusId, PortId), ()>,
-    #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 2 AND bus_id = ?"]
-    delete_bus_target: TypedStatement<(ControlGroupId, BusId), ()>,
-    #[sql = "DELETE FROM control_targets WHERE kind = 2 AND bus_id = ?"]
-    delete_bus_target_all: TypedStatement<(BusId,), ()>,
-    #[sql = "DELETE FROM control_targets WHERE group_id = ? AND kind = 3 AND dca_id = ?"]
-    delete_dca_target: TypedStatement<(ControlGroupId, DcaId), ()>,
-    #[sql = "DELETE FROM control_targets WHERE kind = 3 AND dca_id = ?"]
-    delete_dca_target_all: TypedStatement<(DcaId,), ()>,
-    #[sql = "DELETE FROM control_groups WHERE id NOT IN (SELECT DISTINCT group_id FROM control_targets)"]
-    delete_empty_groups: TypedStatement<(), ()>,
 
     #[sql = "INSERT INTO graph_links (id, port_id, channel, direction, node_name, port_name, object_path, enabled)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"]
@@ -577,9 +521,6 @@ enum Op {
         to: PortId,
         channels: ChannelMap,
     },
-    AssignTarget(ControlGroupId, ControlTarget),
-    UnassignTarget(ControlGroupId, ControlTarget),
-    RemoveTargetEverywhere(ControlTarget),
     UpsertGraphLink {
         id: GraphLinkId,
         port: PortId,
@@ -664,7 +605,7 @@ impl Db {
         let mut r = self.pool.clone().shared().await?;
         let mut config = blocking::spawn("db-load", move || load_all(&mut r)).await??;
 
-        if config.ports.is_empty() && config.buses.is_empty() && config.control_groups.is_empty() {
+        if config.ports.is_empty() && config.buses.is_empty() && config.dcas.is_empty() {
             let config = Config::new();
             self.persist_initial(&config).await?;
             return Ok(config);
@@ -899,15 +840,6 @@ impl Db {
                         target,
                         assigned,
                     });
-                }
-                ClientEvent::ControlTargetAssigned(group_id, target) => {
-                    ops.push(Op::AssignTarget(group_id, target));
-                }
-                ClientEvent::ControlTargetUnassigned(group_id, target) => {
-                    ops.push(Op::UnassignTarget(group_id, target));
-                }
-                ClientEvent::ControlTargetRemoved(target) => {
-                    ops.push(Op::RemoveTargetEverywhere(target));
                 }
                 ClientEvent::GraphLinkUpdated(id) => {
                     let graph_links = state.graph_links().lock();
@@ -1313,13 +1245,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 w.upsert_dca_config.execute((id, key, value))?;
             }
             Op::RemoveDca(id) => {
-                // Its configuration and its assignments go with it through the
-                // schema's cascade; the control groups it sat in do not, so the
-                // rows naming it are dropped and any group left with nothing in
-                // it goes too.
+                // Its configuration and what it was riding go with it through
+                // the schema's cascade.
                 w.delete_dca.execute((id,))?;
-                w.delete_dca_target_all.execute((id,))?;
-                w.delete_empty_groups.execute(())?;
             }
             Op::SetDcaOrder(id, ord) => {
                 w.update_dca_order.execute((ord, id))?;
@@ -1382,80 +1310,6 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 channels,
             } => {
                 w.upsert_bus_output_link.execute((bus_id, to, channels))?;
-            }
-            Op::AssignTarget(group_id, target) => {
-                w.insert_control_group.execute((group_id,))?;
-                // Remove any existing identical target first to keep the
-                // assignment idempotent, then insert.
-                delete_target_in_group(w, group_id, target)?;
-
-                match target {
-                    ControlTarget::Port { id } => {
-                        w.insert_control_target.execute((
-                            group_id,
-                            TARGET_PORT,
-                            Some(id),
-                            None::<BusId>,
-                            None::<PortId>,
-                            None::<PortId>,
-                            None::<DcaId>,
-                        ))?;
-                    }
-                    ControlTarget::BusInput { bus, port } => {
-                        w.insert_control_target.execute((
-                            group_id,
-                            TARGET_BUS_INPUT,
-                            None::<PortId>,
-                            Some(bus),
-                            Some(port),
-                            None::<PortId>,
-                            None::<DcaId>,
-                        ))?;
-                    }
-                    ControlTarget::Bus { id } => {
-                        w.insert_control_target.execute((
-                            group_id,
-                            TARGET_BUS,
-                            None::<PortId>,
-                            Some(id),
-                            None::<PortId>,
-                            None::<PortId>,
-                            None::<DcaId>,
-                        ))?;
-                    }
-                    ControlTarget::Dca { id } => {
-                        w.insert_control_target.execute((
-                            group_id,
-                            TARGET_DCA,
-                            None::<PortId>,
-                            None::<BusId>,
-                            None::<PortId>,
-                            None::<PortId>,
-                            Some(id),
-                        ))?;
-                    }
-                }
-            }
-            Op::UnassignTarget(group_id, target) => {
-                delete_target_in_group(w, group_id, target)?;
-                w.delete_empty_groups.execute(())?;
-            }
-            Op::RemoveTargetEverywhere(target) => {
-                match target {
-                    ControlTarget::Port { id } => {
-                        w.delete_port_target_all.execute((id,))?;
-                    }
-                    ControlTarget::BusInput { bus, port } => {
-                        w.delete_bus_input_target_all.execute((bus, port))?;
-                    }
-                    ControlTarget::Bus { id } => {
-                        w.delete_bus_target_all.execute((id,))?;
-                    }
-                    ControlTarget::Dca { id } => {
-                        w.delete_dca_target_all.execute((id,))?;
-                    }
-                }
-                w.delete_empty_groups.execute(())?;
             }
             Op::UpsertGraphLink {
                 id,
@@ -1588,30 +1442,6 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
             value: value.clone(),
         });
     }
-}
-
-/// Delete a single target from a specific control group.
-fn delete_target_in_group(
-    w: &mut Write,
-    group_id: ControlGroupId,
-    target: ControlTarget,
-) -> Result<()> {
-    match target {
-        ControlTarget::Port { id } => {
-            w.delete_port_target.execute((group_id, id))?;
-        }
-        ControlTarget::BusInput { bus, port } => {
-            w.delete_bus_input_target.execute((group_id, bus, port))?;
-        }
-        ControlTarget::Bus { id } => {
-            w.delete_bus_target.execute((group_id, id))?;
-        }
-        ControlTarget::Dca { id } => {
-            w.delete_dca_target.execute((group_id, id))?;
-        }
-    }
-
-    Ok(())
 }
 
 /// Load the full configuration from the read connection.
@@ -1839,62 +1669,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
     }
 
-    let mut groups = BTreeMap::new();
-    let mut q = r.select_groups.query()?;
-
-    while let Some((id,)) = q.next()? {
-        groups.insert(
-            id,
-            ControlGroup {
-                id,
-                targets: BTreeSet::new(),
-            },
-        );
-    }
-
-    let mut q = r.select_targets.query()?;
-
-    // `to_port` is only ever written by a target kind that names a destination;
-    // none does today, so it is read past.
-    while let Some((group_id, kind, port_id, bus_id, from, _, dca_id)) = q.next()? {
-        let target = match kind {
-            TARGET_PORT => {
-                let Some(id) = port_id else {
-                    continue;
-                };
-                ControlTarget::Port { id }
-            }
-            TARGET_BUS_INPUT => {
-                let (Some(bus), Some(port)) = (bus_id, from) else {
-                    continue;
-                };
-                ControlTarget::BusInput { bus, port }
-            }
-            TARGET_BUS => {
-                let Some(id) = bus_id else {
-                    continue;
-                };
-                ControlTarget::Bus { id }
-            }
-            TARGET_DCA => {
-                let Some(id) = dca_id else {
-                    continue;
-                };
-                ControlTarget::Dca { id }
-            }
-            _ => continue,
-        };
-
-        if let Some(group) = groups.get_mut(&group_id) {
-            group.targets.insert(target);
-        }
-    }
-
-    let control_groups = groups
-        .into_values()
-        .filter(|g| !g.targets.is_empty())
-        .collect();
-
     let mut graph_links = Vec::new();
     let mut q = r.select_graph_links.query()?;
 
@@ -1973,7 +1747,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         ports,
         buses,
         dcas,
-        control_groups,
         graph_links,
         plugins,
     })
@@ -2260,62 +2033,6 @@ mod tests {
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
         assert!((p.trim - 2.0).abs() < f32::EPSILON);
         assert!((p.balance + 0.5).abs() < f32::EPSILON);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn control_target_roundtrips() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let db = Db::open(dir.path().join("config.db"))?;
-
-        let group = ControlGroupId::new(7);
-        let target = ControlTarget::Port {
-            id: PortId::new(99),
-        };
-
-        {
-            let mut w = db.pool.clone().exclusive().await?;
-            // The target references a port, so it must exist first; foreign
-            // keys now enforce this.
-            apply_ops(
-                &mut w,
-                vec![Op::UpsertPort {
-                    id: PortId::new(99),
-                    direction: Direction::Input,
-                    ord: 0,
-                    kind: Kind::Mono,
-                    gain: 1.0,
-                    trim: 1.0,
-                    balance: 0.0,
-                    mute: false,
-                    solo: false,
-                    analyze: false,
-                    meter: Insertion::PostFader,
-                    monitor: false,
-                }],
-            )?;
-            apply_ops(&mut w, vec![Op::AssignTarget(group, target)])?;
-            // Assigning the same target twice must not duplicate it.
-            apply_ops(&mut w, vec![Op::AssignTarget(group, target)])?;
-        }
-
-        let config = db.load().await?;
-        let g = config
-            .control_groups
-            .iter()
-            .find(|g| g.id == group)
-            .expect("group persisted");
-        assert_eq!(g.targets.len(), 1);
-        assert!(g.targets.contains(&target));
-
-        // Unassigning removes the target and the now-empty group.
-        {
-            let mut w = db.pool.clone().exclusive().await?;
-            apply_ops(&mut w, vec![Op::UnassignTarget(group, target)])?;
-        }
-
-        let config = db.load().await?;
-        assert!(config.control_groups.iter().all(|g| g.id != group));
         Ok(())
     }
 
@@ -2638,12 +2355,20 @@ mod tests {
                         to: PortId::new(20),
                         channels: ChannelMap::AUTO,
                     },
-                    Op::AssignTarget(
-                        ControlGroupId::new(5),
-                        ControlTarget::Port {
+                    Op::UpsertDca {
+                        id: DcaId::new(5),
+                        ord: 0,
+                        gain: 1.0,
+                        mute: false,
+                        solo: false,
+                    },
+                    Op::AssignDcaTarget {
+                        dca_id: DcaId::new(5),
+                        target: DcaTarget::Port {
                             id: PortId::new(10),
                         },
-                    ),
+                        assigned: true,
+                    },
                     Op::UpsertGraphLink {
                         id: GraphLinkId::new(1),
                         port: PortId::new(10),
@@ -2661,13 +2386,13 @@ mod tests {
         let config = db.load().await?;
         assert_eq!(config.buses[&BusId::new(1)].inputs.len(), 1);
         assert_eq!(config.buses[&BusId::new(1)].outputs.len(), 1);
-        assert_eq!(config.control_groups.len(), 1);
+        assert_eq!(config.dcas[&DcaId::new(5)].targets.len(), 1);
         assert_eq!(config.graph_links.len(), 1);
 
         // Removing port 10 cascades through the foreign keys to the bus input
-        // link, control target and graph link that reference it. The bus link
-        // and control target have no manual cleanup on `RemovePort`, so their
-        // removal is the cascade at work.
+        // link, the DCA assignment and the graph link that reference it. None of
+        // those has any manual cleanup on `RemovePort`, so their removal is the
+        // cascade at work.
         {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(&mut w, vec![Op::RemovePort(PortId::new(10))])?;
@@ -2683,7 +2408,10 @@ mod tests {
             1,
             "the unrelated destination remains"
         );
-        assert!(config.control_groups.is_empty(), "control target cascaded");
+        assert!(
+            config.dcas[&DcaId::new(5)].targets.is_empty(),
+            "dca assignment cascaded"
+        );
         assert!(config.graph_links.is_empty(), "graph link cascaded");
         assert_eq!(config.ports.len(), 1, "the unrelated port remains");
         assert_eq!(config.buses.len(), 1, "the bus remains");

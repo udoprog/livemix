@@ -282,24 +282,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type CreateControlGroup;
-    impl Endpoint for CreateControlGroup {
-        impl Request for CreateControlGroupRequest;
-        type Response<'de> = Empty;
-    }
-
-    pub type UpdateControlGroup;
-    impl Endpoint for UpdateControlGroup {
-        impl Request for UpdateControlGroupRequest;
-        type Response<'de> = Empty;
-    }
-
-    pub type RemoveControlGroup;
-    impl Endpoint for RemoveControlGroup {
-        impl Request for RemoveControlGroupRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type SetConfig;
     impl Endpoint for SetConfig {
         impl Request for SetConfigRequest;
@@ -491,8 +473,6 @@ id! {
     pub struct PortId;
     /// The global identifier of a bus.
     pub struct BusId;
-    /// Control group.
-    pub struct ControlGroupId;
     /// A persistent link between a livemix port and an external PipeWire port.
     pub struct GraphLinkId;
     /// One instantiated plugin in a chain.
@@ -543,7 +523,10 @@ pub enum ConfigScope {
     Session,
 }
 
-/// The target of a control group.
+/// Anything carrying a fader that a client can move.
+///
+/// Every strip moves through the one `UpdateState` request, and this is what
+/// that request names.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum ControlTarget {
@@ -3334,68 +3317,6 @@ pub struct ExternalPortEvent {
     pub object_path: Option<String>,
 }
 
-/// Create a new control group.
-#[derive(Debug, Encode, Decode)]
-pub struct CreateControlGroupRequest {
-    /// The target to include in the new control group.
-    pub target: ControlTarget,
-}
-
-/// Control group action.
-#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
-#[musli(Text)]
-pub enum ControlGroupAction {
-    #[musli(Text, name = "assign")]
-    Assign,
-    #[musli(Text, name = "unassign")]
-    Unassign,
-}
-
-/// Update control group membership.
-#[derive(Debug, Encode, Decode)]
-pub struct UpdateControlGroupRequest {
-    /// The target to modify.
-    pub target: ControlTarget,
-    /// The control group to assign or unassign.
-    pub group_id: ControlGroupId,
-    /// The action to perform.
-    pub action: ControlGroupAction,
-}
-
-/// Remove control group or unassign target from all groups.
-#[derive(Debug, Encode, Decode)]
-pub struct RemoveControlGroupRequest {
-    /// The target to remove from all control groups.
-    pub target: ControlTarget,
-}
-
-/// Control group created event.
-#[derive(Debug, Encode, Decode)]
-pub struct ControlGroupCreatedEvent {
-    /// The control group ID.
-    pub group_id: ControlGroupId,
-    /// The target that created the group.
-    pub target: ControlTarget,
-}
-
-/// Control group updated event.
-#[derive(Debug, Encode, Decode)]
-pub struct ControlGroupUpdatedEvent {
-    /// The control group ID.
-    pub group_id: ControlGroupId,
-    /// The target that was assigned or unassigned.
-    pub target: ControlTarget,
-    /// The action that was performed.
-    pub action: ControlGroupAction,
-}
-
-/// Control group removed event.
-#[derive(Debug, Encode, Decode)]
-pub struct ControlTargetRemovedEvent {
-    /// The target that was removed from all groups.
-    pub target: ControlTarget,
-}
-
 /// Message sent when initialy connecting to the server, sending over the state
 /// to the client.
 #[derive(Debug, Encode, Decode)]
@@ -3445,12 +3366,6 @@ pub enum StateEvent {
     /// Update DCAs order.
     #[musli(Text, name = "dcas-ordered")]
     DcasOrdered(DcasOrderedEvent),
-    /// Control group created.
-    ControlGroupCreated(ControlGroupCreatedEvent),
-    /// Control group updated.
-    ControlGroupUpdated(ControlGroupUpdatedEvent),
-    /// Control group removed.
-    ControlTargetRemoved(ControlTargetRemovedEvent),
     /// Received DSP timings.
     TimingsUpdated(TimingsEvent),
     /// A graph link has been added or updated.
@@ -3513,9 +3428,6 @@ impl StateEvent {
             StateEvent::PortsOrdered(_) => "ports-ordered",
             StateEvent::BusesOrdered(_) => "buses-ordered",
             StateEvent::DcasOrdered(_) => "dcas-ordered",
-            StateEvent::ControlGroupCreated(_) => "control-group-created",
-            StateEvent::ControlGroupUpdated(_) => "control-group-updated",
-            StateEvent::ControlTargetRemoved(_) => "control-target-removed",
             StateEvent::TimingsUpdated(_) => "timings-updated",
             StateEvent::GraphLinkUpdated(_) => "graph-link-updated",
             StateEvent::GraphLinkRemoved(_) => "graph-link-removed",

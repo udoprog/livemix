@@ -8,9 +8,9 @@ use yew::prelude::*;
 use crate::error::{Error, ErrorSink, Message};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlGroupId,
-    ControlTarget, DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, PluginLevels, PortId, SampleTarget, SessionId, Style,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
+    DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PluginLevels, PortId, SampleTarget, SessionId, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -680,102 +680,6 @@ pub(crate) struct ExternalPort {
     pub(crate) object_path: Option<String>,
 }
 
-#[derive(Default, Debug, Clone)]
-pub(crate) struct LocalControlGroup {
-    pub(crate) targets: BTreeSet<ControlTarget>,
-}
-
-#[derive(Debug)]
-pub(crate) struct ControlGroups {
-    groups: BTreeMap<ControlGroupId, LocalControlGroup>,
-    membership: HashMap<ControlTarget, BTreeSet<ControlGroupId>>,
-}
-
-impl ControlGroups {
-    #[inline]
-    fn new() -> Self {
-        Self {
-            groups: BTreeMap::new(),
-            membership: HashMap::new(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn groups_of(&self, target: ControlTarget) -> &BTreeSet<ControlGroupId> {
-        static EMPTY: BTreeSet<ControlGroupId> = BTreeSet::new();
-        self.membership.get(&target).map(|v| v).unwrap_or(&EMPTY)
-    }
-
-    #[inline]
-    pub(crate) fn groups(&self) -> &BTreeMap<ControlGroupId, LocalControlGroup> {
-        &self.groups
-    }
-
-    #[inline]
-    pub(crate) fn create_group(&mut self, group_id: ControlGroupId, target: ControlTarget) {
-        let group = LocalControlGroup {
-            targets: std::iter::once(target).collect(),
-        };
-        self.groups.insert(group_id, group);
-        self.membership.entry(target).or_default().insert(group_id);
-    }
-
-    #[inline]
-    pub(crate) fn assign_to_control_group(
-        &mut self,
-        group_id: ControlGroupId,
-        target: ControlTarget,
-    ) {
-        let group = self.groups.entry(group_id).or_default();
-        group.targets.insert(target);
-        self.membership.entry(target).or_default().insert(group_id);
-    }
-
-    #[inline]
-    pub(crate) fn unassign_from_control_group(
-        &mut self,
-        group_id: ControlGroupId,
-        target: ControlTarget,
-    ) {
-        let Some(group) = self.groups.get_mut(&group_id) else {
-            return;
-        };
-
-        group.targets.remove(&target);
-
-        if group.targets.is_empty() {
-            self.groups.remove(&group_id);
-        }
-
-        if let Some(memberships) = self.membership.get_mut(&target) {
-            memberships.remove(&group_id);
-
-            if memberships.is_empty() {
-                self.membership.remove(&target);
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn remove_target_from_all_groups(&mut self, target: ControlTarget) {
-        let Some(group_ids) = self.membership.remove(&target) else {
-            return;
-        };
-
-        for group_id in group_ids {
-            let Some(group) = self.groups.get_mut(&group_id) else {
-                return;
-            };
-
-            group.targets.remove(&target);
-
-            if group.targets.is_empty() {
-                self.groups.remove(&group_id);
-            }
-        }
-    }
-}
-
 /// One target's latest magnitudes, holding every analyzed channel end to end.
 #[derive(Debug)]
 struct TargetSpectrum {
@@ -1203,7 +1107,6 @@ struct GlobalState {
     timings: RefCell<GlobalTimings>,
     clock: RefCell<GlobalClock>,
     autostart: RefCell<GlobalAutostart>,
-    control_groups: RefCell<ControlGroups>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
     external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
     runtime_links: RefCell<Vec<RuntimeLink>>,
@@ -1245,7 +1148,6 @@ struct GlobalState {
     dcas_changed: Rc<Topic<Change<DcaId>>>,
     plugins_changed: Rc<Topic<Change<ChainHost>>>,
     graph_changed: Rc<Topic<()>>,
-    control_groups_changed: Rc<Topic<()>>,
     sessions_changed: Rc<Topic<()>>,
     /// One application-level setting, named so a reader can ignore the rest.
     config_changed: Rc<Topic<Change<String>>>,
@@ -1322,7 +1224,6 @@ impl GlobalState {
             dcas_changed: Topic::new(),
             plugins_changed: Topic::new(),
             graph_changed: Topic::new(),
-            control_groups_changed: Topic::new(),
             sessions_changed: Topic::new(),
             config_changed: Topic::new(),
             clock_changed: Topic::new(),
@@ -1342,7 +1243,6 @@ impl GlobalState {
             timings: RefCell::new(GlobalTimings::default()),
             clock: RefCell::new(GlobalClock::default()),
             autostart: RefCell::new(GlobalAutostart::default()),
-            control_groups: RefCell::new(ControlGroups::new()),
             graph_links: RefCell::new(BTreeMap::new()),
             external_ports: RefCell::new(BTreeMap::new()),
             runtime_links: RefCell::new(Vec::new()),
@@ -1461,12 +1361,6 @@ impl Global {
         self.state.graph_changed.listen(callback)
     }
 
-    /// Watch control group membership.
-    #[inline]
-    pub(crate) fn on_control_groups(&self, callback: Callback<()>) -> Listener<()> {
-        self.state.control_groups_changed.listen(callback)
-    }
-
     /// Watch the sessions there are, who is in them, and which one this client
     /// is looking through.
     #[inline]
@@ -1542,12 +1436,6 @@ impl Global {
         self.state.graph_changed.emit(());
     }
 
-    /// Report that control group membership moved.
-    #[inline]
-    pub(crate) fn control_groups_changed(&self) {
-        self.state.control_groups_changed.emit(());
-    }
-
     /// Report that the sessions moved.
     #[inline]
     pub(crate) fn sessions_changed(&self) {
@@ -1609,68 +1497,6 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| GlobalState::dispatch(state, message, body));
-    }
-
-    /// Put a target into a group of its own.
-    #[inline]
-    pub(crate) fn create_control_group(&self, target: ControlTarget) {
-        self.send(
-            Message::UpdatingControlGroups,
-            api::CreateControlGroupRequest { target },
-        );
-    }
-
-    /// Assign a target to a group, or take it back out.
-    #[inline]
-    pub(crate) fn update_control_group(
-        &self,
-        group_id: ControlGroupId,
-        target: ControlTarget,
-        action: api::ControlGroupAction,
-    ) {
-        // Applied here as it goes; see `set_port_analyze`. The group is already
-        // named, so unlike `create_control_group` there is nothing to wait for:
-        // the report that would have moved this copy is the one stamped with its
-        // own channel and dropped, which is a row that ticks and then unticks.
-        {
-            let mut groups = self.control_groups().borrow_mut();
-
-            match action {
-                api::ControlGroupAction::Assign => {
-                    groups.assign_to_control_group(group_id, target)
-                }
-                api::ControlGroupAction::Unassign => {
-                    groups.unassign_from_control_group(group_id, target)
-                }
-            }
-        }
-
-        self.control_groups_changed();
-
-        self.send(
-            Message::UpdatingControlGroups,
-            api::UpdateControlGroupRequest {
-                group_id,
-                target,
-                action,
-            },
-        );
-    }
-
-    /// Take a target out of every group it is in.
-    #[inline]
-    pub(crate) fn remove_control_group(&self, target: ControlTarget) {
-        // Applied here as it goes; see `update_control_group`.
-        self.control_groups()
-            .borrow_mut()
-            .remove_target_from_all_groups(target);
-
-        self.control_groups_changed();
-
-        self.send(
-            Message::UpdatingControlGroups,
-            api::RemoveControlGroupRequest { target },
-        );
     }
 
     /// Reassign which of a source's channels feed which of a bus's.
@@ -2810,11 +2636,6 @@ impl Global {
     #[inline]
     pub(crate) fn autostart(&self) -> &RefCell<GlobalAutostart> {
         &self.state.autostart
-    }
-
-    #[inline]
-    pub(crate) fn control_groups(&self) -> &RefCell<ControlGroups> {
-        &self.state.control_groups
     }
 
     #[inline]
