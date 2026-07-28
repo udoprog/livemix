@@ -1544,18 +1544,28 @@ impl Component for Strip {
 
             html! {
                 <ContextMenu
-                    icon="map-pin"
-                    label={self.l10n.text("strip-meter-tap-title")}
+                    // The point the meter reads *now*, drawn with the same
+                    // glyph the button that would move it there wears. A pin
+                    // stood here, which says "a place" and not which one — and
+                    // this menu is opened from a button already showing the tap,
+                    // so the heading was the one picture on screen disagreeing
+                    // with the rest.
+                    glyph={tap_glyph(meter)}
+                    // A prompt rather than a label: this is a heading over a
+                    // list of points, not a question with an answer; see
+                    // `plugin_picker`. The sentence that used to stand under it
+                    // is behind the mark beside it, because the menu is as wide
+                    // as its widest line and that line was the explanation
+                    // rather than any of the points being chosen between.
+                    prompt={self.l10n.text("strip-meter-tap-title")}
+                    help={self.l10n.text(if ctx.props().meter_effects {
+                        "config-meter-hint-effects"
+                    } else {
+                        "config-meter-hint"
+                    })}
                     anchor={self.meter_anchor.clone()}
                     on_close={link.callback(|()| Msg::OpenMeter(false))}
                 >
-                    <p class="form-hint">
-                        {self.l10n.text(if ctx.props().meter_effects {
-                            "config-meter-hint-effects"
-                        } else {
-                            "config-meter-hint"
-                        })}
-                    </p>
                     if ctx.props().meter_effects {
                         {insertion_toggle(meter, on_change)}
                     } else {

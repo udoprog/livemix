@@ -128,6 +128,63 @@ h6 {
     align-items: stretch;
     min-width: 0;
     min-height: 0;
+    // The seams below are hung off this, reaching out into the gap on either
+    // side of it.
+    position: relative;
+}
+
+// The handle that moves a side dock's share, drawn down the middle of the seam
+// between that dock and the centre.
+//
+// It hangs off the centre rather than off the dock it moves, because the gap is
+// the workspace's and not either dock's — and because a dock scrolls what it
+// holds, so a handle of its own reaching out into that gap would be clipped at
+// the very edge it was reaching past, leaving the line a few pixels inside the
+// panel instead of between the two.
+.window-dock-seam {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: $workspace-gap;
+    z-index: 3;
+    cursor: ew-resize;
+
+    // The handle *is* the gap: as wide as it and laid directly over it, so the
+    // line down its centre is the middle of the seam however wide the gap is
+    // set, and grabbing the seam means grabbing the space between the panels
+    // rather than a strip of one of them.
+    &-left {
+        right: 100%;
+    }
+
+    &-right {
+        left: 100%;
+    }
+
+    // The seam draws itself only while it is being pointed at or moved. Without
+    // the docks' borders there is nothing to say an edge can be dragged at all,
+    // and a line standing permanently down every one of them would be the chrome
+    // that was just taken away.
+    &::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        // Its own width is what the line is centred in, so half a border back
+        // puts the stroke itself on the middle rather than beside it.
+        margin-left: -1px;
+        border-left: 2px dotted rgba($light-text-color, 0.4);
+        opacity: 0;
+    }
+
+    &:hover::before,
+    // Held visible for the length of the drag: the catcher that captures the
+    // pointer is over the whole viewport, so nothing is hovering the handle any
+    // more once the seam is actually moving.
+    &-active::before {
+        opacity: 1;
+    }
 }
 
 .link {

@@ -54,45 +54,6 @@
         }
     }
 
-    // On the edge each side dock shares with the centre: the left dock's is on
-    // its right, the right dock's on its left.
-    &-resize {
-        position: absolute;
-        inset: 0 auto 0 0;
-        width: 0.6rem;
-        z-index: 3;
-        cursor: ew-resize;
-
-        // The edge draws itself only while it is being pointed at or moved.
-        // Without the docks' borders there is nothing to say an edge can be
-        // dragged at all, and a line standing permanently down every one of them
-        // would be the chrome that was just taken away.
-        &::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            bottom: 0;
-            left: 50%;
-            border-left: 2px dotted rgba($light-text-color, 0.4);
-            opacity: 0;
-        }
-
-        &:hover::before {
-            opacity: 1;
-        }
-    }
-
-    &-left &-resize {
-        inset: 0 0 0 auto;
-    }
-
-    // Held visible for the length of the drag: the catcher that captures the
-    // pointer is over the whole viewport, so nothing is hovering the handle any
-    // more once the edge is actually moving.
-    &-resizing &-resize::before {
-        opacity: 1;
-    }
-
     // The dock a drag is currently offering to put the window in.
     //
     // Drawn just inside its own edge rather than set in from it: the dock is

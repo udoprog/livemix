@@ -10,16 +10,32 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::error::ErrorSink;
-use crate::ui::{PortalHost, popover};
+use crate::ui::{Help, PortalHost, popover};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) icon: Option<AttrValue>,
+    /// A glyph to head the menu with in place of [`Self::icon`], for a menu
+    /// whose subject is drawn by something other than the icon set — a tap
+    /// point, which has four glyphs of its own. Takes precedence, since a host
+    /// passing a picture has already answered the question `icon` asks.
+    #[prop_or_default]
+    pub(crate) glyph: Option<Html>,
     #[prop_or_default]
     pub(crate) prompt: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) label: Option<AttrValue>,
+    /// What the menu is for, a hover away from its heading.
+    ///
+    /// Set into the header rather than laid out as a line of prose above the
+    /// controls, because a popover is sized by what is in it: a sentence
+    /// explaining a row of buttons is several times wider than the buttons, so
+    /// it is the explanation that decides how wide the menu is and the controls
+    /// end up strung across it. See [`Help`] for the same argument made about a
+    /// form.
+    #[prop_or_default]
+    pub(crate) help: Option<AttrValue>,
     /// Extra classes for the popover itself (e.g. to widen it for a host that
     /// knows its content needs more room).
     #[prop_or_default]
@@ -109,7 +125,9 @@ impl Component for ContextMenu {
                 >
                     if let Some(prompt) = &props.prompt {
                         <div class="context-menu-header">
-                            if let Some(ref icon) = props.icon {
+                            if let Some(glyph) = &props.glyph {
+                                <span class="item-inline">{glyph.clone()}</span>
+                            } else if let Some(ref icon) = props.icon {
                                 <span class="item-inline">
                                     <span class={classes!("icon", icon)} />
                                 </span>
@@ -122,6 +140,10 @@ impl Component for ContextMenu {
                                     <span class="focus">{label}</span>
                                     <span>{"?"}</span>
                                 </span>
+                            }
+
+                            if let Some(ref help) = props.help {
+                                <Help text={help.clone()} />
                             }
                         </div>
                     }

@@ -194,6 +194,16 @@ impl DockSide {
         }
     }
 
+    /// Which side of the centre this dock's seam is on. The centre has no seam
+    /// of its own — it is bounded by the two the sides bring — so it answers
+    /// with the left one rather than a third name nothing draws.
+    fn seam_class(self) -> &'static str {
+        match self {
+            DockSide::Right => "window-dock-seam-right",
+            DockSide::Left | DockSide::Center => "window-dock-seam-left",
+        }
+    }
+
     /// Where this dock keeps its stored width, if it has one. The centre has
     /// none: it is what the sides leave over, and a number of its own would be
     /// a second answer to a question already settled.
@@ -316,16 +326,18 @@ pub(crate) struct OpenWindows {
     open: Rc<BTreeSet<WindowId>>,
     /// Changes only when an open/close action should be persisted.
     revision: u64,
-    /// The effect a window was last asked to work on, so a strip can open one
-    /// straight onto the effect that was double-clicked rather than onto
-    /// whichever the editor would have picked.
-    focus: Option<(ChainHost, PluginId)>,
-    /// The strip the edit window was last asked to work on. The same idea as
-    /// `focus`, for the window there is only one of.
+    /// The strip the edit window was last asked to work on.
+    ///
+    /// There is no companion for the effects windows: which effect one is
+    /// showing is the *window's* own state, written into the layout by the press
+    /// that named it, because there is one of those windows per host and what it
+    /// is showing has to survive being rebuilt. This is here instead of there
+    /// because there is exactly one edit window, so what it is aimed at cannot
+    /// be kept beside a window that may not exist yet.
     config: Option<ConfigTarget>,
     /// The window a press just replaced, and what replaced it, so the manager
     /// can hand the new one the box the old one was in. Read once, by the one
-    /// thing that acts on it, like `focus`.
+    /// thing that acts on it, like `config`.
     retarget: Option<(WindowId, WindowId)>,
     /// The window the last press asked to *see*, whether or not that press was
     /// what opened it.
@@ -343,7 +355,6 @@ impl OpenWindows {
     pub(crate) fn new(
         open: Rc<BTreeSet<WindowId>>,
         revision: u64,
-        focus: Option<(ChainHost, PluginId)>,
         config: Option<ConfigTarget>,
         retarget: Option<(WindowId, WindowId)>,
         shown: Option<WindowId>,
@@ -353,7 +364,6 @@ impl OpenWindows {
         Self {
             open,
             revision,
-            focus,
             config,
             retarget,
             shown,
@@ -440,14 +450,6 @@ impl OpenWindows {
     #[inline]
     fn config_of(&self) -> Option<ConfigTarget> {
         self.config
-    }
-
-    /// The effect this host's window was last asked to work on.
-    #[inline]
-    fn focus_of(&self, host: ChainHost) -> Option<PluginId> {
-        self.focus
-            .filter(|(focused, _)| *focused == host)
-            .map(|(_, plugin_id)| plugin_id)
     }
 
     #[inline]
@@ -2192,11 +2194,11 @@ impl WindowManager {
                 />
             },
             WindowId::Plugins(host) => {
-                // What the last press asked to be brought forward, and failing
-                // that what this window was left showing. The press wins: it is
-                // somebody naming an effect *now*, where the remembered one is
-                // only what was named last time.
-                let focus = self.open_windows.focus_of(host).or(ui.selected);
+                // What this window was left showing, whether it was named by a
+                // press on a strip or picked inside the panel — both write here,
+                // so there is one answer rather than a transient one shadowing a
+                // stored one that disagreed with it.
+                let focus = ui.selected;
                 let onselect = self.plugin_select(ctx, host);
                 html! { <Plugins {host} {focus} {onselect} /> }
             }
@@ -2936,6 +2938,21 @@ impl Component for WindowManager {
             }
             Msg::Nothing => false,
             Msg::Press(id, press) => {
+                // An effect named by a press is this window's own choice, and is
+                // written here exactly as one picked inside it is. It used to
+                // live only in the press — cleared by the next press anywhere,
+                // stored nowhere — so the panel was showing an effect no part of
+                // the arrangement knew about, and the first thing to rebuild the
+                // panel had nothing to rebuild it from.
+                if let (WindowId::Plugins(host), Press::ShowPlugin(plugin_id)) = (id, press) {
+                    let ui = entry(&mut self.windows, WindowId::Plugins(host));
+
+                    if ui.selected != Some(plugin_id) {
+                        ui.selected = Some(plugin_id);
+                        self.persist_layout();
+                    }
+                }
+
                 self.open_windows.press(id, press);
                 false
             }
@@ -3560,7 +3577,6 @@ impl Component for WindowManager {
 
                 let occupied = !nodes.is_empty();
                 let targeted = dropping.is_some();
-                let resizing = self.dock_resize.is_some_and(|resize| resize.side == side);
                 let count = nodes.len();
                 let mut with_slots = Vec::with_capacity(count + 1);
 
@@ -3616,21 +3632,6 @@ impl Component for WindowManager {
                 let overlay =
                     targeted && !occupied && !reserved && side.width_index().is_some();
 
-                // A handle per side dock, each setting only its own share. The
-                // centre has none: it is what the sides leave over, so its edges are
-                // already being dragged whenever theirs are.
-                let resize = side.width_index().is_some().then(|| {
-                    html! {
-                        <div
-                            class="window-dock-resize"
-                            title={self.l10n.text("window-resize-dock")}
-                            onmousedown={ctx.link().callback(move |e: MouseEvent| {
-                                Msg::DockResizeStart(side, e)
-                            })}
-                        />
-                    }
-                });
-
                 // A share of the viewport rather than a pixel width, so the browser
                 // holds the proportion through a window resize on its own. The
                 // centre is given none and takes what is left.
@@ -3652,11 +3653,9 @@ impl Component for WindowManager {
                                 side.class(),
                                 targeted.then_some("window-dock-targeted"),
                                 overlay.then_some("window-dock-empty"),
-                                resizing.then_some("window-dock-resizing")
                             )}
                             style={style}
                         >
-                            {resize}
                             {tabs}
                             { for with_slots }
                         </div>
@@ -3667,6 +3666,40 @@ impl Component for WindowManager {
         let left = docks.next().flatten();
         let center = docks.next().flatten();
         let right = docks.next().flatten();
+
+        // The handle that moves a side dock's share, one per side that is on
+        // screen. The centre has none of its own: it is what the sides leave
+        // over, so its edges are already being dragged whenever theirs are.
+        //
+        // Drawn from the centre rather than from the dock it moves, because what
+        // it drags is the *seam*, and a seam is the workspace's — the same
+        // reason the gap between two docks is set here and not padded on by
+        // either of them. A handle inside the dock could only ever be a few
+        // pixels inside its own edge: the dock scrolls what it holds, so
+        // anything of its own reaching out into the gap is clipped away at
+        // exactly the edge it was reaching past.
+        let seam = |side: DockSide, present: bool| {
+            present.then(|| {
+                html! {
+                    <div
+                        class={classes!(
+                            "window-dock-seam",
+                            side.seam_class(),
+                            self.dock_resize
+                                .is_some_and(|resize| resize.side == side)
+                                .then_some("window-dock-seam-active"),
+                        )}
+                        title={self.l10n.text("window-resize-dock")}
+                        onmousedown={ctx.link().callback(move |e: MouseEvent| {
+                            Msg::DockResizeStart(side, e)
+                        })}
+                    />
+                }
+            })
+        };
+
+        let left_seam = seam(DockSide::Left, left.is_some());
+        let right_seam = seam(DockSide::Right, right.is_some());
 
         html! {
             <div class="workspace-row" ref={self.row_ref.clone()}>
@@ -3680,7 +3713,9 @@ impl Component for WindowManager {
                 // wrapper is always here, so what the sides leave over is always
                 // where it was, occupied or not.
                 <div class="workspace-center">
+                    { left_seam }
                     { center }
+                    { right_seam }
                 </div>
                 { right }
                 { for floating }

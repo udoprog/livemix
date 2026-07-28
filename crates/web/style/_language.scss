@@ -7,7 +7,10 @@
     align-items: center;
     gap: 0.3em;
 
-    > .icon {
+    // A tap glyph is an icon in everything but which directory it is served
+    // from, so it is sized here like one; see `_taps.scss`.
+    > .icon,
+    > .tap {
         height: 1.1em;
         width: 1.1em;
     }

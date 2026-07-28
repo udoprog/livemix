@@ -210,9 +210,6 @@ struct App {
     /// and reconnect synchronization replace `open_windows` without advancing
     /// it, so the window manager does not write transient state back.
     open_windows_revision: u64,
-    /// The effect a window was last opened onto, from a double-click on the
-    /// strip that owns it.
-    plugin_focus: Option<(api::ChainHost, api::PluginId)>,
     /// The effect a drag is carrying. Here, at the root, because a drop lands
     /// on the destination and only the source knows what was picked up; see
     /// [`Carry`]. View state and never persisted — it is a gesture, and it is
@@ -387,7 +384,6 @@ impl Component for App {
             onsetlang: link.callback(Msg::SetLang),
             open_windows: Rc::new(BTreeSet::new()),
             open_windows_revision: 0,
-            plugin_focus: None,
             carried: None,
             config_target: None,
             retarget: None,
@@ -1245,18 +1241,11 @@ impl Component for App {
                     _ => Some(id),
                 };
 
-                self.plugin_focus = match (id, press) {
-                    (WindowId::Plugins(host), Press::ShowPlugin(plugin_id)) => {
-                        Some((host, plugin_id))
-                    }
-                    _ => None,
-                };
-
-                // Unlike the plugin focus this is *not* cleared by the next
-                // press elsewhere. There is one edit window and it stays aimed
-                // where it was put; the window manager writes the same target
-                // into the layout, and clearing this on every other press would
-                // have the two disagree for as long as the window stayed up.
+                // Not cleared by the next press elsewhere. There is one edit
+                // window and it stays aimed where it was put; the window manager
+                // writes the same target into the layout, and clearing this on
+                // every other press would have the two disagree for as long as
+                // the window stayed up.
                 if let Press::ShowConfig(target) = press {
                     self.config_target = Some(target);
                 }
@@ -1335,7 +1324,6 @@ impl Component for App {
         let open_windows = OpenWindows::new(
             self.open_windows.clone(),
             self.open_windows_revision,
-            self.plugin_focus,
             self.config_target,
             self.retarget,
             self.shown,
