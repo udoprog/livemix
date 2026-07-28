@@ -719,8 +719,16 @@
 
 // Outside the readout row, so it restates that row's type — and it is up
 // against the plot, which is the whole point of it being its own column.
+//
+// Packed to the start rather than centred like the readout groups, because this
+// column is as wide as its widest line and that line is the figure, not the bar.
+// Centred, every character the reading gains pushes the bar half of itself
+// further from the curve it is read against — which is how the unit came to be
+// dropped from it. Aligning to the start puts the whole of that width on the
+// far side instead, so the bar stays where it is and the plot gives up the room.
 .transfer-gain {
     margin-left: 0.35rem;
+    justify-items: start;
     font-size: 0.78em;
     font-variant-numeric: tabular-nums;
 }
@@ -742,11 +750,16 @@
     text-align: center;
 }
 
-// The gain column is as wide as its widest line, and that line is what holds
-// the bar away from the plot — so it is the unitless one, and it reserves only
-// the room a reduction needs rather than the room every level shares.
+// The reduction now states its unit like every other reading, so it reserves
+// the same room as they do: one reservation for one string, and a column that
+// cannot change width as the reading swings between `0.0 dB` and `-12.3 dB` —
+// which would be the plot beside it resizing while the music plays.
+//
+// Ranged from the start, unlike the levels, because this column is packed to the
+// start: a figure centred in the room it reserves would stand a long way right
+// of the bar it belongs to, with nothing between the two.
 .transfer-gain .transfer-readout-value {
-    min-width: 2.4rem;
+    text-align: left;
 }
 
 .transfer-unity {

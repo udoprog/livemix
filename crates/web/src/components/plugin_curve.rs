@@ -738,15 +738,17 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     );
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
-    // The prominent one drops the unit, and only for want of the width: its
-    // column is as narrow as its widest line, and a bar held out to the plot by
-    // half of the word `dB` is not the coupling this is for. Nothing is lost —
-    // it is labelled, it stands beside three readings that do carry the unit,
-    // and a gain reduction is not quoted in anything else.
-    let value = match (props.active, props.prominent) {
-        (false, _) => "—".to_owned(),
-        (true, false) => fmt_db(props.value_db),
-        (true, true) => fmt_level(props.value_db),
+    // Every reading here carries its unit, the gain reduction included. It went
+    // without for a while, to keep its column as narrow as the bar it holds —
+    // but a number with no unit beside three that have one reads as a different
+    // kind of quantity rather than as the same one stated shorter, which is the
+    // one thing a figure standing this close to the curve must not do. The width
+    // it costs is taken out of the plot rather than out of the coupling; see
+    // `.transfer-gain`.
+    let value = if props.active {
+        fmt_db(props.value_db)
+    } else {
+        "—".to_owned()
     };
 
     html! {
@@ -779,16 +781,6 @@ fn fmt_db(db: f32) -> String {
     }
 
     format!("{db:.1} dB")
-}
-
-/// The same level without its unit; see [`dynamics_level`] for why one readout
-/// goes without.
-fn fmt_level(db: f32) -> String {
-    if !db.is_finite() || db <= dsp::SILENCE_DB {
-        return "—".to_owned();
-    }
-
-    format!("{db:.1}")
 }
 
 /// The visualization a dynamics plugin has, beyond its own controls: a level
