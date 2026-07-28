@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Sidechain,
-    Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, SessionId,
+    Sidechain, Style,
 };
 
 use crate::shared;
@@ -161,6 +161,9 @@ pub(crate) struct Port {
     /// The input trim of the port, as a linear gain. Only meaningful for an
     /// input port; an output port leaves it at unity.
     pub(crate) trim: f32,
+    /// Which of the port's channels are inverted. Only meaningful for an input
+    /// port, where it sits at the head of the strip beside the trim.
+    pub(crate) polarity: Polarity,
     /// How the port's signal sits between its channels, from -1 (fully left)
     /// through 0 (centred) to +1 (fully right). Only meaningful for a stereo
     /// port; a mono port leaves it centred.
@@ -226,6 +229,7 @@ impl Port {
                 solo_safe: self.solo_safe,
             },
             self.trim,
+            self.polarity,
             self.balance,
             self.analyze,
             self.meter,

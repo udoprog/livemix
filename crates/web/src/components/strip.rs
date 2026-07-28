@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use api::{ChainHost, ControlTarget, Insertion, PluginId, PluginKind, Style, Transfer};
+use api::{ChainHost, ControlTarget, Insertion, PluginId, PluginKind, Polarity, Style, Transfer};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -126,6 +126,11 @@ pub(crate) struct Props {
     /// The target's balance, when it has one. Only a stereo target does.
     #[prop_or_default]
     pub(crate) balance: Option<f32>,
+    /// Which of the target's channels are inverted, when it is something that
+    /// can invert them. Only an input port is: polarity sits at the head of a
+    /// capture strip beside the trim, and nothing else here has a head.
+    #[prop_or_default]
+    pub(crate) polarity: Option<Polarity>,
     #[prop_or_default]
     pub(crate) ongain: Callback<f32>,
     /// Fired when the trim knob moves, with the desired linear gain.
@@ -134,6 +139,10 @@ pub(crate) struct Props {
     /// Fired when the balance knob moves, with the desired balance.
     #[prop_or_default]
     pub(crate) onbalance: Callback<f32>,
+    /// Fired when a polarity button is pressed, with the channel and whether it
+    /// should now be inverted.
+    #[prop_or_default]
+    pub(crate) onpolarity: Callback<(usize, bool)>,
     #[prop_or_default]
     pub(crate) onmute: Callback<bool>,
     #[prop_or_default]
@@ -318,11 +327,16 @@ struct Look<'a> {
         &'a Rc<Vec<ChainSlot>>,
         &'a usize,
     ),
-    /// Where the meter reads, how many points it may be moved to, and whether
-    /// the surface is unlocked. A group of its own rather than more members of
-    /// `more`: the standard library stops implementing `PartialEq` for tuples
-    /// at twelve, so the one above is full.
-    tap: (&'a Option<Insertion>, &'a bool, &'a bool),
+    /// Where the meter reads, how many points it may be moved to, whether the
+    /// surface is unlocked, and which channels are inverted. A group of its own
+    /// rather than more members of `more`: the standard library stops
+    /// implementing `PartialEq` for tuples at twelve, so the one above is full.
+    tap: (
+        &'a Option<Insertion>,
+        &'a bool,
+        &'a bool,
+        &'a Option<Polarity>,
+    ),
     control_target: &'a Option<ControlTarget>,
 }
 
@@ -343,6 +357,7 @@ impl<'a> Look<'a> {
             signal,
             trim,
             balance,
+            polarity,
             routes_icon,
             onremove,
             sources,
@@ -362,6 +377,7 @@ impl<'a> Look<'a> {
             onmeter: _,
             ontrim: _,
             onbalance: _,
+            onpolarity: _,
             onmute: _,
             onsolo: _,
             onanalyze: _,
@@ -413,7 +429,7 @@ impl<'a> Look<'a> {
                 chain,
                 enabled_plugins,
             ),
-            tap: (meter, meter_effects, editing),
+            tap: (meter, meter_effects, editing, polarity),
             control_target,
         }
     }
@@ -1508,6 +1524,63 @@ impl Component for Strip {
             }
         });
 
+        // One button per channel, above the trim, because polarity is the other
+        // half of the head of the strip: both are corrections applied to the
+        // signal as it arrives, ahead of the meter and of every route.
+        //
+        // One per channel rather than one for the port, because that is the
+        // case the switch exists for — two mics on one source, one of them
+        // arriving from a preamp that disagrees — and a pair flipped together
+        // is the same pair.
+        //
+        // The glyph is the state rather than a lamp beside it: a circle with a
+        // line through it for a channel that is being inverted, and one with a
+        // level row of dots for one passing straight through. Read across a
+        // surface, that is a shape per channel rather than a lit/unlit pair to
+        // tell apart.
+        let polarity = ctx.props().polarity.into_iter().flat_map(|polarity| {
+            let channels = ctx.props().channels;
+            let onpolarity = ctx.props().onpolarity.clone();
+            let l10n = self.l10n.clone();
+
+            (0..channels).map(move |channel| {
+                let inverted = polarity.inverted(channel);
+
+                let name = l10n.text(match (channels, channel) {
+                    (1, _) => "strip-polarity-channel-mono",
+                    (2, 0) => "strip-polarity-channel-left",
+                    (2, 1) => "strip-polarity-channel-right",
+                    _ => "strip-polarity-channel-n",
+                });
+
+                // A layout wider than a pair has no side to name, so the button
+                // says which number it is instead.
+                let name = if channels > 2 {
+                    l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)]))
+                } else {
+                    name
+                };
+
+                let title = l10n.msg(
+                    if inverted {
+                        "strip-polarity-restore"
+                    } else {
+                        "strip-polarity-invert"
+                    },
+                    &args([("channel", name.as_str())]),
+                );
+
+                Block::new("polarity", "polarity", title)
+                    .icon(if inverted {
+                        "minus-circle"
+                    } else {
+                        "ellipsis-horizontal-circle"
+                    })
+                    .pressed(inverted)
+                    .onclick(onpolarity.reform(move |_: MouseEvent| (channel, !inverted)))
+            })
+        });
+
         let confirm = self.confirm_remove.then(|| {
             let name = ctx.props().name.clone();
 
@@ -1585,6 +1658,7 @@ impl Component for Strip {
                 {row(sources)}
                 {row(plugins)}
                 {chain}
+                {row(polarity)}
                 {knobs}
                 {row([mute, solo])}
 

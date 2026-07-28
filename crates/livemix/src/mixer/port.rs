@@ -5,7 +5,7 @@ use api::{Insertion, PortId as ApiPortId};
 
 use crate::plugins::Inserts;
 
-use super::{Analysis, Balance, Dynamics, PortChannel, PortIndex, Scratch, Trim};
+use super::{Analysis, Balance, Dynamics, Polarity, PortChannel, PortIndex, Scratch, Trim};
 
 /// The processing state of one livemix input port.
 #[derive(Default)]
@@ -31,6 +31,10 @@ pub(crate) struct InputPort {
     /// The head of the channel strip: applied to the block as it is read, so
     /// everything downstream sees the trimmed signal.
     pub(crate) trim: Trim,
+    /// Applied with the trim, and for the same reason it is applied there: what
+    /// a flip corrects is how this port sums with another, so it has to be in
+    /// the signal before anything routes it anywhere.
+    pub(crate) polarity: Polarity,
     /// Applied with the trim, so the port's meter and every route it feeds see
     /// the balanced signal.
     pub(crate) balance: Balance,
@@ -149,6 +153,7 @@ impl InputPort {
         self.solo_open = false;
         self.dynamics = Dynamics::default();
         self.trim = Trim::default();
+        self.polarity = Polarity::default();
         self.balance = Balance::default();
         self.analysis.clear();
         self.inserts.clear();

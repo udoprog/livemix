@@ -568,6 +568,7 @@ async fn handler(
             kind: p.kind,
             gain: p.state.gain,
             trim: p.trim,
+            polarity: p.polarity,
             balance: p.balance,
             mute: p.state.mute,
             solo: p.state.solo,
@@ -1199,6 +1200,15 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_port_trim(request.port_id, request.trim);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortPolarity => {
+                let Some(request) = incoming.read::<api::SetPortPolarityRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_polarity(request.port_id, request.polarity);
 
                 outgoing.write(api::Empty);
             }

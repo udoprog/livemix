@@ -537,6 +537,7 @@ impl Component for App {
                         kind,
                         gain,
                         trim,
+                        polarity,
                         balance,
                         mute,
                         solo,
@@ -562,6 +563,7 @@ impl Component for App {
                                     && port.analyze == analyze
                                     && port.meter == meter
                                     && port.trim == trim
+                                    && port.polarity == polarity
                                     && port.balance == balance
                                     && port.monitor == monitor
                                     && port.solo_safe == solo_safe
@@ -578,6 +580,7 @@ impl Component for App {
                                 port.analyze = analyze;
                                 port.meter = meter;
                                 port.trim = trim;
+                                port.polarity = polarity;
                                 port.balance = balance;
                                 port.monitor = monitor;
                                 port.solo_safe = solo_safe;
@@ -598,6 +601,7 @@ impl Component for App {
                                     analyze,
                                     meter,
                                     trim,
+                                    polarity,
                                     balance,
                                     monitor,
                                     solo_safe,

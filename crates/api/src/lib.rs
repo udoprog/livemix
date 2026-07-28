@@ -180,6 +180,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortPolarity;
+    impl Endpoint for SetPortPolarity {
+        impl Request for SetPortPolarityRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPortBalance;
     impl Endpoint for SetPortBalance {
         impl Request for SetPortBalanceRequest;
@@ -1565,6 +1571,121 @@ impl ::sqll::BindValue for Kind {
 /// The largest channel layout a port or bus can have.
 pub const MAX_CHANNELS: usize = 2;
 
+/// Which of a port's channels are inverted, one bit each.
+///
+/// Polarity inversion is multiplication by −1: broadband, and free. It is the
+/// first thing reached for when two microphones on one source disagree about
+/// which way is up — a snare mic above the drum against one below it, a cabinet
+/// mic against a DI — because summing those cancels the fundamental and the
+/// source goes thin. It is *not* phase alignment, which is a matter of arrival
+/// time and wants the delay in `plugins::align` instead; flipping is what is
+/// tried first because it costs nothing.
+///
+/// Per channel rather than per port, because the two sides of a stereo pair can
+/// arrive from different preamps and only one of them be wrong — which is the
+/// case that vanishes when the pair is summed to mono.
+///
+/// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
+/// [`Polarity::FLAT`], every channel as it arrived, which is what an unwritten
+/// column and an unrecognized value both decode to: a port whose polarity could
+/// not be read passes its signal through rather than inverting an unknown part
+/// of it.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+#[musli(transparent)]
+pub struct Polarity(u32);
+
+impl Polarity {
+    /// Every channel as it arrived.
+    pub const FLAT: Self = Self(0);
+
+    /// Construct from the raw bit representation.
+    #[inline]
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// The raw bit representation.
+    #[inline]
+    pub const fn to_bits(self) -> u32 {
+        self.0
+    }
+
+    /// Whether nothing is inverted.
+    #[inline]
+    pub const fn is_flat(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether `channel` is inverted.
+    ///
+    /// A channel beyond what a layout can have is never inverted, so narrowing a
+    /// port to mono leaves the rest of the set intact and widening it again puts
+    /// back what was chosen.
+    #[inline]
+    pub const fn inverted(self, channel: usize) -> bool {
+        match Self::bit(channel) {
+            Some(bit) => self.0 & bit != 0,
+            None => false,
+        }
+    }
+
+    /// This set with `channel` inverted or restored.
+    #[inline]
+    pub const fn with(self, channel: usize, inverted: bool) -> Self {
+        let Some(bit) = Self::bit(channel) else {
+            return self;
+        };
+
+        if inverted {
+            Self(self.0 | bit)
+        } else {
+            Self(self.0 & !bit)
+        }
+    }
+
+    /// The gain `channel` is multiplied by: unity, or its negation.
+    ///
+    /// A gain rather than a flag because that is what the audio thread wants —
+    /// it rides with the trim and the balance at the head of the strip, and a
+    /// sign folded into a gain is a multiply that was happening anyway rather
+    /// than a branch per channel.
+    #[inline]
+    pub fn gain(self, channel: usize) -> f32 {
+        if self.inverted(channel) { -1.0 } else { 1.0 }
+    }
+
+    /// The bit holding `channel`, if it is one a layout can actually have.
+    #[inline]
+    const fn bit(channel: usize) -> Option<u32> {
+        if channel >= MAX_CHANNELS {
+            return None;
+        }
+
+        Some(1 << channel)
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for Polarity {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        let value = i64::from_column(stmt, index)?;
+        // A value that does not fit is a corrupt row rather than a reason to
+        // fail the load; it decodes to inverting nothing.
+        Ok(Self(u32::try_from(value).unwrap_or(0)))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for Polarity {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        i64::from(self.0).bind_value(stmt, index)
+    }
+}
+
 /// Marks a [`ChannelMap`] as deliberately chosen, so that a map with no
 /// assignments at all reads as silence rather than as [`ChannelMap::AUTO`].
 const CHANNEL_MAP_EXPLICIT: u16 = 1 << 15;
@@ -2596,6 +2717,10 @@ pub struct PortUpdatedEvent {
     /// The input trim, as a linear gain. Only an input port applies it; an
     /// output port always reports unity.
     pub trim: f32,
+    /// Which of the port's channels are inverted. Beside the trim because it
+    /// sits where the trim does, at the head of the strip; an output port has
+    /// nothing ahead of it and always reports [`Polarity::FLAT`].
+    pub polarity: Polarity,
     /// The balance across the port's channels. Only a stereo port has sides to
     /// balance; a mono port always reports centre.
     pub balance: f32,
@@ -3097,6 +3222,20 @@ pub struct SetPortTrimRequest {
     pub port_id: PortId,
     /// The trim to apply, as a linear gain in [`MIN_TRIM`]..=[`MAX_TRIM`].
     pub trim: f32,
+}
+
+/// Set which of a port's channels are inverted.
+///
+/// The whole set at once rather than one channel per request, for the reason
+/// [`UpdateStateRequest`] carries three values: what is stored is one number,
+/// and a request naming a single channel would have to be resolved against a
+/// copy of the rest that the sender might no longer agree with.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortPolarityRequest {
+    /// The port to update.
+    pub port_id: PortId,
+    /// The channels to invert.
+    pub polarity: Polarity,
 }
 
 /// Fully left: the right channel of a stereo target is silent.

@@ -96,6 +96,8 @@ pub(crate) enum Msg {
     SetDcaRides(DcaId, api::DcaTarget, bool),
     UpdateState(ControlTarget, MixPortState),
     SetPortTrim(PortId, f32),
+    /// Invert or restore one of an input port's channels.
+    SetPortPolarity(PortId, usize, bool),
     SetPortBalance(PortId, f32),
     SetBusBalance(BusId, f32),
     SetBusInputBalance(BusId, PortId, f32),
@@ -377,6 +379,10 @@ impl Component for Mix {
             }
             Msg::SetPortTrim(port_id, trim) => {
                 self.global.set_port_trim(port_id, trim);
+                false
+            }
+            Msg::SetPortPolarity(port_id, channel, inverted) => {
+                self.global.set_port_polarity(port_id, channel, inverted);
                 false
             }
             Msg::SetPortBalance(port_id, balance) => {
@@ -924,6 +930,7 @@ impl Component for Mix {
                             let onmute = ctx.link().callback(move |mute| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { mute, ..base }));
                             let onsolo = ctx.link().callback(move |solo| Msg::UpdateState(ControlTarget::Port { id: port_id }, MixPortState { solo, ..base }));
                             let ontrim = ctx.link().callback(move |trim| Msg::SetPortTrim(port_id, trim));
+                            let onpolarity = ctx.link().callback(move |(channel, inverted)| Msg::SetPortPolarity(port_id, channel, inverted));
                             let onbalance = ctx.link().callback(move |balance| Msg::SetPortBalance(port_id, balance));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
                             let onmeter = ctx.link().callback(move |meter| Msg::SetPortMeter(port_id, meter));
@@ -960,6 +967,12 @@ impl Component for Mix {
                             // nothing ahead of its strip to correct.
                             let trim = matches!(direction, Direction::Input).then_some(p.trim);
 
+                            // The other half of the head of the strip, and
+                            // there for the same reason the trim is: only an
+                            // input has anything arriving to correct.
+                            let polarity =
+                                matches!(direction, Direction::Input).then_some(p.polarity);
+
                             // Only a stereo port has two sides to sit between.
                             let balance = p.kind.is_stereo().then_some(p.balance);
 
@@ -975,6 +988,8 @@ impl Component for Mix {
                                     gain={p.fader.gain}
                                     {trim}
                                     {ontrim}
+                                    {polarity}
+                                    {onpolarity}
                                     {balance}
                                     {onbalance}
                                     disabled={!ctx.props().ready}

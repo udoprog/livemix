@@ -8,7 +8,7 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PortId, SampleTarget, SessionId, Sidechain, Style,
+    PluginKind, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
@@ -1097,6 +1097,36 @@ impl<'a> SharedState<'a> {
 
             port.trim = trim;
             port.trim_control.store(trim);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Set which of a port's channels are inverted.
+    ///
+    /// Takes the same coalescing path as [`Self::set_port_trim`], and for the
+    /// same reason: it is applied at the same point, and the audio backend polls
+    /// it from a cell rather than being woken. A press rather than a drag, so
+    /// there is nothing to coalesce — but a flip that arrived by one road while
+    /// the trim beside it arrived by another would be two answers to "what is
+    /// the head of this strip doing".
+    ///
+    /// Only an input port has anything ahead of its fader to invert; setting one
+    /// on an output port would apply nowhere, so it is ignored.
+    pub(crate) fn set_port_polarity(&self, port_id: PortId, polarity: Polarity) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Input || port.polarity == polarity {
+                return;
+            }
+
+            port.polarity = polarity;
+            port.polarity_control.store(polarity);
         }
 
         self.mark_state_dirty();
@@ -3008,6 +3038,40 @@ impl AtomicValue {
     }
 }
 
+/// A lock-free mirror of an input port's polarity.
+///
+/// Published exactly like an [`AtomicValue`], for the same reason: the audio
+/// backend reads it once per cycle and ramps each channel towards the sign it
+/// asks for. It is a whole number rather than a float because it is a set of
+/// bits, and it is one cell rather than one per channel because a flip on one
+/// side of a pair and a flip on the other are one decision about one port.
+#[derive(Debug)]
+pub struct AtomicPolarity {
+    bits: AtomicU32,
+}
+
+impl AtomicPolarity {
+    /// Create a new shared polarity cell seeded with `polarity`.
+    #[inline]
+    pub(crate) fn shared(polarity: Polarity) -> Arc<Self> {
+        Arc::new(Self {
+            bits: AtomicU32::new(polarity.to_bits()),
+        })
+    }
+
+    /// Store the latest polarity.
+    #[inline]
+    pub(crate) fn store(&self, polarity: Polarity) {
+        self.bits.store(polarity.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Load the latest polarity.
+    #[inline]
+    pub(crate) fn load(&self) -> Polarity {
+        Polarity::from_bits(self.bits.load(Ordering::Relaxed))
+    }
+}
+
 /// What one plugin is doing, for its meters and its transfer curve.
 ///
 /// Four figures, and they are four rather than two because the audio and the
@@ -3234,6 +3298,11 @@ pub struct Port {
     /// channel strip, ahead of the meter, the fader and every route the port
     /// feeds. Only an input port applies it; an output port stays at unity.
     pub(crate) trim: f32,
+    /// Which of the port's channels are inverted. Applied where the trim is, at
+    /// the head of the strip, so the meter, the fader and every route the port
+    /// feeds all see the flipped signal — which is the whole point of it, since
+    /// what a flip fixes is how this port sums with another one.
+    pub(crate) polarity: Polarity,
     /// How the port's signal sits between its channels, from -1 (fully left)
     /// through 0 (centred) to +1 (fully right). Only a stereo port has sides to
     /// balance; a mono port stays centred.
@@ -3251,6 +3320,8 @@ pub struct Port {
     pub(crate) control: Arc<AtomicState>,
     /// Lock-free mirror of `trim` read by the audio backend.
     pub(crate) trim_control: Arc<AtomicValue>,
+    /// Lock-free mirror of `polarity` read by the audio backend.
+    pub(crate) polarity_control: Arc<AtomicPolarity>,
     /// Lock-free mirror of `balance` read by the audio backend.
     pub(crate) balance_control: Arc<AtomicValue>,
     /// Lock-free meter level written by the audio backend.
@@ -3286,6 +3357,7 @@ impl Port {
             style,
             State::default(),
             1.0,
+            Polarity::FLAT,
             0.0,
             false,
             Insertion::PostFaderEffects,
@@ -3306,6 +3378,7 @@ impl Port {
         style: Style,
         state: State,
         trim: f32,
+        polarity: Polarity,
         balance: f32,
         analyze: bool,
         meter_insertion: Insertion,
@@ -3324,11 +3397,13 @@ impl Port {
             monitor,
             control: AtomicState::shared(state),
             trim_control: AtomicValue::shared(trim),
+            polarity_control: AtomicPolarity::shared(polarity),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
             state,
             trim,
+            polarity,
             balance,
         }
     }

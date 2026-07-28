@@ -779,6 +779,23 @@ workspace {
         @include block-variant($bus-color, $hover: true);
     }
 
+    // Polarity, one button per channel at the head of the strip. Tinted like the
+    // plain controls rather than given a colour of its own, because the glyph is
+    // already the state: a circle with a line through it against one with a
+    // level row of dots. A colour would be saying the same thing a second time,
+    // and a lit button on a row of two says which *side* is flipped less clearly
+    // than two different pictures do.
+    block.polarity {
+        @include block-variant($button-color, $hover: true);
+    }
+
+    // Except when it is inverted, which is worth finding from across the room: a
+    // channel left flipped by mistake is a channel that cancels whatever it is
+    // summed with, and the symptom — a thin mix — points nowhere near the cause.
+    block.polarity.active > .icon {
+        --icon-color: #{$warning-color};
+    }
+
     // Taking the strip off the surface. Drawn in the danger colour throughout
     // rather than only on hover: it is the one control on a strip that does not
     // change the mix but ends it, and it sits at the top, a whole strip's

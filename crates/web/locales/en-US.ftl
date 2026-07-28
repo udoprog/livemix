@@ -120,6 +120,15 @@ strip-trim = Input trim, applied ahead of the meter and the fader
 strip-trim-label = TRIM
 strip-balance = Balance between the left and right channels
 strip-balance-label = BAL
+# One per channel, so a stereo pair can have one side flipped and not the other
+# — which is the case a polarity switch exists for.
+strip-polarity-invert = Invert the polarity of { $channel }
+strip-polarity-restore = Restore the polarity of { $channel }
+strip-polarity-channel-mono = this input
+strip-polarity-channel-left = the left channel
+strip-polarity-channel-right = the right channel
+strip-polarity-channel-n = channel { $index }
+
 strip-mute = Mute
 strip-mute-label = M
 strip-solo = Solo

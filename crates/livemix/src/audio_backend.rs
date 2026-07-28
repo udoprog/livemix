@@ -858,7 +858,7 @@ impl Bridge {
                     // `ClientEvent::DcaAssigned`.
                     shared.dcas_riding(api::DcaTarget::Port { id }, &mut self.dcas);
 
-                    let (data_channels, dynamics, analysis, balance, trim) = match p.direction {
+                    let (data_channels, dynamics, analysis, balance, head) = match p.direction {
                         api::Direction::Input => {
                             let data = entry(&mut mixer.inputs, slot);
                             data.id = p.id;
@@ -869,7 +869,7 @@ impl Bridge {
                                 &mut data.dynamics,
                                 &mut data.analysis,
                                 &mut data.balance,
-                                Some(&mut data.trim),
+                                Some((&mut data.trim, &mut data.polarity)),
                             )
                         }
                         api::Direction::Output => {
@@ -898,11 +898,12 @@ impl Bridge {
                     analysis.attach(&p.meter, &p.spectra, p.meter_insertion, p.analyze);
                     balance.attach(&p.balance_control, p.balance, is_new);
 
-                    // Only an input port has a trim; it is the head of a
-                    // capture channel strip, and there is nothing ahead of an
-                    // output.
-                    if let Some(trim) = trim {
+                    // Only an input port has a trim and a polarity; both are the
+                    // head of a capture channel strip, and there is nothing
+                    // ahead of an output.
+                    if let Some((trim, polarity)) = head {
                         trim.attach(&p.trim_control, p.trim, is_new);
+                        polarity.attach(&p.polarity_control, p.polarity, is_new);
                     }
 
                     // Mirror the layout into the data model and the reverse

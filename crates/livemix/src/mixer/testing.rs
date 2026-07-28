@@ -16,11 +16,13 @@ use std::collections::BTreeMap;
 
 use api::{
     BusId as ApiBusId, ChannelMap, ConfigValue, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PortId as ApiPortId, Sidechain,
+    Polarity, PortId as ApiPortId, Sidechain,
 };
 
 use crate::plugins::ConfigKey;
-use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, Plugin, State};
+use crate::shared::{
+    AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue, Plugin, State,
+};
 
 use super::{
     Acquire, Acquired, Analysis, Balance, BusData, BusId, Clock, Deliveries, Delivery, Dynamics,
@@ -239,6 +241,9 @@ struct Controls {
     channels: usize,
     state: Arc<AtomicState>,
     trim: Arc<AtomicValue>,
+    /// Only an input port ever attaches this; it is held for every target so
+    /// that one struct describes them all.
+    polarity: Arc<AtomicPolarity>,
     balance: Arc<AtomicValue>,
     meter: Arc<AtomicMeter>,
     spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
@@ -539,6 +544,13 @@ impl Rig {
 
     pub fn set_trim(&mut self, target: Target, trim: f32) {
         self.controls(target).trim.store(trim);
+    }
+
+    /// Invert or restore one channel of a target, as the polarity buttons on a
+    /// strip do.
+    pub fn set_polarity(&mut self, target: Target, channel: usize, inverted: bool) {
+        let cell = &self.controls(target).polarity;
+        cell.store(cell.load().with(channel, inverted));
     }
 
     pub fn set_balance(&mut self, target: Target, balance: f32) {
@@ -937,6 +949,7 @@ impl Default for FakeOutput {
 type Cells = (
     Arc<AtomicState>,
     Arc<AtomicValue>,
+    Arc<AtomicPolarity>,
     Arc<AtomicValue>,
     Arc<AtomicMeter>,
     [Arc<AtomicSpectrum>; Insertion::TAPS],
@@ -946,6 +959,7 @@ fn cells() -> Cells {
     (
         AtomicState::shared(State::default()),
         AtomicValue::shared(1.0),
+        AtomicPolarity::shared(Polarity::FLAT),
         AtomicValue::shared(0.0),
         AtomicMeter::shared(MeterLevels::default()),
         std::array::from_fn(|_| AtomicSpectrum::shared()),
@@ -959,7 +973,7 @@ fn attach_input(
     index: usize,
     format: Option<Format>,
 ) -> Controls {
-    let (state, trim, balance, meter, spectra) = cells();
+    let (state, trim, polarity, balance, meter, spectra) = cells();
     let d = entry(&mut mixer.inputs, slot);
 
     d.id = ApiPortId::new(index as u64 + 1);
@@ -973,6 +987,7 @@ fn attach_input(
 
     d.dynamics.attach(&state, State::default(), true);
     d.trim.attach(&trim, 1.0, true);
+    d.polarity.attach(&polarity, Polarity::FLAT, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
@@ -984,6 +999,7 @@ fn attach_input(
         channels,
         state,
         trim,
+        polarity,
         balance,
         meter,
         spectra,
@@ -997,7 +1013,7 @@ fn attach_output(
     index: usize,
     format: Option<Format>,
 ) -> Controls {
-    let (state, trim, balance, meter, spectra) = cells();
+    let (state, trim, polarity, balance, meter, spectra) = cells();
     let d = entry(&mut mixer.outputs, slot);
 
     d.id = ApiPortId::new(index as u64 + 1);
@@ -1019,6 +1035,7 @@ fn attach_output(
         channels,
         state,
         trim,
+        polarity,
         balance,
         meter,
         spectra,
@@ -1026,7 +1043,7 @@ fn attach_output(
 }
 
 fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> Controls {
-    let (state, trim, balance, meter, spectra) = cells();
+    let (state, trim, polarity, balance, meter, spectra) = cells();
 
     while mixer.buses.len() <= index {
         mixer.buses.push(BusData {
@@ -1057,6 +1074,7 @@ fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> 
         channels: kind.channels(),
         state,
         trim,
+        polarity,
         balance,
         meter,
         spectra,
@@ -1071,7 +1089,7 @@ fn attach_route(
     channels: ChannelMap,
     insertion: Insertion,
 ) {
-    let (state, _, balance, meter, spectra) = cells();
+    let (state, _, _, balance, meter, spectra) = cells();
     let Some(bus) = mixer.buses.get_mut(bus) else {
         return;
     };

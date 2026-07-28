@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Sidechain,
-    Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, SessionId,
+    Sidechain, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -64,7 +64,7 @@ struct Read {
     select_sessions_config: TypedStatement<(), (SessionId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT session_id, key, payload FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, String, String)>,
-    #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, solo_safe, analyze, meter, monitor FROM ports"]
+    #[sql = "SELECT id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -74,6 +74,7 @@ struct Read {
             Kind,
             f64,
             f64,
+            Polarity,
             f64,
             i64,
             i64,
@@ -268,12 +269,13 @@ struct Write {
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET payload = excluded.payload"]
     upsert_session_setting: TypedStatement<(SessionId, String, String), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, solo_safe, analyze, meter, monitor)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord,"]
     #[sql = "kind = excluded.kind,"]
-    #[sql = "gain = excluded.gain, trim = excluded.trim, balance = excluded.balance,"]
+    #[sql = "gain = excluded.gain, trim = excluded.trim, polarity = excluded.polarity,"]
+    #[sql = "balance = excluded.balance,"]
     #[sql = "mute = excluded.mute, solo = excluded.solo, solo_safe = excluded.solo_safe,"]
     #[sql = "analyze = excluded.analyze,"]
     #[sql = "meter = excluded.meter, monitor = excluded.monitor"]
@@ -285,6 +287,7 @@ struct Write {
             Kind,
             f64,
             f64,
+            Polarity,
             f64,
             bool,
             bool,
@@ -490,6 +493,7 @@ enum Op {
         kind: Kind,
         gain: f64,
         trim: f64,
+        polarity: Polarity,
         balance: f64,
         mute: bool,
         solo: bool,
@@ -737,6 +741,7 @@ impl Db {
                 kind: p.kind,
                 gain: p.gain as f64,
                 trim: p.trim as f64,
+                polarity: p.polarity,
                 balance: p.balance as f64,
                 mute: p.mute,
                 solo: p.solo,
@@ -1214,6 +1219,7 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 kind,
                 gain,
                 trim,
+                polarity,
                 balance,
                 mute,
                 solo,
@@ -1223,8 +1229,8 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 monitor,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, kind, gain, trim, balance, mute, solo, solo_safe, analyze,
-                    meter, monitor,
+                    id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe,
+                    analyze, meter, monitor,
                 ))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
@@ -1448,6 +1454,7 @@ fn port_op(p: &crate::shared::Port) -> Op {
         kind: p.kind,
         gain: p.state.gain as f64,
         trim: p.trim as f64,
+        polarity: p.polarity,
         balance: p.balance as f64,
         mute: p.state.mute,
         solo: p.state.solo,
@@ -1583,6 +1590,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         kind,
         gain,
         trim,
+        polarity,
         balance,
         mute,
         solo,
@@ -1604,6 +1612,14 @@ fn load_all(r: &mut Read) -> Result<Config> {
             name: String::new(),
             gain: gain as f32,
             trim: api::clamp_trim(trim as f32),
+            // Only an input port has anything ahead of its fader for a polarity
+            // to sit at, so a row carrying one on an output is read as flat —
+            // the same reading `monitor` gets on the other side.
+            polarity: if direction == Direction::Input {
+                polarity
+            } else {
+                Polarity::FLAT
+            },
             balance: api::clamp_balance(balance as f32),
             mute: mute != 0,
             solo: solo != 0,
@@ -2116,6 +2132,10 @@ mod tests {
                         kind: Kind::Stereo,
                         gain: 0.5,
                         trim: 2.0,
+                        // The right channel only: a set that survives the round
+                        // trip whole is one that cannot be read as a single flag
+                        // for the port.
+                        polarity: Polarity::FLAT.with(1, true),
                         balance: -0.5,
                         mute: true,
                         solo: false,
@@ -2158,6 +2178,8 @@ mod tests {
         assert_eq!(p.style.text_color, "#aabbcc".parse().unwrap());
         assert_eq!(p.kind, Kind::Stereo);
         assert_eq!(p.order, 3);
+        assert!(!p.polarity.inverted(0));
+        assert!(p.polarity.inverted(1));
         assert!(p.mute);
         assert!(!p.solo);
         assert!(p.solo_safe);
@@ -2178,6 +2200,7 @@ mod tests {
             kind: Kind::Mono,
             gain: 1.0,
             trim: 1.0,
+            polarity: Polarity::FLAT,
             balance: 0.0,
             mute: false,
             solo: false,
@@ -2448,6 +2471,7 @@ mod tests {
             kind: Kind::Mono,
             gain: 1.0,
             trim: 1.0,
+            polarity: Polarity::FLAT,
             balance: 0.0,
             mute: false,
             solo: false,

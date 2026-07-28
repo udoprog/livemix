@@ -10,7 +10,7 @@ use crate::error::{Error, ErrorSink, Message};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginLevels, PortId, SampleTarget, SessionId, Sidechain, Style,
+    PluginLevels, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -344,6 +344,9 @@ pub(crate) struct Port {
     pub(crate) meter: Insertion,
     /// The input trim, as a linear gain. Only an input port applies it.
     pub(crate) trim: f32,
+    /// Which of the port's channels are inverted. Only an input port applies
+    /// it; it sits at the head of the strip beside the trim.
+    pub(crate) polarity: Polarity,
     /// How the port's signal sits between its channels. Only a stereo port
     /// applies it.
     pub(crate) balance: f32,
@@ -2167,6 +2170,42 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::SetPortTrimRequest { port_id, trim },
+        );
+    }
+
+    /// Invert or restore one of an input port's channels.
+    ///
+    /// The whole set is sent, so the local copy is read to build it — which is
+    /// the same reason `update_state` carries three values and the same trap:
+    /// a set built from a copy that never received the last press puts that
+    /// press back. Applied here as it goes; see `set_port_trim`.
+    #[inline]
+    pub(crate) fn set_port_polarity(&self, port_id: PortId, channel: usize, inverted: bool) {
+        let mut polarity = None;
+
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|p| {
+                let next = p.polarity.with(channel, inverted);
+                polarity = Some(next);
+                set(&mut p.polarity, Some(next))
+            });
+
+        // Nothing to send for a port this client has never heard of: the set
+        // would be built from a default rather than from what the port is.
+        let Some(polarity) = polarity else {
+            return;
+        };
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortPolarityRequest { port_id, polarity },
         );
     }
 

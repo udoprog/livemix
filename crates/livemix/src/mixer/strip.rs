@@ -12,7 +12,7 @@ use api::{Insertion, MAX_CHANNELS, MeterLevels};
 use crate::audio_math as math;
 use crate::gain_smoother::GainSmoother;
 use crate::meter::PeakMeter;
-use crate::shared::{AtomicMeter, AtomicSpectrum, AtomicState, AtomicValue, State};
+use crate::shared::{AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue, State};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 
 /// Gain, mute and solo for a single target, mirrored from shared state.
@@ -325,6 +325,76 @@ impl Trim {
             self.gain.reset(trim);
         } else {
             self.gain.set_target(trim);
+        }
+
+        self.control = Some(control.clone());
+    }
+}
+
+/// Which of an input port's channels are inverted, mirrored from shared state.
+///
+/// Polled exactly like a [`Trim`], and ramped for a reason it makes sharper than
+/// any other control here: installing a sign outright is a full-scale
+/// discontinuity, the loudest splice a signal can be given. Ramping from `+1` to
+/// `-1` passes through zero, which is a fade down and back up again — the flip
+/// is inaudible except as the momentary dip that makes it so.
+///
+/// A smoother per channel, because the two sides flip independently: what a
+/// polarity switch is usually fixing is one side of a pair arriving from a
+/// preamp that disagrees with the other.
+#[derive(Default, Clone)]
+pub(crate) struct Polarity {
+    signs: [GainSmoother; MAX_CHANNELS],
+    control: Option<Arc<AtomicPolarity>>,
+}
+
+impl Polarity {
+    /// Pull the latest polarity and advance every channel's smoother by one
+    /// process cycle.
+    #[inline]
+    pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
+        if let Some(control) = &self.control {
+            let polarity = control.load();
+
+            for (channel, sign) in self.signs.iter_mut().enumerate() {
+                sign.set_target(polarity.gain(channel));
+            }
+        }
+
+        for sign in &mut self.signs {
+            sign.advance_with_default_alpha(cycle_nanos, smoothing_alpha);
+        }
+    }
+
+    /// The sign applied to `channel` at the start and at the end of the current
+    /// block. A channel beyond what this can hold is never inverted, so it
+    /// passes through untouched.
+    #[inline]
+    pub(crate) fn ramp(&self, channel: usize) -> (f32, f32) {
+        let Some(sign) = self.signs.get(channel) else {
+            return (1.0, 1.0);
+        };
+
+        (sign.previous(), sign.current())
+    }
+
+    /// Adopt the shared polarity cell and the value published alongside it. A
+    /// freshly seen port snaps to its polarity, an existing one ramps to it —
+    /// so a port appearing already inverted does not fade in through zero.
+    pub(crate) fn attach(
+        &mut self,
+        control: &Arc<AtomicPolarity>,
+        polarity: api::Polarity,
+        snap: bool,
+    ) {
+        for (channel, sign) in self.signs.iter_mut().enumerate() {
+            let gain = polarity.gain(channel);
+
+            if snap {
+                sign.reset(gain);
+            } else {
+                sign.set_target(gain);
+            }
         }
 
         self.control = Some(control.clone());

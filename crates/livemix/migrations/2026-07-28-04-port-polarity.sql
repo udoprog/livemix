@@ -1,0 +1,15 @@
+-- Polarity: which of an input port's channels are inverted.
+--
+-- Two microphones on one source routinely disagree about which way is up — a
+-- snare mic above the drum against one below it, a cabinet mic against a DI —
+-- and summing those cancels the fundamental. Multiplying one by −1 is the fix,
+-- and it is free, which is why it has been a button on every channel strip since
+-- there were channel strips.
+--
+-- One column rather than one per channel: it is a bitset, bit N for channel N,
+-- so a layout that grows later needs no schema change. Zero inverts nothing,
+-- which is what every existing port was doing.
+--
+-- Only `ports`, and in practice only the input ones. This sits where the trim
+-- sits, at the head of the strip, and an output port has nothing ahead of it.
+ALTER TABLE ports ADD COLUMN polarity INTEGER NOT NULL DEFAULT 0;

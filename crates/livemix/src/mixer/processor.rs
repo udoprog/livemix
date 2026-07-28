@@ -483,6 +483,7 @@ impl Processor {
 
             d.dynamics.advance(cycle_nanos, smoothing_alpha, dim);
             d.trim.advance(cycle_nanos, smoothing_alpha);
+            d.polarity.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
@@ -672,6 +673,7 @@ impl Processor {
                 channels,
                 active,
                 trim,
+                polarity,
                 balance,
                 dry_ready,
                 post_ready,
@@ -693,20 +695,28 @@ impl Processor {
                 c.begin(duration);
             }
 
-            // Trim and balance both sit at the head of the channel strip, so
-            // they are applied to the block itself: this port's meter and
-            // analyzer, its fader, and every route it feeds all see the
-            // corrected signal. Like every other gain they ramp across the block
-            // rather than stepping at the boundary. Both are neutral in the
-            // overwhelmingly common case, which costs nothing to skip.
+            // Trim, polarity and balance all sit at the head of the channel
+            // strip, so they are applied to the block itself: this port's meter
+            // and analyzer, its fader, and every route it feeds all see the
+            // corrected signal. For polarity that is the whole point rather than
+            // a convenience — what a flip fixes is how this port sums with
+            // another one, so anything reading it ahead of the flip is reading
+            // the problem.
+            //
+            // Like every other gain they ramp across the block rather than
+            // stepping at the boundary, and all three are neutral in the
+            // overwhelmingly common case, which costs nothing to skip. A sign is
+            // one more factor in a multiply that was happening anyway; there is
+            // no branch per channel and no second pass over the block.
             let (trim_start, trim_end) = trim.ramp();
             let count = channels.len();
 
             for (channel, c) in channels.iter_mut().enumerate() {
                 let (balance_start, balance_end) = balance.ramp(channel, count);
+                let (sign_start, sign_end) = polarity.ramp(channel);
 
-                let start = trim_start * balance_start;
-                let end = trim_end * balance_end;
+                let start = trim_start * balance_start * sign_start;
+                let end = trim_end * balance_end * sign_end;
 
                 if start == 1.0 && end == 1.0 {
                     continue;

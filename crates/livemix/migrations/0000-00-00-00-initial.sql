@@ -60,6 +60,10 @@ CREATE TABLE ports (
     direction INTEGER NOT NULL,
     ord INTEGER NOT NULL DEFAULT 0,
     trim REAL NOT NULL DEFAULT 1.0,
+    -- Which of this port's channels are inverted, one bit per channel. Beside
+    -- the trim because it is applied where the trim is, at the head of the
+    -- strip. Only an input port has one.
+    polarity INTEGER NOT NULL DEFAULT 0,
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
     solo INTEGER NOT NULL DEFAULT 0,

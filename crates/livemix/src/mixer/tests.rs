@@ -262,6 +262,85 @@ fn trim_is_applied_ahead_of_every_route() {
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
 }
 
+/// A flipped channel comes out negated, and it is flipped where the trim is —
+/// ahead of the fader — so even a pre-fader route carries it. That is the whole
+/// point: what a flip corrects is how this port sums with another one, and a
+/// route reading the signal from ahead of the flip is reading the problem.
+#[test]
+fn polarity_inverts_ahead_of_every_route() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route_at(0, 0, Insertion::PreFader)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_polarity(Target::Input(0), 0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![-0.5f32; 64][..]);
+}
+
+/// One side of a pair at a time, which is the case a polarity switch exists for:
+/// two mics on one source, one of them arriving from a preamp that disagrees.
+#[test]
+fn polarity_is_per_channel() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    let (l, r) = (rig.input_port(0, 0), rig.input_port(0, 1));
+    rig.transport.feed(l, 0, &[0.25; 64]);
+    rig.transport.feed(r, 0, &[0.5; 64]);
+    rig.set_polarity(Target::Input(0), 1, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(0, 1), &vec![-0.5f32; 64][..]);
+}
+
+/// The flip ramps rather than stepping. Installing a sign outright is a
+/// full-scale discontinuity — the loudest splice there is — so it passes through
+/// zero instead, and the first block after the press is somewhere on the way.
+#[test]
+fn a_flip_ramps_through_zero_rather_than_stepping() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![1.0f32; 64][..]);
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.set_polarity(Target::Input(0), 0, true);
+    rig.cycle().expect("cycle");
+
+    // Still positive and already falling: one block is nowhere near the whole
+    // journey, and nothing has jumped to the other side of zero.
+    let first = rig.published(0, 0).to_vec();
+    let last = *first.last().expect("a block");
+    assert!(last < 1.0, "the flip should have started: {last}");
+    assert!(last > -1.0, "the flip should not have arrived: {last}");
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![-1.0f32; 64][..]);
+}
+
 /// An explicit channel map overrides the natural fold: assigning only the left
 /// source channel to the bus leaves the right one out entirely.
 #[test]
