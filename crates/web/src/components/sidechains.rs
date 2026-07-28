@@ -421,7 +421,7 @@ impl Sidechains {
 
                 <div class="sidechains-detail-tap">
                     <span>{self.l10n.text("fx-sidechain-tap")}</span>
-                    <div class="form-toggle-group">{ for taps }</div>
+                    <div class="segmented-column">{ for taps }</div>
                 </div>
 
                 if width > 1 {

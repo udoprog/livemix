@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, SessionId,
-    Sidechain, Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, Rule,
+    SessionId, Sidechain, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -58,6 +58,11 @@ const TARGET_BUS: i64 = 2;
 struct Read {
     #[sql = "SELECT key, payload FROM config"]
     select_config: TypedStatement<(), (String, String)>,
+    // Keyed like every other keyed table here, so a row whose key this build has
+    // no `ConfigField` for does not parse and is skipped rather than loaded as
+    // something nothing can read.
+    #[sql = "SELECT key, value FROM cache"]
+    select_cache: TypedStatement<(), (ConfigKey, ConfigValue)>,
     #[sql = "SELECT id FROM sessions"]
     select_sessions: TypedStatement<(), (SessionId,)>,
     #[sql = "SELECT session_id, key, value FROM sessions_config"]
@@ -116,20 +121,8 @@ struct Read {
     select_dcas_config: TypedStatement<(), (DcaId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
-    #[sql = "SELECT id, port_id, channel, direction, node_name, port_name, object_path, enabled FROM graph_links"]
-    select_graph_links: TypedStatement<
-        (),
-        (
-            GraphLinkId,
-            PortId,
-            i64,
-            Direction,
-            String,
-            String,
-            Option<String>,
-            i64,
-        ),
-    >,
+    #[sql = "SELECT id, port_id, channel, direction, rules, enabled FROM graph_links"]
+    select_graph_links: TypedStatement<(), (GraphLinkId, PortId, i64, Direction, Rule, i64)>,
 
     // Plugins live in one pair of tables per host kind. The two pairs are
     // deliberately identical in shape and kept adjacent, so that anything true
@@ -255,6 +248,10 @@ struct Write {
     #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
     upsert_config: TypedStatement<(String, String), ()>,
+
+    #[sql = "INSERT INTO cache (key, value) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(key) DO UPDATE SET value = excluded.value"]
+    upsert_cache: TypedStatement<(ConfigKey, ConfigValue), ()>,
 
     // A session row is nothing but its identifier, so an insert has nothing to
     // update: it either already exists or it does not.
@@ -397,26 +394,13 @@ struct Write {
     #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 2 AND bus_id = ?"]
     delete_dca_bus_target: TypedStatement<(DcaId, BusId), ()>,
 
-    #[sql = "INSERT INTO graph_links (id, port_id, channel, direction, node_name, port_name, object_path, enabled)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO graph_links (id, port_id, channel, direction, rules, enabled)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "port_id = excluded.port_id, channel = excluded.channel,"]
     #[sql = "direction = excluded.direction,"]
-    #[sql = "node_name = excluded.node_name, port_name = excluded.port_name,"]
-    #[sql = "object_path = excluded.object_path, enabled = excluded.enabled"]
-    upsert_graph_link: TypedStatement<
-        (
-            GraphLinkId,
-            PortId,
-            i64,
-            Direction,
-            String,
-            String,
-            Option<String>,
-            bool,
-        ),
-        (),
-    >,
+    #[sql = "rules = excluded.rules, enabled = excluded.enabled"]
+    upsert_graph_link: TypedStatement<(GraphLinkId, PortId, i64, Direction, Rule, bool), ()>,
     #[sql = "DELETE FROM graph_links WHERE id = ?"]
     delete_graph_link: TypedStatement<(GraphLinkId,), ()>,
     #[sql = "DELETE FROM graph_links WHERE port_id = ?"]
@@ -470,6 +454,13 @@ enum Op {
     UpsertConfig {
         key: String,
         payload: String,
+    },
+    /// One row of the `cache` table: something worked out that is worth not
+    /// working out again. What the value *is* depends on the key; see
+    /// [`api::ConfigField::CACHE`].
+    UpsertCache {
+        key: ConfigKey,
+        value: ConfigValue,
     },
     UpsertSession(SessionId),
     /// One of a session's configuration values: its name or a colour. Keyed
@@ -576,9 +567,7 @@ enum Op {
         port: PortId,
         channel: i64,
         direction: Direction,
-        node_name: String,
-        port_name: String,
-        object_path: Option<String>,
+        rule: Rule,
         enabled: bool,
     },
     RemoveGraphLink(GraphLinkId),
@@ -683,6 +672,48 @@ impl Db {
         }
 
         Ok(config)
+    }
+
+    /// Read one cached value back, or `None` if nothing was stored under that
+    /// key.
+    ///
+    /// Kept apart from [`Db::load`] rather than folded into `Config`, because a
+    /// cache is not configuration: the model must load whether or not any of
+    /// this is there, and a caller that wants a cached value asks for it and
+    /// copes with not getting one.
+    pub(crate) async fn load_cache(&self, field: api::ConfigField) -> Result<Option<ConfigValue>> {
+        let mut r = self.pool.clone().shared().await?;
+
+        let found = blocking::spawn("db-load-cache", move || {
+            let mut q = r.select_cache.query()?;
+
+            while let Some((key, value)) = q.next()? {
+                if api::ConfigField::from_key(&key) == Some(field) {
+                    return Ok::<_, anyhow::Error>(Some(value));
+                }
+            }
+
+            Ok(None)
+        })
+        .await??;
+
+        Ok(found)
+    }
+
+    /// Write one cached value.
+    pub(crate) async fn store_cache(
+        &self,
+        field: api::ConfigField,
+        value: ConfigValue,
+    ) -> Result<()> {
+        let ops = vec![Op::UpsertCache {
+            key: field.key(),
+            value,
+        }];
+
+        let mut w = self.pool.clone().exclusive().await?;
+        blocking::spawn("db-store-cache", move || apply_ops(&mut w, ops)).await??;
+        Ok(())
     }
 
     /// Persist a freshly created default configuration.
@@ -898,9 +929,7 @@ impl Db {
                             port: gl.port,
                             channel: i64::from(gl.channel),
                             direction: gl.direction,
-                            node_name: gl.node_name.clone(),
-                            port_name: gl.port_name.clone(),
-                            object_path: gl.object_path.clone(),
+                            rule: gl.rule.clone(),
                             enabled: gl.enabled,
                         });
                     }
@@ -1200,6 +1229,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Op::UpsertConfig { key, payload } => {
                 w.upsert_config.execute((key, payload))?;
             }
+            Op::UpsertCache { key, value } => {
+                w.upsert_cache.execute((key, value))?;
+            }
             Op::UpsertSession(id) => {
                 w.upsert_session.execute((id,))?;
             }
@@ -1360,21 +1392,11 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 port,
                 channel,
                 direction,
-                node_name,
-                port_name,
-                object_path,
+                rule,
                 enabled,
             } => {
-                w.upsert_graph_link.execute((
-                    id,
-                    port,
-                    channel,
-                    direction,
-                    node_name,
-                    port_name,
-                    object_path,
-                    enabled,
-                ))?;
+                w.upsert_graph_link
+                    .execute((id, port, channel, direction, rule, enabled))?;
             }
             Op::RemoveGraphLink(id) => {
                 w.delete_graph_link.execute((id,))?;
@@ -1786,17 +1808,13 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut graph_links = Vec::new();
     let mut q = r.select_graph_links.query()?;
 
-    while let Some((id, port, channel, direction, node_name, port_name, object_path, enabled)) =
-        q.next()?
-    {
+    while let Some((id, port, channel, direction, rule, enabled)) = q.next()? {
         graph_links.push(GraphLink {
             id,
             port,
             channel: channel.try_into().unwrap_or(0),
             direction,
-            node_name,
-            port_name,
-            object_path,
+            rule,
             enabled: enabled != 0,
         });
     }
@@ -2028,6 +2046,19 @@ mod tests {
                 "the base schema declares {table}.solo_safe"
             );
         }
+
+        // A graph link names what it connects to with a rule, so the column the
+        // migration introduced has to be in the base schema too — a fresh
+        // database that still had the two name columns would load every link as
+        // one that connects nothing.
+        let mut q =
+            c.prepare("SELECT count(*) FROM pragma_table_info('graph_links') WHERE name = ?")?;
+        q.bind("rules")?;
+        assert_eq!(
+            q.next::<i64>()?,
+            Some(1),
+            "the base schema declares graph_links.rules"
+        );
 
         let mut q =
             c.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")?;
@@ -2541,9 +2572,7 @@ mod tests {
                         port: PortId::new(10),
                         channel: 0,
                         direction: Direction::Input,
-                        node_name: "node".to_owned(),
-                        port_name: "port".to_owned(),
-                        object_path: None,
+                        rule: Rule::equals("node.name", "node"),
                         enabled: true,
                     },
                 ],

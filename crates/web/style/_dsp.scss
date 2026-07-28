@@ -2,60 +2,51 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The DSP dialog: the headroom left of a graph cycle, then the times it was
-// worked out from, then one row per health counter (a name and its value, with
-// what the counter means behind the mark beside the name), then the reset
-// button.
-.dsp-panel {
-    .health-row {
-        .health-name {
-            @include helped;
-        }
+// The DSP window is a `.form`, because that is what it is: every line of it is a
+// name and a reading, which is the one shape a form has. It used to be seven
+// classes of its own — a panel, three groups, a row, a name and a value —
+// spacing themselves with paddings and ruling themselves off with borders, all
+// to arrive at a label column and a value column.
+//
+// What is left here is only what a form has no word for: the bar the load fills,
+// the size the headroom is set at, and the share a cycle time amounts to.
 
-        .health-value {
-            font-variant-numeric: tabular-nums;
-            font-weight: 600;
-        }
-    }
+// The reading the window exists for. Large because it is the one figure worth
+// crossing the room to read; everything else on the page is what it was worked
+// out from.
+.dsp-headroom-value {
+    font-size: 1.6em;
+    line-height: 1;
 }
 
-// The counters read as one block rather than as six, set as tightly as the
-// cycle times they sit under, which are the same shape.
-.dsp-counters {
-    gap: 0.2em;
+// A measured time and, beside it, the share of a cycle it came to. Two readings
+// about one thing, so they are one cell of the form rather than two.
+.dsp-reading {
+    display: flex;
+    align-items: center;
+    gap: $text-gap;
 }
 
-// What is left of a reading once it is not an explanation: a fault to act on,
-// or the reason there is nothing to report yet.
-.hint {
+// The share of a cycle a time amounts to. It is the figure that means something
+// on its own, but it is the time that was measured, so it reads as an annotation
+// ahead of it rather than as a second column of equals.
+.dsp-timing-share {
+    font-variant-numeric: tabular-nums;
     font-size: 0.85em;
-    color: $hint-color;
 }
 
-// The reading the dialog exists for, so it leads and is ruled off from the rest.
-.dsp-headroom {
-    gap: 0.35em;
-    padding-bottom: 0.55em;
-    border-bottom: 1px solid $table-border;
-
-    .dsp-headroom-value {
-        font-size: 1.6em;
-        font-variant-numeric: tabular-nums;
-        font-weight: 600;
-        line-height: 1;
-    }
-}
-
-// The track the load fills. Its height is deliberately modest: this is a reading
-// restated once a second, not a meter, and a tall bar would invite it to be
-// watched like one.
+// The track the load fills. Its height is deliberately modest and is one of the
+// few things here not sized like a control: this is a reading restated once a
+// second, not something to be pressed, and a bar the height of a button would
+// invite it to be watched like a meter.
 .dsp-bar {
     position: relative;
-    height: 0.9em;
+    height: $padding-lg;
     overflow: hidden;
-    background: color.scale($input-background, $lightness: -30%);
-    border: 1px solid $table-border;
+    background: color.scale($input-background-color, $lightness: -30%);
     border-radius: $border-radius;
+
+    @include ring($border-color);
 
     // Where the warning band begins. Marked on the track rather than left to the
     // fill's colour alone, so the line a bar is heading for can be seen before it
@@ -66,7 +57,7 @@
         top: 0;
         bottom: 0;
         left: 80%;
-        width: 1px;
+        width: $ring-width;
         background: color.scale($warning-color, $alpha: -40%);
     }
 }
@@ -91,33 +82,91 @@
     }
 }
 
-// The cycle times, ruled off from the counters below them: they say how hard the
-// graph is working, the counters say what it dropped.
-.dsp-timings {
-    gap: 0.2em;
-    padding-bottom: 0.4em;
-    border-bottom: 1px solid $table-border;
+// The plot and the two readings that say what its height means. Positioned
+// against this rather than drawn into the SVG, because the drawing is stretched
+// (`preserveAspectRatio: none`) and text inside it would be stretched with it.
+.dsp-chart-wrap {
+    position: relative;
+}
 
-    .dsp-timing-value {
-        font-variant-numeric: tabular-nums;
-        font-weight: 600;
+// The top and bottom of the scale. Quiet: they are there to be consulted once,
+// not read across like the columns are.
+.dsp-chart-label {
+    position: absolute;
+    right: $padding-sm;
+    color: $plot-rule-color;
+    font-size: 0.7em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+}
+
+.dsp-chart-label-top {
+    top: $padding-xs;
+}
+
+.dsp-chart-label-bottom {
+    bottom: $padding-xs;
+}
+
+// The last windows measured, one column each and the newest at the right.
+//
+// Stretched to whatever width the panel gives it, which is why the drawing is
+// done in its own units and `preserveAspectRatio` is off: a column is read by
+// how far up the plot it stands, and nothing about it means anything across.
+.dsp-chart {
+    display: block;
+    width: 100%;
+    height: 6rem;
+    background: $plot-background-color;
+    border-radius: $border-radius;
+    // A column is drawn past the top when a cycle overruns the scale; the plot
+    // is what cuts it off, exactly as it is on the analyzer.
+    overflow: hidden;
+}
+
+// The tint a column takes from its own worst cycle, so a run of them reads the
+// same way the headroom bar above does. One custom property rather than three
+// fills, because the three shapes in a column are one reading drawn three ways.
+.dsp-chart-column {
+    --dsp-band-color: #{$success-color};
+
+    &.tight {
+        --dsp-band-color: #{$warning-color};
     }
 
-    // The share of a cycle a time amounts to. It is the figure that means
-    // something on its own, but it is the time that was measured, so it reads as
-    // an annotation ahead of it rather than as a second column of equals.
-    .dsp-timing-share {
-        font-variant-numeric: tabular-nums;
-        font-size: 0.85em;
+    &.over {
+        --dsp-band-color: #{$danger-color};
     }
 }
 
-// Names the run of counters, which the cycle times above them are not part of.
-.dsp-heading {
-    font-weight: bold;
-    color: $heading-color;
+// Fastest to slowest: the whole of what the window contained, drawn thin so the
+// spread box stands out of it rather than beside it.
+.dsp-chart-range {
+    fill: var(--dsp-band-color);
+    opacity: 0.45;
+}
 
-    @include helped;
+// A standard deviation either side of the average — where the cycles actually
+// were, as opposed to where the two extremes reached.
+.dsp-chart-spread {
+    fill: var(--dsp-band-color);
+    opacity: 0.55;
+}
+
+// The average itself, drawn solid across the box: the one line in the column
+// that is a number rather than a range.
+.dsp-chart-average {
+    fill: $light-text-color;
+}
+
+// The line none of them may cross.
+.dsp-chart-deadline {
+    stroke: $plot-rule-color;
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    vector-effect: non-scaling-stroke;
 }
 
 // The glitch count beside the toolbar's DSP icon. Present only when something

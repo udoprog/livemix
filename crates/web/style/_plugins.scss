@@ -10,7 +10,7 @@
     // See `.settings-window`: the chain is the window's and stays put, the slot
     // being edited is what scrolls.
     grid-template-rows: minmax(0, 1fr);
-    gap: 0.75rem;
+    gap: $padding-lg;
     min-width: 0;
     box-sizing: border-box;
     height: 100%;
@@ -35,18 +35,18 @@
 .plugin-chains {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: $padding;
     min-width: 0;
     min-height: 0;
     // A chain longer than the window is the chain's problem to scroll.
     overflow: auto;
 }
 
+// The reset above has already taken the margin and the padding off every list,
+// so all that is left to say here is that this one is not bulleted.
 .plugin-slots {
     display: flex;
     flex-direction: column;
-    margin: 0;
-    padding: 0;
     list-style: none;
 }
 
@@ -54,13 +54,16 @@
 // and an add are aimed. Closed to the rail's own spacing at rest.
 .plugin-drop-zone {
     position: relative;
-    flex: 0 0 0.2rem;
-    border: 1px dashed transparent;
+    flex: 0 0 $padding-sm;
     border-radius: $border-radius;
     transition:
         flex-basis 100ms ease,
         background 100ms ease,
-        border-color 100ms ease;
+        outline-color 100ms ease;
+
+    // Transparent until the chain is asked where things can go, so the gap holds
+    // its size and the outline is only ever a change of colour.
+    @include dashed-ring(transparent);
 }
 
 // The `+` a revealed gap holds. Absent from the picture until the chain has
@@ -70,8 +73,9 @@
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    // With `aspect-ratio: 1` from `.icon`, a height is the whole of its size.
-    height: 0.85rem;
+    // A share of the gap it is in; see `.chain-add`, which is the same glyph in
+    // the same place at the width a strip has.
+    height: 78%;
     opacity: 0;
     // The gap itself takes the press; a glyph that took it would be a target
     // the size of the glyph rather than the size of the gap.
@@ -98,12 +102,12 @@
     }
 
     &.pre-fader {
-        border-color: color.change($danger-color, $alpha: 0.5);
+        outline-color: color.change($danger-color, $alpha: 0.5);
         background: color.change($danger-color, $alpha: 0.18);
     }
 
     &.post-fader {
-        border-color: color.change($success-color, $alpha: 0.5);
+        outline-color: color.change($success-color, $alpha: 0.5);
         background: color.change($success-color, $alpha: 0.18);
     }
 }
@@ -122,12 +126,12 @@
     }
 
     &.pre-fader {
-        border-color: $danger-color;
+        outline-color: $danger-color;
         background: color.change($danger-color, $alpha: 0.45);
     }
 
     &.post-fader {
-        border-color: $success-color;
+        outline-color: $success-color;
         background: color.change($success-color, $alpha: 0.45);
     }
 }
@@ -136,18 +140,19 @@
     display: grid;
     grid-template-columns: 1.2rem 1.75rem minmax(0, 1fr) 1.5rem;
     align-items: center;
-    padding: 0.25em;
-    border: 1px solid $table-border;
+    padding: $padding-sm;
     border-radius: $border-radius;
     cursor: grab;
 
+    @include ring($border-color);
+
     &:hover,
     &.selected {
-        background: color.scale($input-background, $lightness: 12%);
+        background: color.scale($input-background-color, $lightness: 12%);
     }
 
     &.selected {
-        border-color: $link-color;
+        @include ring($link-color);
     }
 
     &.bypassed {
@@ -189,7 +194,7 @@
     user-select: none;
 
     .icon {
-        height: 1rem;
+        height: 1em;
         --icon-color: #{color.scale($heading-color, $lightness: -30%)};
     }
 }
@@ -198,9 +203,11 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    gap: 0.4rem;
-    min-height: 2rem;
+    gap: $padding-sm;
     color: $heading-color;
+
+    @include control-height($property: min-height);
+
     font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -215,23 +222,23 @@
 .plugin-fader-label {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: $padding-sm;
 
     .icon {
-        height: 1.1rem;
+        height: 1em;
     }
 }
 
 .plugin-name {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: $padding-sm;
     min-width: 0;
 }
 
 .plugin-kind-icon {
     flex: 0 0 auto;
-    height: 1.05rem;
+    height: 1em;
 }
 
 .plugin-name-text {
@@ -255,25 +262,29 @@
     cursor: pointer;
 
     &:hover {
-        background: rgba(255, 255, 255, 0.12);
+        background: $hover-color;
     }
 }
 
+// Both of these are square cells the full height of the slot, so their glyph is
+// a share of that rather than a size of its own.
 .plugin-power {
     .icon {
-        height: 1rem;
+        height: 50%;
         --icon-color: #{$link-color};
     }
 }
 
 .plugin-remove {
     .icon {
-        height: 1rem;
+        height: 50%;
     }
 }
 
+// The same red the analyzer's own remove button turns, rather than a lighter one
+// hand-picked here: two buttons that do the same thing said it in two colours.
 .plugin-remove:hover .icon {
-    --icon-color: #ff8585;
+    --icon-color: #{$danger-color};
 }
 
 // One button, where there used to be a row holding every kind of effect there
@@ -282,35 +293,38 @@
 // read as belonging to whichever slot it happened to sit under.
 .plugin-adds {
     display: flex;
-    gap: 0.25rem;
+    gap: $padding-sm;
 }
 
-.plugin-add,
-.plugin-pick {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
+// Both of these are `.btn`s, and `.btn` is emitted after every module — so a
+// bare `.plugin-add` ties with it on specificity and loses. Everything here that
+// a button already has an opinion about has to be said as `.btn.plugin-add` or
+// it is not said at all: this block used to set a height, a padding and an
+// alignment, and none of the three ever reached the screen.
+.btn.plugin-add,
+.btn.plugin-pick {
     flex: 1 1 auto;
-    height: 1.8rem;
-    padding: 0.25rem 0.45rem;
+    padding: $padding-sm $padding;
     font-size: 0.75em;
 
+    // No height of its own: a button in a menu is a button, and the one it used
+    // to ask for was a tenth of a rem shorter than every other control on screen
+    // — which `.btn` overrode anyway, so it was never even that.
     .icon {
         flex: 0 0 auto;
-        height: 1rem;
+        height: 50%;
     }
 }
 
 .plugin-add {
-    justify-content: center;
-
     // Held down for as long as the chain is showing where things can go. A mode
     // with nothing on screen saying it is on is a mode you leave by accident,
     // and this one changes what a press on the chain means.
     &.active {
-        border-color: $primary-color;
         background: color.change($primary-color, $alpha: 0.22);
         color: $primary-color;
+
+        @include ring($primary-color);
 
         .icon {
             --icon-color: #{$primary-color};
@@ -323,10 +337,12 @@
 // slower than it needs to be.
 .plugin-picker {
     min-width: 11rem;
-    gap: 0.2rem;
+    gap: $padding-xs;
 }
 
-.plugin-pick {
+// Read down to find one name, so every row starts at the same place. `.btn`
+// centres what is in it and is emitted later, which is why this has to name both.
+.btn.plugin-pick {
     justify-content: flex-start;
 }
 
@@ -334,7 +350,7 @@
 .plugin-editor {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: $padding;
     min-width: 0;
     min-height: 0;
     overflow: auto;
@@ -343,7 +359,7 @@
 .plugin-equalizer {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: $padding;
     min-width: 0;
 }
 
@@ -351,7 +367,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: $padding;
 }
 
 .plugin-editor-head h5 {
@@ -366,12 +382,14 @@
 // the row above it, which is the one thing a rack of faders must not do.
 // The sidechain link sits above the parameter grid rather than in it: it is not
 // a parameter, and a full-width control is what says so at a glance.
+// It is separated from the parameters under it by the editor's own column gap,
+// not by a margin of its own: the editor is a flex column, so a margin here was
+// that distance stated a second time and added to the first.
 .plugin-sidechain {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: $padding;
     font-size: 0.78em;
-    margin-bottom: 0.5rem;
 
     > .plugin-sidechain-name {
         flex: 0 0 auto;
@@ -381,7 +399,7 @@
         display: flex;
         flex: 1 1 auto;
         align-items: center;
-        gap: 0.4rem;
+        gap: $padding-sm;
         min-width: 0;
 
         @include port-colour;
@@ -411,7 +429,7 @@
     .plugin-sources {
         display: flex;
         flex-direction: column;
-        gap: 0.25rem;
+        gap: $padding-sm;
     }
 
     // Full width of the menu: a run of colours down one edge, all starting at
@@ -421,7 +439,7 @@
         display: flex;
         align-items: center;
         justify-content: flex-start;
-        gap: 0.4rem;
+        gap: $padding-sm;
         width: 100%;
 
         > .fill {
@@ -443,7 +461,7 @@
     display: grid;
     grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content);
     align-items: center;
-    gap: 0.35rem 0.6rem;
+    gap: $padding-sm $padding;
     font-size: 0.78em;
 }
 
@@ -482,10 +500,10 @@
 .plugin-cycle {
     min-width: 0;
     width: 100%;
-    padding: 0.15rem 0.4rem;
-    border: 1px solid $table-border;
+    padding: $padding-xs $padding-sm;
+    border: 0;
     border-radius: $border-radius;
-    background: color.scale($input-background, $lightness: 8%);
+    background: color.scale($input-background-color, $lightness: 8%);
     color: $text-color;
     font: inherit;
     font-size: 0.95em;
@@ -493,57 +511,25 @@
     white-space: nowrap;
     cursor: pointer;
 
+    @include ring($border-color);
+
     &:hover {
-        border-color: $link-color;
-        background: color.scale($input-background, $lightness: 20%);
+        background: color.scale($input-background-color, $lightness: 20%);
+
+        @include ring($link-color);
     }
 }
 
 // One button per section of an equalizer, each saying what it is and where it
-// sits, so the panel below only has to hold one section's controls.
-.eq-sections {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-}
-
-.eq-section {
-    padding: 0.2rem 0.45rem;
-    border: 1px solid $table-border;
-    border-radius: $border-radius;
-    background: color.scale($input-background, $lightness: -15%);
-    color: $text-color;
-    font: inherit;
-    font-size: 0.72rem;
-    white-space: nowrap;
-    cursor: pointer;
-
-    &:hover {
-        background: color.scale($input-background, $lightness: 6%);
-    }
-
-    &.selected {
-        border-color: $link-color;
-        background: color.scale($link-color, $lightness: -30%);
-        color: white;
-    }
-
-    // A bypassed section keeps its place and its name: what it would do stays
-    // legible while it is out of circuit.
-    &.bypassed {
-        opacity: 0.5;
-    }
-}
-
-.eq-add {
-    border-style: dashed;
-}
+// sits, so the panel below only has to hold one section's controls. They are
+// `.chip`s in a `.chips` run: the analyzer's ballistics were the same control
+// written out a second time, a couple of tenths of a rem apart.
 
 .eq-section-head {
     display: grid;
     grid-template-columns: 1.75rem minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0.25rem;
+    gap: $padding-sm;
 }
 
 .eq-section-title {
@@ -558,6 +544,10 @@
 // A section's handle, sitting on the plot at the frequency and gain it is set
 // to. HTML rather than SVG because the plot is stretched to its panel, which
 // would squash a circle drawn inside it into an ellipse.
+//
+// Sized against the *plot* rather than as a control: it is dragged over a
+// spectrum it has to leave visible, and eight handles at a button's diameter
+// would cover the reading they are being set against.
 .eq-handle {
     position: absolute;
     display: grid;
@@ -579,8 +569,13 @@
 
     // Dark on light and light on dark: the plot's own colours sit between the
     // two, so a handle is legible whatever it happens to be sitting over.
+    //
+    // A border is right here and nowhere else in the application: a circle has no
+    // corners for one to mitre at, and this one is the handle's own outline
+    // rather than a state laid on top of it — which is what `.selected` below is,
+    // and why that one is a shadow.
     &.on {
-        border: 2px solid rgba(0, 0, 0, 0.55);
+        border: 2px solid rgba($dark-color, 0.55);
         background: $link-color;
         color: $dark-text-color;
     }
@@ -588,15 +583,15 @@
     // Engaged or not, a handle stays where it is and stays draggable. Filled
     // dark is how it says it is not doing anything to the signal yet.
     &.off {
-        border: 2px dashed rgba(255, 255, 255, 0.8);
-        background: rgba(0, 0, 0, 0.8);
+        border: 2px dashed rgba($light-color, 0.8);
+        background: $scrim-color;
         color: $light-text-color;
     }
 
     &.selected {
         box-shadow:
-            0 0 0 2px rgba(255, 255, 255, 0.9),
-            0 1px 4px rgba(0, 0, 0, 0.8);
+            0 0 0 2px rgba($light-color, 0.9),
+            0 1px 4px $scrim-color;
     }
 }
 
@@ -613,8 +608,8 @@
     display: grid;
     place-items: center;
     min-height: 10rem;
-    padding: 1rem;
-    color: color.scale($text-color, $lightness: -35%);
+    padding: $padding-xl;
+    color: $hint-color;
     text-align: center;
 }
 
@@ -630,7 +625,7 @@
     aspect-ratio: 1;
     width: 100%;
     max-width: 15rem;
-    background: color.scale($input-background, $lightness: -40%);
+    background: $plot-background-color;
     border-radius: $border-radius;
 
     // The curve is drawn past the edges on purpose — see
@@ -699,8 +694,8 @@
 .transfer-readout {
     display: flex;
     align-items: stretch;
-    gap: 0.65rem;
-    margin-left: 1rem;
+    gap: $padding-lg;
+    margin-left: $padding-xl;
     font-size: 0.78em;
     font-variant-numeric: tabular-nums;
 }
@@ -714,7 +709,7 @@
     flex: 0 0 auto;
     grid-template-rows: auto minmax(5rem, 1fr) auto;
     justify-items: center;
-    gap: 0.25rem;
+    gap: $padding-sm;
 }
 
 // Outside the readout row, so it restates that row's type — and it is up
@@ -727,7 +722,7 @@
 // dropped from it. Aligning to the start puts the whole of that width on the
 // far side instead, so the bar stays where it is and the plot gives up the room.
 .transfer-gain {
-    margin-left: 0.35rem;
+    margin-left: $padding-sm;
     justify-items: start;
     font-size: 0.78em;
     font-variant-numeric: tabular-nums;
@@ -738,11 +733,11 @@
 // own.
 .transfer-level-prominent {
     width: 0.85rem;
-    border-radius: 2px;
+    border-radius: $border-radius-sm;
 }
 
 .transfer-readout-label {
-    color: color.scale($text-color, $lightness: -35%);
+    color: $hint-color;
 }
 
 .transfer-readout-value {
@@ -763,14 +758,14 @@
 }
 
 .transfer-unity {
-    stroke: rgba(255, 255, 255, 0.38);
+    stroke: $plot-rule-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
 .transfer-threshold,
 .transfer-drop {
-    stroke: rgba(255, 255, 255, 0.42);
+    stroke: $plot-rule-color;
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
@@ -790,7 +785,7 @@
     // still with the reduction leading them.
     .transfer {
         grid-template-columns: auto minmax(0, 1fr);
-        row-gap: 0.6rem;
+        row-gap: $padding;
     }
 
     .transfer-plot {
@@ -809,7 +804,8 @@
 // eye actually is. Neutral rather than a third colour of its own: which side of
 // the fader a gap is stays the thing its tint means.
 .plugin-chains.dragging .plugin-drop-zone.target.copying {
-    border-style: solid;
-    border-color: $primary-color;
-    box-shadow: inset 0 0 0 1px $primary-color;
+    outline-style: solid;
+    outline-color: $primary-color;
+
+    @include ring($primary-color);
 }

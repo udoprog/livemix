@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'sass:math';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -14,10 +15,10 @@ port {
     justify-content: center;
     text-align: center;
     height: $input-height;
-    gap: 0.25em;
+    gap: $text-gap-sm;
     // A band that sizes itself to its name, anywhere the width is not already
     // the strip's, would otherwise have the text against its edges.
-    padding: 0 $border-radius;
+    padding: 0 $padding-sm;
     // Both the name and the level indicator are kept to the band.
     overflow: hidden;
 
@@ -58,7 +59,7 @@ port {
 strip {
     display: flex;
     flex-direction: column;
-    gap: $gap;
+    gap: $padding;
 
     font-size: $font-size-sm;
     border-radius: $border-radius;
@@ -78,7 +79,7 @@ strip {
     &.drop-target {
         background-color: color.scale($primary-color, $alpha: -85%);
         outline: 2px solid $primary-color;
-        outline-offset: 2px;
+        outline-offset: $padding-xs;
         border-radius: $border-radius;
     }
 
@@ -102,11 +103,11 @@ strip {
     >controls {
         display: flex;
         flex-direction: row;
-        gap: 0.125em;
+        gap: $text-gap-xs;
 
-        $height: round(calc(($knob-width * $fader-base-height) / $fader-base-width));
-        $thumb-height: round(calc($height * $thumb-factor));
-        $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
+        $height: math.round(math.div($knob-width * $fader-base-height, $fader-base-width));
+        $thumb-height: math.round($height * $thumb-factor);
+        $thumb-width: math.round($thumb-height * $thumb-ratio);
 
         // The fader is drawn at exactly the height its artwork was cut for:
         // the notches beside it and the thumb on it are images, and stretching
@@ -258,7 +259,7 @@ strip block {
 groups {
     display: flex;
     flex-direction: row;
-    gap: $gap * 2;
+    gap: $padding-xl;
     // Every group is as tall as the surface, so a fader's travel is the same
     // length wherever it is, which is the only way two strips can be read
     // against each other at a glance.
@@ -276,10 +277,8 @@ groups {
 group {
     display: flex;
     flex-direction: column;
-    gap: $gap;
+    gap: $padding;
     min-height: 0;
-
-    background-color: $group-background;
 
     // The heading says what the run is and nothing else. The way between its
     // pages is down beside the strips themselves (`pages`), where a page is a
@@ -303,10 +302,10 @@ group {
         flex-direction: row;
         align-items: center;
         justify-content: center;
-        gap: 0.25em;
+        gap: $text-gap-sm;
         border-radius: $border-radius;
-        background-color: $input-background;
-        padding: 0.25em;
+        background-color: $input-background-color;
+        padding: $padding-sm;
 
         // What the run of strips is. It keeps its size while the name beside it
         // is what gives way.
@@ -329,7 +328,7 @@ group {
 strips {
     display: flex;
     flex-direction: row;
-    gap: $gap;
+    gap: $padding;
     align-items: stretch;
     // Takes what the group has left over from its heading, so the strips in it
     // are the thing that grows.
@@ -347,7 +346,7 @@ strips {
 pages {
     display: flex;
     flex-direction: column;
-    gap: $gap * 0.5;
+    gap: $padding-sm;
     flex: 0 0 auto;
     align-self: stretch;
     min-height: 0;
@@ -366,7 +365,7 @@ page {
     flex: 0 0 auto;
     min-width: $input-height;
     aspect-ratio: 1;
-    padding: 0 0.25em;
+    padding: 0 $padding-sm;
 
     display: flex;
     align-items: center;
@@ -403,26 +402,30 @@ add-strip {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: $gap;
+    gap: $padding;
 
     width: $strip-width;
     min-height: 6em;
 
-    border: 1px dashed color.scale($text-color, $alpha: -60%);
     border-radius: $border-radius;
     color: color.scale($text-color, $lightness: -20%);
     font-size: $font-size-sm;
     cursor: pointer;
     user-select: none;
 
+    @include dashed-ring(color.scale($text-color, $alpha: -60%));
+
     .icon {
         height: 1.5em;
         --icon-color: currentColor;
     }
 
+    // Lit by what it says and by a wash behind it, not by its outline hardening
+    // from dashed to solid: the dashes are what say a strip could *go* here
+    // rather than that one already has, and a slot that stops being dashed under
+    // the pointer is a slot that stops saying so at the moment it is aimed at.
     &:hover {
-        border-color: $primary-color;
-        border-style: solid;
+        background: rgba($primary-color, 0.12);
         color: $primary-color;
     }
 }
@@ -445,7 +448,8 @@ add-strip {
         transform: rotate(180deg);
     }
 
-    // Dims the scale above the bar rather than hiding it; see `$meter-unlit`.
+    // Dims the scale above the bar rather than hiding it; see
+    // `$meter-unlit-color`.
     &-cover {
         width: auto;
         margin-left: -1px;
@@ -455,7 +459,7 @@ add-strip {
         right: 0;
         bottom: 0;
         height: 100%;
-        background: $meter-unlit;
+        background: $meter-unlit-color;
     }
 
     // The peak marker sits over the cover, so it stays visible at the level it
@@ -464,9 +468,9 @@ add-strip {
         position: absolute;
         left: 0;
         right: 0;
-        height: 2px;
-        margin-bottom: -1px;
-        background: $meter-peak-color;
+        height: $meter-marker-width;
+        margin-bottom: -$meter-marker-width * 0.5;
+        background: $light-text-color;
         pointer-events: none;
     }
 }
@@ -516,16 +520,16 @@ line-meter {
         right: 0;
         bottom: 0;
         width: 100%;
-        background: $meter-unlit;
+        background: $meter-unlit-color;
     }
 
     >.peak {
         position: absolute;
         top: 0;
         bottom: 0;
-        width: 2px;
-        margin-left: -1px;
-        background: $meter-peak-color;
+        width: $meter-marker-width;
+        margin-left: -$meter-marker-width * 0.5;
+        background: $light-text-color;
         pointer-events: none;
     }
 }
@@ -543,11 +547,11 @@ chain {
     // an effect can be dropped, so it is that element which sets the spacing,
     // and a `gap` on top of it would double every one of them.
     gap: 0;
-    margin-top: -$gap;
-    padding: 1px;
+    margin-top: -$padding;
+    padding: $ring-width;
     border-bottom-left-radius: $border-radius;
     border-bottom-right-radius: $border-radius;
-    background-color: color.scale($input-background, $lightness: -35%);
+    background-color: color.scale($input-background-color, $lightness: -35%);
 
     // The chain is the one part of a strip that has no size of its own, so it
     // is what the strip's spare height goes to. Everything else is drawn at a
@@ -575,7 +579,7 @@ chain-drop {
     // Its resting size is the rail's spacing, which is why the rail has no gap
     // of its own.
     flex: 0 0 4px;
-    border-radius: 1px;
+    border-radius: $border-radius-sm;
     transition:
         flex-basis 100ms ease,
         background 100ms ease;
@@ -590,8 +594,11 @@ chain-drop {
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    // With `aspect-ratio: 1` from `.icon`, a height is the whole of its size.
-    height: 0.7rem;
+    // A share of the gap it is in rather than a size of its own — the one place
+    // in the application a glyph is smaller than a control, because the gap it
+    // marks is deliberately smaller than one. With `aspect-ratio: 1` from
+    // `.icon`, a height is the whole of its size.
+    height: 78%;
     opacity: 0;
     // The gap itself takes the press. A glyph that took it would be a target
     // the size of the glyph rather than the size of the gap.
@@ -656,12 +663,17 @@ chain-slot {
     flex-direction: row;
     align-items: center;
     flex: 0 0 auto;
-    gap: 0.25em;
+    gap: $text-gap-sm;
     overflow: hidden;
-    padding: 0 0.25em;
+    padding: 0 $padding-sm;
+    // One of the few things here shorter than a control, deliberately. A rail is
+    // a *list* read down inside a strip 64px wide, and a chain of six effects at
+    // a control's height each would be taller than the fader it belongs to. What
+    // is pressed here is the slot's whole width, so the target stays reachable
+    // even as the row stays short.
     height: 1.35em;
-    border-radius: 2px;
-    background-color: $input-background;
+    border-radius: $border-radius-sm;
+    background-color: $input-background-color;
     user-select: none;
 
     .chain-name {
@@ -685,7 +697,7 @@ chain-slot {
     // The fader is not something that can be switched or opened, so it is
     // marked rather than made to look pressable.
     &.chain-fader {
-        background-color: color.scale($input-background, $lightness: -25%);
+        background-color: color.scale($input-background-color, $lightness: -25%);
         cursor: default;
     }
 
@@ -699,7 +711,7 @@ chain-slot {
         }
 
         &:hover {
-            background-color: color.scale($input-background, $lightness: 12%);
+            background-color: color.scale($input-background-color, $lightness: 12%);
         }
     }
 
@@ -743,8 +755,8 @@ workspace {
     // the bar as tall as the surface and the surface as short as its content.
     display: flex;
     flex-direction: column;
-    gap: $gap;
-    padding: $padding;
+    gap: $padding;
+    padding: $padding-xl;
     // Every group is as tall as the surface, which only holds if the surface is
     // given the whole of the box it is in rather than being sized by the strips
     // and letting the window body scroll them.
@@ -762,7 +774,7 @@ workspace {
     block.config,
     block.routes,
     block.plugins {
-        @include block-variant($button-color, $hover: true);
+        @include block-variant($text-color, $hover: true);
     }
 
     block.mute {
@@ -778,7 +790,7 @@ workspace {
     // also why they share a row.
     block.analyze,
     block.meter-tap {
-        @include block-variant($analyze-color, $hover: true);
+        @include block-variant($primary-color, $hover: true);
     }
 
     // Revealing a bus's sources is a change of what the surface shows, not of
@@ -795,7 +807,7 @@ workspace {
     // and a lit button on a row of two says which *side* is flipped less clearly
     // than two different pictures do.
     block.polarity {
-        @include block-variant($button-color, $hover: true);
+        @include block-variant($text-color, $hover: true);
     }
 
     // Taking the strip off the surface. Drawn in the danger colour throughout
@@ -813,7 +825,7 @@ workspace {
     block.shown,
     block.link {
         &:hover {
-            background: $alternate-color;
+            background: $hover-background-color;
         }
     }
 
@@ -831,7 +843,7 @@ workspace {
     }
 
     block.plugins {
-        gap: 0.5em;
+        gap: $text-gap;
 
         // The chain rail sits directly beneath, so the button is the head of it
         // rather than a separate tile above it.
@@ -847,7 +859,7 @@ workspace {
             aspect-ratio: 1;
             border-radius: $border-radius;
 
-            background: rgba(0, 0, 0, 0.35);
+            background: rgba($dark-color, 0.35);
         }
     }
 }
@@ -862,7 +874,7 @@ mix-edit-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: $gap;
+    gap: $padding;
     flex: 0 0 auto;
 
     // Named rather than laid out as a form field: a toolbar's field is as wide
@@ -880,13 +892,13 @@ mix-edit-bar {
     .form-toggle {
         flex: 0 0 auto;
         min-height: $input-height;
-        padding: 0 0.5em;
+        padding: 0 $padding;
         display: inline-flex;
         align-items: center;
-        gap: 0.25em;
+        gap: $text-gap-sm;
 
         .icon {
-            height: 0.9em;
+            height: 1em;
         }
     }
 }
@@ -900,5 +912,5 @@ strip:has(block.shown.hidden) {
 
 // A drop that would *copy* rather than move; see `.plugin-drop-zone.copying`.
 chain.dragging chain-drop.target.copying {
-    box-shadow: inset 0 0 0 1px $primary-color;
+    @include ring($primary-color);
 }

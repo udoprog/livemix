@@ -863,7 +863,7 @@ impl Component for Rta {
             html! {
                 <button
                     type="button"
-                    class={classes!("rta-ballistics-option", selected.then_some("selected"))}
+                    class={classes!("chip", selected.then_some("selected"))}
                     aria-pressed={selected.to_string()}
                     {onclick}
                 >
@@ -881,7 +881,7 @@ impl Component for Rta {
             html! {
                 <button
                     type="button"
-                    class={classes!("rta-ballistics-option", selected.then_some("selected"))}
+                    class={classes!("chip", selected.then_some("selected"))}
                     aria-pressed={selected.to_string()}
                     {onclick}
                 >
@@ -947,13 +947,13 @@ impl Component for Rta {
                 <div class="rta-toolbar">
                     <div class="rta-ballistics">
                         <span class="rta-ballistics-label">{self.l10n.text("meters-attack")}</span>
-                        <div class="rta-ballistics-options" role="group" aria-label="RTA bar attack time">
+                        <div class="chips" role="group" aria-label="RTA bar attack time">
                             { for attack_controls }
                         </div>
                     </div>
                     <div class="rta-ballistics">
                         <span class="rta-ballistics-label">{self.l10n.text("meters-release")}</span>
-                        <div class="rta-ballistics-options" role="group" aria-label="RTA bar release time">
+                        <div class="chips" role="group" aria-label="RTA bar release time">
                             { for release_controls }
                         </div>
                     </div>

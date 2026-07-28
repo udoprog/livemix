@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // Reusable anchored popover shell (ContextMenu). The catcher captures outside
 // clicks; the menu box is positioned by `ui::popover` into the `--pop-*`
@@ -7,8 +8,8 @@
     position: fixed;
     inset: 0;
     // Above every window, including a maximized one: a menu is opened from a
-    // window and is unusable behind it. Still below the drag catcher and the
-    // modals, which are the two things that mean to cover everything.
+    // window and is unusable behind it. Still below the drag catcher, which is
+    // the one thing that means to cover everything.
     z-index: 1020;
 }
 
@@ -22,24 +23,40 @@
     display: flex;
     flex-direction: column;
     width: fit-content;
-    max-width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
+    max-width: calc(100vw - #{$padding-xl});
+    max-height: calc(100vh - #{$padding-xl});
     overflow-y: auto;
 
-    gap: $padding;
-    padding: $padding;
+    // What this spaces is the *sections* of a menu — a heading, a list, the
+    // button under it — not the rows of a list, which are `.menu-list`'s.
+    gap: $padding-xl;
+    padding: $padding-xl;
 
-    background: $input-background;
-    border: 1px solid $table-border;
+    background: $input-background-color;
     border-radius: $border-radius;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    // The outline and the shadow are one declaration because they are one
+    // property: a `ring` written separately would replace the drop shadow rather
+    // than joining it, and the menu would lift off the page without an edge.
+    box-shadow:
+        inset 0 0 0 $ring-width $border-color,
+        0 4px 16px $shadow-color;
 }
 
 .context-menu-header {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3em;
+    gap: $text-gap-sm;
     align-items: center;
+
+    // The heading's own glyph — an icon, or the tap picture a meter's menu is
+    // titled with — sized by the line it stands on. The header is already a
+    // centred row with a gap, so the glyph goes straight into it; the span that
+    // used to be wrapped round it was a row nested in a row, there only to say
+    // how tall the thing inside it was.
+    > .icon,
+    > .tap {
+        height: 1.1em;
+    }
 
     > span {
         min-width: 0;
@@ -51,11 +68,61 @@
     }
 }
 
-// The error detail body inside a popover.
+// The rows of a menu, read down. Set tight, because the distance between two
+// choices in one list is not the distance between that list and whatever is
+// under it.
+//
+// The two menus that hold one of these used to wrap their rows in a `column
+// no-gap` — two classes neither of which has ever existed in this stylesheet, so
+// what actually laid them out was the browser's default for a `div`, and the
+// name said the opposite of what a real `.column` would have done.
+.menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xs;
+}
+
+// One row of a menu: a session to join, a language to switch to, a buffer size
+// to ask the graph for. Three files spelled out the same dozen declarations,
+// down to the hover wash and the way the current one is marked — three places
+// for one list to end up looking like three different lists.
+.menu-option {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: $text-gap;
+    min-width: 0;
+
+    padding: $padding-sm $padding;
+    background: transparent;
+    border: 0;
+    border-radius: $border-radius;
+    color: $text-color;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    // Whatever the row is pictured by, sized to the line it sits on.
+    > .icon,
+    > .flag {
+        height: 1.1em;
+    }
+
+    &:hover {
+        background: $hover-background-color;
+    }
+
+    // The one being looked through now. Marked by weight rather than by a fill,
+    // so that hovering another row still reads as the thing under the pointer.
+    &.active {
+        color: $light-text-color;
+        font-weight: bold;
+    }
+}
+
+// The error detail body inside a popover. The paragraphs in it are spaced by the
+// column holding them rather than by a margin under each, which was that spacing
+// stated twice and collapsed nowhere.
 .error-box {
     max-width: 32rem;
-
-    p {
-        margin: 0 0 0.3em;
-    }
 }

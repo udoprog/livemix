@@ -4,11 +4,11 @@
 
 input {
     &[type=checkbox] {
-        border: 1px solid $table-border;
+        border: $ring-width solid $border-color;
     }
 }
 
-// Anything the user types or picks a value in. Sized and bordered to match
+// Anything the user types or picks a value in. Sized and outlined to match
 // `.btn`, so a field and the buttons beside it line up as one row of controls
 // rather than as a text box with buttons glued to it.
 //
@@ -18,35 +18,37 @@ input {
 .input-text, .input-color {
     box-sizing: border-box;
     margin: 0;
-    height: $input-height;
 
-    border: 1px solid $table-border;
+    @include control-height;
+
+    border: 0;
     border-radius: $border-radius;
 
     color: $text-color;
-    background-color: $input-background;
+    background-color: $input-background-color;
     font: inherit;
+
+    // Drawn on the box rather than around it, so taking focus is a change of
+    // colour and not a field that grows a pixel in every direction the moment
+    // it is clicked into.
+    @include ring($border-color);
 
     &:focus {
         outline: none;
-        border-color: $primary-color;
+
+        @include ring($primary-color);
     }
 
     &:disabled {
         opacity: 0.5;
         cursor: default;
     }
-
-    // Fields grow with the buttons they sit beside, so a row stays a row.
-    @include on-mobile {
-        height: $input-height-touch;
-    }
 }
 
 .input-text {
     display: block;
     min-width: 10em;
-    padding: 0 $input-padding;
+    padding: 0 $padding;
 
     // A field holding two or three characters, which would otherwise be given
     // the width of one holding a name.
@@ -60,18 +62,16 @@ input {
 
 // A colour has nothing to type into, so its field is a swatch the height of the
 // ones beside it rather than a text box.
+// Square, so the swatch is the same object whichever screen it is on.
 .input-color {
-    width: $input-height;
-    padding: 2px;
+    padding: $padding-xs;
     cursor: pointer;
 
-    @include on-mobile {
-        width: $input-height-touch;
-    }
+    @include control-height($property: width);
 }
 
 // Form scaffolding: labelled fields, each with an optional hint. Used by every
-// dialog, and by nothing that is specific to one.
+// window that holds a form, and by nothing that is specific to one.
 //
 // The whole form is one grid rather than a stack of independently laid out
 // rows, so the label column is sized by the widest label in the form and every
@@ -85,7 +85,7 @@ input {
     // the weight of its label and the dimming of its hint, not by being set
     // further from it. A grid row cannot be given a margin without knocking
     // its own label out of line with the control beside it.
-    gap: 0.55em 0.75em;
+    gap: $padding $padding-lg;
 }
 
 // A field is a grouping, not a box: its parts are placed in the form's grid so
@@ -107,8 +107,15 @@ input {
     @include helped;
 }
 
-// A hint about the form as a whole rather than about one field.
-.form > .form-hint {
+// Everything in a form that is not a field spans both of its columns: a hint
+// about the whole form, a rule closing one group of fields off from the next, a
+// heading naming the group under it, and anything too wide for the control
+// column — which would widen the label column for every field if it were put in
+// that one instead.
+.form > .form-hint,
+.form > .form-heading,
+.form > .form-rule,
+.form > .form-wide {
     grid-column: 1 / -1;
 }
 
@@ -117,9 +124,40 @@ input {
     color: $heading-color;
 }
 
+// What the fields under it are about. Carries its own explanation the same way a
+// label does, since a group can need one as readily as a field can.
+.form-heading {
+    font-weight: bold;
+    color: $heading-color;
+
+    @include helped;
+}
+
+// The line between two groups of fields. An element rather than a border under
+// the group above: the form's own row gap then holds it clear of both
+// neighbours, where a border needs a padding on one side of it and a margin on
+// the other to sit anywhere but hard against the last field.
+.form-rule {
+    height: $ring-width;
+    background: $border-color;
+}
+
+// A reading rather than a control: a number the eye comes back to, set in
+// figures that hold their width as it moves, so a column of them does not
+// shuffle every time the machine reports. Four classes said exactly this — the
+// DSP window's timings, its counters, its headroom, and the clock page's
+// readings — one per window that had a number to show.
+.form-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+// The dimmed colour a hint is set in is the one the whole application calls
+// `$hint-color`, rather than the body colour scaled down to within a shade of
+// it in this one file.
 .form-hint {
     font-size: 0.8em;
-    color: color.scale($text-color, $lightness: -25%);
+    color: $hint-color;
 }
 
 // The mark that holds a field's explanation. Dimmed until it is wanted: one
@@ -148,15 +186,15 @@ input {
     }
 
     &:focus-visible {
-        outline: 1px solid $primary-color;
-        outline-offset: 1px;
+        outline: $ring-width solid $primary-color;
+        outline-offset: $ring-width;
         border-radius: 50%;
     }
 }
 
 // Positioned by `ui::popover` into the `--pop-*` variables and hidden until
-// then, exactly as the context menu is. It has to clear the dialog it explains,
-// which is the only place one is ever raised from.
+// then, exactly as the context menu is. It sits above every window and every
+// menu, since it is raised from inside one and explains what is under it.
 .form-help-bubble {
     position: fixed;
     z-index: 1200;
@@ -165,8 +203,8 @@ input {
     visibility: hidden;
 
     width: max-content;
-    max-width: min(28rem, calc(100vw - 16px));
-    padding: 0.6em 0.75em;
+    max-width: min(28rem, calc(100vw - #{$padding-xl}));
+    padding: $padding $padding-lg;
 
     // The label it hangs off is bold and set in the heading colour; the
     // sentence inside is neither.
@@ -175,17 +213,19 @@ input {
     color: $text-color;
     cursor: default;
 
-    background: $input-background;
-    border: 1px solid $table-border;
+    background: $input-background-color;
     border-radius: $border-radius;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    // One declaration; see `.context-menu`.
+    box-shadow:
+        inset 0 0 0 $ring-width $border-color,
+        0 4px 16px $shadow-color;
 }
 
 .form-range {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 0.75em;
+    gap: $padding-lg;
 
     &-input {
         flex: 1;
@@ -206,51 +246,49 @@ input {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
-    gap: 0.25em;
+    gap: $padding-sm;
 }
 
-.form-toggle-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-
-    &.row {
-        flex-direction: row;
-    }
-
-    & > :first-child {
-        border-top-left-radius: $border-radius;
-        border-bottom-left-radius: $border-radius;
-    }
-
-    & > :last-child {
-        border-top-right-radius: $border-radius;
-        border-bottom-right-radius: $border-radius;
-    }
-}
-
+// One option of a segmented run; joining them up is `.segmented`'s job and no
+// longer stated here.
+//
+// The outline stays a border rather than becoming a ring, which is the one place
+// in the application that is true: it is the *shape* of the control and never a
+// state — what says an option is chosen is its fill — and two adjacent borders
+// can be collapsed into the single line a segmented control is read as, where
+// two adjacent rings cannot.
 .form-toggle {
     flex: 1;
-    min-height: $input-height;
-    padding: 0 0.75em;
-    border: 1px solid $table-border;
-    background: $input-background;
+    padding: 0 $padding-lg;
+
+    @include control-height($property: min-height);
+
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius;
+    background: $input-background-color;
     color: $text-color;
     cursor: pointer;
     user-select: none;
 
-    &:not(:last-child) {
-        border-right-width: 0;
-    }
-
     &:hover {
-        background: color.scale($input-background, $lightness: 10%);
+        background: color.scale($input-background-color, $lightness: 10%);
     }
 
     &.active {
         background: $primary-color;
         color: $dark-text-color;
     }
+}
+
+// The seam between two of them is one line and not two. This used to be stated
+// for rows alone, which left every *column* of toggles — and a column is what a
+// form draws by default — with a double line between each pair.
+.segmented > .form-toggle:not(:last-child) {
+    border-right-width: 0;
+}
+
+.segmented-column > .form-toggle:not(:last-child) {
+    border-bottom-width: 0;
 }
 
 // A toggle that names a tap point: the glyph for it above its label, so the
@@ -261,8 +299,8 @@ input {
     flex-direction: row;
     align-items: center;
     justify-content: start;
-    gap: 0.25em;
-    padding: 0.5em;
+    gap: $text-gap-sm;
+    padding: $padding;
 
     // The glyph sizes off its own height rather than the button's, which is
     // what `.tap` would otherwise take: a `height: 100%` inside a column flex

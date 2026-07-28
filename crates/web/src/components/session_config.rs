@@ -1,27 +1,30 @@
-//! The dialog behind a session: what it is called, the colours the picker draws
+//! The window behind a session: what it is called, the colours the picker draws
 //! it in, who is in it, and the button that unmakes it.
 //!
 //! A session is configured exactly as a mixer strip is, by the same keyed
-//! values, so this reads like a narrower [`ConfigModal`](super::ConfigModal)
-//! rather than like a settings page of its own. It is opened on any session,
-//! not only the one this client is in: the picker is where sessions are
-//! managed, and you cannot join one to name it if it is somebody else's.
+//! values, so this reads like a narrower [`Config`](super::Config) rather than
+//! like a settings page of its own — and like that window, there is one of it
+//! and it is *aimed*: which session it is naming arrives as a property from the
+//! press that opened it. It is opened on any session, not only the one this
+//! client is in: the picker is where sessions are managed, and you cannot join
+//! one to name it if it is somebody else's.
 
 use api::{Color, ConfigField, ConfigValue, SessionId};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{ColorInput, Modal};
+use crate::components::ColorInput;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
-use crate::ui::Help;
+use crate::ui::{Help, OpenWindows, WindowId};
 
 pub(crate) enum Msg {
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     /// A keystroke in the name field. Held as a draft until it is committed.
     EditName(String),
     /// Commit whatever the name field holds, on blur or on enter.
@@ -36,25 +39,28 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) session_id: SessionId,
-    pub(crate) on_close: Callback<()>,
 }
 
-pub(crate) struct SessionModal {
+pub(crate) struct SessionConfig {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// Held so that removing a session can put this window away, which is the
+    /// one thing here that is about the window rather than about the session.
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     /// What this component watches. Held because dropping a
     /// listener is how you stop watching.
     _sessions: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     /// The name being typed, held until the server is showing it back. See
-    /// [`ConfigModal`](super::ConfigModal): the surface is restated in bulk, so
-    /// a field driven straight from the model would be rewritten mid-word.
+    /// [`Config`](super::Config): the surface is restated in bulk, so a field
+    /// driven straight from the model would be rewritten mid-word.
     name: Option<String>,
     arm_remove: bool,
 }
 
-impl Component for SessionModal {
+impl Component for SessionConfig {
     type Message = Msg;
     type Properties = Props;
 
@@ -66,6 +72,11 @@ impl Component for SessionModal {
 
         let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Changed));
 
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
         let (l10n, _l10n_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
@@ -74,6 +85,8 @@ impl Component for SessionModal {
         Self {
             global,
             _global_handle,
+            open_windows,
+            _open_windows_handle,
             _sessions,
             l10n,
             _l10n_handle,
@@ -106,6 +119,10 @@ impl Component for SessionModal {
                 self.l10n = l10n;
                 true
             }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
             Msg::EditName(name) => {
                 self.name = Some(name);
                 // Uncontrolled while it is being typed in; redrawing it would
@@ -137,10 +154,12 @@ impl Component for SessionModal {
 
                 self.global.remove_session(session_id);
 
-                // Whoever is in it, including possibly us, is moved to the
-                // default session by the server, so there is nothing to do here
-                // but get out of the way.
-                ctx.props().on_close.emit(());
+                // Deleting from here is done with the window, exactly as it is
+                // in the edit window: what it would otherwise leave behind is an
+                // empty panel saying to press a cog. Whoever is in the session,
+                // possibly including us, is moved to the default one by the
+                // server, so there is nothing else to do here.
+                self.open_windows.close(WindowId::Session);
                 false
             }
         }
@@ -178,68 +197,68 @@ impl Component for SessionModal {
             .unwrap_or(0);
 
         html! {
-            <Modal
-                title={self.l10n.text("session-title")}
-                help={self.l10n.text("session-hint")}
-                on_close={ctx.props().on_close.clone()}
-            >
-                <div class="form">
-                    {self.remove_field(ctx, session_id)}
+            <div class="form">
+                // What holds for a session as a whole rather than for any one
+                // field. Inside the form and spanning it, where every other
+                // form-wide note in the application sits: the titlebar the
+                // dialog's title became has nowhere to hang one.
+                <span class="form-hint">{self.l10n.text("session-hint")}</span>
 
-                    <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-name")}</label>
-                        <input
-                            class="input-text"
-                            type="text"
-                            value={name}
-                            data-test="session-name"
-                            {oninput}
-                            {onblur}
-                            {onkeydown} />
-                    </div>
+                {self.remove_field(ctx, session_id)}
 
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-colour")}
-                            <Help text={self.l10n.text("session-colour-hint")} />
-                        </label>
-                        <ColorInput
-                            value={session.style.color}
-                            onchange={ctx.link().callback(Msg::SetColor)}
-                            title={self.l10n.text("session-colour-title")} />
-                    </div>
-
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-text-colour")}
-                            <Help text={self.l10n.text("session-text-colour-hint")} />
-                        </label>
-                        <ColorInput
-                            value={session.style.text_color}
-                            onchange={ctx.link().callback(Msg::SetTextColor)}
-                            title={self.l10n.text("session-text-colour-title")} />
-                    </div>
-
-                    // Who else is in here. A session is the one thing in livemix
-                    // that other people can be inside of, so the dialog that
-                    // configures one says how many are.
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("session-people-label")}
-                            <Help text={self.l10n.text("session-people-hint")} />
-                        </label>
-                        <span class="form-hint session-people">
-                            <span class="icon users" />
-                            <span>{self.l10n.msg("session-people", &args([("count", count)]))}</span>
-                        </span>
-                    </div>
+                <div class="form-field">
+                    <label class="form-label">{self.l10n.text("config-name")}</label>
+                    <input
+                        class="input-text"
+                        type="text"
+                        value={name}
+                        data-test="session-name"
+                        {oninput}
+                        {onblur}
+                        {onkeydown} />
                 </div>
-            </Modal>
+
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-colour")}
+                        <Help text={self.l10n.text("session-colour-hint")} />
+                    </label>
+                    <ColorInput
+                        value={session.style.color}
+                        onchange={ctx.link().callback(Msg::SetColor)}
+                        title={self.l10n.text("session-colour-title")} />
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-text-colour")}
+                        <Help text={self.l10n.text("session-text-colour-hint")} />
+                    </label>
+                    <ColorInput
+                        value={session.style.text_color}
+                        onchange={ctx.link().callback(Msg::SetTextColor)}
+                        title={self.l10n.text("session-text-colour-title")} />
+                </div>
+
+                // Who else is in here. A session is the one thing in livemix
+                // that other people can be inside of, so the window that
+                // configures one says how many are.
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("session-people-label")}
+                        <Help text={self.l10n.text("session-people-hint")} />
+                    </label>
+                    <span class="form-hint session-people">
+                        <span class="icon users" />
+                        <span>{self.l10n.msg("session-people", &args([("count", count)]))}</span>
+                    </span>
+                </div>
+            </div>
         }
     }
 }
 
-impl SessionModal {
+impl SessionConfig {
     /// The name the model currently holds for the session being configured.
     fn name_of(&self, ctx: &Context<Self>) -> Option<String> {
         self.global
@@ -313,7 +332,7 @@ impl SessionModal {
                     {self.l10n.text("session-remove-heading")}
                     <Help text={cascade} />
                 </label>
-                <div class="btn-group">{remove}</div>
+                <div class="segmented">{remove}</div>
                 {armed_cascade}
             </div>
         }

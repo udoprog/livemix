@@ -1,10 +1,15 @@
 @use 'sass:color';
 @use 'variables' as *;
+@use 'mixins' as *;
 
+// The analyzer: a toolbar, the plot, and the list of what is being drawn. One
+// distance between the three, from this column rather than from a margin under
+// each of them.
 .rta {
     position: relative;
     display: flex;
     flex-direction: column;
+    gap: $padding;
     width: 380px;
     max-width: 80vw;
 }
@@ -30,49 +35,21 @@
     align-items: center;
     justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: $padding;
     flex: 0 0 auto;
-    min-height: 2rem;
-    padding: 0.25rem 0;
+
+    @include control-height($property: min-height);
 }
 
 .rta-ballistics {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: $padding-sm;
 }
 
 .rta-ballistics-label {
-    color: color.scale($text-color, $lightness: -35%);
+    color: $hint-color;
     font-size: 0.75rem;
-}
-
-.rta-ballistics-options {
-    display: inline-flex;
-    overflow: hidden;
-    border: 1px solid $table-border;
-    border-radius: $border-radius;
-}
-
-.rta-ballistics-option {
-    padding: 0.2rem 0.45rem;
-    border: 0;
-    border-right: 1px solid $table-border;
-    background: color.scale($input-background, $lightness: -15%);
-    color: $text-color;
-    font: inherit;
-    font-size: 0.72rem;
-    cursor: pointer;
-
-    &:last-child {
-        border-right: 0;
-    }
-
-    &:hover,
-    &.selected {
-        background: color.scale($link-color, $lightness: -30%);
-        color: white;
-    }
 }
 
 .rta-plot-wrap {
@@ -86,7 +63,7 @@
     display: block;
     width: 100%;
     height: 100%;
-    background: color.scale($input-background, $lightness: -40%);
+    background: $plot-background-color;
     border-radius: $border-radius;
 
     // An overlaid equalizer curve is drawn past the edges on purpose — see
@@ -102,14 +79,14 @@
 }
 
 .rta-grid {
-    stroke: rgba(255, 255, 255, 0.12);
+    stroke: $plot-grid-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
 .rta-axis-label {
     position: absolute;
-    color: rgba(255, 255, 255, 0.45);
+    color: $plot-rule-color;
     font-size: 11px;
     line-height: 1;
     white-space: nowrap;
@@ -118,11 +95,11 @@
 }
 
 .rta-db-label {
-    left: 4px;
+    left: $padding-sm;
 }
 
 .rta-axis-label-top {
-    transform: translateY(3px);
+    transform: translateY($padding-xs);
 }
 
 .rta-axis-label-middle {
@@ -130,22 +107,22 @@
 }
 
 .rta-axis-label-bottom {
-    transform: translateY(calc(-100% - 3px));
+    transform: translateY(calc(-100% - #{$padding-xs}));
 }
 
 .rta-frequency-label {
-    bottom: 4px;
+    bottom: $padding-sm;
     transform: translateX(-50%);
 }
 
 .rta-frequency-label-start {
-    transform: translateX(4px);
+    transform: translateX($padding-sm);
 }
 
 // The mirror of it at the other end: the last mark sits at or near the right
 // edge, so a label centred on it hangs outside the plot.
 .rta-frequency-label-end {
-    transform: translateX(calc(-100% - 4px));
+    transform: translateX(calc(-100% - #{$padding-sm}));
 }
 
 .rta-bar {
@@ -153,32 +130,40 @@
 }
 
 .rta-cursor {
-    stroke: rgba(255, 255, 255, 0.55);
+    stroke: $plot-cursor-color;
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
 }
 
+// What the cursor is pointing at, read off the plot it is drawn over. A column,
+// so the frequency and the levels under it are spaced by the box rather than by
+// a margin under the one line that happens to come first.
 .rta-readout {
     position: absolute;
-    right: 8px;
-    bottom: 8px;
+    right: $padding;
+    bottom: $padding;
     max-width: 75%;
-    padding: 0.35em 0.5em;
-    background: rgba(0, 0, 0, 0.65);
-    border: 1px solid $table-border;
+
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xs;
+    padding: $padding-sm $padding;
+
+    background: $scrim-color;
     border-radius: $border-radius;
     font-size: 11px;
     pointer-events: none;
 
+    @include ring($border-color);
+
     &-idle {
-        color: rgba(255, 255, 255, 0.5);
+        color: $plot-rule-color;
         font-style: italic;
     }
 }
 
 .rta-readout-freq {
-    margin-bottom: 0.2em;
     color: $heading-color;
     font-weight: bold;
 }
@@ -186,15 +171,15 @@
 .rta-readout-row {
     display: flex;
     align-items: center;
-    gap: 0.4em;
+    gap: $text-gap-sm;
 }
 
 .rta-swatch {
     display: inline-block;
     flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
+    width: $padding;
+    height: $padding;
+    border-radius: $border-radius-sm;
 }
 
 .rta-readout-name {
@@ -212,30 +197,32 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: rgba(255, 255, 255, 0.5);
+    color: $plot-rule-color;
 }
 
 // What the analyzer is drawing, listed under the plot. The panel keeps standing
 // once its last source is dropped, so this is also where it says it is empty.
+//
+// The room above the rule is the column's gap; the room below it is this one's
+// padding. There is no margin: that was the same distance said a second time.
 .rta-sources {
     display: flex;
     flex-direction: column;
     flex: 0 0 auto;
-    gap: 0.15rem;
-    margin-top: 0.4rem;
-    padding-top: 0.4rem;
-    border-top: 1px solid $table-border;
+    gap: $padding-xs;
+    padding-top: $padding;
+    border-top: $ring-width solid $border-color;
     font-size: 0.75rem;
 }
 
 .rta-sources-empty {
-    color: color.scale($text-color, $lightness: -35%);
+    color: $hint-color;
 }
 
 .rta-source {
     display: flex;
     align-items: center;
-    gap: 0.4em;
+    gap: $text-gap-sm;
     min-width: 0;
 }
 
@@ -252,7 +239,6 @@
     align-items: center;
     justify-content: center;
     flex: none;
-    height: 1.2rem;
     aspect-ratio: 1;
     padding: 0;
     border: 0;
@@ -260,13 +246,15 @@
     background: transparent;
     cursor: pointer;
 
+    @include control-height;
+
     .icon {
-        height: 0.7rem;
-        --icon-color: #{color.scale($text-color, $lightness: -30%)};
+        height: 40%;
+        --icon-color: #{$hint-color};
     }
 
     &:hover {
-        background: rgba(255, 255, 255, 0.12);
+        background: $hover-color;
 
         .icon {
             --icon-color: #{$danger-color};

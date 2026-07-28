@@ -18,6 +18,32 @@ A rule is matched against the properties of a port **and** of the node that owns
 it, taken together, so a rule can name the application and the channel in one
 breath.
 
+## Where a rule lives
+
+One rule per link, and a link is one channel of one livemix port. So a stereo
+port is two sets of rules, patched separately, exactly as its two sides are
+patched separately everywhere else.
+
+They are written in the **rules window**, reached from the button in a links
+window's titlebar. Each rule is a line of text; under it is the error, if the
+line does not parse, and under that the ports it matches *right now* —
+re-evaluated on every keystroke, against the same model and by the same
+`Rule::is_match` the server uses to decide what to connect. A rule that lists
+nothing is not necessarily wrong, since naming a device that is currently
+unplugged is the whole point of writing one, but it is the fastest way to find
+out that a pattern has a typo in it.
+
+A rule can be turned off without being unwritten, and removing it removes every
+link it made.
+
+The patchbay matrix is still there and still ticks one cell at a time: a press
+on an empty cell writes the rule that names exactly that port
+(`node.name = "…" and port.name = "…"`), and a press on a cell it wrote takes it
+away again. A cell reached by a *broader* rule is drawn differently and does not
+untick — what made the connection names other ports too, and quietly deleting or
+narrowing it is not something a checkbox should do. Pressing it opens the rules
+window instead.
+
 ## Where the properties come from
 
 livemix keeps a model of the graph around it — every node, every port, and the
@@ -161,7 +187,8 @@ stored as a tree.
 
 ## The stored form
 
-Rules are stored as JSON, one object per node, tagged by `type`:
+A rule is stored in the `rules` column of `graph_links`, as JSON — one object
+per node of the tree, tagged by `type`:
 
 | `type` | Fields | Written |
 | --- | --- | --- |

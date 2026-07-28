@@ -134,6 +134,31 @@ where
         // config is only needed to seed the shared state.
         drop(config);
 
+        // The timing history from the last run, if there is one. A diagnostic
+        // that started empty on every launch would be blind to exactly the fault
+        // worth catching — a graph that stumbles once every twenty minutes.
+        //
+        // Every failure here is logged and stepped over rather than returned. A
+        // cache that cannot be read is a cache to throw away: the format is
+        // positional, so an older build's bytes will not decode against a
+        // `TimingSample` that has since grown a field, and refusing to start the
+        // mixer over that would be absurd.
+        if let Some(db) = &db {
+            match db.load_cache(api::ConfigField::Timings).await {
+                Ok(Some(value)) => match value.as_blob() {
+                    Some(bytes) => match api::TimingsHistoryEvent::from_storage(bytes) {
+                        Ok(history) => shared.shared().restore_timings_history(history.samples),
+                        Err(error) => {
+                            tracing::warn!("Discarding unreadable timing history: {error}");
+                        }
+                    },
+                    None => tracing::warn!("Cached timing history was not a blob, discarding"),
+                },
+                Ok(None) => {}
+                Err(error) => tracing::warn!("Failed to read cached timing history: {error}"),
+            }
+        }
+
         let mut serve = pin!(crate::web::serve(shared.clone(), autostart, self.listener));
 
         let audio_notify = Arc::new(EventFd::new(0)?);
@@ -258,6 +283,27 @@ where
         if let Some(db) = &db {
             if let Err(error) = db.apply(&client).await {
                 tracing::error!("Failed to persist configuration: {error}");
+            }
+
+            // The history goes out with it, as one blob under one key. Written
+            // here rather than as it accumulates, because a row rewritten once a
+            // second for an hour is a hundred kilobytes of write amplification to
+            // save a diagnostic — and a history lost to a crash is a history
+            // lost, not a mixer that has forgotten a setting.
+            let history = api::TimingsHistoryEvent {
+                samples: client.shared().timings_history(),
+            };
+
+            match history.to_storage() {
+                Ok(bytes) => {
+                    if let Err(error) = db
+                        .store_cache(api::ConfigField::Timings, api::ConfigValue::Blob(bytes))
+                        .await
+                    {
+                        tracing::error!("Failed to persist timing history: {error}");
+                    }
+                }
+                Err(error) => tracing::error!("Failed to encode timing history: {error}"),
             }
         }
 

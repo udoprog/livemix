@@ -116,7 +116,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         html! {
             <button
                 type="button"
-                class={classes!("clock-option", active.then_some("active"))}
+                class={classes!("menu-option", active.then_some("active"))}
                 aria-pressed={active.to_string()}
                 {onclick}
             >
@@ -144,7 +144,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     html! {
         <ContextMenu anchor={props.anchor.clone()} on_close={props.on_close.clone()}>
-            <div class="rows clock-options">
+            <div class="menu-list clock-options">
                 {auto}
                 { for offered }
             </div>
@@ -293,7 +293,7 @@ impl Component for ClockStatus {
             <>
                 <span
                     ref={self.anchor.clone()}
-                    class="item-inline clickable"
+                    class="status-item clickable"
                     {title}
                     aria-haspopup="menu"
                     aria-expanded={open.to_string()}

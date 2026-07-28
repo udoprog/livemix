@@ -365,7 +365,7 @@ impl Component for Config {
                             {self.l10n.text("config-layout")}
                             <Help text={layout_hint} />
                         </label>
-                        <div class="btn-group">
+                        <div class="segmented">
                             <KindSelect value={kind} onchange={onkind} />
                         </div>
                     </div>
@@ -387,7 +387,7 @@ impl Component for Config {
                                 <Help text={self.l10n.text("config-channel-hint")} />
                             </label>
                             <div class="form-options">
-                                <ChannelSelect class="btn btn-channel" value={port.channel} onchange={onchannel} />
+                                <ChannelSelect class="btn" value={port.channel} onchange={onchannel} />
                             </div>
                         </div>
                     }
@@ -543,7 +543,10 @@ impl Component for Config {
         });
 
         html! {
-            <>
+            // A column, so the heading is held off the form by the same gap
+            // everything else on a page is spaced by rather than by a margin of
+            // its own hanging under it.
+            <div class="rows">
                 // What kind of thing is being edited. The titlebar says the
                 // window is the editor; this says what it is currently aimed at,
                 // which used to be the dialog's own title.
@@ -557,7 +560,7 @@ impl Component for Config {
                     {rides_field}
                     {dcas_field}
                 </div>
-            </>
+            </div>
         }
     }
 }
@@ -893,7 +896,7 @@ pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion
     };
 
     html! {
-        <div class="form-toggle-group">
+        <div class="segmented-column">
             { for Insertion::ALL.iter().copied().map(button) }
         </div>
     }
@@ -916,7 +919,7 @@ pub(crate) fn fader_toggle(current: Insertion, on_change: Callback<Insertion>) -
     };
 
     html! {
-        <div class="form-toggle-group">
+        <div class="segmented-column">
             { for Insertion::CHAINS.iter().copied().map(button) }
         </div>
     }

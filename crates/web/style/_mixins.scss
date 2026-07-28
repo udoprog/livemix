@@ -7,15 +7,23 @@
     }
 }
 
-@mixin on-desktop {
-    @media screen and (min-width: $desktop) {
-        @content;
-    }
-}
+// The height a control stands at, and the taller one it takes where a finger is
+// doing the pointing.
+//
+// One mixin rather than a height per component, because a row of controls is
+// only a row while they agree: a button, the field beside it and the toggle
+// after that are read across, and one of them an em shorter than its neighbours
+// reads as a mistake rather than as a smaller control. It is also the only way
+// the touch size cannot be forgotten — it used to be spelled out beside two of
+// these and omitted from the other nine.
+//
+// `min-height` for anything that has to be able to grow: a control holding two
+// lines is still a control, and a fixed height would clip it.
+@mixin control-height($property: height) {
+    #{$property}: $input-height;
 
-@mixin on-desktop-wide {
-    @media screen and (min-width: $desktop-wide) {
-        @content;
+    @include on-mobile {
+        #{$property}: $input-height-touch;
     }
 }
 
@@ -25,19 +33,70 @@
 @mixin helped {
     display: flex;
     align-items: center;
-    gap: 0.3em;
+    gap: $text-gap-sm;
 }
 
-@mixin block-margin($margin) {
-    margin-bottom: $margin;
-    margin-top: $margin;
-    
-    &:first-child {
-        margin-top: 0 !important;
-    }
-    
-    &:last-child {
-        margin-bottom: 0 !important;
+// A line drawn *on* a box rather than around it.
+//
+// Every corner in this application is rounded, and a border on a rounded box is
+// the one thing that must never mark a state: the stroke is mitred at each
+// corner, so it thickens exactly where the eye is drawn, and turning it on for a
+// hover or a selection reflows everything inside the box by its width. An inset
+// shadow is painted against the padding box, so it follows the radius exactly,
+// costs no layout, and can be swapped for another colour without anything
+// moving.
+//
+// This is what a resting outline is drawn with as well, not only a highlight —
+// so that lighting one up is a change of colour rather than a change of
+// technique.
+@mixin ring($color, $width: $ring-width) {
+    box-shadow: inset 0 0 0 $width $color;
+}
+
+// The same line, dashed: somewhere a thing can be *put* rather than something
+// that is there. A shadow cannot be dashed, so this is an outline pulled back
+// inside its own edge — which is the one other stroke that follows a radius —
+// and the offset is what keeps it off the neighbours in a run.
+@mixin dashed-ring($color, $width: $ring-width) {
+    outline: $width dashed $color;
+    outline-offset: -$width;
+}
+
+// A run of controls joined into one: a button group, a row of tabs, a segmented
+// toggle. Only the ends of the run are rounded, so what is between them reads as
+// one control divided rather than as several sitting in a row.
+//
+// The members keep their own radius and this takes the inner corners off them,
+// rather than the members being square and this putting corners back on the
+// ends. That way a control is the same control in a group or out of one, and
+// there is nothing to restore when it is used alone.
+@mixin segmented($vertical: false) {
+    display: flex;
+
+    @if $vertical {
+        flex-direction: column;
+
+        > :not(:first-child) {
+            border-top-left-radius: 0;
+            border-top-right-radius: 0;
+        }
+
+        > :not(:last-child) {
+            border-bottom-left-radius: 0;
+            border-bottom-right-radius: 0;
+        }
+    } @else {
+        flex-direction: row;
+
+        > :not(:first-child) {
+            border-top-left-radius: 0;
+            border-bottom-left-radius: 0;
+        }
+
+        > :not(:last-child) {
+            border-top-right-radius: 0;
+            border-bottom-right-radius: 0;
+        }
     }
 }
 
@@ -55,7 +114,7 @@ $variants: (
     color: $color;
 
     &.active {
-        color: $alternate-color;
+        color: $dark-text-color;
         background-color: color.scale($color, $lightness: 20%);
     }
 }
@@ -98,6 +157,6 @@ $variants: (
 // uncoloured strip still reads as a strip rather than disappearing into
 // whatever it is drawn on.
 @mixin port-colour {
-    background-color: var(--port-color, #{$input-background});
+    background-color: var(--port-color, #{$input-background-color});
     color: var(--port-text-color, inherit);
 }

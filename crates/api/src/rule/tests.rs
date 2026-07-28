@@ -327,18 +327,24 @@ fn a_stored_rule_that_cannot_be_read_is_an_error_rather_than_a_rule_that_matches
 
 #[test]
 fn an_error_names_the_text_it_is_about() {
-    let input = r#"a ~ "[""#;
-    let error = error(input);
+    // Each case in its own scope: the helper and the error it answers with want
+    // the same name, and a `let` would take it from the next case.
+    {
+        let input = r#"a ~ "[""#;
+        let found = error(input);
 
-    assert_eq!(error.span(), Span::new(4, 7));
-    assert_eq!(error.span().text(input), Some(r#""[""#));
-    assert!(matches!(error.kind(), RuleErrorKind::InvalidPattern(_)));
+        assert_eq!(found.span(), Span::new(4, 7));
+        assert_eq!(found.span().text(input), Some(r#""[""#));
+        assert!(matches!(found.kind(), RuleErrorKind::InvalidPattern(_)));
+    }
 
-    let input = r#"a = "unterminated"#;
-    let error = error(input);
+    {
+        let input = r#"a = "unterminated"#;
+        let found = error(input);
 
-    assert_eq!(error.kind(), &RuleErrorKind::UnterminatedString);
-    assert_eq!(error.span(), Span::new(4, input.len()));
+        assert_eq!(found.kind(), &RuleErrorKind::UnterminatedString);
+        assert_eq!(found.span(), Span::new(4, input.len()));
+    }
 
     let input = r#"a = "\q""#;
     let error = error(input);

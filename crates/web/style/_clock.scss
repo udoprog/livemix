@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // The buffer size beside the toolbar's clock icon. A reading, unlike the glitch
 // count sitting next to it, so it carries the weight of the icon it belongs to
@@ -9,77 +10,43 @@
 }
 
 // The graph clock page leads with what the graph is actually running, and only
-// then offers what livemix should ask of it. The readings are ruled off from the
-// controls below them because the difference matters: a wanted quantum that has
-// not been applied must not read as the one in force.
-//
-// It spans both of the form's columns: the readings name themselves, so they
-// have no business in its label column.
-.clock-readings {
-    grid-column: 1 / -1;
-    gap: 0.2em;
-    padding-bottom: 0.55em;
-    border-bottom: 1px solid $table-border;
-
-    .clock-value {
-        font-variant-numeric: tabular-nums;
-        font-weight: 600;
-    }
-}
+// then offers what livemix should ask of it — as fields of the page's own form
+// followed by a `.form-rule`, rather than as a block that padded itself and drew
+// its own border. A reading and a setting are the same shape, so they line up in
+// the same two columns.
 
 // The buffer size, shown as what is wanted rather than as ten sizes across the
-// dialog: a row of ten numbers has to shrink to fit, and a number too small to
-// aim at is not a choice. The rest are in the menu this opens.
-.clock-select {
+// status bar: a row of ten numbers has to shrink to fit, and a number too small
+// to aim at is not a choice. The rest are in the menu this opens.
+//
+// `.btn.` for the same reason `.btn.plugin-pick` is: `.btn` centres what is in
+// it and is emitted after every module, so a bare `.clock-select` asking for
+// `space-between` ties with it and loses — which is what had the size and the
+// caret bunched in the middle of a button sized to hold them apart.
+.btn.clock-select {
     justify-content: space-between;
-    gap: 0.5em;
 
-    border: 1px solid $table-border;
-    background-color: $input-background;
+    background-color: $input-background-color;
     color: $text-color;
     cursor: pointer;
 
+    @include ring($border-color);
+
     > .icon {
         height: 1em;
-        width: 1em;
     }
 }
 
-// A menu of sizes, laid out tight like a menu rather than spaced like a form.
+// A menu of sizes. Its rows are `.menu-option`s like every other menu's, so all
+// that is left here is how wide the list stands — without which a menu of
+// two-digit sizes and a menu of four-digit ones are two different menus.
 .clock-options {
-    gap: 0;
     min-width: 12rem;
+}
 
-    .clock-option {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: 0.75em;
-
-        padding: 0.3em 0.5em;
-        background: transparent;
-        border: 0;
-        border-radius: $border-radius;
-        color: $text-color;
-        font: inherit;
-        text-align: left;
-        cursor: pointer;
-
-        // The latency is what a size is chosen for, but it is the size that is
-        // being picked, so it reads as an annotation rather than as a second
-        // column of equals.
-        .clock-option-latency {
-            font-variant-numeric: tabular-nums;
-            opacity: 0.7;
-        }
-
-        &:hover {
-            background: $alternate-color;
-        }
-
-        &.active {
-            color: $light-text-color;
-            font-weight: bold;
-        }
-    }
+// The latency is what a size is chosen for, but it is the size that is being
+// picked, so it reads as an annotation rather than as a second column of equals.
+.clock-option-latency {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
 }

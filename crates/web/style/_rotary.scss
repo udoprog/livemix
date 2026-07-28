@@ -1,5 +1,6 @@
 @use 'sass:color';
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // A knob whose angle is its value.
 //
@@ -12,8 +13,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.1em;
-    padding: 0.2em 0.125em;
+    gap: $text-gap-xs;
+    padding: $padding-sm $padding-xs;
     font-size: $font-size-sm;
     cursor: ns-resize;
     user-select: none;
@@ -39,6 +40,10 @@
     }
 }
 
+// Sized as artwork rather than as a control, like the fader it sits above: what
+// a knob is read by is the angle of its pointer against the arc behind it, and
+// two of them share the width of a 64px strip. A dial at a control's height
+// would leave the pair of them with nothing between and push the fader down.
 .rotary-dial {
     position: relative;
     width: 1.9em;
@@ -47,16 +52,16 @@
     background:
         radial-gradient(
             closest-side,
-            color.scale($input-background, $lightness: 25%) 68%,
+            color.scale($input-background-color, $lightness: 25%) 68%,
             transparent 69%
         ),
         conic-gradient(
             from 180deg,
-            color.scale($input-background, $lightness: -30%) 0deg,
-            color.scale($input-background, $lightness: -30%) 45deg,
+            color.scale($input-background-color, $lightness: -30%) 0deg,
+            color.scale($input-background-color, $lightness: -30%) 45deg,
             var(--rotary-color) 45deg,
             var(--rotary-color) 315deg,
-            color.scale($input-background, $lightness: -30%) 315deg
+            color.scale($input-background-color, $lightness: -30%) 315deg
         );
     // The ring is only as bright as the knob is far from its detent, so a
     // centred knob is a plain dial and a maxed one glows.
@@ -71,8 +76,8 @@
     top: 12%;
     width: 2px;
     height: 34%;
-    margin-left: -1px;
-    border-radius: 1px;
+    margin-left: -$ring-width;
+    border-radius: $border-radius-sm;
     background: $text-color;
     transform-origin: 50% 147%;
     transform: rotate(var(--rotary-turn, 0deg));
@@ -96,22 +101,23 @@
 .rotary-bubble {
     position: absolute;
     left: 50%;
-    bottom: calc(100% + 0.25em);
+    bottom: calc(100% + #{$text-gap-sm});
     transform: translateX(-50%);
     z-index: 20;
 
     opacity: 0;
     transition: opacity 80ms ease;
 
-    padding: 0.15em 0.45em;
+    padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
-    border: 1px solid $table-border;
-    background: rgba(0, 0, 0, 0.85);
+    background: $scrim-color;
     color: $text-color;
     font-weight: bold;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: none;
+
+    @include ring($border-color);
 }
 
 .rotary:hover > .rotary-bubble,

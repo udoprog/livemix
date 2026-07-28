@@ -1,5 +1,6 @@
 @use 'sass:color';
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // A dock: a column of the workspace row that holds docked panels and collapses
 // to nothing when empty. There are three; the two sides are each given a share
@@ -14,7 +15,7 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: $workspace-gap;
+    gap: $padding;
     min-width: 0;
     min-height: 0;
     max-width: 100vw;
@@ -61,10 +62,10 @@
     // belongs to the workspace, so an outline standing off from it would be
     // claiming less ground than the drop actually takes.
     &-targeted {
-        min-width: min(20rem, calc(100vw - 1rem));
+        min-width: min(20rem, calc(100vw - #{$padding-xl}));
         min-height: 5rem;
-        outline: 1px dashed rgba($primary-color, 0.55);
-        outline-offset: -1px;
+
+        @include dashed-ring(rgba($primary-color, 0.55));
     }
 
     // A dock holding nothing previews a drop over the workspace rather than in
@@ -97,11 +98,12 @@
     &-drop-slot {
         flex: 0 0 128px;
         width: 100%;
-        border: 1px dashed $primary-color;
         border-radius: $border-radius;
         background: rgba($primary-color, 0.3);
-        box-shadow: 0 0 0.5rem rgba($primary-color, 0.75);
+        box-shadow: 0 0 $padding rgba($primary-color, 0.75);
         pointer-events: none;
+
+        @include dashed-ring($primary-color);
     }
 }
 
@@ -113,7 +115,7 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: $input-background;
+    background: $input-background-color;
     overflow: hidden;
 
     // Chrome is for windows that are over something. A docked panel is not: it
@@ -123,17 +125,23 @@
         // Positioned against the viewport; left/top are set inline as the user
         // drags. Sits above the dock and page content.
         position: fixed;
-        min-width: min(22rem, calc(100vw - 2rem));
+        min-width: min(22rem, calc(100vw - #{$padding-xl * 2}));
         min-height: 12rem;
         max-width: 100vw;
         max-height: 100vh;
-        border: 1px solid $table-border;
         border-radius: $border-radius;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+        // One declaration; see `.context-menu`. The edge is drawn on the panel
+        // rather than around it, so a floating window is exactly as big as a
+        // docked one holding the same thing.
+        box-shadow:
+            inset 0 0 0 $ring-width $border-color,
+            0 2px 8px $shadow-color;
 
         > .window-title {
-            background: color.scale($input-background, $lightness: -25%);
-            border-bottom: 1px solid $table-border;
+            background: color.scale($input-background-color, $lightness: -25%);
+            // A rule *across* the panel rather than around it: it separates two
+            // things stacked in a box, and nothing about it meets a corner.
+            border-bottom: $ring-width solid $border-color;
         }
     }
 
@@ -142,9 +150,8 @@
     }
 
     // Over the whole workspace, above every other window but below the menus
-    // and dialogs that are opened from one. Positioned against the workspace
-    // row rather than the viewport, so it covers the surface and not the status
-    // bar above it.
+    // opened from one. Positioned against the workspace row rather than the
+    // viewport, so it covers the surface and not the status bar above it.
     &-maximized {
         position: absolute;
         inset: 0;
@@ -153,7 +160,7 @@
 
     &-minimized {
         width: 100%;
-        min-width: min(20rem, calc(100vw - 1rem));
+        min-width: min(20rem, calc(100vw - #{$padding-xl}));
 
         .window-title {
             border-bottom: 0;
@@ -165,8 +172,8 @@
 .window-title {
     display: flex;
     align-items: center;
-    gap: 0.5em;
-    padding: 0.25em 0.5em;
+    gap: $text-gap;
+    padding: $padding-sm $padding;
     font-weight: bold;
     user-select: none;
     cursor: grab;
@@ -180,27 +187,27 @@
 .window-actions {
     display: flex;
     align-items: center;
-    gap: 0.25em;
+    gap: $text-gap-sm;
 }
 
 .window-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.5em;
-    height: 1.5em;
     border-radius: $border-radius;
     cursor: pointer;
     opacity: 0.7;
 
+    @include control-height;
+    @include control-height($property: width);
+
     .icon {
-        width: 1em;
-        height: 1em;
+        height: 50%;
     }
 
     &:hover {
         opacity: 1;
-        background: rgba(255, 255, 255, 0.1);
+        background: $hover-color;
     }
 
     // A titlebar button that is not an action but a state: the mixer's Edit
@@ -224,16 +231,16 @@
     // so that what is on a corner is the corner's own handle.
     &.window-resize-north,
     &.window-resize-south {
-        left: 0.45rem;
-        right: 0.45rem;
-        height: 0.55rem;
+        left: $padding;
+        right: $padding;
+        height: $padding;
     }
 
     &.window-resize-west,
     &.window-resize-east {
-        top: 0.45rem;
-        bottom: 0.45rem;
-        width: 0.55rem;
+        top: $padding;
+        bottom: $padding;
+        width: $padding;
     }
 
     // A corner is a square, and bigger than an edge is thick: it is the smallest
@@ -242,8 +249,8 @@
     &.window-resize-north-east,
     &.window-resize-south-west,
     &.window-resize-south-east {
-        width: 0.8rem;
-        height: 0.8rem;
+        width: $padding-lg;
+        height: $padding-lg;
     }
 }
 
@@ -295,7 +302,7 @@ $resize-cursors: (
 .window-body {
     flex: 1 1 auto;
     min-height: 0;
-    padding: 0.5em;
+    padding: $padding;
     overflow: auto;
 }
 
@@ -309,7 +316,8 @@ $resize-cursors: (
 .window-drag-catcher {
     position: fixed;
     inset: 0;
-    // Above every floating panel, below modal dialogs.
+    // Above every floating panel and every menu: while a window is being
+    // dragged, nothing else is being aimed at.
     z-index: 1050;
     cursor: grabbing;
     background: transparent;

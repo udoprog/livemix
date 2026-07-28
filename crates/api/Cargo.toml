@@ -12,7 +12,10 @@ yew = ["dep:yew", "dep:implicit-clone"]
 iso639 = { path = "../iso639" }
 iso3166 = { path = "../iso3166" }
 locales = { path = "../locales" }
-musli = { version = "0.0.149" }
+# `storage` for the cache: the timing history is written to the database as one
+# blob, and storage is the format to do that in — compact, and positional rather
+# than self-describing, which is right for something only this build reads back.
+musli = { version = "0.0.149", features = ["storage"] }
 musli-web = { version = "0.4.4", features = ["api"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

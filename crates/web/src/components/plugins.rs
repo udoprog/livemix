@@ -1071,7 +1071,7 @@ impl Plugins {
                 <button
                     type="button"
                     class={classes!(
-                        "eq-section",
+                        "chip",
                         (section == selected).then_some("selected"),
                         (!plugin.flag(section.enabled())).then_some("bypassed"),
                     )}
@@ -1086,7 +1086,7 @@ impl Plugins {
             let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id, None));
 
             html! {
-                <button type="button" class="eq-section eq-add" {onclick} title={self.l10n.text("eq-add-band")}>
+                <button type="button" class="chip chip-dashed" {onclick} title={self.l10n.text("eq-add-band")}>
                     {"+ Band"}
                 </button>
             }
@@ -1134,7 +1134,7 @@ impl Plugins {
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
                 />
 
-                <div class="eq-sections">
+                <div class="chips">
                     { for sections }
                     {add}
                 </div>
@@ -1284,7 +1284,7 @@ impl Plugins {
                     <div class="context-menu-header">
                         {self.l10n.text("fx-sidechain-tap")}
                     </div>
-                    <div class="form-toggle-group">
+                    <div class="segmented-column">
                         { for Insertion::ALL.iter().copied().map(button) }
                     </div>
                 </>

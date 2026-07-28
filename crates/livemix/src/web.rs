@@ -383,9 +383,7 @@ async fn handler(
                             port: gl.port,
                             channel: gl.channel,
                             direction: gl.direction,
-                            node_name: gl.node_name.clone(),
-                            port_name: gl.port_name.clone(),
-                            object_path: gl.object_path.clone(),
+                            rule: gl.rule.clone(),
                             enabled: gl.enabled,
                         },
                     ))?;
@@ -421,8 +419,10 @@ async fn handler(
                         .iter()
                         .map(|rl| api::RuntimeLink {
                             graph_link: rl.graph_link,
-                            node_id: rl.node_id,
+                            node: rl.node,
                             node_label: rl.node_label.clone(),
+                            port: rl.port,
+                            port_name: rl.port_name.clone(),
                             active: rl.active,
                         })
                         .collect();
@@ -839,6 +839,16 @@ async fn handler(
         let mut last_autostart = autostart_event(autostart.as_ref()).await;
         server.broadcast(api::StateEvent::AutostartUpdated(last_autostart))?;
 
+        // The whole history, once. Every client gets the same hour — including
+        // the part restored from the last run — so a browser opened just now and
+        // one that has been up all day draw the same chart. After this each
+        // client appends the per-second window it is already being sent, because
+        // restating an hour once a second to say that one second has passed is
+        // the same hundred kilobytes over and over.
+        server.broadcast(api::StateEvent::TimingsHistory(api::TimingsHistoryEvent {
+            samples: client.shared().timings_history(),
+        }))?;
+
         server.broadcast(api::StateEvent::Started)?;
 
         let mut samples = Vec::new();
@@ -856,6 +866,7 @@ async fn handler(
 
                     server.broadcast(api::StateEvent::TimingsUpdated(api::TimingsEvent {
                         sum: t.sum,
+                        sum_squares: t.sum_squares,
                         count: t.count,
                         min: t.min,
                         max: t.max,
@@ -1536,13 +1547,15 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_graph_link(
-                    request.port,
-                    request.channel,
-                    request.node_name,
-                    request.port_name,
-                    request.object_path,
-                );
+                shared.add_graph_link(request.port, request.channel, request.rule);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetGraphLinkRule => {
+                let Some(request) = incoming.read::<api::SetGraphLinkRuleRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_graph_link_rule(request.id, request.rule);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveGraphLink => {

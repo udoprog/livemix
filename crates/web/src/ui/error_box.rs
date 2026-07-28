@@ -24,7 +24,7 @@ pub(crate) fn ErrorBox(props: &Props) -> Html {
     let causes = props.error.sources().skip(1);
 
     html! {
-        <div class="columns gap error-box">
+        <div class="columns error-box">
             <div class="rows fill">
                 <p>{head}</p>
                 { for causes.map(|e| html! { <p>{e.to_string()}</p> }) }

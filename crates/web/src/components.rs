@@ -48,8 +48,11 @@ pub(crate) use self::plugins::Plugins;
 mod dcas;
 pub(crate) use self::dcas::{DcaRides, Dcas};
 
-mod modal;
-pub(crate) use self::modal::Modal;
+mod rules;
+pub(crate) use self::rules::Rules;
+
+mod inspector;
+pub(crate) use self::inspector::Inspector;
 
 mod config;
 pub(crate) use self::config::{Config, ConfigTarget, fader_toggle, insertion_toggle, tap_glyph};
@@ -60,8 +63,8 @@ pub(crate) use self::clock::ClockStatus;
 mod settings;
 pub(crate) use self::settings::{Settings, SettingsTab};
 
-mod dsp_modal;
-pub(crate) use self::dsp_modal::{Band, DspModal, Load};
+mod dsp;
+pub(crate) use self::dsp::{Band, Dsp, Load};
 
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
@@ -72,5 +75,5 @@ pub(crate) use self::channel_select::ChannelSelect;
 mod color_input;
 pub(crate) use self::color_input::ColorInput;
 
-mod session_modal;
-pub(crate) use self::session_modal::SessionModal;
+mod session_config;
+pub(crate) use self::session_config::SessionConfig;

@@ -238,7 +238,13 @@ api::define! {
 
     pub type AddGraphLink;
     impl Endpoint for AddGraphLink {
-        impl<'de> Request for AddGraphLinkRequest<'de>;
+        impl Request for AddGraphLinkRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetGraphLinkRule;
+    impl Endpoint for SetGraphLinkRule {
+        impl Request for SetGraphLinkRuleRequest;
         type Response<'de> = Empty;
     }
 
@@ -815,6 +821,14 @@ pub enum ConfigValue {
     /// Text. No builtin plugin uses one yet; it exists so an `ANY` column that
     /// holds text still round-trips instead of failing the load.
     Text(String),
+    /// Opaque bytes, for a key whose value is a structure rather than a reading:
+    /// the cached timing history is one `musli::storage` payload under one key.
+    ///
+    /// Deliberately not interpreted here. What the bytes mean is the key's
+    /// business, exactly as it is for an integer — this type's job is that a
+    /// value keeps the storage class it was written with, and a blob written to
+    /// an `ANY` column has to read back as one rather than failing the load.
+    Blob(Vec<u8>),
 }
 
 impl ConfigValue {
@@ -823,7 +837,7 @@ impl ConfigValue {
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Self::Int(n) => Some(*n),
-            Self::Float(..) | Self::Text(..) => None,
+            Self::Float(..) | Self::Text(..) | Self::Blob(..) => None,
         }
     }
 
@@ -834,7 +848,7 @@ impl ConfigValue {
         match self {
             Self::Float(n) => Some(*n),
             Self::Int(n) => Some(*n as f64),
-            Self::Text(..) => None,
+            Self::Text(..) | Self::Blob(..) => None,
         }
     }
 
@@ -849,7 +863,16 @@ impl ConfigValue {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::Text(s) => Some(s.as_str()),
-            Self::Int(..) | Self::Float(..) => None,
+            Self::Int(..) | Self::Float(..) | Self::Blob(..) => None,
+        }
+    }
+
+    /// The value as bytes, if it is a blob.
+    #[inline]
+    pub fn as_blob(&self) -> Option<&[u8]> {
+        match self {
+            Self::Blob(bytes) => Some(bytes.as_slice()),
+            Self::Int(..) | Self::Float(..) | Self::Text(..) => None,
         }
     }
 }
@@ -860,6 +883,9 @@ impl fmt::Display for ConfigValue {
             Self::Int(n) => write!(f, "{n}"),
             Self::Float(n) => write!(f, "{n}"),
             Self::Text(s) => f.write_str(s),
+            // How many bytes, not which: a blob is a structure under one key and
+            // spelling it out would be pages of hex in a log line.
+            Self::Blob(bytes) => write!(f, "<{} bytes>", bytes.len()),
         }
     }
 }
@@ -888,9 +914,13 @@ impl ::sqll::FromColumn<'_> for ConfigValue {
             return Ok(ConfigValue::Text(s.to_owned()));
         }
 
+        if let Some(bytes) = value.as_blob() {
+            return Ok(ConfigValue::Blob(bytes.to_vec()));
+        }
+
         Err(::sqll::Error::new(
             ::sqll::Code::MISMATCH,
-            "a configuration value must be an integer, real or text",
+            "a configuration value must be an integer, real, text or blob",
         ))
     }
 }
@@ -902,6 +932,7 @@ impl ::sqll::BindValue for ConfigValue {
             ConfigValue::Int(n) => n.bind_value(stmt, index),
             ConfigValue::Float(n) => n.bind_value(stmt, index),
             ConfigValue::Text(s) => s.as_str().bind_value(stmt, index),
+            ConfigValue::Blob(bytes) => bytes.as_slice().bind_value(stmt, index),
         }
     }
 }
@@ -917,6 +948,21 @@ pub enum Direction {
 }
 
 impl Direction {
+    /// The direction something facing this one has.
+    ///
+    /// A livemix input is fed by a graph *output*, and a livemix output feeds a
+    /// graph *input*. Stated once because both the server, when it decides what
+    /// a link may reach, and every surface that lists what it reaches have to
+    /// agree about it — and a rule broad enough to name a whole node names both
+    /// sides of it.
+    #[inline]
+    pub fn opposite(self) -> Self {
+        match self {
+            Direction::Input => Direction::Output,
+            Direction::Output => Direction::Input,
+        }
+    }
+
     /// Basis to use for port name.
     #[inline]
     pub fn port_name(&self) -> &'static str {
@@ -2856,12 +2902,155 @@ pub struct BusesOrderedEvent {
     pub orders: Vec<(BusId, u32)>,
 }
 
+/// One published window of cycle timings, as accumulated rather than as
+/// averaged.
+///
+/// The raw accumulators are what travel and what is stored, never a finished
+/// average and deviation, because these five numbers **merge**: two adjacent
+/// windows combine by taking the smaller `min`, the larger `max` and the sums of
+/// the rest, and the average and the deviation of the pair then come out exact.
+///
+/// That is the whole reason the chart can zoom. Merging bars is not averaging
+/// averages — which is a different number, and wrong in precisely the case the
+/// chart is read for: one slow cycle in an otherwise quiet minute survives a
+/// merge as the merged window's `max`, where an average of averages would bury
+/// it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct TimingSample {
+    /// The sum of every cycle measured in the window.
+    pub sum: u64,
+    /// The sum of each of those cycles squared; see [`TimingSample::deviation`].
+    pub sum_squares: u64,
+    /// How many cycles were measured.
+    pub count: u64,
+    /// The fastest cycle in the window.
+    pub min: u64,
+    /// The slowest cycle in the window, which is what a window is judged by: the
+    /// graph waits for nobody, so one late cycle is a glitch however quiet the
+    /// rest of the second was.
+    pub max: u64,
+}
+
+impl TimingSample {
+    /// Whether anything was measured. A window of zeroes is not a machine with
+    /// nothing to do, it is a machine that has not reported.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// Fold another window into this one, giving the window that spans both.
+    ///
+    /// Exact, not approximate — which is the property the whole chart rests on.
+    #[inline]
+    pub fn merge(&mut self, other: &TimingSample) {
+        if other.is_empty() {
+            return;
+        }
+
+        // An empty window has a `min` of zero, which would win every comparison
+        // and report a fastest cycle that was never measured.
+        if self.is_empty() {
+            *self = *other;
+            return;
+        }
+
+        self.sum = self.sum.saturating_add(other.sum);
+        self.sum_squares = self.sum_squares.saturating_add(other.sum_squares);
+        self.count = self.count.saturating_add(other.count);
+        self.min = self.min.min(other.min);
+        self.max = self.max.max(other.max);
+    }
+
+    /// The mean cycle across the window.
+    #[inline]
+    pub fn average(&self) -> u64 {
+        if self.count == 0 {
+            return 0;
+        }
+
+        self.sum / self.count
+    }
+
+    /// How far a typical cycle in the window sat from its average.
+    ///
+    /// The reading that says whether an average is worth trusting: a graph whose
+    /// cycles all take much the same time and one that alternates between idle
+    /// and nearly-late have the same average and are not the same machine to mix
+    /// on, and it is the second that is about to glitch.
+    ///
+    /// Worked out in floating point rather than in integers, because
+    /// `E[x^2] - E[x]^2` subtracts two nearly equal numbers whenever the spread
+    /// is small — the common case — and in `u64` that borrows below zero and
+    /// wraps. Clamped at zero for the same reason: with the terms this close,
+    /// rounding alone can put a variance that is really zero a hair under it.
+    #[inline]
+    pub fn deviation(&self) -> u64 {
+        if self.count == 0 {
+            return 0;
+        }
+
+        let count = self.count as f64;
+        let mean = self.sum as f64 / count;
+        let variance = (self.sum_squares as f64 / count) - (mean * mean);
+        variance.max(0.0).sqrt() as u64
+    }
+}
+
+/// Every window the server is still keeping, oldest first.
+///
+/// Sent whole when a client connects and never again: the per-second
+/// [`TimingsEvent`] is one more window, which each client appends to the copy it
+/// was handed. Restating an hour of history once a second would be the same
+/// hundred kilobytes over and over to say that one second had passed.
+///
+/// This is also exactly what is written to the `cache` table on the way out, so
+/// the history survives a restart rather than starting from nothing every time
+/// livemix is launched.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct TimingsHistoryEvent {
+    /// Oldest first, so appending is a push and the newest is the last.
+    pub samples: Vec<TimingSample>,
+}
+
+impl TimingsHistoryEvent {
+    /// Encode for the `cache` table.
+    ///
+    /// `musli::storage` rather than the JSON every `config` row is written in:
+    /// this is an hour of numbers that nobody edits by hand and only this build
+    /// reads back, so the compact positional format is the right one, and the
+    /// column it lands in is `ANY` precisely so a blob can be stored beside the
+    /// text and integers the other keys use.
+    ///
+    /// The format is positional, so a field added to [`TimingSample`] will not
+    /// read against bytes written by an older build. That is why
+    /// [`Self::from_storage`] is allowed to fail and why the caller treats a
+    /// failure as "no history yet" rather than as an error: a cache that cannot
+    /// be read is a cache to throw away, not a startup to abort.
+    pub fn to_storage(&self) -> Result<Vec<u8>, musli::storage::Error> {
+        musli::storage::to_vec(self)
+    }
+
+    /// Decode what [`Self::to_storage`] wrote.
+    pub fn from_storage(bytes: &[u8]) -> Result<Self, musli::storage::Error> {
+        musli::storage::from_slice(bytes)
+    }
+}
+
 /// An event emitted to provide diagnostics to the connected client about the
 /// state of the DSP by how long it takes to process audio samples.
 #[derive(Debug, Encode, Decode)]
 pub struct TimingsEvent {
     /// The sum of samples.
     pub sum: u64,
+    /// The sum of each sample squared.
+    ///
+    /// Published rather than a finished deviation, exactly as `sum` is published
+    /// rather than an average: with `count` beside them these three are the whole
+    /// of what any spread can be worked out from, and a reader wanting the
+    /// variance has `sum_squares / count - (sum / count)^2` without the server
+    /// having to guess which of the two forms it wanted.
+    pub sum_squares: u64,
     /// The number of samples.
     pub count: u64,
     /// The minimum timing.
@@ -3769,17 +3958,27 @@ pub struct PluginLevels {
 
 /// Add a persistent link between a livemix port and an external PipeWire port.
 #[derive(Debug, Encode, Decode)]
-pub struct AddGraphLinkRequest<'de> {
+pub struct AddGraphLinkRequest {
     /// The livemix port to link.
     pub port: PortId,
     /// Which channel of that port to link; `0` for a mono port.
     pub channel: u32,
-    /// The `node.name` of the external endpoint.
-    pub node_name: &'de str,
-    /// The `port.name` of the external endpoint.
-    pub port_name: &'de str,
-    /// The `object.path` of the external endpoint, for diagnostics/labels.
-    pub object_path: Option<&'de str>,
+    /// What to connect it to, as a rule over the properties of a graph port and
+    /// the node that owns it.
+    pub rule: Rule,
+}
+
+/// Change what an existing graph link is looking for.
+///
+/// Its own request rather than a field of an update that also carries the
+/// enabled flag: a rule is typed, and a request that carried both would let a
+/// keystroke in flight put back a switch somebody else had just moved.
+#[derive(Debug, Encode, Decode)]
+pub struct SetGraphLinkRuleRequest {
+    /// The graph link to re-aim.
+    pub id: GraphLinkId,
+    /// What it should now be looking for.
+    pub rule: Rule,
 }
 
 /// Remove a persistent graph link.
@@ -3809,12 +4008,8 @@ pub struct GraphLinkUpdatedEvent {
     pub channel: u32,
     /// The direction of the livemix port.
     pub direction: Direction,
-    /// The `node.name` of the external endpoint.
-    pub node_name: String,
-    /// The `port.name` of the external endpoint.
-    pub port_name: String,
-    /// The `object.path` of the external endpoint, if known.
-    pub object_path: Option<String>,
+    /// What this link is looking for.
+    pub rule: Rule,
     /// Whether the link is active.
     pub enabled: bool,
 }
@@ -3832,10 +4027,18 @@ pub struct GraphLinkRemovedEvent {
 pub struct RuntimeLink {
     /// The persistent graph link this connection fulfills.
     pub graph_link: GraphLinkId,
-    /// Global id of the external node this connects to (unique this session).
-    pub node_id: u32,
+    /// The external node this connects to.
+    pub node: GlobalId,
     /// A friendlier display name for that node, if available.
     pub node_label: Option<String>,
+    /// The external port this connects to.
+    ///
+    /// Reported now that a link is a rule: one rule reaches every port it
+    /// matches, so which of them a connection actually landed on is no longer
+    /// something the rule can be read off to find out.
+    pub port: GlobalId,
+    /// The `port.name` of that port, if it has one.
+    pub port_name: Option<String>,
     /// Whether the link is bound and active (vs. pending).
     pub active: bool,
 }
@@ -3909,6 +4112,11 @@ pub enum StateEvent {
     DcasOrdered(DcasOrderedEvent),
     /// Received DSP timings.
     TimingsUpdated(TimingsEvent),
+    /// Every window the server is still keeping, handed over whole. Sent when a
+    /// client connects; after that each `TimingsUpdated` is one more window to
+    /// append.
+    #[musli(Text, name = "timings-history")]
+    TimingsHistory(TimingsHistoryEvent),
     /// A graph link has been added or updated.
     GraphLinkUpdated(GraphLinkUpdatedEvent),
     /// A graph link has been removed.
@@ -3980,6 +4188,7 @@ impl StateEvent {
             StateEvent::BusesOrdered(_) => "buses-ordered",
             StateEvent::DcasOrdered(_) => "dcas-ordered",
             StateEvent::TimingsUpdated(_) => "timings-updated",
+            StateEvent::TimingsHistory(_) => "timings-history",
             StateEvent::GraphLinkUpdated(_) => "graph-link-updated",
             StateEvent::GraphLinkRemoved(_) => "graph-link-removed",
             StateEvent::GraphNodeUpdated(_) => "graph-node-updated",

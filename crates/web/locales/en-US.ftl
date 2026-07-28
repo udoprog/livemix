@@ -17,7 +17,7 @@ status-graph-outputs = Outputs — where livemix sends what it has mixed
 status-clock = Buffer size — click to pick one, which is applied to the graph straight away
 status-clock-at = Buffer size, currently { $frames } — click to pick another, which is applied to the graph straight away
 
-## Sessions (session_selector.rs, session_modal.rs)
+## Sessions (session_selector.rs, session_config.rs)
 
 session-prompt = Session
 session-select-hint = Which saved surface this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
@@ -31,7 +31,7 @@ session-people-hint = How many browsers are looking through this session right n
 session-add = New session
 session-add-hint = Make a session and join it. It starts on an empty surface.
 session-configure-hint = Settings for { $name }
-session-title = Session
+session-empty = Press the button beside a session in the picker to name it here.
 session-hint = A session remembers which windows are open and which strips are on show. Nothing here changes the mix: everyone is working on the same one.
 session-colour-hint = How this session is picked out in the session menu. Cleared, it is drawn without a swatch.
 session-colour-title = The colour this session is picked out in
@@ -41,9 +41,8 @@ session-remove-heading = Session
 session-remove-hint = Remove this session (requires confirmation)
 session-remove-cascade = Removing a session takes its layout and what it was showing with it. Anyone in it is moved to the default session, which cannot be removed.
 
-## DSP health (dsp_modal.rs)
+## DSP health (dsp.rs)
 
-dsp-title = DSP health
 dsp-unknown = Not known yet
 dsp-percent = { $percent }%
 dsp-headroom = Headroom
@@ -55,6 +54,13 @@ dsp-budget-value = { $time } — { $frames } frames at { $rate } Hz
 dsp-min = Fastest cycle
 dsp-avg = Average cycle
 dsp-max = Slowest cycle
+dsp-deviation = Cycle spread
+dsp-chart = Cycle times over time, newest at the right. Each column spans its fastest cycle to its slowest, the box is one standard deviation either side of the average, and the line across it is the average. The dashed rule is the deadline. Zooming out merges columns exactly, so a single slow cycle stays visible as the top of the column that holds it.
+dsp-zoom-1m = 1m
+dsp-zoom-5m = 5m
+dsp-zoom-15m = 15m
+dsp-zoom-30m = 30m
+dsp-zoom-60m = 1h
 dsp-health = Health
 dsp-reset = Reset counters
 dsp-reset-hint = Clears the counters everywhere, including the system tray and any other browser looking at this mixer. There is one set of them, because a glitch is something the machine did rather than something a browser saw.
@@ -291,7 +297,7 @@ rta-unnamed-bus = Bus
 rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
 
-## Strip settings dialog (config_modal.rs)
+## Strip settings window (config.rs)
 
 config-noun-port = port
 config-noun-port-heading = Port
@@ -378,6 +384,7 @@ window-rta = RTA
 window-routing = Routing
 window-sidechains = Sidechains
 status-sidechains = Show every sidechain link
+status-inspector = Show what the graph publishes: every node, its ports, and their properties
 sidechains-key = Key
 sidechains-own = A plugin cannot be keyed off the strip it runs on
 sidechains-hint = Pick a detector to set where its key is tapped and which channels it reads.
@@ -393,6 +400,14 @@ window-graph-port = { $side } · { $name }
 window-settings = Settings
 window-config = Edit
 window-config-target = Edit · { $name }
+window-dsp = DSP health
+window-inspector = Inspector
+window-inspector-open = Show what the graph publishes
+window-rules = Rules
+window-rules-port = Rules · { $name }
+window-rules-open = Show the rules behind these links
+window-session = Session
+window-session-target = Session · { $name }
 window-fx-port = { $direction } · { $name }
 window-fx-bus = { $name }
 window-clear-filter = Show everything
@@ -418,8 +433,39 @@ graph-filter-port = Show only this port
 graph-no-links = No live links
 graph-no-ports = No ports available
 
+## Link rules (rules.rs)
+
+rules-hint = A link says what to connect to as a rule over the properties a PipeWire port and its node publish, so it goes on meaning the same thing after a device is unplugged and plugged back in. What each rule matches right now is listed under it.
+rules-add = Add rule
+rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
+rules-none = Nothing is wired to this channel.
+rules-no-port = This port is no longer here. Open a links window and press the rules button to pick another.
+rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
+rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept but nothing is connected.
+rules-disabled = Turned off, so nothing here is connected.
+rules-remove-hint = Remove this rule, and every link it made
+rules-matches = Matches now ({ $count })
+rules-matches-hint = The ports this rule reaches in the graph as it stands, worked out here exactly as the server works it out. A rule can name something that is not plugged in, which is the point of writing one — an empty list is not necessarily a mistake.
+rules-matches-none = Nothing in the graph matches this right now.
+rules-match-hint = Show this port's properties in the inspector
+rules-direction-input = Input · wired from graph outputs
+rules-direction-output = Output · wired to graph inputs
+rules-filter-port = Show only this port's rules
+
+## Graph inspector (inspector.rs)
+
+inspector-hint = Every node livemix can see, the ports on it, and what each of them says about itself. These are the properties a rule can name.
+inspector-empty = Nothing is in the graph yet.
+inspector-open-hint = Open to see what this publishes
+inspector-properties = Properties
+inspector-ports = Ports
+inspector-no-ports = No audio ports.
+inspector-node-aside = id { $id } · { $ports } ports
+inspector-port-aside = id { $id } · { $direction }
+
 ## Patchbay toggles (toggle.rs)
 
+toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
 toggle-connected = Connected — click to disconnect
 toggle-disconnected = Click to connect
 

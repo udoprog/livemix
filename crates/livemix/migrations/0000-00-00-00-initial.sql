@@ -1,3 +1,21 @@
+-- Things livemix worked out and would rather not work out again.
+--
+-- Not settings: nothing in here is chosen by anybody, and losing the whole table
+-- costs a restart its history and nothing else. That is the difference from
+-- `config`, and it is why this one has no `json_valid` check and no defaults
+-- seeded below — a cache with a row missing is a cache, where a config with a
+-- row missing is a mixer that has forgotten something.
+--
+-- `value ANY`, so what a row holds depends on its key and on nothing else: the
+-- timing history is a `musli::storage` blob, and a key added later says what it
+-- is beside `ConfigField::CACHE`. The keys are the same closed `ConfigField` set
+-- every other keyed table here uses, so a row this build has no name for is
+-- skipped at load rather than carried around as something nothing can read.
+CREATE TABLE cache (
+    key TEXT PRIMARY KEY,
+    value ANY NOT NULL
+) STRICT;
+
 -- Settings that belong to the machine rather than to whoever is looking at it.
 -- Anything that describes a *view* lives in `session_config` instead.
 CREATE TABLE config (
@@ -169,13 +187,24 @@ CREATE TABLE dca_targets (
 
 CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 
+-- What one channel of one livemix port is wired to in the wider PipeWire graph.
+--
+-- The far end is a *rule* over the properties a PipeWire port and its owning
+-- node publish, not a pair of names: a device that comes back under a different
+-- node, or numbers its ports differently between sessions, is the ordinary case
+-- rather than the exception, and an exact pair could not name it at all.
+--
+-- Stored as the JSON tree the rule is (`api::Rule`), rather than as the language
+-- it is written in: the tree is what a rule *is*, and a column holding one
+-- should be readable by anything that opens this database rather than only by
+-- something carrying the parser. Plural because one link's rule is usually a
+-- conjunction of several — `node.name = "x" and port.name = "y"` — even though
+-- it is one tree.
 CREATE TABLE graph_links (
     id INTEGER PRIMARY KEY,
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     direction INTEGER NOT NULL,
-    node_name TEXT NOT NULL,
-    port_name TEXT NOT NULL,
-    object_path TEXT,
+    rules TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     channel INTEGER NOT NULL DEFAULT 0
 ) STRICT;

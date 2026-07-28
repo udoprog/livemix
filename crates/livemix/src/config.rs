@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, SessionId,
-    Sidechain, Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, Rule,
+    SessionId, Sidechain, Style,
 };
 
 use crate::shared;
@@ -465,12 +465,9 @@ pub(crate) struct GraphLink {
     pub(crate) channel: u32,
     /// The direction of the livemix port.
     pub(crate) direction: Direction,
-    /// The `node.name` of the external endpoint.
-    pub(crate) node_name: String,
-    /// The `port.name` of the external endpoint.
-    pub(crate) port_name: String,
-    /// The `object.path` of the external endpoint, if known.
-    pub(crate) object_path: Option<String>,
+    /// What this link is looking for, over the properties of a graph port and
+    /// the node that owns it.
+    pub(crate) rule: Rule,
     /// Whether the link is active.
     pub(crate) enabled: bool,
 }
@@ -482,9 +479,7 @@ impl GraphLink {
             port: self.port,
             channel: self.channel,
             direction: self.direction,
-            node_name: self.node_name.clone(),
-            port_name: self.port_name.clone(),
-            object_path: self.object_path.clone(),
+            rule: self.rule.clone(),
             enabled: self.enabled,
         }
     }

@@ -101,6 +101,13 @@ fields! {
     Delay = "delay",
     Time = "time",
     Feedback = "feedback",
+
+    // What the `cache` table holds. Not a setting anybody edits: a cache key is
+    // a name for something livemix worked out and would rather not work out
+    // again, and it is a `ConfigField` for the same reason every other key here
+    // is — so the key is a closed set that compares as integers and a stored row
+    // this build has no name for is skipped at load rather than carried around.
+    Timings = "timings",
 }
 
 /// A field name no [`ConfigField`] answers to.
@@ -117,6 +124,15 @@ impl fmt::Display for UnknownConfigField {
 impl core::error::Error for UnknownConfigField {}
 
 impl ConfigField {
+    /// Everything the `cache` table may hold, and the type each one's value
+    /// takes.
+    ///
+    /// A cache row is `key TEXT, value ANY`, so what a row *is* depends on its
+    /// key and on nothing else: [`ConfigField::Timings`] is a blob, and a key
+    /// added later says here what it is. Listing them is what lets a load skip a
+    /// row whose key this build does not know rather than guessing at its type.
+    pub const CACHE: [ConfigField; 1] = [ConfigField::Timings];
+
     /// The configuration a port carries, in the order a dialog lays it out.
     pub const PORT: [ConfigField; 4] = [
         ConfigField::Name,
@@ -179,7 +195,7 @@ impl fmt::Display for ConfigField {
 pub fn as_name(value: &ConfigValue) -> Option<&str> {
     match value {
         ConfigValue::Text(name) => Some(name),
-        ConfigValue::Int(..) | ConfigValue::Float(..) => None,
+        ConfigValue::Int(..) | ConfigValue::Float(..) | ConfigValue::Blob(..) => None,
     }
 }
 

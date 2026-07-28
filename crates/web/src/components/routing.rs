@@ -313,7 +313,7 @@ impl Component for Routing {
         });
 
         html! {
-            <div class="page">
+            <div class="rows">
                 {for buses}
             </div>
         }

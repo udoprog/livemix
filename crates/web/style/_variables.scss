@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'sass:math';
 
 // The size the fader's artwork was cut at. The notches beside it and the thumb
 // on it are images, so the block is drawn at this ratio rather than stretched.
@@ -8,33 +9,114 @@ $fader-base-width: 140px;
 $thumb-base-height: 400px;
 $thumb-base-width: 200px;
 
-// The thumb knob is 140 / 1000 % the height of the fader.
-$thumb-factor: calc(140 / 1000);
+// The thumb knob is 140 / 1000 the height of the fader — which is the artwork's
+// own ratio rather than a second number that has to be kept in step with it.
+// `math.div` rather than a bare `calc`, so these stay Sass numbers that
+// `math.round` can be applied to further down.
+$thumb-factor: math.div($fader-base-width, $fader-base-height);
+$thumb-ratio: math.div($thumb-base-width, $thumb-base-height);
 
-$link-color: #9cc4c7;
-$link-hover-color: color.scale($link-color, $lightness: 40%);
+// ---------------------------------------------------------------------------
+// Spacing
+// ---------------------------------------------------------------------------
+
+// One ladder for every structural distance in the application, doubling from
+// the base in each direction. Pixels, not `em`: these are the distances that
+// hold the surface together — the seam between two docks, the space between two
+// strips, the room around a menu — and a distance that changed with whatever
+// font happened to be inherited would mean the same gutter came out different on
+// either side of a heading.
+//
+// Deliberately coarse. A stylesheet with 5.6px, 6.4px and 7.2px in it does not
+// have three spacings, it has one that was written down three times, and the
+// rungs here are far enough apart that picking the wrong one is visible rather
+// than merely wrong.
+$padding-xs: 2px;
+$padding-sm: 4px;
+$padding: 8px;
+$padding-lg: 12px;
+$padding-xl: 16px;
+
+// The other kind of distance: a space *in a line of text* — an icon beside the
+// word it belongs to, a label beside its hint, a run of tokens read as a
+// sentence. These are the one place a relative unit is right, because what they
+// separate is text and they should grow with it. The same doubling, so a gap is
+// picked off one ladder or the other and never split between them.
+$text-gap-xs: 0.125em;
+$text-gap-sm: 0.25em;
+$text-gap: 0.5em;
+$text-gap-lg: 0.75em;
+
+// ---------------------------------------------------------------------------
+// Shape
+// ---------------------------------------------------------------------------
+
+// Two radii: the one every control is cut to, and the one for things too small
+// to take it — a token, a swatch, a 4px meter rule, where the full radius would
+// eat the whole shape.
+$border-radius-sm: 2px;
+$border-radius: 5px;
+
+// How thick a ring is; see `ring` in `_mixins.scss`. One width, so a highlight
+// is the same weight wherever it is drawn.
+$ring-width: 1px;
+
+// ---------------------------------------------------------------------------
+// Colour
+// ---------------------------------------------------------------------------
+
+// The two ends of the range every wash, scrim and shadow is mixed from. Nothing
+// else in the application may write a bare `rgba(255, 255, 255, …)`: an overlay
+// is white or black at some opacity, and saying which of the two it is by
+// spelling out three channels is how the same wash came to exist at eight
+// different strengths.
+$light-color: #ffffff;
+$dark-color: #000000;
+
+$background-color: #2a2a2a;
+$input-background-color: #222222;
+
+// A line between two things, and the wash under the one being pointed at. Both
+// are the input background lifted rather than colours of their own, so a change
+// to the surface carries them with it.
+$border-color: color.scale($input-background-color, $lightness: 11%);
+$hover-background-color: color.scale($input-background-color, $lightness: 6%);
+
+// The wash a control takes on hover when what is under it is not the input
+// background — a glyph button on a titlebar, a cell in a matrix. Laid over
+// whatever it happens to sit on rather than replacing it.
+$hover-color: rgba($light-color, 0.12);
 
 $text-color: #d9d9d9;
+// Headings are the body colour today and named all the same, because a heading
+// is a role and the day it stops being the body colour is the day one line here
+// has to change rather than forty selectors.
+$heading-color: $text-color;
 $hint-color: #999999;
 $light-text-color: #fafafa;
 $dark-text-color: #101010;
-$heading-color: #d9d9d9;
 
-$button-color: #d9d9d9;
 $primary-color: #81b1b4;
+// The accent that marks a *selection* — a chosen tab, the section being edited,
+// the curve a plot is drawn in. Lifted out of the primary rather than picked
+// separately: the two were two hand-written teals ten percent apart, which is
+// near enough to read as one colour and far enough to look like a mistake where
+// they met.
+$link-color: color.scale($primary-color, $lightness: 18%);
+$link-hover-color: color.scale($link-color, $lightness: 40%);
+
 $danger-color: #f55b56;
 $warning-color: #d9a300;
 $success-color: #87e475;
 $mute-color: #c97d7d;
 $solo-color: #c9c88f;
-$analyze-color: #81b1b4;
-$nav-color: $primary-color;
-$ports-color: #666666;
-$alternate-color: #2b2b2b;
 
-// The peak marker sits over a meter's darkened region, so it has to read
-// against black rather than against the meter's own gradient.
-$meter-peak-color: #f2f2f2;
+// A bus leads the group of routes feeding it, so its strip is tinted to
+// separate it from them at a glance.
+$bus-color: #b18fb4;
+// A DCA is tinted for the opposite reason a bus is: no signal passes through it
+// at all, so nothing beside it on the surface is what it sums.
+$dca-color: #8fb4a4;
 
 // What a meter's scale is dimmed to where the bar has not reached.
 //
@@ -44,44 +126,54 @@ $meter-peak-color: #f2f2f2;
 // the one part of a meter that can be read while it is idle, and left the bar
 // looking like a coloured shape appearing out of nothing rather than like the
 // scale it is lighting up.
-$meter-unlit: rgba(0, 0, 0, 0.82);
-// A bus leads the group of routes feeding it, so its strip is tinted to
-// separate it from them at a glance.
-$bus-color: #b18fb4;
-// A DCA is tinted for the opposite reason a bus is: no signal passes through it
-// at all, so nothing beside it on the surface is what it sums.
-$dca-color: #8fb4a4;
+$meter-unlit-color: rgba($dark-color, 0.82);
 
-$table-border: #3a3a3a;
-$input-background: #222;
-$group-background: transparent;
-$input-padding: 0.5em;
-$size-default: inherit;
-$padding: 16px;
-$height-scale: 1.2;
+// What is dropped over the surface, and what is dropped behind something raised
+// off it. A bubble and a menu are the same distance off the page, so they carry
+// the same shadow.
+$scrim-color: rgba($dark-color, 0.8);
+$shadow-color: rgba($dark-color, 0.5);
+
+// What a plot is drawn on. Darker than anything else in the application,
+// because a spectrum and a transfer curve are read as light on dark and the
+// panel around them is already the input background.
+$plot-background-color: color.scale($input-background-color, $lightness: -40%);
+
+// The three weights anything drawn *on* a plot is allowed to take: the grid it
+// is read against, a rule or a label standing on it, and the cursor being
+// pointed with — which is the only one of the three that answers to the hand, so
+// it is the only one brighter than the rest. Every stroke in the analyzer and the
+// transfer curve is one of these.
+$plot-grid-color: rgba($light-color, 0.12);
+$plot-rule-color: rgba($light-color, 0.45);
+$plot-cursor-color: rgba($light-color, 0.55);
+
+// ---------------------------------------------------------------------------
+// Type
+// ---------------------------------------------------------------------------
+
 $font-size: 18px;
 $font-size-sm: 12px;
-$border-radius: 5px;
+$monospace-font: "Fira Code", "Fira Mono", monospace;
+
+// ---------------------------------------------------------------------------
+// Metrics
+// ---------------------------------------------------------------------------
+
+$input-height: 32px;
+$input-height-touch: 48px;
 $levels-size: 100px;
+// The peak marker ruled across a meter. Named because the line's thickness and
+// the half of it the marker is pulled back by are one fact: centred on the level
+// it was caught at, the marker stands half its own width either side of it, and
+// the two halves drifting apart is a peak that reads a pixel high.
+$meter-marker-width: 2px;
 // The room a matrix reserves above itself for its diagonal headers. A label at
 // 45° stands its own length over √2 tall, so this is what decides how long a
 // name can get before it leans out over whatever is above the matrix, and a
 // name that does only leans into the gap above, which is empty.
 $diagonal-header-height: 6em;
-$input-height: 32px;
-$input-height-touch: 48px;
-$gap: 10px;
-// One distance for the whole window surface: between two panels stacked in a
-// dock, between two docks, and around the outside of all of them. Named because
-// it is stated in three places that have to agree — `.workspace-row` sets the
-// outer frame and the seam between docks, `.window-dock` the seam between the
-// panels it holds.
-$workspace-gap: 0.5em;
 $strip-width: 64px;
-$knob-width: 64px - 8px;
+$knob-width: $strip-width - $padding;
 
 $mobile: 768px;
-$desktop: 1024px;
-$desktop-wide: 1440px;
-
-$monospace-font: "Fira Code", "Fira Mono", monospace;

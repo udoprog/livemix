@@ -467,8 +467,11 @@ impl Settings {
 
         // What the graph is doing. The rate is read beside the quantum because
         // neither says anything about latency on its own.
+        // Straight into the page's form, not a block set into it: a fragment
+        // adds no element, so each reading below is a field of that form and
+        // lines up with the controls under the rule.
         let readings = html! {
-            <div class="rows clock-readings">
+            <>
                 {self.reading("clock-quantum", frames(&self.l10n, clock.quantum, clock.rate))}
                 {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
                 {self.reading("clock-format", clock.format.clone().unwrap_or_else(|| self.l10n.text("clock-unknown")))}
@@ -483,7 +486,12 @@ impl Settings {
                 {self.reading("clock-default-quantum", frames(&self.l10n, clock.default_quantum, clock.rate))}
                 {self.reading("clock-default-rate", hz(&self.l10n, clock.default_rate))}
                 {self.reading("clock-limits", limits(&self.l10n, &clock))}
-            </div>
+
+                // What the graph reports, closed off from what livemix asks of
+                // it below: a wanted quantum that has not been applied must not
+                // read as the one in force.
+                <div class="form-rule" />
+            </>
         };
 
         let sizes_open = self.sizes_open;
@@ -556,7 +564,7 @@ impl Settings {
                 </div>
 
                 {self.setting("clock-enforce", "clock-enforce-hint", html! {
-                    <div class="form-toggle-group">
+                    <div class="segmented-column">
                         {self.choice(
                             self.l10n.text("clock-enforce-off"),
                             !config.enforce,
@@ -612,7 +620,7 @@ impl Settings {
                 <span class="form-hint">{self.l10n.text("startup-hint")}</span>
 
                 {self.field("startup-enabled", "startup-enabled-hint", html! {
-                    <div class="form-toggle-group">
+                    <div class="segmented-column">
                         {self.choice(
                             self.l10n.text("startup-off"),
                             !autostart.enabled,
@@ -745,17 +753,17 @@ impl Settings {
 
                 {self.setting("solo-mode", "solo-mode-hint", html! {
                     <>
-                        <div class="form-toggle-group" data-test="solo-mode">{ for modes }</div>
+                        <div class="segmented-column" data-test="solo-mode">{ for modes }</div>
                         {in_force}
                     </>
                 }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
 
                 {self.setting("solo-tap", "solo-tap-hint", html! {
-                    <div class="form-toggle-group">{ for taps }</div>
+                    <div class="segmented-column">{ for taps }</div>
                 }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
 
                 {self.setting("solo-mute", "solo-mute-hint", html! {
-                    <div class="form-toggle-group">
+                    <div class="segmented-column">
                         {self.choice(
                             self.l10n.text("solo-mute-ignore"),
                             solo.ignores_mute,
@@ -770,7 +778,7 @@ impl Settings {
                 }, Some(link.callback(move |()| Msg::SetSoloIgnoresMute(fresh.ignores_mute))))}
 
                 {self.setting("solo-exclusive", "solo-exclusive-hint", html! {
-                    <div class="form-toggle-group">
+                    <div class="segmented-column">
                         {self.choice(
                             self.l10n.text("solo-exclusive-add"),
                             !solo.exclusive,
@@ -871,12 +879,14 @@ impl Settings {
         }
     }
 
-    /// One reported value, named.
+    /// One reported value, named. A field of the page's own form rather than a
+    /// row of a block set into it: what the graph reports and what livemix asks
+    /// of it are the same shape, so they line up in the same two columns.
     fn reading(&self, label: &str, value: String) -> Html {
         html! {
-            <div class="columns clock-reading">
-                <span class="fill">{self.l10n.text(label)}</span>
-                <span class="clock-value">{value}</span>
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text(label)}</span>
+                <span class="form-value">{value}</span>
             </div>
         }
     }
@@ -1084,7 +1094,7 @@ where
     };
 
     html! {
-        <div class="form-toggle-group">
+        <div class="segmented-column">
             { for all.into_iter().map(button) }
         </div>
     }

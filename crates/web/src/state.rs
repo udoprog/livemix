@@ -10,7 +10,7 @@ use crate::error::{Error, ErrorSink, Message};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PluginLevels, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
+    PluginKind, PluginLevels, Polarity, PortId, Rule, SampleTarget, SessionId, Sidechain, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -719,16 +719,26 @@ pub(crate) struct GraphLink {
     pub(crate) port: PortId,
     /// Which channel of that port the link attaches to; `0` for a mono port.
     pub(crate) channel: u32,
-    pub(crate) node_name: String,
-    pub(crate) port_name: String,
+    /// What the far end is: a rule over the properties of a graph port and the
+    /// node that owns it, matched here exactly as the server matches it.
+    pub(crate) rule: Rule,
+    /// Whether the link is active. A disabled link is still shown — it is a
+    /// rule somebody wrote — so this has to be part of the model rather than a
+    /// reason to leave it out of one.
+    pub(crate) enabled: bool,
 }
 
 /// A live PipeWire link the backend maintains for a graph link.
 #[derive(Debug, Clone)]
 pub(crate) struct RuntimeLink {
     pub(crate) graph_link: GraphLinkId,
-    pub(crate) node_id: u32,
+    /// The node and the port this connection actually landed on. Both, because
+    /// one rule reaches every port it matches and "which ones" is the question
+    /// a rule cannot be read to answer.
+    pub(crate) node: GlobalId,
     pub(crate) node_label: Option<String>,
+    pub(crate) port: GlobalId,
+    pub(crate) port_name: Option<String>,
     pub(crate) active: bool,
 }
 
@@ -1181,9 +1191,15 @@ impl PartialEq<GlobalSamples> for GlobalSamples {
     }
 }
 
-#[derive(Debug, Default)]
+/// How many published windows this client keeps, matching what the server keeps
+/// (`shared::TIMINGS_HISTORY`): one a second, so an hour.
+pub(crate) const TIMINGS_HISTORY: usize = 60 * 60;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GlobalTimings {
     pub(crate) sum: u64,
+    /// The sum of each measured cycle squared; see [`GlobalTimings::deviation`].
+    pub(crate) sum_squares: u64,
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,
@@ -1236,10 +1252,30 @@ impl GlobalHealth {
 
 impl GlobalTimings {
     pub(crate) fn average(&self) -> u64 {
-        if self.count == 0 {
-            0
-        } else {
-            self.sum / self.count
+        self.sample().average()
+    }
+
+    /// How far a typical cycle in this window sat from the average of it.
+    ///
+    /// Both this and the average are the shared [`api::TimingSample`]'s, so a
+    /// bar merged from ten windows and the live reading above it are worked out
+    /// by the same arithmetic rather than by two copies of it.
+    pub(crate) fn deviation(&self) -> u64 {
+        self.sample().deviation()
+    }
+
+    /// The accumulators on their own, without the health counters beside them.
+    ///
+    /// This is what joins the history: a window is kept as what was measured
+    /// rather than as what it averaged out to, which is what lets the chart
+    /// merge adjacent bars exactly. See [`api::TimingSample`].
+    pub(crate) fn sample(&self) -> api::TimingSample {
+        api::TimingSample {
+            sum: self.sum,
+            sum_squares: self.sum_squares,
+            count: self.count,
+            min: self.min,
+            max: self.max,
         }
     }
 }
@@ -1260,6 +1296,13 @@ struct GlobalState {
     buses: RefCell<ById<BusId, Bus>>,
     dcas: RefCell<ById<DcaId, Dca>>,
     timings: RefCell<GlobalTimings>,
+    /// Every window the server is keeping, oldest first: the last hour, handed
+    /// over whole when this client connected and appended to once a second
+    /// since. Held here rather than in the DSP window, because the window is
+    /// closed most of the time and a history that only accumulated while
+    /// somebody was watching would be empty exactly when it was opened to be
+    /// looked at.
+    timings_history: RefCell<VecDeque<api::TimingSample>>,
     clock: RefCell<GlobalClock>,
     autostart: RefCell<GlobalAutostart>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
@@ -1401,6 +1444,7 @@ impl GlobalState {
             buses: RefCell::new(ById::new()),
             dcas: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
+            timings_history: RefCell::new(VecDeque::new()),
             clock: RefCell::new(GlobalClock::default()),
             autostart: RefCell::new(GlobalAutostart::default()),
             graph_links: RefCell::new(BTreeMap::new()),
@@ -1750,18 +1794,13 @@ impl Global {
         );
     }
 
-    /// Link one of livemix's ports to a port out in the graph.
+    /// Link one of livemix's ports to whatever a rule names out in the graph.
     ///
-    /// Takes its names owned, unlike the wire type it builds: a request that may
-    /// have to wait for a channel cannot be one that borrows from the caller.
-    pub(crate) fn add_graph_link(
-        &self,
-        port: PortId,
-        channel: u32,
-        node_name: String,
-        port_name: String,
-        object_path: Option<String>,
-    ) {
+    /// Nothing is applied locally: the server names the link, so there is
+    /// nothing to put in the model until it says what it called it. That report
+    /// is one of the few it sends back to whoever asked, for exactly that
+    /// reason.
+    pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
         self.when_open(move |state| {
             GlobalState::dispatch(
                 state,
@@ -1769,12 +1808,47 @@ impl Global {
                 api::AddGraphLinkRequest {
                     port,
                     channel,
-                    node_name: &node_name,
-                    port_name: &port_name,
-                    object_path: object_path.as_deref(),
+                    rule: rule.clone(),
                 },
             );
         });
+    }
+
+    /// Change what an existing link is looking for.
+    ///
+    /// Applied here as it is sent, like every other edit to something that
+    /// already exists: the re-broadcast is attributed and dropped by whoever
+    /// asked, so this copy is the only record of the rule until somebody else's
+    /// browser hears about it.
+    pub(crate) fn set_graph_link_rule(&self, id: GraphLinkId, rule: Rule) {
+        if let Some(gl) = self.graph_links().borrow_mut().get_mut(&id) {
+            gl.rule = rule.clone();
+        }
+
+        self.graph_changed();
+
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::SetGraphLinkRuleRequest { id, rule },
+        );
+    }
+
+    /// Turn a link on or off without unwriting the rule.
+    ///
+    /// A rule that took a while to get right is worth keeping while it is not
+    /// wanted, which is the whole reason a link has this switch rather than
+    /// only a bin.
+    pub(crate) fn set_graph_link_enabled(&self, id: GraphLinkId, enabled: bool) {
+        if let Some(gl) = self.graph_links().borrow_mut().get_mut(&id) {
+            gl.enabled = enabled;
+        }
+
+        self.graph_changed();
+
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::SetGraphLinkEnabledRequest { id, enabled },
+        );
     }
 
     /// Drop a link to a port out in the graph.
@@ -3042,6 +3116,33 @@ impl Global {
     #[inline]
     pub(crate) fn timings(&self) -> &RefCell<GlobalTimings> {
         &self.state.timings
+    }
+
+    /// The windows the server is keeping, oldest first.
+    pub(crate) fn timings_history(&self) -> &RefCell<VecDeque<api::TimingSample>> {
+        &self.state.timings_history
+    }
+
+    /// Take the whole history the server handed over on connect.
+    pub(crate) fn set_timings_history(&self, samples: Vec<api::TimingSample>) {
+        *self.state.timings_history.borrow_mut() = samples.into();
+        self.timings_changed();
+    }
+
+    /// Append one published window, dropping the oldest once the client is
+    /// holding as many as the server does.
+    ///
+    /// The cap is the client's own: the server sends one window per tick and
+    /// never says how many it is keeping, so a browser left open for a day would
+    /// otherwise grow a day of them while the server held an hour.
+    pub(crate) fn push_timings(&self, sample: api::TimingSample) {
+        let mut history = self.state.timings_history.borrow_mut();
+
+        if history.len() >= TIMINGS_HISTORY {
+            history.pop_front();
+        }
+
+        history.push_back(sample);
     }
 
     #[inline]

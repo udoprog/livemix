@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // A diagonal column header.
 //
@@ -42,9 +43,11 @@ td, .table-cell {
         vertical-align: middle;
     }
 
+    // Sized by the toggle it holds rather than by a number of its own: a cell
+    // wider than what is in it is a target that looks bigger than it is.
     &.route {
-        width: 3em;
-        height: 3em;
+        @include control-height;
+        @include control-height($property: width);
     }
 
     & > * {
@@ -62,17 +65,21 @@ td, .table-cell {
     vertical-align: middle;
     align-items: center;
     justify-content: center;
-    width: 2.2em;
-    height: 2.2em;
     border-radius: $border-radius;
     cursor: pointer;
 
+    @include control-height;
+    @include control-height($property: width);
+
+    // A share of the target it sits in, which is what an icon in a control of a
+    // known height should be: the glyph then follows the button onto a touch
+    // screen instead of staying the size it was on a desktop.
     .icon {
-        height: 1.3em;
+        height: 50%;
     }
 
     &:hover {
-        background-color: rgba(127, 127, 127, 0.15);
+        background-color: $hover-color;
     }
 
     &.on .icon {
@@ -111,7 +118,7 @@ td, .table-cell {
 
         .row-header {
             font-weight: bold;
-            padding: $border-radius;
+            padding: $padding-sm;
             vertical-align: middle;
             text-align: right;
             user-select: none;
@@ -137,7 +144,7 @@ td, .table-cell {
     grid-template-rows: $diagonal-header-height;
     // Port rows stay ~3em; an expanded group's inline detail row grows to fit.
     grid-auto-rows: minmax(3em, auto);
-    gap: 0.5em;
+    gap: $padding;
 
     // Background tint painted behind a whole node group. Sits under the
     // interactive cells (emitted after it) and never intercepts clicks.
@@ -152,10 +159,10 @@ td, .table-cell {
         align-self: center;
         display: flex;
         align-items: center;
-        gap: 0.25em;
+        gap: $text-gap-sm;
         font-weight: bold;
         white-space: nowrap;
-        padding: 0 $padding;
+        padding: 0 $padding-xl;
         cursor: pointer;
 
         .icon {
@@ -172,7 +179,7 @@ td, .table-cell {
     // tinted band across the full width of the grid.
     .graph-detail {
         align-self: stretch;
-        padding: $padding;
+        padding: $padding-xl;
 
         .icon {
             height: 1em;
@@ -183,7 +190,7 @@ td, .table-cell {
     .graph-port {
         align-self: center;
         white-space: nowrap;
-        padding: 0 $border-radius;
+        padding: 0 $padding-sm;
     }
 
     // A connection intersection.
@@ -236,7 +243,7 @@ td, .table-cell {
         grid-row: 1 / -1;
         align-self: start;
         height: $diagonal-header-height;
-        background: $input-background;
+        background: $input-background-color;
         pointer-events: none;
         z-index: 2;
     }
@@ -245,13 +252,12 @@ td, .table-cell {
 // The window a matrix is in is the frame, not the scroller: the header has to
 // stay while the externals move, so the matrix does its own scrolling and the
 // page around it holds still.
+// A matrix is as wide as the ports it holds, so what the window has, the matrix
+// gets. The `max-width: none` that used to say so was overriding a `.page` cap
+// that has not existed since the windowing refactor.
 .graph-page {
     height: 100%;
     min-height: 0;
-    // A matrix is as wide as the ports it holds, not as wide as a column of
-    // prose, so this page is not capped the way a page of text is: what the
-    // window has, the matrix gets.
-    max-width: none;
 
     .graph-matrix {
         flex: 1 1 auto;

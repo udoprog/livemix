@@ -1,5 +1,5 @@
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -8,7 +8,7 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
+    PluginId, PluginKind, Polarity, PortId, Rule, SampleTarget, SessionId, Sidechain, Style,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
@@ -169,11 +169,13 @@ impl Shared {
             inner: Arc::new(Inner {
                 timings: Mutex::new(Timings {
                     sum: 0,
+                    sum_squares: 0,
                     count: 0,
                     min: 0,
                     max: 0,
                     health: Health::default(),
                 }),
+                timings_history: Mutex::new(VecDeque::with_capacity(TIMINGS_HISTORY)),
                 health_baseline: Mutex::new(Health::default()),
                 graph_rate: AtomicU32::new(0),
                 graph_quantum: AtomicU32::new(0),
@@ -607,6 +609,55 @@ impl<'a> SharedState<'a> {
     pub(crate) fn update_timings(&self, update: Timings) {
         if let Some(mut timings) = self.inner.timings.try_lock() {
             *timings = update;
+        }
+
+        // The window also joins the history, which is what the DSP chart is
+        // drawn from and what is written to the cache on the way out.
+        //
+        // A separate lock from the one above, and a separate `try_lock`: this is
+        // reached from the audio thread once a second, and a reader holding
+        // either of them is a reason to skip a sample rather than to wait. The
+        // ring is allocated to its full length at startup and never grows, so
+        // pushing into it allocates nothing — see `TIMINGS_HISTORY`.
+        if let Some(mut history) = self.inner.timings_history.try_lock() {
+            if history.len() >= TIMINGS_HISTORY {
+                history.pop_front();
+            }
+
+            history.push_back(api::TimingSample {
+                sum: update.sum,
+                sum_squares: update.sum_squares,
+                count: update.count,
+                min: update.min,
+                max: update.max,
+            });
+        }
+    }
+
+    /// Every window still being kept, oldest first.
+    ///
+    /// Handed out whole because that is how a client is given the chart when it
+    /// connects; after that each client appends the per-second window it is
+    /// already being sent.
+    pub(crate) fn timings_history(&self) -> Vec<api::TimingSample> {
+        self.inner.timings_history.lock().iter().copied().collect()
+    }
+
+    /// Put back a history read out of the cache at startup.
+    ///
+    /// Appended *ahead* of whatever has been measured since rather than
+    /// replacing it: the audio thread may well have published a window already
+    /// by the time the database has been read, and a restored hour must not
+    /// discard the first seconds of the run it is being restored into.
+    pub(crate) fn restore_timings_history(&self, samples: Vec<api::TimingSample>) {
+        let mut history = self.inner.timings_history.lock();
+
+        for sample in samples.into_iter().rev() {
+            if history.len() >= TIMINGS_HISTORY {
+                break;
+            }
+
+            history.push_front(sample);
         }
     }
 
@@ -2110,14 +2161,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Add a persistent link between a livemix port and an external port.
-    pub(crate) fn add_graph_link(
-        &self,
-        port: PortId,
-        channel: u32,
-        node_name: &str,
-        port_name: &str,
-        object_path: Option<&str>,
-    ) {
+    pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
         let direction = {
             let ports = self.inner.ports.lock();
 
@@ -2143,9 +2187,7 @@ impl<'a> SharedState<'a> {
                 port,
                 channel,
                 direction,
-                node_name: node_name.to_owned(),
-                port_name: port_name.to_owned(),
-                object_path: object_path.map(str::to_owned),
+                rule,
                 enabled: true,
             },
         );
@@ -2160,6 +2202,25 @@ impl<'a> SharedState<'a> {
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
         if self.inner.graph_links.lock().remove(&id).is_some() {
             self.notify(ClientEvent::GraphLinkRemoved(id));
+        }
+    }
+
+    /// Change what a persistent graph link is looking for.
+    pub(crate) fn set_graph_link_rule(&self, id: GraphLinkId, rule: Rule) {
+        let changed = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            if let Some(gl) = graph_links.get_mut(&id) {
+                let changed = gl.rule != rule;
+                gl.rule = rule;
+                changed
+            } else {
+                false
+            }
+        };
+
+        if changed {
+            self.notify(ClientEvent::GraphLinkUpdated(id));
         }
     }
 
@@ -2233,6 +2294,14 @@ impl<'a> SharedState<'a> {
 
 pub(super) struct Inner {
     timings: Mutex<Timings>,
+    // Every published window still being kept, oldest first. Where `timings`
+    // above is the last second, this is the last hour of them.
+    //
+    // Allocated to its full length once and never grown, because the audio
+    // thread pushes into it: a `VecDeque` at capacity that pops before it pushes
+    // does no allocation, and a cycle that allocated would be a cycle that might
+    // not finish. See `TIMINGS_HISTORY`.
+    timings_history: Mutex<VecDeque<api::TimingSample>>,
     // The health counters as they stood when they were last cleared, subtracted
     // by `get_timings` so that every reader sees the same count. Its own cell
     // rather than a field of `Timings`, because the audio thread replaces that
@@ -3497,12 +3566,9 @@ pub(crate) struct GraphLink {
     pub(crate) channel: u32,
     /// The direction of the livemix port.
     pub(crate) direction: Direction,
-    /// The `node.name` of the external endpoint.
-    pub(crate) node_name: String,
-    /// The `port.name` of the external endpoint.
-    pub(crate) port_name: String,
-    /// The `object.path` of the external endpoint, if known.
-    pub(crate) object_path: Option<String>,
+    /// What this link is looking for, over the properties of a graph port and
+    /// the node that owns it.
+    pub(crate) rule: Rule,
     /// Whether the link is active.
     pub(crate) enabled: bool,
 }
@@ -3512,10 +3578,13 @@ pub(crate) struct GraphLink {
 pub(crate) struct RuntimeLink {
     /// The persistent graph link this connection fulfills.
     pub(crate) graph_link: GraphLinkId,
-    /// Global id of the external node connected to (unique this session).
-    pub(crate) node_id: u32,
+    /// The external node connected to.
+    pub(crate) node: GlobalId,
     /// A friendlier display name for that node, if available.
     pub(crate) node_label: Option<String>,
+    /// The external port connected to, and what it is called.
+    pub(crate) port: GlobalId,
+    pub(crate) port_name: Option<String>,
     /// Whether the link is bound and active (vs. pending).
     pub(crate) active: bool,
 }
@@ -3536,9 +3605,27 @@ pub(crate) struct GraphClock {
     pub(crate) format: Option<&'static str>,
 }
 
+/// How many published windows are kept.
+///
+/// The audio thread publishes one a second, so this is an hour. Long enough that
+/// a graph which stumbles every twenty minutes is on the chart rather than only
+/// ever just missed, and small enough to be worth carrying: an hour of five
+/// `u64`s is well under a hundred kilobytes, which is a cache to write on the way
+/// out rather than a file to manage.
+pub(crate) const TIMINGS_HISTORY: usize = 60 * 60;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Timings {
     pub(crate) sum: u64,
+    /// The sum of each measured cycle *squared*, which is the one extra
+    /// accumulation a standard deviation needs: with the sum and the count
+    /// beside it, the variance is `sum_squares / count - (sum / count)^2` and no
+    /// second pass over the window is required.
+    ///
+    /// Accumulated rather than reduced to a deviation here for the same reason
+    /// `sum` and `count` are published instead of an average: the window is the
+    /// audio thread's, and what a reader wants to do with it is the reader's.
+    pub(crate) sum_squares: u64,
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,

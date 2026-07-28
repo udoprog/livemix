@@ -125,12 +125,13 @@ impl Component for ContextMenu {
                 >
                     if let Some(prompt) = &props.prompt {
                         <div class="context-menu-header">
+                            // Straight into the header, which is already a centred
+                            // row that sizes the glyphs on it; the span that used
+                            // to wrap each of these was a row nested in a row.
                             if let Some(glyph) = &props.glyph {
-                                <span class="item-inline">{glyph.clone()}</span>
+                                {glyph.clone()}
                             } else if let Some(ref icon) = props.icon {
-                                <span class="item-inline">
-                                    <span class={classes!("icon", icon)} />
-                                </span>
+                                <span class={classes!("icon", icon)} />
                             }
 
                             <span>{prompt}</span>

@@ -1,6 +1,8 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use api::{Direction, GraphLinkId, PortId, SampleTarget, Style};
+use api::{
+    Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, SampleTarget, Style,
+};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -8,37 +10,72 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{LineMeter, Toggle};
 use crate::l10n::L10n;
-use crate::state::{Change, Listener};
-use crate::ui::{GraphFilter, OpenWindows, WindowId};
+use crate::state::{Change, GraphLink, Listener};
+use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowId};
 
-/// A row in a matrix: an external port endpoint. `(node.name identity, node
-/// display label, port.name, object.path)`.
-type ExternalColumn = (String, String, String, Option<String>);
+/// A row in the matrix: one port out in the graph, and the node that owns it.
+///
+/// One row per *port*, not per name. Two identical devices publish the same
+/// `node.name` and the same `port.name`, and used to collapse into one row
+/// because a link named exactly that pair and reached both. A link is a rule
+/// now, and a rule can tell them apart — by `object.path`, by which card they
+/// are on — so a row that stood for both would be a row whose tick was true of
+/// one of them and a guess about the other.
+struct Endpoint<'a> {
+    port: &'a GraphPort,
+    node: &'a GraphNode,
+}
+
+impl Endpoint<'_> {
+    /// The rule a press on an empty cell writes: this port, of this node, and
+    /// nothing else.
+    ///
+    /// Written in names rather than in the ids that are to hand, because the
+    /// ids are this session's and the link outlives it. It is also the rule
+    /// somebody would have typed, which matters when they open it to widen it.
+    fn exact(&self) -> Option<Rule> {
+        Some(Rule::all([
+            Rule::equals("node.name", self.node.name()?),
+            Rule::equals("port.name", self.port.name()?),
+        ]))
+    }
+}
 
 /// A column in a matrix: one channel of one livemix port, with its label and
 /// the colours that port is drawn with. A stereo port contributes a column per
 /// channel, so each side can be patched independently.
 type LivemixColumn = (PortId, u32, String, Style);
 
-/// Lookup from (livemix port, channel, external node, external port) to the
-/// link's id.
-type LinkLookup = HashMap<(PortId, u32, String, String), GraphLinkId>;
+/// What a cell in the matrix currently says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cell {
+    /// Nothing links this channel to this port. A press writes the exact rule.
+    Open,
+    /// Linked by a rule that names this port and nothing else, so a press can
+    /// take it away again.
+    Exact(GraphLinkId),
+    /// Linked by a rule that names more than this port. A press opens the rules
+    /// window rather than quietly deleting or narrowing what somebody wrote.
+    ByRule(GraphLinkId),
+}
 
 pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     /// Something this component reads moved.
     Changed,
+    /// Link one channel to exactly one port out in the graph.
     AddLink {
         port: PortId,
         channel: u32,
-        node_name: String,
-        port_name: String,
-        object_path: Option<String>,
+        rule: Rule,
     },
     RemoveLink(GraphLinkId),
+    /// Show the rules for one of livemix's ports, which is what a press on a
+    /// cell held by a rule asks for.
+    ShowRules(PortId),
     /// Toggle the detailed live-link view for an external node group.
-    ToggleNode(String),
+    ToggleNode(GlobalId),
     /// Narrow this window to one of livemix's own ports.
     Filter(PortId),
 }
@@ -71,8 +108,9 @@ pub(crate) struct GraphLinks {
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// The external node group (by `node.name`) whose live links are expanded.
-    selected: Option<String>,
+    /// The node group whose live links are expanded, by graph id: two nodes can
+    /// share a name and are two groups.
+    selected: Option<GlobalId>,
 }
 
 impl Component for GraphLinks {
@@ -131,26 +169,22 @@ impl Component for GraphLinks {
                 false
             }
             Msg::Changed => true,
-            Msg::ToggleNode(node_name) => {
-                self.selected = if self.selected.as_deref() == Some(node_name.as_str()) {
-                    None
-                } else {
-                    Some(node_name)
-                };
-
+            Msg::ToggleNode(node) => {
+                self.selected = (self.selected != Some(node)).then_some(node);
                 true
             }
             Msg::AddLink {
                 port,
                 channel,
-                node_name,
-                port_name,
-                object_path,
+                rule,
             } => {
-                self.global
-                    .add_graph_link(port, channel, node_name, port_name, object_path);
-
+                self.global.add_graph_link(port, channel, rule);
                 true
+            }
+            Msg::ShowRules(port) => {
+                self.open_windows
+                    .show(WindowId::Rules(RulesFilter::port(port)));
+                false
             }
             Msg::RemoveLink(id) => {
                 self.global.remove_graph_link(id);
@@ -181,21 +215,6 @@ impl Component for GraphLinks {
         let graph_nodes = self.global.graph_nodes().borrow();
         let graph_ports = self.global.graph_ports().borrow();
 
-        // (livemix port, external node.name, external port.name) -> link id.
-        let mut link_by_key: LinkLookup = HashMap::new();
-
-        for (&id, gl) in graph_links.iter() {
-            link_by_key.insert(
-                (
-                    gl.port,
-                    gl.channel,
-                    gl.node_name.clone(),
-                    gl.port_name.clone(),
-                ),
-                id,
-            );
-        }
-
         // Livemix ports in this view's direction become the columns, one per
         // channel, since each channel of a stereo port is a PipeWire port of
         // its own and is patched separately.
@@ -217,21 +236,15 @@ impl Component for GraphLinks {
 
         // A livemix input captures from external outputs; a livemix output
         // feeds external inputs. So the external rows are of the opposite
-        // direction.
-        let wanted = match direction {
-            Direction::Input => Direction::Output,
-            Direction::Output => Direction::Input,
-        };
+        // direction — the same rule the server applies when it decides what a
+        // link may reach.
+        let wanted = direction.opposite();
 
-        // One row per endpoint a link can *name*, which is a (node.name,
-        // port.name) pair rather than a port: two identical devices share a
-        // node name, a link naming it fans out to both, and drawing them as two
-        // rows would be offering to patch the same link twice.
-        //
-        // Keyed by that pair, so the rows come out grouped by node and in name
-        // order, which is what makes a matrix readable — the model underneath
-        // is in the order the daemon built the graph in.
-        let mut endpoints: BTreeMap<(String, String), ExternalColumn> = BTreeMap::new();
+        // One row per port out in the graph, of the direction this side wires
+        // to. Sorted by what the node is *called* so the rows group the way a
+        // reader expects; the model underneath is in the order the daemon built
+        // the graph in, which is nobody's idea of alphabetical.
+        let mut rows = Vec::new();
 
         for port in graph_ports.values() {
             if port.direction != wanted {
@@ -244,30 +257,10 @@ impl Component for GraphLinks {
                 continue;
             };
 
-            // The matrix names its endpoints, so one that has no name cannot
-            // appear in it. It is still in the model, where a rule can match it
-            // on whatever it does carry.
-            let (Some(node_name), Some(port_name)) = (node.name(), port.name()) else {
-                continue;
-            };
-
-            endpoints
-                .entry((node_name.to_owned(), port_name.to_owned()))
-                .or_insert_with(|| {
-                    (
-                        node_name.to_owned(),
-                        // What the node is called, falling back to what it is
-                        // named; identity stays `node.name`.
-                        node.label(),
-                        port_name.to_owned(),
-                        port.object_path()
-                            .or_else(|| node.object_path())
-                            .map(str::to_owned),
-                    )
-                });
+            rows.push(Endpoint { port, node });
         }
 
-        let rows = endpoints.into_values().collect::<Vec<_>>();
+        rows.sort_by_key(|e| (e.node.label(), e.node.id.get(), e.port.label()));
 
         // For outputs the signal leaves livemix towards the external node, so
         // put the external labels on the right; for inputs they stay on the
@@ -278,16 +271,15 @@ impl Component for GraphLinks {
         // the grid band rather than below it.
         let detail = self
             .selected
-            .as_ref()
             .map(|selected| self.node_detail(selected, direction, &graph_links, &ports));
 
         self.matrix(
             ctx,
             &rows,
             &cols,
-            &link_by_key,
+            &graph_links,
             row_header_right,
-            self.selected.as_deref(),
+            self.selected,
             detail.as_ref(),
         )
     }
@@ -310,12 +302,16 @@ fn node_tint(node_name: &str) -> String {
 
 impl GraphLinks {
     /// Build the live-link detail for one external node group: every runtime
-    /// link whose graph link targets `selected`, in signal-flow order.
+    /// link that landed on `selected`, in signal-flow order.
+    ///
+    /// Matched on the node's id rather than on anything a link says, because a
+    /// link says a rule now: which node it reached is a fact about the
+    /// connection that was made, and the connection is what reports it.
     fn node_detail(
         &self,
-        selected: &str,
+        selected: GlobalId,
         direction: Direction,
-        graph_links: &BTreeMap<GraphLinkId, crate::state::GraphLink>,
+        graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         ports: &crate::state::ById<PortId, crate::state::Port>,
     ) -> Html {
         let runtime = self.global.runtime_links().borrow();
@@ -323,11 +319,11 @@ impl GraphLinks {
         let entries = runtime
             .iter()
             .filter_map(|rl| {
-                let gl = graph_links.get(&rl.graph_link)?;
-
-                if gl.node_name.as_str() != selected {
+                if rl.node != selected {
                     return None;
                 }
+
+                let gl = graph_links.get(&rl.graph_link)?;
 
                 // Name the channel too, since each side of a stereo port is
                 // linked separately.
@@ -336,11 +332,10 @@ impl GraphLinks {
                     .map(|p| p.channel_label(gl.channel as usize))
                     .unwrap_or_else(|| "?".to_owned());
 
-                let node = rl
-                    .node_label
-                    .clone()
-                    .unwrap_or_else(|| gl.node_name.clone());
-                let external = format!("{node} [{}] : {}", rl.node_id, gl.port_name);
+                let node = rl.node_label.clone().unwrap_or_else(|| rl.node.to_string());
+
+                let port_name = rl.port_name.clone().unwrap_or_else(|| rl.port.to_string());
+                let external = format!("{node} [{}] : {port_name}", rl.node);
                 let status = if rl.active { "active" } else { "pending" };
                 let status_class = if rl.active { "btn btn-primary" } else { "btn" };
 
@@ -351,7 +346,7 @@ impl GraphLinks {
                 };
 
                 Some(html! {
-                    <li class="columns columns-center">
+                    <li class="columns">
                         <span>{from}</span>
                         <span class="icon arrow-right" />
                         <span>{to}</span>
@@ -376,16 +371,16 @@ impl GraphLinks {
     fn matrix(
         &self,
         ctx: &Context<Self>,
-        rows: &[ExternalColumn],
+        rows: &[Endpoint<'_>],
         cols: &[LivemixColumn],
-        link_by_key: &LinkLookup,
+        graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         row_header_right: bool,
-        selected: Option<&str>,
+        selected: Option<GlobalId>,
         detail: Option<&Html>,
     ) -> Html {
         if rows.is_empty() || cols.is_empty() {
             return html! {
-                <div class="page">
+                <div class="rows">
                     <span class="btn btn-warning">{self.l10n.text("graph-no-ports")}</span>
                 </div>
             };
@@ -426,18 +421,18 @@ impl GraphLinks {
         let mut i = 0;
 
         while i < rows.len() {
-            let node_name = &rows[i].0;
+            let node = rows[i].node.id;
             let first = i;
             let start_row = cursor;
 
-            while i < rows.len() && &rows[i].0 == node_name {
+            while i < rows.len() && rows[i].node.id == node {
                 row_of[i] = cursor;
                 cursor += 1;
                 i += 1;
             }
 
             let span = i - first;
-            let expanded = selected == Some(node_name.as_str());
+            let expanded = selected == Some(node);
 
             let detail_row = if expanded {
                 let row = cursor;
@@ -462,10 +457,11 @@ impl GraphLinks {
         // toggle, and the inline detail row when expanded. Emitted first so the
         // interactive cells paint on top.
         for group in &groups {
-            let (node_name, node_display, _, _) = &rows[group.first];
+            let node = rows[group.first].node;
 
-            // Colour and grouping key off the stable node.name identity.
-            let tint = node_tint(node_name);
+            // Tinted by what the node is named, so the same device is the same
+            // colour between runs — its id is this session's.
+            let tint = node_tint(node.name().unwrap_or_default());
             let justify = if row_header_right { "start" } else { "end" };
             let band_span = group.span + usize::from(group.detail_row.is_some());
 
@@ -488,20 +484,17 @@ impl GraphLinks {
                 "icon chevron-right"
             };
 
-            let toggle = {
-                let node_name = node_name.clone();
-                ctx.link()
-                    .callback(move |_| Msg::ToggleNode(node_name.clone()))
-            };
+            let id = node.id;
+            let toggle = ctx.link().callback(move |_| Msg::ToggleNode(id));
 
             items.push(html! {
                 <div
                     {class}
-                    title={node_name.clone()}
+                    title={node.name().unwrap_or_default().to_owned()}
                     onclick={toggle}
                     style={format!("grid-column: {node_col}; grid-row: {} / span {}; justify-self: {justify};", group.start_row, group.span)}>
                     <span class={icon} />
-                    <span>{node_display.clone()}</span>
+                    <span>{node.label()}</span>
                 </div>
             });
 
@@ -550,51 +543,77 @@ impl GraphLinks {
         }
 
         // Port labels and the checkbox grid.
-        for (i, (node_name, _node_display, port_name, object_path)) in rows.iter().enumerate() {
+        for (i, endpoint) in rows.iter().enumerate() {
             let grid_row = row_of[i];
             let align = if row_header_right { "left" } else { "right" };
+            let label = endpoint.port.label();
 
             items.push(html! {
                 <div
                     class="graph-port"
-                    title={port_name.clone()}
+                    title={label.clone()}
                     style={format!("grid-column: {port_col}; grid-row: {grid_row}; text-align: {align};")}>
-                    {port_name.clone()}
+                    {label}
                 </div>
             });
 
+            // What a rule is asked about: this port's properties over its
+            // node's, which is the same question the server answers when it
+            // decides what to connect.
+            let props = endpoint.port.matched(endpoint.node);
+            let exact = endpoint.exact();
+
             for (c, (port_id, channel, _, _)) in cols.iter().enumerate() {
                 let col = check_base + c;
-
-                let key = (*port_id, *channel, node_name.clone(), port_name.clone());
-                let existing = link_by_key.get(&key).copied();
-                let checked = existing.is_some();
-
                 let port_id = *port_id;
                 let channel = *channel;
-                let node_name = node_name.clone();
-                let port_name = port_name.clone();
-                let object_path = object_path.clone();
 
-                // Toggle on click: an existing link is removed, otherwise
-                // added.
-                let onclick = ctx.link().callback(move |()| {
-                    if let Some(id) = existing {
-                        Msg::RemoveLink(id)
-                    } else {
-                        Msg::AddLink {
-                            port: port_id,
-                            channel,
-                            node_name: node_name.clone(),
-                            port_name: port_name.clone(),
-                            object_path: object_path.clone(),
-                        }
+                // The first link on this channel whose rule reaches this port.
+                // Exact when the rule is the one a press here would have
+                // written, which is what decides whether a press can take it
+                // away again.
+                let mut cell = Cell::Open;
+
+                for (&id, gl) in graph_links.iter() {
+                    if gl.port != port_id || gl.channel != channel || !gl.rule.is_match(&props) {
+                        continue;
                     }
+
+                    cell = if exact.as_ref() == Some(&gl.rule) {
+                        Cell::Exact(id)
+                    } else {
+                        Cell::ByRule(id)
+                    };
+
+                    // An exact match is the most specific thing that can be
+                    // said about this cell, so nothing later can improve on it.
+                    if matches!(cell, Cell::Exact(_)) {
+                        break;
+                    }
+                }
+
+                let checked = !matches!(cell, Cell::Open);
+                let by_rule = matches!(cell, Cell::ByRule(_));
+
+                let exact = exact.clone();
+
+                let onclick = ctx.link().batch_callback(move |()| match cell {
+                    Cell::Exact(id) => Some(Msg::RemoveLink(id)),
+                    // Not undone here: the rule that made this connection names
+                    // other ports too, and unticking one of them would be
+                    // deleting or narrowing something somebody wrote. The rules
+                    // window is where that is done, so that is where this goes.
+                    Cell::ByRule(_) => Some(Msg::ShowRules(port_id)),
+                    Cell::Open => Some(Msg::AddLink {
+                        port: port_id,
+                        channel,
+                        rule: exact.clone()?,
+                    }),
                 });
 
                 items.push(html! {
                     <div class="graph-cell" style={format!("grid-column: {col}; grid-row: {grid_row};")}>
-                        <Toggle {checked} {onclick} />
+                        <Toggle {checked} {by_rule} {onclick} />
                     </div>
                 });
             }

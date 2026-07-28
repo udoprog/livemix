@@ -13,10 +13,6 @@
     background-repeat: no-repeat;
     background-size: contain;
 
-    &.sm {
-        height: 80%;
-    }
-
     @each $name, $svg in flags.$names {
         &.#{$name} {
             background-image: url('/static/flags/#{$svg}.svg');

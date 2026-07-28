@@ -90,7 +90,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
     );
 
     html! {
-        <div class="btn-group">
+        <div class="segmented">
             <input
                 class="input-color"
                 type="color"

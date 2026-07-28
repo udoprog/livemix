@@ -18,6 +18,14 @@ pub(crate) struct ToggleProps {
     /// Optional tooltip; a sensible default is used when omitted.
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
+    /// Connected by a rule that names more than this one cell.
+    ///
+    /// Drawn differently and, deliberately, not undone by a press: what made
+    /// the connection is a rule covering other ports too, and unticking one of
+    /// them would have to either delete that rule or narrow it behind the
+    /// user's back. The press goes to wherever the rule can be read instead.
+    #[prop_or_default]
+    pub(crate) by_rule: bool,
 }
 
 #[function_component(Toggle)]
@@ -29,10 +37,10 @@ pub(crate) fn toggle(props: &ToggleProps) -> Html {
         Callback::from(move |_: MouseEvent| onclick.emit(()))
     };
 
-    let (class, icon, default_title) = if props.checked {
-        ("link-toggle on", "icon link", "toggle-connected")
-    } else {
-        ("link-toggle off", "icon plus", "toggle-disconnected")
+    let (class, icon, default_title) = match (props.checked, props.by_rule) {
+        (true, true) => ("link-toggle on by-rule", "icon bolt", "toggle-by-rule"),
+        (true, false) => ("link-toggle on", "icon link", "toggle-connected"),
+        (false, _) => ("link-toggle off", "icon plus", "toggle-disconnected"),
     };
 
     let title = props

@@ -10,11 +10,10 @@
 use api::SessionId;
 use yew::prelude::*;
 
-use crate::components::SessionModal;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::state::{Global, Session};
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, OpenWindows, WindowId};
 
 pub(crate) enum Msg {
     /// Something this component reads moved.
@@ -28,8 +27,9 @@ pub(crate) enum Msg {
     Add,
     /// A session was made, and is the one now being joined and named.
     Added(SessionId),
-    /// Open the settings dialog on a session, or close it.
-    Configure(Option<SessionId>),
+    /// Aim the session window at a session and show it.
+    Configure(SessionId),
+    SetOpenWindows(OpenWindows),
 }
 
 #[derive(Properties, PartialEq)]
@@ -47,10 +47,15 @@ pub(crate) struct SessionSelector {
     _sessions: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    /// Where the session window is asked for. Which session it is naming is the
+    /// *window's* to remember, not this picker's: it is stored in the layout, so
+    /// it survives a reload, and it can be aimed from anywhere.
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     open: bool,
-    /// Which session the settings dialog is open on. Not necessarily the one
-    /// this client is in: every session is editable from the picker.
-    configuring: Option<SessionId>,
+    /// A session just made here, waiting for the join to land before it is
+    /// named. See [`Self::changed`].
+    naming: Option<SessionId>,
     anchor: NodeRef,
 }
 
@@ -71,33 +76,53 @@ impl Component for SessionSelector {
             .context::<L10n>(ctx.link().callback(Msg::SetL10n))
             .expect("missing l10n");
 
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
+            .expect("missing open windows");
+
         Self {
             global,
             _global_handle,
             _sessions,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             open: false,
-            configuring: None,
+            naming: None,
             anchor: NodeRef::default(),
         }
     }
 
+    /// A new session is joined before it can be named, and joining puts the
+    /// surface back to what a session ships with — which would take the window
+    /// opened to name it with everything else. So the aim waits here, for the
+    /// join to actually land, rather than being made at the moment the session
+    /// comes back.
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().current != old.current
+            && self
+                .naming
+                .take_if(|&mut id| id == ctx.props().current)
+                .is_some()
+        {
+            self.open_windows.edit_session(ctx.props().current);
+        }
+
+        true
+    }
+
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::Changed => {
-                // A session removed by someone else takes its dialog with it.
-                if let Some(session_id) = self.configuring
-                    && !self.global.sessions().borrow().contains_key(&session_id)
-                {
-                    self.configuring = None;
-                }
-
-                true
-            }
+            Msg::Changed => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
             }
             Msg::Toggle(open) => {
                 self.open = open;
@@ -114,21 +139,19 @@ impl Component for SessionSelector {
             }
             Msg::Added(session_id) => {
                 // A new session is empty and unnamed, so joining it and opening
-                // it for naming is the whole of what asking for one meant.
+                // it for naming is the whole of what asking for one meant. The
+                // naming half waits for the join; see `changed`.
                 self.open = false;
-                self.configuring = Some(session_id);
+                self.naming = Some(session_id);
                 ctx.props().onselect.emit(session_id);
                 true
             }
             Msg::Configure(session_id) => {
-                self.configuring = session_id;
+                self.open_windows.edit_session(session_id);
 
-                // The dialog is what is being looked at now, so the dropdown it
-                // was opened from gets out of the way.
-                if session_id.is_some() {
-                    self.open = false;
-                }
-
+                // The window is what is being looked at now, so the dropdown it
+                // was asked from gets out of the way.
+                self.open = false;
                 true
             }
         }
@@ -160,12 +183,12 @@ impl Component for SessionSelector {
             let onjoin = ctx.link().callback(move |_: MouseEvent| Msg::Join(session_id));
             let onconfigure = ctx
                 .link()
-                .callback(move |_: MouseEvent| Msg::Configure(Some(session_id)));
+                .callback(move |_: MouseEvent| Msg::Configure(session_id));
 
             html! {
                 <div class="session-option" key={session_id}>
                     <button
-                        class={classes!("session-join", active.then_some("active"))}
+                        class={classes!("menu-option", "session-join", active.then_some("active"))}
                         style={session.style.port_style()}
                         onclick={onjoin}
                     >
@@ -173,23 +196,16 @@ impl Component for SessionSelector {
                         <span class="session-name">{name(session)}</span>
                         {self.people(presence.get(&session_id).copied().unwrap_or(0))}
                     </button>
+                    // The window's own icon, not a cog: what you press and what
+                    // appears wear the same picture.
                     <button
-                        class="session-configure"
+                        class="menu-option session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session))]))}
                         onclick={onconfigure}
                     >
-                        <span class="icon cog-6-tooth" />
+                        <span class={classes!("icon", WindowId::Session.icon())} />
                     </button>
                 </div>
-            }
-        });
-
-        let modal = self.configuring.map(|session_id| {
-            html! {
-                <SessionModal
-                    {session_id}
-                    on_close={ctx.link().callback(|()| Msg::Configure(None))}
-                />
             }
         });
 
@@ -202,7 +218,7 @@ impl Component for SessionSelector {
             <>
                 <button
                     ref={self.anchor.clone()}
-                    class="session-select item-inline clickable"
+                    class="session-select clickable"
                     style={joined_style}
                     title={self.l10n.text("session-select-hint")}
                     data-test="session-select"
@@ -225,12 +241,12 @@ impl Component for SessionSelector {
                         anchor={self.anchor.clone()}
                         on_close={ctx.link().callback(|()| Msg::Toggle(false))}
                     >
-                        <div class="column no-gap">
+                        <div class="menu-list">
                             {for options}
                         </div>
 
                         <button
-                            class="btn btn-primary session-add"
+                            class="btn btn-primary"
                             title={self.l10n.text("session-add-hint")}
                             data-test="session-add"
                             onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
@@ -240,8 +256,6 @@ impl Component for SessionSelector {
                         </button>
                     </ContextMenu>
                 }
-
-                {modal}
             </>
         }
     }

@@ -4,12 +4,12 @@
 // the ones riding this strip marked. Also the same list read from the other end,
 // on a DCA's own page, where the rows name the strips it is riding.
 .assign-list {
-    gap: $gap;
+    gap: $padding;
 
     .assign-rows {
         display: flex;
         flex-direction: column;
-        gap: 0.125em;
+        gap: $text-gap-xs;
         max-height: 12rem;
         overflow-y: auto;
     }
@@ -21,17 +21,14 @@
         display: flex;
         flex-direction: row;
         align-items: center;
-        gap: 0.25em;
-        padding: 0.125em 0.25em;
-        border-radius: 2px;
+        gap: $text-gap-sm;
+        padding: $padding-xs $padding-sm;
+        border-radius: $border-radius-sm;
         min-height: $input-height;
 
-        &:hover {
-            background: $alternate-color;
-        }
-
+        &:hover,
         &.active {
-            background: $alternate-color;
+            background: $hover-background-color;
         }
     }
 
@@ -40,7 +37,7 @@
         flex: 1;
         align-items: center;
         flex-wrap: wrap;
-        gap: 0.125em;
+        gap: $text-gap-xs;
     }
 }
 
@@ -49,7 +46,7 @@
 .member-preview {
     display: flex;
     align-items: center;
-    gap: 0.125em;
+    gap: $text-gap-xs;
     flex-wrap: wrap;
 }
 
@@ -58,15 +55,19 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.125em 0.25em;
-    border-radius: 2px;
+    // What holds the glyph off the name beside it is the token's own gap rather
+    // than a margin on the glyph, so a token holding only a name is not padded
+    // for one it does not have.
+    gap: $text-gap-xs;
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius-sm;
     font-weight: bold;
     color: $light-text-color;
     text-align: center;
 
+    // A glyph on a line of text, so it stands at the height of one.
     .icon {
-        height: 0.9em;
-        margin: 0 0.125em;
+        height: 1em;
     }
 }
 

@@ -28,8 +28,7 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, DspModal, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView,
-    MixViewId,
+    Band, ClockStatus, ConfigTarget, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView, MixViewId,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -138,7 +137,9 @@ impl Changed {
             | api::StateEvent::RuntimeLinksUpdated(..) => Changed::Graph,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
-            api::StateEvent::TimingsUpdated(..) => Changed::Timings,
+            api::StateEvent::TimingsUpdated(..) | api::StateEvent::TimingsHistory(..) => {
+                Changed::Timings
+            }
         }
     }
 
@@ -220,6 +221,13 @@ struct App {
     /// The strip the edit window was last pointed at. There is one such window,
     /// so this is one target rather than one per host.
     config_target: Option<ConfigTarget>,
+    /// The session the session window was last pointed at, held for the reason
+    /// `config_target` is: there is one of that window too.
+    session_target: Option<SessionId>,
+    /// The graph object the inspector was last asked to show, stamped with the
+    /// press that asked so that asking twice is two different values. Never
+    /// stored: a graph id is one run of the daemon's.
+    inspect: Option<(api::GlobalId, u64)>,
     /// What the last press replaced with what, so the window manager can hand
     /// the replacement the box its predecessor was in.
     retarget: Option<(WindowId, WindowId)>,
@@ -388,6 +396,8 @@ impl Component for App {
             open_windows_revision: 0,
             carried: None,
             config_target: None,
+            session_target: None,
+            inspect: None,
             retarget: None,
             shown: None,
             meters: MeterConfig::default(),
@@ -1022,6 +1032,7 @@ impl Component for App {
                     }
                     api::StateEvent::TimingsUpdated(api::TimingsEvent {
                         sum,
+                        sum_squares,
                         count,
                         min,
                         max,
@@ -1029,6 +1040,7 @@ impl Component for App {
                     }) => {
                         *self.global.timings().borrow_mut() = GlobalTimings {
                             sum,
+                            sum_squares,
                             count,
                             min,
                             max,
@@ -1041,6 +1053,23 @@ impl Component for App {
                                 output_inactive: health.output_inactive,
                             },
                         };
+
+                        // The window also joins the history the chart is drawn
+                        // from. A window in which nothing was measured is not
+                        // kept: the tick fires every second whether or not the
+                        // audio thread has published anything new, and a run of
+                        // empty bars is a graph that looks idle rather than one
+                        // that has not reported.
+                        let sample = self.global.timings().borrow().sample();
+
+                        if !sample.is_empty() {
+                            self.global.push_timings(sample);
+                        }
+                    }
+                    api::StateEvent::TimingsHistory(api::TimingsHistoryEvent { samples }) => {
+                        // Sent once, on connect. Everything after it is a single
+                        // window appended above.
+                        self.global.set_timings_history(samples);
                     }
                     api::StateEvent::GraphClockUpdated(clock) => {
                         *self.global.clock().borrow_mut() = clock;
@@ -1053,18 +1082,16 @@ impl Component for App {
                         port,
                         channel,
                         direction: _,
-                        node_name,
-                        port_name,
-                        object_path: _,
-                        enabled: _,
+                        rule,
+                        enabled,
                     }) => {
                         self.global.graph_links().borrow_mut().insert(
                             id,
                             state::GraphLink {
                                 port,
                                 channel,
-                                node_name,
-                                port_name,
+                                rule,
+                                enabled,
                             },
                         );
                     }
@@ -1092,8 +1119,10 @@ impl Component for App {
                             .into_iter()
                             .map(|rl| state::RuntimeLink {
                                 graph_link: rl.graph_link,
-                                node_id: rl.node_id,
+                                node: rl.node,
                                 node_label: rl.node_label,
+                                port: rl.port,
+                                port_name: rl.port_name,
                                 active: rl.active,
                             })
                             .collect();
@@ -1207,7 +1236,11 @@ impl Component for App {
                     }
                     // A press that names what to look at has asked to see it, so
                     // it opens the window rather than toggling one shut.
-                    Press::Show | Press::ShowPlugin(_) | Press::ShowConfig(_) => {
+                    Press::Show
+                    | Press::ShowPlugin(_)
+                    | Press::ShowConfig(_)
+                    | Press::ShowSession(_)
+                    | Press::Inspect(_) => {
                         open.insert(id);
                     }
                     Press::Close => {
@@ -1245,8 +1278,22 @@ impl Component for App {
                     self.config_target = Some(target);
                 }
 
+                // The same, for the same reason: one session window, aimed
+                // where it was last put.
+                if let Press::ShowSession(session_id) = press {
+                    self.session_target = Some(session_id);
+                }
+
                 self.open_windows = Rc::new(open);
                 self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+
+                // Stamped with the revision the press bumped, so that pressing
+                // the same object twice is two different answers and the second
+                // press takes you there again.
+                if let Press::Inspect(object) = press {
+                    self.inspect = Some((object, self.open_windows_revision));
+                }
+
                 true
             }
             Msg::SetOpenWindows(open) => {
@@ -1320,6 +1367,8 @@ impl Component for App {
             self.open_windows.clone(),
             self.open_windows_revision,
             self.config_target,
+            self.session_target,
+            self.inspect,
             self.retarget,
             self.shown,
             ctx.link().callback(Msg::PressWindow),
@@ -1441,26 +1490,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
-    let dsp_open = use_state(|| false);
-
-    let on_dsp_toggle = {
-        let dsp_open = dsp_open.clone();
-        Callback::from(move |_| dsp_open.set(!*dsp_open))
-    };
-
-    let on_dsp_close = {
-        let dsp_open = dsp_open.clone();
-        Callback::from(move |()| dsp_open.set(false))
-    };
-
-    // Cleared on the server, not here: the tray reports the same count and is
-    // watching exactly when this browser is not, so a count only this one had
-    // dismissed would leave it warning about faults that had been read.
-    let on_health_reset = {
-        let global = global.clone();
-        Callback::from(move |_| global.clear_health())
-    };
-
     // Everything livemix shows is a window, so everything it shows is opened
     // from here. Icons rather than words because they are a fixed set that does
     // not grow with the mix: a row of four is read at a glance where four
@@ -1500,15 +1529,16 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         };
 
         html! {
+            // The glyph is the button. The status bar sizes what is in it, so a
+            // span wrapped round this one to give it a height would be an element
+            // that exists to restate the bar's own line.
             <span
-                class="item-inline clickable"
+                class={classes!("icon", "clickable", id.icon(), open.then_some("primary"))}
                 title={l10n.text(hint)}
                 aria-pressed={open.to_string()}
                 data-test={hint}
                 {onclick}
-            >
-                <span class={classes!("icon", id.icon(), open.then_some("primary"))} />
-            </span>
+            />
         }
     };
 
@@ -1520,7 +1550,9 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
     // Cycle times and glitch counters are worth a glance, not a permanent row
     // of numbers across the toolbar. They live behind one indicator, which opens
-    // a dialog because there is more to say about them than a popover can hold.
+    // the window they are reported in: there is more to say about them than a
+    // popover can hold, and it is worth leaving up beside the mixer while
+    // changing what is on it.
     let dsp = props.ready.then(|| {
         let t = global.timings().borrow();
 
@@ -1533,15 +1565,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         // one but explains nothing.
         let load = Load::new(&t, &global.clock().borrow());
         let band = load.map(Load::band);
-
-        let modal = (*dsp_open).then(|| {
-            html! {
-                <DspModal
-                    on_reset={on_health_reset.clone()}
-                    on_close={on_dsp_close.clone()}
-                />
-            }
-        });
 
         // A DSP that cannot finish inside a cycle is the worst thing this bar can
         // report, worse than the glitches it causes, because it is the reason for
@@ -1577,43 +1600,45 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             _ => ("text-success", l10n.text("status-dsp-open")),
         };
 
+        // Toggled, not shown: this indicator *stands for* the window rather than
+        // naming something to look at, so pressing it again is asking for it to
+        // go away. See the window buttons above, which open and never close.
+        let ondsp = {
+            let windows = windows.clone();
+            Callback::from(move |_: MouseEvent| windows.toggle_window(WindowId::Dsp))
+        };
+
         // The glitch count is the one thing worth surfacing without opening
         // anything, and only when there is something to report: a glitch has to be
         // noticeable from across the room, a clean run needs no number at all.
         html! {
-            <>
-                <span
-                    class={classes!("item-inline", "clickable", color)}
-                    {title}
-                    onclick={on_dsp_toggle.clone()}
-                >
-                    <span class="icon cpu-chip" />
-                    if total > 0 {
-                        <span class="status-count">{total.to_string()}</span>
-                    }
-                </span>
-                {modal}
-            </>
+            <span
+                class={classes!("status-item", "clickable", color)}
+                {title}
+                aria-pressed={windows.contains(WindowId::Dsp).to_string()}
+                onclick={ondsp}
+            >
+                <span class={classes!("icon", WindowId::Dsp.icon())} />
+                if total > 0 {
+                    <span class="status-count">{total.to_string()}</span>
+                }
+            </span>
         }
     });
 
     html! {
         <status>
-            <span class="item-inline" {title}>
-                <span class={classes!("icon", icon, icon_color)} />
-            </span>
+            <span class={classes!("icon", icon, icon_color)} {title} />
 
             if let Some(error) = &props.error {
                 <span class="text">{"/"}</span>
 
                 <span
                     ref={anchor.clone()}
-                    class="item-inline clickable"
+                    class="icon exclamation-triangle danger clickable"
                     title={l10n.text(error.message.key())}
                     onclick={on_open}
-                >
-                    <span class="icon exclamation-triangle danger" />
-                </span>
+                />
 
                 if *open {
                     <ContextMenu
@@ -1640,13 +1665,11 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // for.
             <span class="status-windows">
                 <span
-                    class="item-inline clickable"
+                    class={classes!("icon", "clickable", WindowId::Mix(FIRST_VIEW).icon())}
                     title={l10n.text("status-add-mix")}
                     data-test="status-add-mix"
                     onclick={on_add_mix}
-                >
-                    <span class={classes!("icon", WindowId::Mix(FIRST_VIEW).icon())} />
-                </span>
+                />
 
                 {window_button(WindowId::Settings, "status-settings")}
                 {window_button(
@@ -1655,6 +1678,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 )}
                 {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
                 {window_button(WindowId::Sidechains, "status-sidechains")}
+                {window_button(WindowId::Inspector, "status-inspector")}
                 {window_button(
                     WindowId::Graph(GraphFilter::side(Direction::Output)),
                     "status-graph-outputs",

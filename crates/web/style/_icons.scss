@@ -39,10 +39,6 @@
         --icon-color: #{$warning-color};
     }
 
-    &.sm {
-        height: 80%;
-    }
-
     @each $name in icons.$names {
         @include icon($name);
     }

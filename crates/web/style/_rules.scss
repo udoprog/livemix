@@ -1,0 +1,139 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// The rules window: one section per channel, one row per rule, and under each
+// rule what it is reaching right now.
+.rules-page {
+    padding: $padding-lg;
+}
+
+.rules-section {
+    padding-bottom: $padding-lg;
+
+    & + & {
+        border-top: $ring-width solid $border-color;
+        padding-top: $padding-lg;
+    }
+}
+
+// The channel a rule is on, drawn as the strip draws it: the same element and
+// the same colours, so the rules for a port are recognisably that port's. It
+// narrows the window to itself, which is the same act as narrowing a links
+// window to one strip.
+.rules-port {
+    flex: none;
+    cursor: pointer;
+
+    .icon {
+        height: 1em;
+    }
+}
+
+// Which way the channel faces, and therefore which side of the graph its rules
+// reach. Set quietly: it is a reminder rather than a heading.
+.rules-direction {
+    font-size: $font-size-sm;
+    color: $hint-color;
+}
+
+// A rule and what is said about it read as one block: the field, then the
+// marker under it, then the message, then the matches. Tighter than the gap
+// between two rules, which is what tells one block from the next.
+.rules-rule {
+    gap: $padding-sm;
+    padding: $padding 0;
+}
+
+// Monospaced, because a rule is punctuation as much as it is words and because
+// the marker line below it only lines up if both are set in the same cell
+// width.
+.rules-input {
+    flex: 1;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+}
+
+.rules-input.invalid {
+    border-color: $danger-color;
+}
+
+// The marker sits directly under the field and has to start at the same x, so
+// it carries the input's own horizontal padding and border width. It is
+// decoration for the message below it, so it is out of the accessibility tree
+// entirely.
+.rules-marker {
+    margin: 0;
+    padding: 0 calc(#{$padding} + #{$ring-width});
+    overflow: hidden;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+    line-height: 1;
+    white-space: pre;
+    color: $danger-color;
+}
+
+.rules-error {
+    font-size: $font-size-sm;
+    color: $danger-color;
+}
+
+// What the rule reaches, set off from the rule itself by a rule down its left.
+// The heading and the list are two things rather than one, so they are a
+// row-gap apart; the matches under it are one list and are set tight, exactly
+// as a menu's rows are.
+.rules-matches {
+    gap: $padding;
+    padding: $padding-sm 0 $padding-sm $padding-lg;
+    border-left: $ring-width solid $border-color;
+}
+
+.rules-matches-heading {
+    font-size: $font-size-sm;
+    color: $heading-color;
+
+    @include helped;
+}
+
+.rules-match-list {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xs;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+// A match reads as one line: what the device is called, then which port of it.
+// A button, because it leads to that port in the inspector — the list of what a
+// rule matched is exactly where you notice you need to read its properties.
+.rules-match {
+    display: flex;
+    gap: $text-gap;
+    width: 100%;
+    padding: $padding-xs $padding-sm;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: transparent;
+    font-size: $font-size-sm;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+        background: $hover-background-color;
+    }
+
+    &:focus-visible {
+        outline: none;
+
+        @include ring($primary-color);
+    }
+}
+
+.rules-match-node {
+    color: $text-color;
+}
+
+.rules-match-port {
+    font-family: $monospace-font;
+    color: $hint-color;
+}

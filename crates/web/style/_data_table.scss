@@ -1,0 +1,149 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// Readings laid out the way `.form` lays out fields: one grid, a column of
+// names and a column of values, so every value in a table starts at the same
+// place however long the longest name is. The difference is what they hold — a
+// form holds controls and is written into, a data table holds what something
+// *says about itself* and is only read — and that a table can nest.
+//
+// Nesting is why this is not just `.form` with different colours. A node has
+// properties, and ports, and each port has properties of its own, which is
+// three depths of the same shape. Each nested table is its own grid: a port's
+// keys have no business widening the column its node's keys are in, and a name
+// column sized by the deepest thing under it leaves the top level reading as a
+// wide empty margin.
+.data-table {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: $padding-xs $padding-lg;
+    min-width: 0;
+}
+
+// A row is a grouping and not a box, exactly as `.form-field` is: its parts sit
+// in the table's grid so that they line up with every other row's.
+.data-row {
+    display: contents;
+}
+
+.data-key {
+    grid-column: 1;
+    justify-self: start;
+    min-width: 0;
+    color: $heading-color;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+}
+
+// Values wrap rather than being cut off or scrolling the window sideways: a
+// PipeWire property is occasionally a whole command line, and a truncated one
+// is a value you cannot read at the moment you went looking for it.
+.data-value {
+    grid-column: 2;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+    color: $text-color;
+}
+
+// Anything that is about the table rather than about one row of it: a heading
+// over a group, a note where a group is empty.
+.data-table > .data-heading,
+.data-table > .data-empty,
+.data-table > .data-nested {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+
+.data-heading {
+    color: $heading-color;
+    font-weight: bold;
+    font-size: $font-size-sm;
+}
+
+.data-empty {
+    color: $hint-color;
+    font-size: $font-size-sm;
+}
+
+// A row that opens. A button rather than a div with a click handler, so it is
+// reachable and operable from the keyboard for nothing, and `aria-expanded`
+// says which way it is facing without a second source of truth.
+.data-open {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: $padding-xs $padding-sm;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: transparent;
+    color: $text-color;
+    font-size: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+        background: $hover-background-color;
+    }
+
+    &:focus-visible {
+        outline: none;
+
+        @include ring($primary-color);
+    }
+
+    .icon {
+        height: 1em;
+        flex: none;
+    }
+}
+
+// What the row is called, and what is worth knowing about it without opening
+// it. The name takes the room; the aside keeps to its own width at the end.
+.data-open-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: bold;
+    color: $heading-color;
+}
+
+.data-open-aside {
+    flex: none;
+    color: $hint-color;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+}
+
+// The row a press in another window asked to be taken to. Marked for as long as
+// it is the answer to that press, so that a list scrolled to the middle says
+// which of the rows now on screen was the one asked for.
+.data-open.revealed .data-open-name {
+    color: $primary-color;
+}
+
+// What an opened row holds, which is another table. Indented by a rule down its
+// left rather than by a margin: at three depths a margin is guesswork about how
+// far in something is, where a line says exactly which row it belongs to.
+.data-nested {
+    display: flex;
+    flex-direction: column;
+    gap: $padding;
+    margin-left: $padding-sm;
+    padding: $padding-xs 0 $padding $padding-lg;
+    border-left: $ring-width solid $border-color;
+    min-width: 0;
+}
+
+// The inspector is one long list read down, so it takes the padding a page
+// takes and lets the table inside it have the width.
+.inspector-page {
+    padding: $padding-lg;
+    min-width: 0;
+}

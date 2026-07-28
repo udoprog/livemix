@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // The session picker in the toolbar, and the menu it opens.
 //
@@ -10,17 +11,22 @@
 // The button itself. Sized and coloured like the status bar's other
 // indicators, plus a swatch's worth of the session's own colour.
 .session-select {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
     max-width: 14em;
 
-    padding: 0.1em 0.4em;
+    padding: $padding-xs $padding-sm;
     background: var(--port-color, transparent);
     color: var(--port-text-color, inherit);
-    border: 1px solid $table-border;
+    border: 0;
     border-radius: $border-radius;
     cursor: pointer;
 
     font: inherit;
     font-weight: bold;
+
+    @include ring($border-color);
 }
 
 // A name is the widest thing in the picker and the toolbar is not, so a long
@@ -37,14 +43,13 @@
 .session-people {
     display: inline-flex;
     align-items: center;
-    gap: 0.2em;
+    gap: $text-gap-sm;
     color: $hint-color;
     font-weight: normal;
     font-size: $font-size-sm;
 
     > .icon {
         height: 1.1em;
-        width: 1.1em;
     }
 }
 
@@ -59,46 +64,26 @@
     display: flex;
     flex-direction: row;
     align-items: stretch;
-    gap: 0.25em;
+    gap: $text-gap-sm;
 }
 
+// Both halves of that row are `.menu-option`s — they are rows of a menu like any
+// other, and used to say so in twelve declarations each. What is left is only
+// how the two of them share the row.
 .session-join {
-    display: flex;
     flex: 1 1 auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 0.5em;
-    min-width: 0;
-
-    padding: 0.25em 0.5em;
-    background: transparent;
-    border: 0;
-    border-radius: $border-radius;
-    color: $text-color;
-    text-align: left;
-    cursor: pointer;
-
-    &:hover {
-        background: $alternate-color;
-    }
-
-    // The session being looked through, marked the same way the current
-    // language is.
-    &.active {
-        color: $light-text-color;
-        font-weight: bold;
-    }
 
     // The session's own colour, as a chip rather than as the row's background:
     // a row that took the colour whole would fight the hover and active states
     // that say which session you are actually in.
     > .session-swatch {
         flex: 0 0 auto;
-        width: 0.9em;
-        height: 0.9em;
-        border-radius: 2px;
-        border: 1px solid $table-border;
+        width: 1em;
+        height: 1em;
+        border-radius: $border-radius-sm;
         background: var(--port-color, transparent);
+
+        @include ring($border-color);
     }
 
     > .session-name {
@@ -108,28 +93,10 @@
 }
 
 .session-configure {
-    display: flex;
-    align-items: center;
-
-    padding: 0.25em 0.4em;
-    background: transparent;
-    border: 0;
-    border-radius: $border-radius;
-    color: $text-color;
-    cursor: pointer;
-
-    &:hover {
-        background: $alternate-color;
-    }
-
-    > .icon {
-        height: 1.1em;
-        width: 1.1em;
-    }
+    flex: 0 0 auto;
+    padding: $padding-sm;
 }
 
 // Making a session is not one of the sessions, so it sits under them rather
-// than at the end of the list.
-.session-add {
-    margin-top: $gap * 0.5;
-}
+// than at the end of the list — which is what the menu's own gap already says,
+// so there is no margin here to say it a second time.

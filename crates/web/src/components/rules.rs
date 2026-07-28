@@ -1,0 +1,526 @@
+//! The window where a link is written: the rule that says what one channel of
+//! one livemix port connects to, and the ports it currently reaches.
+//!
+//! A link is a rule rather than a pair of names, so it names things that are not
+//! there yet — an interface that is unplugged, a stream that has not started —
+//! and that is exactly what makes it hard to write. Nothing about a rule says
+//! whether it is *right*; only the graph can answer that, and only right now. So
+//! the answer is beside the question: what the rule matches at this moment is
+//! listed under it and re-evaluated on every keystroke, against the same model
+//! and by the same [`Rule::is_match`] the server uses to decide what to connect.
+//!
+//! The text is parsed on each keystroke and *sent* only when it is committed, on
+//! blur or Enter. A rule that does not parse is not a rule, and a half-typed one
+//! is the ordinary state of a field being typed into: sending it would be
+//! writing `node.name ~ "^al` to the database and asking the audio backend what
+//! it matches.
+
+use std::collections::BTreeMap;
+
+use api::{Direction, GlobalId, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
+use wasm_bindgen::UnwrapThrowExt;
+use web_sys::HtmlInputElement;
+use yew::prelude::*;
+
+use crate::Global;
+use crate::l10n::{L10n, args};
+use crate::state::{Change, GraphLink, Listener};
+use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowId};
+
+pub(crate) enum Msg {
+    SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
+    /// Narrow this window to one livemix port.
+    Filter(PortId),
+    /// Show one graph object in the inspector, which is where a name in the
+    /// match list leads.
+    Inspect(GlobalId),
+    /// Something this component reads moved.
+    Changed,
+    /// A keystroke in one rule's field. Held as a draft until it is committed,
+    /// so that a re-broadcast cannot rewrite a field mid-word.
+    Edit(GraphLinkId, String),
+    /// Commit whatever a field holds, on blur or on Enter. A rule that does not
+    /// parse is left alone: the field goes on showing it and saying why.
+    Commit(GraphLinkId),
+    /// Give up on a draft and go back to what the link actually says.
+    Revert(GraphLinkId),
+    SetEnabled(GraphLinkId, bool),
+    Remove(GraphLinkId),
+    /// Add a rule to one channel of one port. It starts matching nothing, which
+    /// is the only honest thing an empty rule can do.
+    Add(PortId, u32),
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    /// Show only the links on this port, or [`PortId::EMPTY`] for every link
+    /// there is. Part of the window's identity, not a setting on it.
+    #[prop_or(PortId::EMPTY)]
+    pub(crate) filter_port: PortId,
+}
+
+pub(crate) struct Rules {
+    global: Global,
+    _global_handle: ContextHandle<Global>,
+    /// What this component watches. Held because dropping a listener is how you
+    /// stop watching. The graph as well as the ports: the match list under every
+    /// rule is a reading of the graph, so a device appearing has to redraw it.
+    _ports: Listener<Change<PortId>>,
+    _graph: Listener<()>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
+    /// What is being typed, per link. Absent once the model is showing it back.
+    drafts: BTreeMap<GraphLinkId, String>,
+}
+
+impl Component for Rules {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let (global, _global_handle) = ctx
+            .link()
+            .context::<Global>(Callback::noop())
+            .expect_throw("missing global");
+
+        let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
+
+        let (l10n, _l10n_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetL10n))
+            .expect_throw("missing l10n");
+
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
+        Self {
+            global,
+            _global_handle,
+            _ports,
+            _graph,
+            l10n,
+            _l10n_handle,
+            open_windows,
+            _open_windows_handle,
+            drafts: BTreeMap::new(),
+        }
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            Msg::Filter(port) => {
+                // Replaced rather than opened: what a filter names is the
+                // window's identity, so this is the same panel showing less
+                // rather than a second one beside it — the same act as
+                // narrowing a links window to one strip.
+                self.open_windows.retarget(
+                    WindowId::Rules(RulesFilter::port(ctx.props().filter_port)),
+                    WindowId::Rules(RulesFilter::port(port)),
+                );
+
+                false
+            }
+            Msg::Inspect(id) => {
+                self.open_windows.inspect(id);
+                false
+            }
+            Msg::Changed => {
+                // Let go of a draft once the link is showing what it says, so a
+                // rule edited from another browser is not held off the screen by
+                // a field somebody typed into and left.
+                let links = self.global.graph_links().borrow();
+
+                self.drafts.retain(|id, draft| {
+                    links
+                        .get(id)
+                        .is_some_and(|gl| gl.rule.to_string() != *draft)
+                });
+
+                true
+            }
+            Msg::Edit(id, text) => {
+                self.drafts.insert(id, text);
+                // Redrawn, unlike the name fields elsewhere: what is under the
+                // field is an answer to what is *in* it, and an error and a
+                // match list that lagged a keystroke behind would be worse than
+                // none. The field itself is given its value back unchanged, so
+                // the caret stays where it is.
+                true
+            }
+            Msg::Commit(id) => {
+                let Some(draft) = self.drafts.get(&id) else {
+                    return false;
+                };
+
+                let Ok(rule) = Rule::parse(draft) else {
+                    return false;
+                };
+
+                self.drafts.remove(&id);
+                self.global.set_graph_link_rule(id, rule);
+                true
+            }
+            Msg::Revert(id) => {
+                self.drafts.remove(&id);
+                true
+            }
+            Msg::SetEnabled(id, enabled) => {
+                self.global.set_graph_link_enabled(id, enabled);
+                true
+            }
+            Msg::Remove(id) => {
+                self.drafts.remove(&id);
+                self.global.remove_graph_link(id);
+                true
+            }
+            Msg::Add(port, channel) => {
+                // Matching nothing, so that adding one connects nothing until
+                // it has been written. The alternative — starting from a rule
+                // that matches everything — would patch the whole graph into a
+                // channel the moment the button was pressed.
+                self.global.add_graph_link(port, channel, Rule::never());
+                true
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let filter_port = ctx.props().filter_port;
+
+        let ports = self.global.ports().borrow();
+        let graph_links = self.global.graph_links().borrow();
+
+        // One section per channel of every port in scope, whether or not it has
+        // any rules: a channel with none is exactly where one is most likely to
+        // be wanted, and a section that appeared only once something was in it
+        // would be a channel with nowhere to press Add.
+        let sections = ports
+            .values()
+            .filter(|p| filter_port.is_empty() || p.id == filter_port)
+            .flat_map(|p| {
+                p.channels().map(move |channel| {
+                    (
+                        p.id,
+                        channel as u32,
+                        p.channel_label(channel),
+                        p.direction,
+                        p.style,
+                    )
+                })
+            })
+            .map(|(port, channel, label, direction, style)| {
+                self.section(ctx, port, channel, &label, direction, style, &graph_links)
+            })
+            .collect::<Vec<_>>();
+
+        // Filtered to a port that is no longer there, or open before there are
+        // any ports at all. Says which press fills it rather than drawing an
+        // empty page, exactly as the edit window does.
+        if sections.is_empty() {
+            return html! {
+                <p class="config-empty">{self.l10n.text("rules-no-port")}</p>
+            };
+        }
+
+        html! {
+            <div class="rows rules-page">
+                <span class="form-hint">{self.l10n.text("rules-hint")}</span>
+                {for sections}
+            </div>
+        }
+    }
+}
+
+impl Rules {
+    /// The rules on one channel of one port, and the button that adds another.
+    fn section(
+        &self,
+        ctx: &Context<Self>,
+        port: PortId,
+        channel: u32,
+        label: &str,
+        direction: Direction,
+        style: Style,
+        graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+    ) -> Html {
+        let rows = graph_links
+            .iter()
+            .filter(|(_, gl)| gl.port == port && gl.channel == channel)
+            .map(|(&id, gl)| self.rule_row(ctx, id, gl, direction))
+            .collect::<Vec<_>>();
+
+        let onadd = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::Add(port, channel));
+
+        let onfilter = ctx.link().callback(move |_: MouseEvent| Msg::Filter(port));
+
+        // The channel is drawn as the strip draws it — its own colours, in the
+        // element the whole application uses for a port — because which strip a
+        // rule is on is the first thing to know about it, and colour is how a
+        // strip is picked out everywhere else.
+        //
+        // The arrow is the links window's own for that side, and the direction
+        // is said in words beside it: a rule on an input reaches graph
+        // *outputs*, and getting that backwards is the mistake this window
+        // exists to prevent.
+        let arrow = WindowId::Graph(GraphFilter::side(direction)).icon();
+
+        html! {
+            <div class="rows rules-section">
+                <div class="columns columns-center">
+                    <port
+                        class="rules-port"
+                        style={style.port_style()}
+                        title={self.l10n.text("rules-filter-port")}
+                        data-test="rules-filter"
+                        onclick={onfilter}
+                    >
+                        <span class={classes!("icon", arrow)} />
+                        <span>{label.to_owned()}</span>
+                    </port>
+
+                    <span class="rules-direction fill">
+                        {self.l10n.text(match direction {
+                            Direction::Input => "rules-direction-input",
+                            Direction::Output => "rules-direction-output",
+                        })}
+                    </span>
+
+                    <button class="btn btn-primary" title={self.l10n.text("rules-add-hint")} onclick={onadd}>
+                        <span class="icon plus" />
+                        <span>{self.l10n.text("rules-add")}</span>
+                    </button>
+                </div>
+
+                if rows.is_empty() {
+                    <span class="form-hint">{self.l10n.text("rules-none")}</span>
+                } else {
+                    {for rows}
+                }
+            </div>
+        }
+    }
+
+    /// One rule: the text of it, what is wrong with it if anything, and what it
+    /// reaches right now.
+    fn rule_row(
+        &self,
+        ctx: &Context<Self>,
+        id: GraphLinkId,
+        gl: &GraphLink,
+        direction: Direction,
+    ) -> Html {
+        // The draft while there is one, what the link says otherwise — but
+        // always a value, never an absent one, or a redraw arriving mid-word
+        // wipes the field. See `components::config`, where the same holds.
+        let stored = gl.rule.to_string();
+        let text = self.drafts.get(&id).cloned().unwrap_or(stored);
+
+        let parsed = Rule::parse(&text);
+
+        let oninput = ctx.link().callback(move |e: InputEvent| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::Edit(id, input.value())
+        });
+
+        let onblur = ctx.link().callback(move |_: FocusEvent| Msg::Commit(id));
+
+        let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
+            match e.key().to_ascii_lowercase().as_str() {
+                "enter" => Some(Msg::Commit(id)),
+                // A field being escaped out of goes back to what the link says,
+                // which is the only way back once a rule has been typed over.
+                "escape" => Some(Msg::Revert(id)),
+                _ => None,
+            }
+        });
+
+        let enabled = gl.enabled;
+
+        let onenabled = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::SetEnabled(id, !enabled));
+
+        html! {
+            <div class="rows rules-rule">
+                <div class="columns columns-center">
+                    <input
+                        class={classes!("input-text", "rules-input", parsed.is_err().then_some("invalid"))}
+                        type="text"
+                        spellcheck="false"
+                        autocapitalize="off"
+                        autocomplete="off"
+                        value={text.clone()}
+                        data-test="rule-input"
+                        {oninput}
+                        {onblur}
+                        {onkeydown} />
+
+                    <button
+                        class={classes!("btn", enabled.then_some("btn-primary"))}
+                        title={self.l10n.text("rules-enabled-hint")}
+                        data-test="rule-enabled"
+                        onclick={onenabled}
+                    >
+                        <span class="icon bolt" />
+                    </button>
+
+                    <button
+                        class="btn btn-danger"
+                        title={self.l10n.text("rules-remove-hint")}
+                        data-test="rule-remove"
+                        onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
+                    >
+                        <span class="icon trash" />
+                    </button>
+                </div>
+
+                {self.problem(&text, parsed.as_ref().err())}
+                {self.matches(ctx, parsed.as_ref().ok(), direction)}
+
+                // Nothing is wired while the switch is off, whatever the rule
+                // says, so it is worth saying outright rather than leaving the
+                // match list to be read as connections that exist.
+                if !enabled {
+                    <span class="form-hint">{self.l10n.text("rules-disabled")}</span>
+                }
+            </div>
+        }
+    }
+
+    /// What is wrong with the text, under the part of it that is wrong.
+    ///
+    /// The marker line is the source with everything but the span blanked out,
+    /// in the same monospaced font at the same size as the field above it, so
+    /// the `~` sit under the characters they are about. Tabs and wide
+    /// characters would put it out; a rule holding either is not something to
+    /// pay a per-keystroke measurement for, and the message alone still says
+    /// what is wrong.
+    fn problem(&self, text: &str, error: Option<&ParseRuleError>) -> Html {
+        let Some(error) = error else {
+            return Html::default();
+        };
+
+        // An empty field is a rule that has not been written yet rather than a
+        // mistake, so it says what to do instead of what is wrong.
+        if text.trim().is_empty() {
+            return html! {
+                <span class="form-hint">{self.l10n.text("rules-empty")}</span>
+            };
+        }
+
+        html! {
+            <>
+                <pre class="rules-marker" aria-hidden="true">{marker(text, error.span())}</pre>
+                <span class="rules-error" data-test="rule-error">{error.to_string()}</span>
+            </>
+        }
+    }
+
+    /// What the rule reaches in the graph as it stands.
+    ///
+    /// The same question the server asks, asked here against the same model, so
+    /// a rule that lists nothing here is a rule that will connect nothing —
+    /// which is the whole reason to show it while it is being written.
+    fn matches(&self, ctx: &Context<Self>, rule: Option<&Rule>, direction: Direction) -> Html {
+        let Some(rule) = rule else {
+            return Html::default();
+        };
+
+        let nodes = self.global.graph_nodes().borrow();
+        let ports = self.global.graph_ports().borrow();
+        let wanted = direction.opposite();
+
+        let mut found: Vec<(String, String, GlobalId)> = Vec::new();
+
+        for port in ports.values() {
+            if port.direction != wanted {
+                continue;
+            }
+
+            let Some(node) = nodes.get(&port.node) else {
+                continue;
+            };
+
+            if rule.is_match(&port.matched(node)) {
+                found.push((node.label(), port.label(), port.id));
+            }
+        }
+
+        found.sort();
+
+        let count = found.len();
+
+        // Each match leads to the object it names. A rule is written by reading
+        // properties, and the list of what it matched is exactly where you
+        // notice that you need to see them.
+        let entries = found.into_iter().map(|(node, port, id)| {
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Inspect(id));
+
+            html! {
+                <li key={id}>
+                    <button
+                        class="rules-match"
+                        title={self.l10n.text("rules-match-hint")}
+                        data-test="rule-match"
+                        {onclick}
+                    >
+                        <span class="rules-match-node">{node}</span>
+                        <span class="rules-match-port">{port}</span>
+                    </button>
+                </li>
+            }
+        });
+
+        html! {
+            <div class="rows rules-matches">
+                <span class="rules-matches-heading">
+                    {self.l10n.msg("rules-matches", &args([("count", count)]))}
+                    <Help text={self.l10n.text("rules-matches-hint")} />
+                </span>
+
+                if count == 0 {
+                    <span class="form-hint" data-test="rule-no-matches">
+                        {self.l10n.text("rules-matches-none")}
+                    </span>
+                } else {
+                    <ul class="rules-match-list">{for entries}</ul>
+                }
+            </div>
+        }
+    }
+}
+
+/// Blank out everything but the span, so what is left lines up under the text
+/// it is about.
+fn marker(text: &str, span: Span) -> String {
+    let before = text.get(..span.start).unwrap_or("").chars().count();
+
+    // An error at the end of the input covers nothing, and a marker of no
+    // width points at nothing: one caret says "here" where a run of them says
+    // "this bit".
+    let width = text
+        .get(span.range())
+        .map(|s| s.chars().count())
+        .unwrap_or(0)
+        .max(1);
+
+    let mut out = " ".repeat(before);
+    out.extend(std::iter::repeat_n('~', width));
+    out
+}

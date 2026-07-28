@@ -1449,7 +1449,7 @@ impl Mix {
                     title={self.l10n.text("mix-name-hint")}
                     {oninput} />
 
-                <span class="form-toggle-group row">
+                <span class="segmented">
                     {group("mix-group-inputs", config.show_inputs, MixConfig {
                         show_inputs: !config.show_inputs,
                         ..config.clone()
@@ -1468,7 +1468,7 @@ impl Mix {
                     })}
                 </span>
 
-                <span class="form-toggle-group row" title={self.l10n.text("mixer-page-size-hint")}>
+                <span class="segmented" title={self.l10n.text("mixer-page-size-hint")}>
                     { for sizes }
                 </span>
             </mix-edit-bar>

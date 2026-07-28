@@ -1,35 +1,14 @@
 @use 'variables' as *;
 
-// Aligns an icon or flag to the height of the text it sits next to. Used by the
-// status bar's connection/error indicators and the language selector button.
-.item-inline {
+// The flag button in the status bar.
+//
+// It lays its own contents out, because a button does not: the row that used to
+// be borrowed from `.item-inline` is three declarations, and they belong to the
+// one control that needs them rather than to a class every glyph in the
+// application had to be wrapped in.
+.lang-select {
     display: inline-flex;
     align-items: center;
-    gap: 0.3em;
-
-    // A tap glyph is an icon in everything but which directory it is served
-    // from, so it is sized here like one; see `_taps.scss`.
-    > .icon,
-    > .tap {
-        height: 1.1em;
-        width: 1.1em;
-    }
-}
-
-// Keep status-bar glyphs sized to the small status text.
-#status {
-    .icon {
-        height: 1.1em;
-        width: 1.1em;
-    }
-
-    .flag {
-        height: 1em;
-    }
-}
-
-// The flag button in the status bar.
-.lang-select {
     padding: 0;
     background: transparent;
     border: 0;
@@ -38,40 +17,11 @@
     > .flag {
         display: block;
         height: 1em;
-        border-radius: 2px;
     }
 }
 
-// A flag image, sized to sit inline with text.
+// A flag image, sized to sit inline with text. Too small to take the full
+// radius: at 5px a flag four units wide and three tall is all corner.
 .flag {
-    border-radius: 2px;
-}
-
-// A row in the language menu: flag + endonym.
-.lang-option {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 0.5em;
-
-    padding: 0.25em 0.5em;
-    background: transparent;
-    border: 0;
-    border-radius: $border-radius;
-    color: $text-color;
-    text-align: left;
-    cursor: pointer;
-
-    > .flag {
-        height: 1.1em;
-    }
-
-    &:hover {
-        background: $alternate-color;
-    }
-
-    &.active {
-        color: $light-text-color;
-        font-weight: bold;
-    }
+    border-radius: $border-radius-sm;
 }

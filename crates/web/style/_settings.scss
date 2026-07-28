@@ -1,3 +1,5 @@
+@use 'variables' as *;
+
 // The same two-column arrangement the effects window uses, and for the same
 // reason: what is being chosen stays on screen beside what is being changed.
 // The rail is narrower than the chain's, because a page name is a word where a
@@ -5,7 +7,7 @@
 .settings-window {
     display: grid;
     grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
-    gap: 0.75rem;
+    gap: $padding-lg;
     // A page carries paragraphs of explanation where the effects window carries
     // controls, and the dock is sized by what it holds. Without a ceiling, one
     // hint measured as a single unwrapped line would push the mixer off the
@@ -26,9 +28,7 @@
 .settings-tabs {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    margin: 0;
-    padding: 0;
+    gap: $padding-sm;
     min-width: 0;
     min-height: 0;
     // More pages than the window is tall is the rail's problem to scroll, not

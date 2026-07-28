@@ -1,15 +1,15 @@
 @use 'variables' as *;
 
+// The two directions anything is laid out in, and the one thing that takes up
+// the slack. There is no `-center` modifier: `.columns` already centres what is
+// on it, so `.columns-center` said nothing, and `.rows-center` was never asked
+// for by anything.
 .columns, .rows {
     display: flex;
-    gap: $gap;
+    gap: $padding;
 
     .fill {
         flex: 1;
-    }
-
-    &-center {
-        align-items: center;
     }
 }
 

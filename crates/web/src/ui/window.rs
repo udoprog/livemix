@@ -32,7 +32,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, ChainHost, Direction, PluginId, PortId, SessionId};
+use api::{BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SessionId};
 use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
@@ -41,8 +41,9 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, FIRST_VIEW, GraphLinks, MeterConfig, Mix, MixView, MixViewId,
-    Plugins, Release, Routing, Rta, Settings, SettingsTab, SidechainsWindow,
+    Attack, Config, ConfigTarget, Dsp, FIRST_VIEW, GraphLinks, Inspector, MeterConfig, Mix,
+    MixView, MixViewId, Plugins, Release, Routing, Rta, Rules, SessionConfig, Settings,
+    SettingsTab, SidechainsWindow,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -82,6 +83,19 @@ pub(crate) enum WindowId {
     Graph(GraphFilter),
     /// Everything about livemix that is a setting rather than a mix.
     Settings,
+    /// What the graph says about itself: every node, its ports, and the whole
+    /// property set each of them published.
+    ///
+    /// One of it, and unaimed: it is a reference to look things up in, and
+    /// which row was open is a fact about a graph id, which belongs to one run
+    /// of the daemon. Two of them would be two copies of the same list.
+    Inspector,
+    /// What one livemix port is wired to, as the rules that say so.
+    ///
+    /// Filtered like the links window rather than aimed like the edit window:
+    /// two ports' rules side by side is how a stereo pair is written, and a
+    /// window per port is what makes that possible.
+    Rules(RulesFilter),
     /// What one strip *is*: its name, its layout, its colours, where it meters.
     ///
     /// One window whatever it is pointed at, like the analyzer and unlike the
@@ -89,6 +103,22 @@ pub(crate) enum WindowId {
     /// thing it is. Two of them would be two answers to "what is being edited",
     /// and the press that opens it always names one.
     Config,
+    /// What the DSP is spending of each cycle, and what it has already dropped.
+    ///
+    /// A dialog until it was one of the last two, which was the wrong shape for
+    /// it twice over: a reading that moves every second is something to leave up
+    /// beside the mixer while changing what is on it, and a dialog is the one
+    /// thing that cannot be. Watching the load while adding the plugin that
+    /// causes it meant closing the load to reach the plugin.
+    Dsp,
+    /// What one session *is*: its name, the colours the picker draws it in, who
+    /// is in it, and the button that unmakes it.
+    ///
+    /// Aimed rather than identified, exactly like [`WindowId::Config`] and for
+    /// the same reason: the session it is showing is something it is handed by
+    /// a press, and two of them would be two answers to which session is being
+    /// named.
+    Session,
 }
 
 /// Which part of the graph one routing window is showing.
@@ -158,6 +188,25 @@ impl GraphFilter {
     /// What one port is wired to out in the graph.
     pub(crate) fn port(direction: Direction, port: PortId) -> Self {
         Self { direction, port }
+    }
+}
+
+/// Which links a rules window is showing.
+///
+/// The window's identity for the reason a [`GraphFilter`] is, and one field
+/// rather than two: a link is attached to a port, and a port is on exactly one
+/// side of livemix, so naming the port names the side with it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct RulesFilter {
+    /// Only the links on this port, or [`PortId::EMPTY`] for every link there
+    /// is.
+    pub(crate) port: PortId,
+}
+
+impl RulesFilter {
+    /// The rules on one port.
+    pub(crate) fn port(port: PortId) -> Self {
+        Self { port }
     }
 }
 
@@ -303,6 +352,10 @@ pub(crate) enum Press {
     ShowPlugin(PluginId),
     /// Open the edit window on one particular strip.
     ShowConfig(ConfigTarget),
+    /// Open the session window on one particular session.
+    ShowSession(SessionId),
+    /// Open the inspector on one particular graph object.
+    Inspect(GlobalId),
     /// Replace the pressed window with another, in its place.
     ///
     /// What a filter names is the window's identity, so narrowing one to a port
@@ -335,6 +388,13 @@ pub(crate) struct OpenWindows {
     /// because there is exactly one edit window, so what it is aimed at cannot
     /// be kept beside a window that may not exist yet.
     config: Option<ConfigTarget>,
+    /// The session the session window was last asked to name, kept here for
+    /// exactly the reason `config` is: there is one of that window too.
+    session: Option<SessionId>,
+    /// The graph object the inspector was last asked to show, and the press
+    /// that asked. Transient like `shown` and unlike `config`: a graph id is
+    /// this run of the daemon's, so there is nothing here worth storing.
+    inspect: Option<(GlobalId, u64)>,
     /// The window a press just replaced, and what replaced it, so the manager
     /// can hand the new one the box the old one was in. Read once, by the one
     /// thing that acts on it, like `config`.
@@ -356,6 +416,8 @@ impl OpenWindows {
         open: Rc<BTreeSet<WindowId>>,
         revision: u64,
         config: Option<ConfigTarget>,
+        session: Option<SessionId>,
+        inspect: Option<(GlobalId, u64)>,
         retarget: Option<(WindowId, WindowId)>,
         shown: Option<WindowId>,
         press: Callback<(WindowId, Press)>,
@@ -365,6 +427,8 @@ impl OpenWindows {
             open,
             revision,
             config,
+            session,
+            inspect,
             retarget,
             shown,
             press,
@@ -452,6 +516,38 @@ impl OpenWindows {
         self.config
     }
 
+    /// Aim the session window at one session, opening it if it is not up.
+    ///
+    /// Opens rather than toggles, for the reason [`OpenWindows::edit`] does:
+    /// pressing the cog beside a *different* session is asking to name that one.
+    #[inline]
+    pub(crate) fn edit_session(&self, session_id: SessionId) {
+        self.press
+            .emit((WindowId::Session, Press::ShowSession(session_id)));
+    }
+
+    /// The session the session window was last asked to name.
+    #[inline]
+    fn session_of(&self) -> Option<SessionId> {
+        self.session
+    }
+
+    /// Show one graph object in the inspector, opening it if it is not up.
+    ///
+    /// Opens rather than toggles: this is a press that names something to look
+    /// at, and the thing pressed is a name in another window rather than a
+    /// button standing for this one.
+    #[inline]
+    pub(crate) fn inspect(&self, id: GlobalId) {
+        self.press(WindowId::Inspector, Press::Inspect(id));
+    }
+
+    /// What the inspector was last asked to show.
+    #[inline]
+    fn inspecting(&self) -> Option<(GlobalId, u64)> {
+        self.inspect
+    }
+
     #[inline]
     pub(crate) fn is_open(&self, host: ChainHost) -> bool {
         self.open.contains(&WindowId::Plugins(host))
@@ -494,8 +590,16 @@ impl WindowId {
         let (width, height) = match self {
             WindowId::Settings => (768.0, 672.0),
             WindowId::Config => (520.0, 640.0),
+            WindowId::Session => (480.0, 560.0),
+            WindowId::Dsp => (480.0, 640.0),
             WindowId::Mix(_) => (1024.0, 720.0),
             WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => (1024.0, 640.0),
+            // Wide enough for a rule and the ports it matches without either
+            // wrapping: a rule is read as one line, and so is a match.
+            WindowId::Rules(_) => (640.0, 640.0),
+            // Taller than it is wide: it is a list read down, and a property
+            // value is a line of text that would rather wrap than be cut.
+            WindowId::Inspector => (560.0, 720.0),
             WindowId::Rta | WindowId::Plugins(_) => (672.0, 608.0),
         };
 
@@ -528,6 +632,10 @@ impl WindowId {
             WindowId::Sidechains => "sidechains".to_owned(),
             WindowId::Settings => "settings".to_owned(),
             WindowId::Config => "config".to_owned(),
+            WindowId::Session => "session".to_owned(),
+            WindowId::Rules(rules) => format!("rules:{}", rules.port),
+            WindowId::Inspector => "inspector".to_owned(),
+            WindowId::Dsp => "dsp".to_owned(),
             WindowId::Graph(graph) => format!(
                 "graph:{}:{}",
                 match graph.direction {
@@ -558,6 +666,9 @@ impl WindowId {
         match self {
             WindowId::Routing(filter) if filter != RoutingFilter::default() => {
                 Some(WindowId::Routing(RoutingFilter::default()))
+            }
+            WindowId::Rules(rules) if !rules.port.is_empty() => {
+                Some(WindowId::Rules(RulesFilter::default()))
             }
             WindowId::Graph(graph) if !graph.port.is_empty() => {
                 Some(WindowId::Graph(GraphFilter::side(graph.direction)))
@@ -599,6 +710,14 @@ impl WindowId {
             WindowId::Mix(_) => None,
             WindowId::Settings => Some(560.0),
             WindowId::Config => Some(560.0),
+            WindowId::Session => Some(440.0),
+            WindowId::Rules(_) => Some(560.0),
+            WindowId::Inspector => Some(560.0),
+            // Tall enough for the headroom bar, the cycle times and the
+            // counters at once: it is read as one reading, and a panel that
+            // showed two thirds of it would be scrolled every time it is
+            // glanced at.
+            WindowId::Dsp => Some(560.0),
             WindowId::Rta => Some(440.0),
             WindowId::Plugins(_) => Some(520.0),
             WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => Some(560.0),
@@ -615,6 +734,18 @@ impl WindowId {
             WindowId::Mix(_) => "adjustments-vertical",
             WindowId::Rta => "chart-bar",
             WindowId::Config => "adjustments-vertical",
+            // The same chip the status bar's indicator wears, which is the
+            // button that opens this.
+            WindowId::Dsp => "cpu-chip",
+            // A session is a name and a pair of colours before it is anything
+            // else, which is what an identity card says.
+            WindowId::Session => "identification",
+            // A rule is what makes the connection, which is what the cells it
+            // holds in the patchbay wear too.
+            WindowId::Rules(_) => "bolt",
+            // What this is *for* is reading a graph object's properties, and a
+            // list is what it draws.
+            WindowId::Inspector => "list-bullet",
             WindowId::Plugins(_) => "puzzle-piece",
             WindowId::Routing(_) => "arrows-right-left",
             WindowId::Sidechains => "arrow-turn-down-right",
@@ -650,6 +781,25 @@ impl WindowId {
             WindowId::Sidechains => l10n.text("window-sidechains"),
             WindowId::Settings => l10n.text("window-settings"),
             WindowId::Config => l10n.text("window-config"),
+            WindowId::Dsp => l10n.text("window-dsp"),
+            WindowId::Session => l10n.text("window-session"),
+            WindowId::Inspector => l10n.text("window-inspector"),
+            // Named after the port it is showing, the way the links window is:
+            // that is what tells two of them apart.
+            WindowId::Rules(rules) => {
+                if rules.port.is_empty() {
+                    return l10n.text("window-rules");
+                }
+
+                let ports = global.ports().borrow();
+
+                let name = ports
+                    .get(&rules.port)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("?");
+
+                l10n.msg("window-rules-port", &args([("name", name)]))
+            }
             // Named after the port when it is showing one, the same way a
             // routing window is: that is what tells two of them apart.
             WindowId::Graph(graph) => {
@@ -815,6 +965,11 @@ struct StoredLayout {
     /// `settings_tab` is here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     config_target: Option<StoredConfigTarget>,
+    /// The session the session window is naming. Beside `config_target` for the
+    /// same reason it is here: one window, so one field, and a session puts back
+    /// what it was showing. A plain identifier, since a session is named by one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_target: Option<String>,
     windows: Vec<StoredWindow>,
 }
 
@@ -879,6 +1034,10 @@ enum StoredWindowKind {
     Settings,
     Config,
     Sidechains,
+    Dsp,
+    Session,
+    Rules,
+    Inspector,
 }
 
 /// A routing window's filter, as stored.
@@ -968,6 +1127,13 @@ impl StoredWindow {
             WindowId::Sidechains => (StoredWindowKind::Sidechains, None),
             WindowId::Settings => (StoredWindowKind::Settings, None),
             WindowId::Config => (StoredWindowKind::Config, None),
+            WindowId::Dsp => (StoredWindowKind::Dsp, None),
+            WindowId::Session => (StoredWindowKind::Session, None),
+            WindowId::Inspector => (StoredWindowKind::Inspector, None),
+            WindowId::Rules(rules) => {
+                port = (!rules.port.is_empty()).then(|| rules.port.to_string());
+                (StoredWindowKind::Rules, None)
+            }
             WindowId::Graph(graph) => {
                 port = (!graph.port.is_empty()).then(|| graph.port.to_string());
 
@@ -1025,6 +1191,12 @@ impl StoredWindow {
             StoredWindowKind::Sidechains => WindowId::Sidechains,
             StoredWindowKind::Settings => WindowId::Settings,
             StoredWindowKind::Config => WindowId::Config,
+            StoredWindowKind::Dsp => WindowId::Dsp,
+            StoredWindowKind::Session => WindowId::Session,
+            StoredWindowKind::Inspector => WindowId::Inspector,
+            StoredWindowKind::Rules => WindowId::Rules(RulesFilter {
+                port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+            }),
             // An identifier that no longer parses leaves the window showing the
             // whole side rather than failing the load; see `StoredFilter`.
             StoredWindowKind::GraphInputs => WindowId::Graph(GraphFilter {
@@ -1096,6 +1268,7 @@ struct DecodedLayout {
     dock_widths: [f64; 2],
     settings_tab: SettingsTab,
     config_target: Option<ConfigTarget>,
+    session_target: Option<SessionId>,
 }
 
 impl Default for DecodedLayout {
@@ -1111,6 +1284,7 @@ impl Default for DecodedLayout {
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
             settings_tab: SettingsTab::default(),
             config_target: None,
+            session_target: None,
         }
     }
 }
@@ -1409,6 +1583,11 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
         config_target: layout
             .config_target
             .and_then(StoredConfigTarget::into_target),
+        // An identifier that no longer parses leaves the window aimed at
+        // nothing, which it already knows how to say; see `StoredFilter`.
+        session_target: layout
+            .session_target
+            .and_then(|id| id.parse::<SessionId>().ok()),
     })
 }
 
@@ -1420,6 +1599,7 @@ fn encode_layout(
     dock_widths: [f64; 2],
     settings_tab: SettingsTab,
     config_target: Option<ConfigTarget>,
+    session_target: Option<SessionId>,
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
@@ -1445,6 +1625,7 @@ fn encode_layout(
         right_dock_percent: dock_widths[1],
         settings_tab,
         config_target: config_target.map(StoredConfigTarget::from_target),
+        session_target: session_target.map(|id| id.to_string()),
         windows: entries
             .into_iter()
             .map(|(id, ui)| {
@@ -1718,6 +1899,9 @@ pub(crate) struct WindowManager {
     /// The edit window can be aimed at a DCA, so its title and whether it still
     /// has anything to show follow the DCAs as they do the other strips.
     _dcas: Listener<Change<api::DcaId>>,
+    /// The session window is aimed the same way the edit window is, so its title
+    /// and whether it still has anything to show follow the sessions.
+    _sessions: Listener<()>,
     _config: Listener<Change<String>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
@@ -1737,6 +1921,9 @@ pub(crate) struct WindowManager {
     /// same reason as the settings page: it is what that window is *showing*,
     /// and a session is meant to put the surface back as it was left.
     config_target: Option<ConfigTarget>,
+    /// Which session the one session window is naming, stored for the reason
+    /// `config_target` is.
+    session_target: Option<SessionId>,
     /// Whether the edit window is asking whether to delete what it is aimed at.
     /// Never stored: a question in flight is not part of an arrangement.
     confirm_remove: bool,
@@ -2063,6 +2250,7 @@ impl WindowManager {
         self.dock_widths = layout.dock_widths;
         self.settings_tab = layout.settings_tab;
         self.config_target = layout.config_target;
+        self.session_target = layout.session_target;
         self.open_windows.set_open(layout.open);
     }
 
@@ -2121,6 +2309,7 @@ impl WindowManager {
             self.dock_widths,
             self.settings_tab,
             self.config_target,
+            self.session_target,
         ) {
             Ok(payload) => payload,
             Err(error) => {
@@ -2213,6 +2402,20 @@ impl WindowManager {
                 }
                 None => html! {
                     <p class="config-empty">{self.l10n.text("config-empty")}</p>
+                },
+            },
+            WindowId::Dsp => html! { <Dsp /> },
+            WindowId::Rules(rules) => html! { <Rules filter_port={rules.port} /> },
+            WindowId::Inspector => {
+                html! { <Inspector reveal={self.open_windows.inspecting()} /> }
+            }
+            // Aimed at one session at a time, and empty for the same reasons the
+            // edit window is: the layout puts it back before anything has been
+            // pressed, and the session it was naming can be removed under it.
+            WindowId::Session => match self.session_aim() {
+                Some(session_id) => html! { <SessionConfig {session_id} /> },
+                None => html! {
+                    <p class="config-empty">{self.l10n.text("session-empty")}</p>
                 },
             },
         };
@@ -2390,6 +2593,21 @@ impl WindowManager {
         }
     }
 
+    /// The session the session window is naming, if it is still one there is.
+    ///
+    /// A session can be removed from this very window, and from any other
+    /// browser, so the aim outliving what it named is the ordinary case rather
+    /// than an odd one; see [`Self::config_exists`].
+    fn session_aim(&self) -> Option<SessionId> {
+        let session_id = self.session_target?;
+
+        self.global
+            .sessions()
+            .borrow()
+            .contains_key(&session_id)
+            .then_some(session_id)
+    }
+
     /// What a window is called in its titlebar and on its tab.
     ///
     /// [`WindowId::title`] for everything whose name is a property of the window
@@ -2403,6 +2621,19 @@ impl WindowManager {
         // the window's: renaming a tab is a change to the arrangement it holds.
         if let WindowId::Mix(view) = id {
             return self.view.name_of(view, &self.l10n);
+        }
+
+        // Named after the session it is showing, the same way the edit window
+        // is named after the strip: one window, so the name is what tells you
+        // which of them you are looking at.
+        if let WindowId::Session = id {
+            let Some(name) = self.session_aim().and_then(|id| self.session_name(id)) else {
+                return self.l10n.text("window-session");
+            };
+
+            return self
+                .l10n
+                .msg("window-session-target", &args([("name", name.as_str())]));
         }
 
         let WindowId::Config = id else {
@@ -2438,6 +2669,20 @@ impl WindowManager {
         }
     }
 
+    /// What a session is called, or the placeholder the picker gives an unnamed
+    /// one — a session with no name is the common case right after making one,
+    /// and a titlebar reading `Session · ` says less than nothing.
+    fn session_name(&self, session_id: SessionId) -> Option<String> {
+        let sessions = self.global.sessions().borrow();
+        let session = sessions.get(&session_id)?;
+
+        if session.name.is_empty() {
+            return Some(self.l10n.text("session-unnamed"));
+        }
+
+        Some(session.name.clone())
+    }
+
     /// What the edit window's own buttons act on: the routes of whatever it is
     /// aimed at, and the noun to call it when asking whether to delete it.
     ///
@@ -2466,8 +2711,82 @@ impl WindowManager {
         }
     }
 
+    /// The button that opens the inspector, offered by both windows that draw
+    /// graph objects without being able to say what those objects publish.
+    fn inspector_button(&self, ctx: &Context<Self>) -> Html {
+        html! {
+            <span
+                class="window-btn"
+                title={self.l10n.text("window-inspector-open")}
+                data-test="show-inspector"
+                onclick={ctx.link().callback(|_: MouseEvent| {
+                    Msg::Press(WindowId::Inspector, Press::Show)
+                })}
+            >
+                <span class={classes!("icon", WindowId::Inspector.icon())} />
+            </span>
+        }
+    }
+
+    /// The button that widens a filtered window back to all of what it shows.
+    fn clear_filter(&self, ctx: &Context<Self>, id: WindowId, whole: WindowId) -> Html {
+        html! {
+            <span
+                class="window-btn"
+                title={self.l10n.text("window-clear-filter")}
+                data-test="clear-filter"
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::Retarget(id, whole))}
+            >
+                <span class="icon backspace" />
+            </span>
+        }
+    }
+
     fn window_tools(&self, ctx: &Context<Self>, id: WindowId) -> Html {
         let link = ctx.link();
+
+        // A links window says what is connected; the rules window says what asked
+        // for it. Reached from here because the matrix is where somebody
+        // notices that a cell is held by a rule, and because a matrix has no row
+        // of its height to spare for a toolbar of its own.
+        if let WindowId::Graph(graph) = id {
+            let rules = WindowId::Rules(RulesFilter::port(graph.port));
+            let clear = id
+                .unfiltered()
+                .map(|whole| self.clear_filter(ctx, id, whole));
+
+            return html! {
+                <>
+                    <span
+                        class="window-btn"
+                        title={self.l10n.text("window-rules-open")}
+                        data-test="show-rules"
+                        onclick={link.callback(move |_: MouseEvent| Msg::Press(rules, Press::Show))}
+                    >
+                        <span class={classes!("icon", rules.icon())} />
+                    </span>
+
+                    {self.inspector_button(ctx)}
+                    {clear}
+                </>
+            };
+        }
+
+        // The rules window is where properties are named, and the inspector is
+        // the only place they can be read. Nothing else would tell you that
+        // `object.path` exists.
+        if let WindowId::Rules(_) = id {
+            let clear = id
+                .unfiltered()
+                .map(|whole| self.clear_filter(ctx, id, whole));
+
+            return html! {
+                <>
+                    {self.inspector_button(ctx)}
+                    {clear}
+                </>
+            };
+        }
 
         // A window narrowed to one part of the graph can be widened back to all
         // of it. In the titlebar because what it clears is the window's own
@@ -2475,16 +2794,7 @@ impl WindowManager {
         // it — and because a matrix has no row of its height to spare for a
         // toolbar that is empty most of the time.
         if let Some(whole) = id.unfiltered() {
-            return html! {
-                <span
-                    class="window-btn"
-                    title={self.l10n.text("window-clear-filter")}
-                    data-test="clear-filter"
-                    onclick={link.callback(move |_: MouseEvent| Msg::Retarget(id, whole))}
-                >
-                    <span class="icon backspace" />
-                </span>
-            };
+            return self.clear_filter(ctx, id, whole);
         }
 
         // The edit window's two acts that are not edits: following the strip to
@@ -2666,6 +2976,7 @@ impl Component for WindowManager {
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(link.callback(|_| Msg::Changed));
+        let _sessions = global.on_sessions(link.callback(|()| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
@@ -2694,6 +3005,7 @@ impl Component for WindowManager {
             _ports,
             _buses,
             _dcas,
+            _sessions,
             _config,
             l10n,
             _l10n_handle,
@@ -2705,6 +3017,7 @@ impl Component for WindowManager {
             _view_handle,
             settings_tab: SettingsTab::default(),
             config_target: None,
+            session_target: None,
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             viewport_listener: None,
@@ -2881,6 +3194,12 @@ impl Component for WindowManager {
                     && self.config_target != Some(target)
                 {
                     self.config_target = Some(target);
+                }
+
+                if let Some(session_id) = self.open_windows.session_of()
+                    && self.session_target != Some(session_id)
+                {
+                    self.session_target = Some(session_id);
                 }
 
                 if should_persist {
@@ -3730,7 +4049,7 @@ impl Component for WindowManager {
 mod tests {
     use std::collections::{BTreeSet, HashMap};
 
-    use api::{BusId, ChainHost, Direction, PluginId, PortId};
+    use api::{BusId, ChainHost, Direction, PluginId, PortId, SessionId};
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, FIRST_VIEW, GraphFilter, Release,
@@ -3769,6 +4088,7 @@ mod tests {
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
+            None,
         )
         .unwrap();
 
@@ -3804,6 +4124,7 @@ mod tests {
             [32.0, 18.0],
             SettingsTab::Graph,
             None,
+            None,
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
@@ -3830,6 +4151,7 @@ mod tests {
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             Some(target),
+            None,
         )
         .unwrap();
 
@@ -3837,6 +4159,30 @@ mod tests {
 
         assert_eq!(decoded.config_target, Some(target));
         assert!(decoded.open.contains(&WindowId::Config));
+    }
+
+    /// The same holds for the session window, which is aimed the same way and
+    /// for the same reason.
+    #[test]
+    fn layout_roundtrips_what_the_session_window_is_naming() {
+        let session_id = SessionId::new(7);
+
+        let payload = encode_layout(
+            &HashMap::new(),
+            &BTreeSet::from([WindowId::Session]),
+            Attack::default(),
+            Release::default(),
+            [super::DEFAULT_DOCK_PERCENT; 2],
+            SettingsTab::default(),
+            None,
+            Some(session_id),
+        )
+        .unwrap();
+
+        let decoded = decode_layout(&payload).unwrap();
+
+        assert_eq!(decoded.session_target, Some(session_id));
+        assert!(decoded.open.contains(&WindowId::Session));
     }
 
     /// Which dock a window is in, an explicit docked height, and a size that was
@@ -3863,6 +4209,7 @@ mod tests {
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
+            None,
         )
         .unwrap();
 
@@ -3881,6 +4228,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
             None,
         )
         .unwrap();
@@ -3915,6 +4263,7 @@ mod tests {
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
+            None,
         )
         .unwrap();
 
@@ -3945,6 +4294,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
             None,
         )
         .unwrap();
@@ -4008,6 +4358,7 @@ mod tests {
             Release::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
             None,
         )
         .unwrap();

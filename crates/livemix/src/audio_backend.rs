@@ -320,6 +320,7 @@ where
                         let timings = &self.inner.timings;
                         let mut update = Timings {
                             sum: 0,
+                            sum_squares: 0,
                             count: timings.len() as u64,
                             min: u64::MAX,
                             max: u64::MIN,
@@ -328,6 +329,16 @@ where
 
                         for &s in timings {
                             update.sum = update.sum.saturating_add(s);
+                            // Squared in the same pass, which is what lets a
+                            // deviation be worked out without keeping the window
+                            // around to walk a second time. A cycle is bounded by
+                            // the graph's own period, so the square of one is far
+                            // inside `u64` and a window of them is too; the
+                            // saturation is there for the same reason `sum`'s is,
+                            // which is that a pathological reading must not
+                            // panic the audio thread.
+                            update.sum_squares =
+                                update.sum_squares.saturating_add(s.saturating_mul(s));
                             update.min = update.min.min(s);
                             update.max = update.max.max(s);
                         }
@@ -545,10 +556,9 @@ struct DesiredLink {
     channel: u32,
     /// The direction of the livemix port (determines link orientation).
     direction: api::Direction,
-    /// The `node.name` of the external endpoint.
-    node_name: String,
-    /// The `port.name` of the external endpoint.
-    port_name: String,
+    /// What the far end is, as a rule over what a graph port and its node say
+    /// about themselves.
+    rule: api::Rule,
     /// Whether the link should be active.
     enabled: bool,
 }
@@ -1240,8 +1250,7 @@ impl Bridge {
                                 port: gl.port,
                                 channel: gl.channel,
                                 direction: gl.direction,
-                                node_name: gl.node_name.clone(),
-                                port_name: gl.port_name.clone(),
+                                rule: gl.rule.clone(),
                                 enabled: gl.enabled,
                             },
                         );
@@ -1410,10 +1419,51 @@ impl Bridge {
             return Ok(());
         };
 
-        self.reconcile_graph_links(node_id, our_node_global, stream)?;
+        // Before the links are reconciled, because that is what they are
+        // matched against: a rule is answered with exactly the ports the
+        // browser was told about.
         self.publish_graph(client, our_node_global, stream);
+        self.reconcile_graph_links(node_id, our_node_global, stream)?;
         self.publish_runtime_links(client, stream);
         Ok(())
+    }
+
+    /// Every graph port a rule currently matches, as `(node, port)` globals.
+    ///
+    /// Answered from the snapshot rather than from the live graph, so what a
+    /// link connects and what the rules window lists as matching are the same
+    /// set by construction — including both filters, since a rule that named a
+    /// MIDI port would otherwise link one that no browser ever showed.
+    ///
+    /// `direction` is the *livemix* port's, and what is looked for is the other
+    /// way round. Not something the rule is left to say: a rule broad enough to
+    /// name a whole node names both sides of it, and a link from an input to an
+    /// input is not a link at all.
+    fn matching_ports(
+        &self,
+        rule: &api::Rule,
+        direction: api::Direction,
+    ) -> Vec<(GlobalId, GlobalId)> {
+        let mut matches = Vec::new();
+        let wanted = direction.opposite();
+
+        for port in self.graph.ports_seen.values() {
+            if port.direction != wanted {
+                continue;
+            }
+
+            let Some(node) = self.graph.nodes_seen.get(&port.node) else {
+                continue;
+            };
+
+            if !rule.is_match(&port.matched(node)) {
+                continue;
+            }
+
+            matches.push((GlobalId::new(node.id.get()), GlobalId::new(port.id.get())));
+        }
+
+        matches
     }
 
     /// Publish the current set of live links into shared state so the UI can
@@ -1423,30 +1473,27 @@ impl Bridge {
 
         for (&graph_link, per_port) in &self.graph.created {
             for (&ext_port_global, live) in per_port {
-                // Resolve the external node behind this port for a friendly
-                // label and a unique id; skip if it has already vanished.
-                let (node_id, node_label) = match stream.graph_port(ext_port_global) {
-                    Some(port) => {
-                        let node = stream.graph_node(port.node);
-                        (
-                            port.node.get(),
-                            node.and_then(|n| n.description().map(str::to_owned)),
-                        )
-                    }
-                    None => continue,
+                // Resolve the port and the node behind it, for a friendly label
+                // and for the two ids; skip if it has already vanished.
+                let Some(port) = stream.graph_port(ext_port_global) else {
+                    continue;
                 };
+
+                let node = stream.graph_node(port.node);
 
                 links.push(RuntimeLink {
                     graph_link,
-                    node_id,
-                    node_label,
+                    node: api::GlobalId::new(port.node.get()),
+                    node_label: node.and_then(|n| n.description().map(str::to_owned)),
+                    port: api::GlobalId::new(port.id.get()),
+                    port_name: port.name().map(str::to_owned),
                     active: live.global.is_some(),
                 });
             }
         }
 
         // Stable order so change detection and the UI stay steady.
-        links.sort_by(|a, b| (a.graph_link.get(), a.node_id).cmp(&(b.graph_link.get(), b.node_id)));
+        links.sort_by_key(|l| (l.graph_link.get(), l.node.get(), l.port.get()));
 
         if links != self.graph.runtime_seen {
             self.graph.runtime_seen = links.clone();
@@ -1456,8 +1503,16 @@ impl Bridge {
 
     /// Create/destroy PipeWire links so the graph matches the desired set.
     ///
-    /// Because `node.name` is not unique, each desired link fans out to *every*
-    /// currently-present external port matching its `(node.name, port.name)`.
+    /// A link names a rule rather than one endpoint, so it fans out to *every*
+    /// port currently matching it — which is what makes one link able to say
+    /// "both capture channels of that interface", and what always had to happen
+    /// anyway, since `node.name` is not unique and two identical devices share
+    /// one.
+    ///
+    /// Matched against the snapshot `publish_graph` just took rather than
+    /// against the live graph, which is what makes the ports this connects
+    /// exactly the ports the browser listed as matching: one filter, one
+    /// conversion, one answer.
     fn reconcile_graph_links(
         &mut self,
         node_id: ClientNodeId,
@@ -1488,7 +1543,7 @@ impl Bridge {
             // Every external port this link should currently connect to. Empty
             // when disabled or our own port isn't ready.
             let matches = if own_port_global.is_some() {
-                stream.resolve_external_ports(&want.node_name, &want.port_name)
+                self.matching_ports(&want.rule, want.direction)
             } else {
                 Vec::new()
             };

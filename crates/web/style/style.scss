@@ -18,15 +18,16 @@
 @use 'rta';
 @use 'plugins';
 @use 'sidechains';
-@use 'modal';
 @use 'dsp';
 @use 'clock';
 @use 'dcas';
 @use 'settings';
 @use 'config';
+@use 'rules';
+@use 'data_table';
 
 :root {
-    --background-color: #2a2a2a;
+    --background-color: #{$background-color};
 }
 
 div,
@@ -44,12 +45,14 @@ body {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    font-size: 18px;
+    font-size: $font-size;
     font-family: Arial, sans-serif;
     color: $text-color;
     background-color: var(--background-color);
 }
 
+// Sizes only. The reset above has already taken the margin and the padding off
+// every one of these, and restating that here was the same fact written twice.
 h1,
 h2,
 h3,
@@ -64,15 +67,11 @@ h2,
 h3,
 h4 {
     font-size: 1.6em;
-    margin: 0;
-    padding: 0;
 }
 
 h5,
 h6 {
     font-size: 1.2em;
-    margin: 0;
-    padding: 0;
 }
 
 .container {
@@ -96,10 +95,10 @@ h6 {
 // a share when it is measured against a definite width.
 //
 // The spacing between panels is *this* element's, not the docks'. A dock that
-// pads itself pays the gutter twice wherever two of them meet — 0.5em of left
-// dock plus 0.5em of centre — so the seam between docks came out at double the
-// gap between two panels stacked in one of them. Owning both here is what makes
-// one number mean one distance everywhere on the surface.
+// pads itself pays the gutter twice wherever two of them meet — one gap of left
+// dock plus one of centre — so the seam between docks came out at double the gap
+// between two panels stacked in one of them. Owning both here is what makes one
+// number mean one distance everywhere on the surface.
 .workspace-row {
     grid-area: workspace;
     // The frame a maximized window is placed against, so that filling the
@@ -110,8 +109,8 @@ h6 {
     display: flex;
     flex-direction: row;
     align-items: stretch;
-    gap: $workspace-gap;
-    padding: $workspace-gap;
+    gap: $padding;
+    padding: $padding;
     min-width: 0;
     min-height: 0;
 }
@@ -145,7 +144,7 @@ h6 {
     position: absolute;
     top: 0;
     bottom: 0;
-    width: $workspace-gap;
+    width: $padding;
     z-index: 3;
     cursor: ew-resize;
 
@@ -173,7 +172,7 @@ h6 {
         left: 50%;
         // Its own width is what the line is centred in, so half a border back
         // puts the stroke itself on the middle rather than beside it.
-        margin-left: -1px;
+        margin-left: -$ring-width;
         border-left: 2px dotted rgba($light-text-color, 0.4);
         opacity: 0;
     }
@@ -197,51 +196,42 @@ h6 {
     }
 }
 
-.btn-group {
-    display: flex;
-    flex-direction: row;
+// A run of controls joined into one. There were four of these — a button group,
+// the window tabs, a form's toggles and the analyzer's ballistics — each
+// spelling out the same four corner rules, and each one a place for the run to
+// come apart differently from the other three.
+.segmented {
+    @include segmented;
+}
 
-    > :not(:first-child) {
-        border-top-left-radius: 0 !important;
-        border-bottom-left-radius: 0 !important;
-    }
-
-    > :not(:last-child) {
-        border-top-right-radius: 0 !important;
-        border-bottom-right-radius: 0 !important;
-    }
+.segmented-column {
+    @include segmented($vertical: true);
 }
 
 .btn {
     display: flex;
     align-items: center;
     justify-content: center;
+    // What separates a glyph from the word beside it is a space in a line of
+    // text, so it is measured in one.
+    gap: $text-gap;
 
     border-width: 0;
     border-style: solid;
+    border-color: transparent;
     border-radius: $border-radius;
 
     text-align: center;
     overflow: hidden;
 
-    -moz-box-sizing: border-box;
-    -webkit-box-sizing: border-box;
     box-sizing: border-box;
     user-select: none;
     text-wrap: nowrap;
 
-    height: $input-height;
     min-height: 0;
-    padding: 0.5rem;
+    padding: $padding;
 
-    > .icon:not(:last-child) {
-        margin-right: 0.5rem;
-    }
-
-    &-symbol {
-        font-weight: bold;
-        width: 2.6em;
-    }
+    @include control-height;
 
     &.disabled {
         opacity: 0.5;
@@ -251,15 +241,61 @@ h6 {
         cursor: pointer;
     }
 
-    @include block-variant($button-color, $hover: true);
+    @include block-variant($text-color, $hover: true);
     @include block-variants($hover: true);
 
     &-input {
-        background-color: $input-background;
+        background-color: $input-background-color;
+    }
+}
+
+// A run of chips, wrapping onto as many lines as it needs. Unlike `.segmented`
+// these stay separate controls: what is being picked is one of several things
+// that go on existing, not one setting out of a list of its possible values.
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $padding-sm;
+}
+
+// A small pressable label: one band of an equalizer, one attack time for the
+// analyzer's bars. They were two rules a couple of tenths of a rem apart, saying
+// the same thing about the same kind of control.
+.chip {
+    padding: $padding-sm $padding;
+    border: 0;
+    border-radius: $border-radius;
+    background: color.scale($input-background-color, $lightness: -15%);
+    color: $text-color;
+    font: inherit;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    cursor: pointer;
+
+    @include ring($border-color);
+
+    &:hover {
+        background: $hover-background-color;
     }
 
-    @include on-mobile {
-        height: $input-height-touch;
+    &.selected {
+        background: color.scale($link-color, $lightness: -30%);
+        color: $light-text-color;
+
+        @include ring($link-color);
+    }
+
+    // Bypassed, or out of circuit: it keeps its place and its name, so what it
+    // would do stays legible while it is not doing it.
+    &.bypassed {
+        opacity: 0.5;
+    }
+
+    // Somewhere another one can be made, rather than one that is there.
+    &-dashed {
+        @include dashed-ring($border-color);
+
+        box-shadow: none;
     }
 }
 
@@ -272,10 +308,34 @@ status {
     display: flex;
     align-items: center;
     flex-direction: row;
-    gap: 0.5em;
-    padding: 0.5rem;
+    gap: $text-gap;
+    padding: $padding;
     font-weight: bold;
-    background-color: $input-background;
+    background-color: $input-background-color;
+
+    // Every glyph in the bar stands at the height of the line it is on, and that
+    // is the bar's business rather than each glyph's: an `.icon` is `height:
+    // 100%` of whatever holds it, and the bar is the only thing here with an
+    // opinion about how tall that line is. This is what `.item-inline` was for,
+    // and why wrapping a lone icon in a span to size it is gone.
+    //
+    // There was already a rule saying exactly this, written `#status`. There is
+    // no `id` attribute anywhere in this application, so it had never applied.
+    .icon,
+    .tap {
+        height: 1.1em;
+    }
+}
+
+// One indicator in the bar: a glyph, and the reading beside it when there is one
+// to give — the buffer size, the glitch count. Set tighter than the bar's own
+// gap, which is the whole of why it is an element at all: at the bar's spacing a
+// count would sit as far from its icon as from the next indicator along, and
+// read as a third thing rather than as this one's number.
+.status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
 }
 
 // The windows the status bar can open, kept together so they read as one set.
@@ -283,7 +343,7 @@ status {
     display: flex;
     align-items: center;
     flex-direction: row;
-    gap: 0.5em;
+    gap: $text-gap;
 }
 
 // Pushed to the far end of the bar, however few or many indicators precede it:
@@ -294,41 +354,23 @@ status {
     align-items: center;
     flex-direction: row;
     margin-left: auto;
-    gap: 0.5em;
-}
-
-#connection {
-    display: flex;
-    align-items: center;
-    flex-direction: row;
-    gap: 0.5em;
-    font-weight: bold;
-    user-select: none;
+    gap: $text-gap;
 }
 
 // The tabs above the centre dock are one run rather than a scatter of separate
-// buttons, so only the ends of the row are rounded.
+// buttons, so only the ends of the row are rounded — which is `.segmented`'s
+// job, and all that is left here is what a tab row is that a button group is not.
 .window-tabs {
-    display: flex;
+    @include segmented;
+
     // Never squashed by what is under it: the strip is measured to decide how
     // far down the centre's drop region reaches, so a row that gave up height to
     // a tall panel would be a target that shrank as the window it names grew.
     flex: 0 0 auto;
-    flex-direction: row;
 
     // Dragged like the titlebar it stands in for, so it says so the same way.
     > .tab {
         cursor: grab;
-    }
-
-    > .tab:not(:first-child) {
-        border-top-left-radius: 0 !important;
-        border-bottom-left-radius: 0 !important;
-    }
-
-    > .tab:not(:last-child) {
-        border-top-right-radius: 0 !important;
-        border-bottom-right-radius: 0 !important;
     }
 }
 
@@ -344,10 +386,9 @@ status {
 .tab {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0.35em 0.75em;
-    border: 1px solid $table-border;
-    border-radius: $border-radius;
+    gap: $text-gap-sm;
+    padding: $padding $padding-lg;
+
     background: transparent;
     color: $text-color;
     font: inherit;
@@ -356,20 +397,27 @@ status {
     cursor: pointer;
     user-select: none;
 
+    border-width: 0;
+    border-style: solid;
+    border-color: transparent;
+    border-radius: $border-radius;
+
+    @include ring($border-color);
+
     .icon {
         flex: 0 0 auto;
-        width: 1rem;
-        height: 1rem;
+        height: 1em;
     }
 
     &:hover {
-        background: color.scale($input-background, $lightness: 12%);
+        background: color.scale($input-background-color, $lightness: 12%);
     }
 
     &.active {
-        border-color: $link-color;
-        background: color.scale($input-background, $lightness: 12%);
+        background: color.scale($input-background-color, $lightness: 12%);
         color: $light-text-color;
+
+        @include ring($link-color);
     }
 }
 
@@ -386,10 +434,14 @@ status {
 // a drop there does is add a turn, and this is that turn about to exist.
 .tab-drop {
     width: 4rem;
-    border-style: dashed;
-    border-color: $primary-color;
     background: rgba($primary-color, 0.3);
     pointer-events: none;
+
+    @include dashed-ring($primary-color);
+
+    // A place, not a control: it drops the resting outline every other tab
+    // carries rather than wearing both at once.
+    box-shadow: none;
 }
 
 .clickable {
@@ -400,5 +452,4 @@ status {
     font-size: 1.2em;
     font-weight: bold;
     text-align: center;
-    @include block-variants();
 }
