@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Sidechain,
+    Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -136,11 +137,15 @@ struct Read {
     // decoder can only fail the whole query.
     #[sql = "SELECT id, port_id, kind, insertion, ord, enabled FROM port_plugins"]
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String, Insertion, i64, i64)>,
+    #[sql = "SELECT plugin_id, source_port, insertion, channels FROM port_plugin_sidechains"]
+    select_port_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_settings"]
     select_port_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 
     #[sql = "SELECT id, bus_id, kind, insertion, ord, enabled FROM bus_plugins"]
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String, Insertion, i64, i64)>,
+    #[sql = "SELECT plugin_id, source_port, insertion, channels FROM bus_plugin_sidechains"]
+    select_bus_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_settings"]
     select_bus_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 }
@@ -403,6 +408,15 @@ struct Write {
     upsert_port_plugin: TypedStatement<(PluginId, PortId, PluginKind, Insertion, i64, bool), ()>,
     #[sql = "DELETE FROM port_plugins WHERE id = ?"]
     delete_port_plugin: TypedStatement<(PluginId,), ()>,
+    // A link is made and broken rather than written to, so unkeying is a delete
+    // and not a row saying "none".
+    #[sql = "INSERT INTO port_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id) DO UPDATE SET source_port = excluded.source_port,"]
+    #[sql = "insertion = excluded.insertion, channels = excluded.channels"]
+    upsert_port_plugin_sidechain: TypedStatement<(PluginId, PortId, Insertion, ChannelMap), ()>,
+    #[sql = "DELETE FROM port_plugin_sidechains WHERE plugin_id = ?"]
+    delete_port_plugin_sidechain: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
@@ -414,6 +428,13 @@ struct Write {
     upsert_bus_plugin: TypedStatement<(PluginId, BusId, PluginKind, Insertion, i64, bool), ()>,
     #[sql = "DELETE FROM bus_plugins WHERE id = ?"]
     delete_bus_plugin: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO bus_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id) DO UPDATE SET source_port = excluded.source_port,"]
+    #[sql = "insertion = excluded.insertion, channels = excluded.channels"]
+    upsert_bus_plugin_sidechain: TypedStatement<(PluginId, PortId, Insertion, ChannelMap), ()>,
+    #[sql = "DELETE FROM bus_plugin_sidechains WHERE plugin_id = ?"]
+    delete_bus_plugin_sidechain: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_settings (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
@@ -541,6 +562,13 @@ enum Op {
         insertion: Insertion,
         ord: i64,
         enabled: bool,
+    },
+    /// Make or break the one link a plugin's detector can have. `None` is the
+    /// break, which is a deleted row rather than a stored "none".
+    SetPluginSidechain {
+        host: ChainHost,
+        id: PluginId,
+        sidechain: Option<Sidechain>,
     },
     RemovePlugin {
         host: ChainHost,
@@ -1352,6 +1380,30 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                         .execute((id, bus_id, kind, insertion, ord, enabled))?;
                 }
             },
+            Op::SetPluginSidechain {
+                host,
+                id,
+                sidechain,
+            } => match (host, sidechain) {
+                (ChainHost::Port { .. }, Some(s)) => {
+                    w.upsert_port_plugin_sidechain.execute((
+                        id,
+                        s.port,
+                        s.insertion,
+                        s.channels,
+                    ))?;
+                }
+                (ChainHost::Port { .. }, None) => {
+                    w.delete_port_plugin_sidechain.execute((id,))?;
+                }
+                (ChainHost::Bus { .. }, Some(s)) => {
+                    w.upsert_bus_plugin_sidechain
+                        .execute((id, s.port, s.insertion, s.channels))?;
+                }
+                (ChainHost::Bus { .. }, None) => {
+                    w.delete_bus_plugin_sidechain.execute((id,))?;
+                }
+            },
             Op::RemovePlugin { host, id } => match host {
                 ChainHost::Port { .. } => {
                     w.delete_port_plugin.execute((id,))?;
@@ -1432,6 +1484,12 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
         insertion: p.insertion,
         ord: p.order as i64,
         enabled: p.enabled,
+    });
+
+    ops.push(Op::SetPluginSidechain {
+        host,
+        id: p.id,
+        sidechain: p.sidechain.is_keyed().then_some(p.sidechain),
     });
 
     for (key, value) in p.settings() {
@@ -1690,6 +1748,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // Settings are read in one pass per table and joined onto their plugins in
     // memory, rather than a query per plugin.
     let mut port_settings = load_settings(r.select_port_plugin_settings.query()?)?;
+    let mut port_sidechains = load_sidechains(r.select_port_plugin_sidechains.query()?)?;
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
 
@@ -1709,10 +1768,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 order: ord as u32,
                 enabled: enabled != 0,
                 settings: port_settings.remove(&id).unwrap_or_default(),
+                sidechain: port_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
             });
     }
 
     let mut bus_settings = load_settings(r.select_bus_plugin_settings.query()?)?;
+    let mut bus_sidechains = load_sidechains(r.select_bus_plugin_sidechains.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
 
     while let Some((id, bus_id, kind, insertion, ord, enabled)) = q.next()? {
@@ -1731,6 +1792,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 order: ord as u32,
                 enabled: enabled != 0,
                 settings: bus_settings.remove(&id).unwrap_or_default(),
+                sidechain: bus_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
             });
     }
 
@@ -1768,6 +1830,22 @@ fn load_settings(
     }
 
     Ok(settings)
+}
+
+/// Collect a sidechain table into a link per plugin.
+///
+/// A plugin with no row here is not keyed; there is no stored form of "none" to
+/// decode, which is the point of the link being a row rather than a column.
+fn load_sidechains(
+    mut q: sqll::BoundStatement<'_, (), (PluginId, PortId, Insertion, ChannelMap)>,
+) -> Result<BTreeMap<PluginId, Sidechain>> {
+    let mut links = BTreeMap::new();
+
+    while let Some((plugin_id, port, insertion, channels)) = q.next()? {
+        links.insert(plugin_id, Sidechain::new(port, insertion, channels));
+    }
+
+    Ok(links)
 }
 
 #[cfg(test)]

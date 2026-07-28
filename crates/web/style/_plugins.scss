@@ -1,5 +1,6 @@
 @use 'sass:color';
 @use 'variables' as *;
+@use 'mixins' as *;
 
 // The editor is deliberately a two-column layout: the chain remains visible
 // while adjusting a slot.
@@ -324,6 +325,81 @@
 // Every parameter in a panel shares one grid: name, control, reading. Sizing
 // the name column per row let a long name push its own control out of line with
 // the row above it, which is the one thing a rack of faders must not do.
+// The sidechain link sits above the parameter grid rather than in it: it is not
+// a parameter, and a full-width control is what says so at a glance.
+.plugin-sidechain {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.78em;
+    margin-bottom: 0.5rem;
+
+    > .plugin-sidechain-name {
+        flex: 0 0 auto;
+    }
+
+    > .plugin-sidechain-pick {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: center;
+        gap: 0.4rem;
+        min-width: 0;
+
+        @include port-colour;
+    }
+}
+
+// The point on the source the key is taken from, said beside the source rather
+// than only inside the menu: a link read as "input1" alone is half a link.
+.plugin-sidechain-tap {
+    flex: 0 0 auto;
+    opacity: 0.7;
+}
+
+// A source *is* its strip's colour rather than carrying a swatch of it, the
+// same way a band on the surface is. That is how one is picked out of a
+// console's worth of them before its name is read, and a button the colour of
+// the strip needs nothing beside it saying which colour that was.
+//
+// Scoped under the menu, and that is load-bearing rather than tidiness: the
+// inline `style` a source carries only *supplies* `--port-color`, and `.btn` is
+// emitted after this file, so a bare `.plugin-source` ties with it on
+// specificity and loses the background it is trying to set. The extra class is
+// what makes the colouring stick.
+.plugin-source-menu {
+    // Read down a column, so spaced like one rather than run together into a
+    // single block of colour.
+    .plugin-sources {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+    }
+
+    // Full width of the menu: a run of colours down one edge, all starting at
+    // the same place, is read as a list. Sized to their names they would be a
+    // ragged stack of swatches instead.
+    .plugin-source {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 0.4rem;
+        width: 100%;
+
+        > .fill {
+            flex: 1;
+            text-align: left;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    }
+
+    // Every source but "its own input", which is the absence of one rather than
+    // one of them and so stays an ordinary button.
+    .plugin-source:not(.plugin-source-none) {
+        @include port-colour;
+    }
+}
+
 .plugin-params {
     display: grid;
     grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content);

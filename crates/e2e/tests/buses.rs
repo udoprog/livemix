@@ -4,10 +4,10 @@
 use e2e::prelude::*;
 
 /// The name label on the one bus strip.
-const BUS_NAMES: &str = "slider[data-target-type='bus'] port span:not(.icon)";
+const BUS_NAMES: &str = "strip[data-target-type='bus'] port span:not(.icon)";
 
 /// The config button on the one bus strip.
-const BUS_CONFIG: &str = "slider[data-target-type='bus'] [data-test='config']";
+const BUS_CONFIG: &str = "strip[data-target-type='bus'] [data-test='config']";
 
 /// The name field in the config window. A window rather than a modal now, so it
 /// is named rather than reached through the overlay that used to cover the page.

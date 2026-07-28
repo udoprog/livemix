@@ -27,6 +27,13 @@ const MAX_DEPTH_DB: f32 = -SILENCE_DB;
 /// every position means the same thing: always open.
 const MIN_THRESHOLD_DB: f32 = -60.0;
 
+/// The quietest a generated signal is worth asking for.
+///
+/// Below this a test signal is indistinguishable from the noise floor it is
+/// being used to look for, so the travel is spent on positions that all mean the
+/// same thing — the same argument as [`MIN_THRESHOLD_DB`], from the other side.
+const MIN_LEVEL_DB: f32 = -60.0;
+
 /// The most gain a makeup control offers.
 ///
 /// Makeup only ever gives back what the detector took away, so it starts at
@@ -299,6 +306,10 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Compressor => &COMPRESSOR,
         PluginKind::Expander => &EXPANDER,
         PluginKind::Reverb => &REVERB,
+        PluginKind::Generator => &GENERATOR,
+        PluginKind::Limiter => &LIMITER,
+        PluginKind::Align => &ALIGN,
+        PluginKind::Delay => &DELAY,
     }
 }
 
@@ -618,12 +629,184 @@ static REVERB: PluginDescriptor = PluginDescriptor {
     params: REVERB_PARAMS,
 };
 
+/// Parameter indices and layout for the signal generator.
+pub mod generator {
+    /// What the generator produces.
+    ///
+    /// The tones come first and the noises last, so that cycling the control
+    /// walks from one family into the other rather than alternating between
+    /// them. [`is_tonal`] is the split, and it is what decides which of the
+    /// remaining controls mean anything.
+    pub static WAVEFORMS: &[&str] = &["Sine", "Triangle", "Saw", "Square", "White", "Pink"];
+
+    pub const SINE: usize = 0;
+    pub const TRIANGLE: usize = 1;
+    pub const SAW: usize = 2;
+    pub const SQUARE: usize = 3;
+    pub const WHITE: usize = 4;
+    pub const PINK: usize = 5;
+
+    /// Whether a waveform is a tone, which is to say whether it has a frequency.
+    ///
+    /// Noise has no frequency to set and a tone has no second stream to
+    /// decorrelate, so this is what says which of the two controls a given
+    /// waveform can actually use.
+    #[inline]
+    pub fn is_tonal(waveform: usize) -> bool {
+        waveform <= SQUARE
+    }
+
+    /// How the two channels relate. Only ever consulted for noise.
+    pub static STEREO: &[&str] = &["Mono", "Stereo"];
+
+    pub const MONO: usize = 0;
+
+    pub const WAVEFORM: usize = 0;
+    pub const FREQ: usize = 1;
+    pub const LEVEL: usize = 2;
+    pub const STEREO_MODE: usize = 3;
+    pub const MIX: usize = 4;
+
+    pub const PARAMS: usize = 5;
+}
+
+// `mix` starts fully wet because that is what a generator is inserted for:
+// asking for one is asking to hear it, not to hear it under the programme. What
+// keeps that from being a surprise is `level`, which starts at the -20 dBFS a
+// test signal is conventionally sent at rather than at unity.
+static GENERATOR_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("waveform", generator::WAVEFORMS, generator::SINE),
+    ParamDesc::hz("freq", 1000.0),
+    ParamDesc::db("level", MIN_LEVEL_DB, 0.0, -20.0),
+    ParamDesc::choice("stereo", generator::STEREO, generator::MONO),
+    ParamDesc::percent("mix", 100.0),
+];
+
+static GENERATOR: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Generator,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: GENERATOR_PARAMS,
+};
+
+/// Parameter indices and layout for the peak limiter.
+pub mod limiter {
+    /// The longest the limiter may be asked to look ahead.
+    ///
+    /// Lookahead is latency: the signal is held back by exactly this much so the
+    /// gain can be in place before the peak that needs it arrives. Nothing in
+    /// livemix compensates a plugin's latency on any other path, so the bound is
+    /// set where a limiter is still worth the delay it costs.
+    pub const MAX_LOOKAHEAD_MS: f32 = 10.0;
+
+    pub const CEILING: usize = 0;
+    pub const LOOKAHEAD: usize = 1;
+    pub const RELEASE: usize = 2;
+    pub const STEREO_LINK: usize = 3;
+
+    pub const PARAMS: usize = 4;
+}
+
+// A limiter has no ratio and no knee: everything above the ceiling comes back to
+// the ceiling, which is the whole of what distinguishes it from the compressor.
+// What it has instead is lookahead, and that is why it is a separate plugin
+// rather than the compressor with its ratio wound up.
+static LIMITER_PARAMS: &[ParamDesc] = &[
+    ParamDesc::db("threshold", MIN_THRESHOLD_DB, 0.0, -1.0),
+    // Zero is allowed and is the one setting that costs nothing: the limiter
+    // becomes an instant-attack peak limiter, which overshoots on a transient
+    // but adds no delay to the path.
+    ParamDesc::ms("lookahead", 0.0, limiter::MAX_LOOKAHEAD_MS, 1.0),
+    ParamDesc::ms("release", 5.0, 2000.0, 100.0),
+    ParamDesc::toggle("stereo_link", true),
+];
+
+// A limiter takes no sidechain. Keying one off something else is a ducker's
+// job, and a ceiling that is held against a signal other than the one leaving
+// is not a ceiling at all.
+static LIMITER: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Limiter,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: LIMITER_PARAMS,
+};
+
+/// Parameter indices and layout for the alignment delay.
+pub mod align {
+    /// The longest offset worth offering, in milliseconds.
+    ///
+    /// Sound covers a little under 35 cm per millisecond, so this is about 170
+    /// metres of air — further than any two sources in one room are apart, which
+    /// is the only thing this plugin is for.
+    pub const MAX_DELAY_MS: f32 = 500.0;
+
+    pub const DELAY: usize = 0;
+
+    pub const PARAMS: usize = 1;
+}
+
+static ALIGN_PARAMS: &[ParamDesc] = &[ParamDesc::ms("delay", 0.0, align::MAX_DELAY_MS, 0.0)];
+
+static ALIGN: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Align,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: ALIGN_PARAMS,
+};
+
+/// Parameter indices and layout for the echo.
+pub mod delay {
+    /// The longest repeat, in milliseconds.
+    ///
+    /// Delay memory is provisioned for this at the highest rate, per channel, so
+    /// raising it costs every instance whether or not it is used: two seconds is
+    /// about 1.5 MB a channel.
+    pub const MAX_TIME_MS: f32 = 2000.0;
+
+    /// How hard the loop may be driven.
+    ///
+    /// Strictly below one, because at one the echo stops decaying and starts
+    /// accumulating — the same bound, and the same reason, as the reverb's.
+    pub const MAX_FEEDBACK: f32 = 95.0;
+
+    pub const TIME: usize = 0;
+    pub const FEEDBACK: usize = 1;
+    pub const DAMPING: usize = 2;
+    pub const LOW_CUT: usize = 3;
+    pub const MIX: usize = 4;
+
+    pub const PARAMS: usize = 5;
+}
+
+// Damping and low cut sit inside the feedback loop, so they shape how the
+// repeats decay rather than how the first one sounds: each pass through is
+// filtered again, which is what makes a long echo fade into the background
+// instead of repeating at full bandwidth until it runs out.
+static DELAY_PARAMS: &[ParamDesc] = &[
+    ParamDesc::ms("time", 0.0, delay::MAX_TIME_MS, 375.0),
+    // Not `percent`, which would run to 100 and hand the loop a gain of one.
+    // The bound is the parameter's, so the audio thread cannot be given a
+    // runaway to clamp its way out of.
+    ParamDesc::new("feedback", 0.0, delay::MAX_FEEDBACK, 35.0, Unit::Percent),
+    ParamDesc::hz("damping", 5000.0),
+    ParamDesc::hz("low_cut", 150.0),
+    ParamDesc::percent("mix", 30.0),
+];
+
+static DELAY: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Delay,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_DRY_AND_WET,
+    params: DELAY_PARAMS,
+};
+
 #[cfg(test)]
 mod tests {
     use api::{ConfigValue, PluginKind};
 
     use super::{
-        MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Unit, compressor, descriptor, eq, expander, reverb,
+        MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Unit, align, compressor, delay, descriptor, eq, expander,
+        generator, limiter, reverb,
     };
 
     #[test]
@@ -638,6 +821,64 @@ mod tests {
             expander::PARAMS
         );
         assert_eq!(descriptor(PluginKind::Reverb).params.len(), reverb::PARAMS);
+        assert_eq!(
+            descriptor(PluginKind::Generator).params.len(),
+            generator::PARAMS
+        );
+        assert_eq!(
+            descriptor(PluginKind::Limiter).params.len(),
+            limiter::PARAMS
+        );
+        assert_eq!(descriptor(PluginKind::Align).params.len(), align::PARAMS);
+        assert_eq!(descriptor(PluginKind::Delay).params.len(), delay::PARAMS);
+    }
+
+    #[test]
+    fn a_delay_loop_cannot_be_given_a_gain_of_one() {
+        // At unity the echo stops decaying and starts accumulating. The bound is
+        // the parameter's rather than something the audio thread clamps, so
+        // there is no path by which a stored setting reaches a runaway loop.
+        let feedback = descriptor(PluginKind::Delay).params[delay::FEEDBACK];
+
+        assert_eq!(feedback.unit, Unit::Percent);
+        assert!(
+            feedback.max < 100.0,
+            "feedback runs to {}, which is a gain of one",
+            feedback.max
+        );
+    }
+
+    #[test]
+    fn every_generator_waveform_is_reachable_by_its_index() {
+        // The waveform is stored as an index into this table, so a name added
+        // out of order, or an index that outgrew it, would silently select the
+        // wrong source rather than failing to build.
+        let param = descriptor(PluginKind::Generator).params[generator::WAVEFORM];
+        assert_eq!(param.unit, Unit::Choice(generator::WAVEFORMS));
+        assert_eq!(param.max as usize, generator::WAVEFORMS.len() - 1);
+
+        for (index, name) in [
+            (generator::SINE, "Sine"),
+            (generator::TRIANGLE, "Triangle"),
+            (generator::SAW, "Saw"),
+            (generator::SQUARE, "Square"),
+            (generator::WHITE, "White"),
+            (generator::PINK, "Pink"),
+        ] {
+            assert_eq!(generator::WAVEFORMS[index], name);
+        }
+
+        // Every tone has a frequency and no noise does. `is_tonal` is what the
+        // editor hides controls by, so a waveform on the wrong side of it is a
+        // control that does nothing.
+        for index in 0..generator::WAVEFORMS.len() {
+            assert_eq!(
+                generator::is_tonal(index),
+                index < generator::WHITE,
+                "{}",
+                generator::WAVEFORMS[index]
+            );
+        }
     }
 
     #[test]

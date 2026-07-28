@@ -507,7 +507,7 @@ fn handles(
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, Insertion, PluginId, PluginKind};
+    use api::{ConfigValue, Insertion, PluginId, PluginKind, Sidechain};
     use dsp::eq;
 
     use crate::l10n::{L10n, Locale};
@@ -523,6 +523,7 @@ mod tests {
             order: 0,
             enabled: true,
             settings: BTreeMap::new(),
+            sidechain: Sidechain::NONE,
         }
     }
 

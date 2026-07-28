@@ -16,6 +16,11 @@ pub(crate) struct Props {
     pub(crate) title: Option<AttrValue>,
 }
 
+/// The colour the native picker opens on when nothing has been chosen. It has
+/// to open on *something*, and black is what `<input type="color">` falls back
+/// to on its own.
+const UNCHOSEN: Color = Color::new(0, 0, 0, 0xff);
+
 /// A colour swatch with a button that puts it back to [`Color::EMPTY`].
 ///
 /// The native picker has no way to say "none": it always hands back an opaque
@@ -40,6 +45,24 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
 
     let empty = props.value == Color::EMPTY;
 
+    // Opening the picker on an unchosen colour *is* choosing the black it opens
+    // on. `change` only fires on a value that differs from the one the element
+    // already holds, so from "none" — where the element is showing black
+    // because it must show something — picking black is the one colour the
+    // picker can never report, and the swatch stayed empty however many times
+    // it was chosen. Committing it here is what makes it reachable; the button
+    // beside this one is the way back out, one press away, and it is the button
+    // that means "none" in the first place.
+    let onopen = {
+        let onchange = props.onchange.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            if empty {
+                onchange.emit(UNCHOSEN);
+            }
+        })
+    };
+
     let onclear = {
         let onchange = props.onchange.clone();
 
@@ -58,7 +81,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
 
     // `<input type="color">` only takes `#rrggbb`. `Color::EMPTY` prints its
     // alpha and would be rejected outright, so the alpha is dropped and the
-    // picker opens on the black it would have fallen back to anyway.
+    // picker opens on `UNCHOSEN`.
     let value = format!(
         "#{:02x}{:02x}{:02x}",
         props.value.red(),
@@ -72,6 +95,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                 class="input-color"
                 type="color"
                 {value}
+                onclick={onopen}
                 {onchange}
                 title={props.title.clone()} />
             <span class={clear_class} onclick={onclear} title={l10n.text(clear_title)}>

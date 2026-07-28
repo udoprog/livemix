@@ -42,7 +42,7 @@ use yew::prelude::*;
 
 use crate::components::{
     Attack, Config, ConfigTarget, FIRST_VIEW, GraphLinks, MeterConfig, Mix, MixView, MixViewId,
-    Plugins, Release, Routing, Rta, Settings, SettingsTab,
+    Plugins, Release, Routing, Rta, Settings, SettingsTab, SidechainsWindow,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -71,6 +71,12 @@ pub(crate) enum WindowId {
     Plugins(ChainHost),
     /// The routing matrix, showing the part of the graph its filter names.
     Routing(RoutingFilter),
+    /// Every sidechain link there is: which strip keys which detector.
+    ///
+    /// Filterless, unlike the routing matrix, because a plugin has exactly one
+    /// detector — the grid is one-hot down each column and is already as small
+    /// as the links make it.
+    Sidechains,
     /// The links between one side of livemix and the rest of the graph,
     /// filtered to the part of it the window is showing.
     Graph(GraphFilter),
@@ -487,7 +493,7 @@ impl WindowId {
             WindowId::Settings => (768.0, 672.0),
             WindowId::Config => (520.0, 640.0),
             WindowId::Mix(_) => (1024.0, 720.0),
-            WindowId::Routing(_) | WindowId::Graph(_) => (1024.0, 640.0),
+            WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => (1024.0, 640.0),
             WindowId::Rta | WindowId::Plugins(_) => (672.0, 608.0),
         };
 
@@ -517,6 +523,7 @@ impl WindowId {
         match self {
             WindowId::Mix(view) => format!("mix:{view}"),
             WindowId::Rta => "rta".to_owned(),
+            WindowId::Sidechains => "sidechains".to_owned(),
             WindowId::Settings => "settings".to_owned(),
             WindowId::Config => "config".to_owned(),
             WindowId::Graph(graph) => format!(
@@ -572,7 +579,9 @@ impl WindowId {
     /// a position it was dropped at with nothing to dock it against.
     fn default_dock(self) -> DockSide {
         match self {
-            WindowId::Mix(_) | WindowId::Routing(_) | WindowId::Graph(_) => DockSide::Center,
+            WindowId::Mix(_) | WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => {
+                DockSide::Center
+            }
             _ => DockSide::Right,
         }
     }
@@ -590,7 +599,7 @@ impl WindowId {
             WindowId::Config => Some(560.0),
             WindowId::Rta => Some(440.0),
             WindowId::Plugins(_) => Some(520.0),
-            WindowId::Routing(_) | WindowId::Graph(_) => Some(560.0),
+            WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => Some(560.0),
         }
     }
 
@@ -606,6 +615,7 @@ impl WindowId {
             WindowId::Config => "adjustments-vertical",
             WindowId::Plugins(_) => "puzzle-piece",
             WindowId::Routing(_) => "arrows-right-left",
+            WindowId::Sidechains => "arrow-turn-down-right",
             WindowId::Graph(graph) => match graph.direction {
                 Direction::Input => "arrow-right-end-on-rectangle",
                 Direction::Output => "arrow-right-start-on-rectangle",
@@ -635,6 +645,7 @@ impl WindowId {
         match self {
             WindowId::Mix(_) => l10n.text("window-mix"),
             WindowId::Rta => l10n.text("window-rta"),
+            WindowId::Sidechains => l10n.text("window-sidechains"),
             WindowId::Settings => l10n.text("window-settings"),
             WindowId::Config => l10n.text("window-config"),
             // Named after the port when it is showing one, the same way a
@@ -865,6 +876,7 @@ enum StoredWindowKind {
     GraphOutputs,
     Settings,
     Config,
+    Sidechains,
 }
 
 /// A routing window's filter, as stored.
@@ -951,6 +963,7 @@ impl StoredWindow {
         let (kind, id) = match id {
             WindowId::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
             WindowId::Rta => (StoredWindowKind::Rta, None),
+            WindowId::Sidechains => (StoredWindowKind::Sidechains, None),
             WindowId::Settings => (StoredWindowKind::Settings, None),
             WindowId::Config => (StoredWindowKind::Config, None),
             WindowId::Graph(graph) => {
@@ -1007,6 +1020,7 @@ impl StoredWindow {
                     .unwrap_or(FIRST_VIEW),
             ),
             StoredWindowKind::Rta => WindowId::Rta,
+            StoredWindowKind::Sidechains => WindowId::Sidechains,
             StoredWindowKind::Settings => WindowId::Settings,
             StoredWindowKind::Config => WindowId::Config,
             // An identifier that no longer parses leaves the window showing the
@@ -2137,6 +2151,9 @@ impl WindowManager {
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
+            WindowId::Sidechains => html! {
+                <SidechainsWindow ready={ctx.props().ready} />
+            },
             WindowId::Routing(filter) => html! {
                 <Routing
                     ready={ctx.props().ready}
@@ -2383,7 +2400,7 @@ impl WindowManager {
         // two of them apart on a row of tabs. The name is the view's rather than
         // the window's: renaming a tab is a change to the arrangement it holds.
         if let WindowId::Mix(view) = id {
-            return self.view.name_of(view);
+            return self.view.name_of(view, &self.l10n);
         }
 
         let WindowId::Config = id else {

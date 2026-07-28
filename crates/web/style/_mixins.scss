@@ -88,3 +88,16 @@ $variants: (
         }
     }
 }
+
+// The colours a strip is drawn in, taken from the custom properties
+// `Style::port_style` writes.
+//
+// One definition rather than the same two declarations wherever a strip is
+// named: the band on the surface, and every control that stands for one. A
+// colour that was never chosen falls back to an ordinary control, so an
+// uncoloured strip still reads as a strip rather than disappearing into
+// whatever it is drawn on.
+@mixin port-colour {
+    background-color: var(--port-color, #{$input-background});
+    color: var(--port-text-color, inherit);
+}

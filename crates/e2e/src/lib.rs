@@ -338,6 +338,15 @@ impl TestElement {
         Ok(())
     }
 
+    /// Whether the element is currently pressed, by `aria-pressed`.
+    ///
+    /// The attribute rather than a class, because it is the one an assistive
+    /// technology reads: a control whose selected state is only a colour is one
+    /// this cannot assert on and a screen reader cannot either.
+    pub async fn pressed(&self) -> Result<bool> {
+        Ok(self.prop("ariaPressed").await? == "true")
+    }
+
     common!();
 }
 
@@ -358,6 +367,18 @@ impl TestDriver {
     pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
         tracing::info!(width, height, "Sizing the window");
         self.inner.set_window_rect(0, 0, width, height).await?;
+        Ok(())
+    }
+
+    /// Reload the page, which is the only way to ask what the *server* holds.
+    ///
+    /// Everything a browser shows after an edit is its own local copy — the
+    /// server never reports a change back to the client that made it — so a
+    /// test that never reloads cannot tell a stored setting from one that only
+    /// ever existed on screen.
+    pub async fn reload(&self) -> Result<()> {
+        tracing::info!("Reloading the page");
+        self.inner.refresh().await?;
         Ok(())
     }
 

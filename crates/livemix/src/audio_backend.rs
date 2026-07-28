@@ -659,6 +659,8 @@ impl Bridge {
                 bus.inserts.attach(chain);
             }
         }
+
+        mixer.refresh_sidechains();
     }
 
     /// Apply one plugin setting without rebuilding the host's chains.

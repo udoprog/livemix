@@ -787,6 +787,7 @@ async fn handler(
                 .settings()
                 .map(|(key, value)| (key.to_string(), value.clone()))
                 .collect(),
+            sidechain: p.sidechain,
         })
     }
 
@@ -1336,6 +1337,15 @@ impl ws::Handler for MyHandler {
                     request.key,
                     &request.value,
                 );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginSidechain => {
+                let Some(request) = incoming.read::<api::SetPluginSidechainRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_sidechain(request.host, request.plugin_id, request.sidechain);
 
                 outgoing.write(api::Empty);
             }

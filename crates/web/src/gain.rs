@@ -4,7 +4,9 @@ use core::ops::Range;
 
 const SEG1_TAPER: f32 = 1.0;
 
-pub(crate) static SLIDER_STEPS: &[Step] = &[
+/// How a strip's fader maps its travel onto decibels: fine where a fader is
+/// ridden and coarse down towards silence.
+pub(crate) static FADER_STEPS: &[Step] = &[
     Step::new(0..70, f32::NEG_INFINITY..-60.0),
     Step::new(70..290, -60.0..-30.0),
     Step::new(290..530, -30.0..-10.0),
@@ -233,8 +235,8 @@ fn test_trim() {
 #[test]
 fn test_gain() {
     for n in 0..=1000 {
-        let gain = crate::gain::to_gain(n, &crate::gain::SLIDER_STEPS);
-        let knob = crate::gain::from_gain(gain, &crate::gain::SLIDER_STEPS);
+        let gain = crate::gain::to_gain(n, &crate::gain::FADER_STEPS);
+        let knob = crate::gain::from_gain(gain, &crate::gain::FADER_STEPS);
         assert_eq!(n, knob);
     }
 }

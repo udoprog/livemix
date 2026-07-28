@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{ConfigValue, Insertion, PluginId, PluginKind};
+use api::{ConfigValue, Insertion, PluginId, PluginKind, Sidechain};
 
+use crate::mixer::Sidechains;
 use crate::shared::AtomicPluginLevels;
 
 use crate::gain_smoother::GainSmoother;
@@ -25,6 +26,10 @@ struct Slot {
     /// [`Bypass`].
     engaged: GainSmoother,
     plugin: Box<dyn Plugin>,
+    /// Where this slot's detector reads instead of its own input, or
+    /// [`Sidechain::NONE`]. Resolved to a signal per cycle rather than being
+    /// held as one: a source may go away between one block and the next.
+    sidechain: Sidechain,
     /// Canonical persisted settings, adopted on the control-plane pass.
     settings: BTreeMap<ConfigKey, ConfigValue>,
     /// Whether the plugin has been configured at least once.
@@ -40,6 +45,7 @@ impl Slot {
         id: PluginId,
         kind: PluginKind,
         enabled: bool,
+        sidechain: Sidechain,
         settings: BTreeMap<ConfigKey, ConfigValue>,
         levels: Arc<AtomicPluginLevels>,
     ) -> Self {
@@ -47,6 +53,7 @@ impl Slot {
             id,
             kind,
             enabled,
+            sidechain,
             // A slot that arrives engaged has no previous signal to be
             // continuous with, so it starts fully in rather than fading up.
             engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
@@ -124,11 +131,17 @@ impl Chain {
         self.active
     }
 
+    /// Every link this chain's plugins are keyed by.
+    #[inline]
+    pub(crate) fn sidechain_sources(&self) -> impl Iterator<Item = Sidechain> + '_ {
+        self.slots.iter().map(|slot| slot.sidechain)
+    }
+
     /// Run every engaged plugin over `audio`, in order.
     pub(crate) fn process(
         &mut self,
         audio: &mut Blocks<'_>,
-        aux: &Aux<'_>,
+        sidechains: &Sidechains,
         ctx: &Ctx,
         bypass: &mut Bypass,
     ) {
@@ -156,15 +169,33 @@ impl Chain {
             // renders its main output and nothing else.
             let mut outs = Outs::default();
 
+            // Where a slot's detector reads is likewise the slot's own, and is
+            // resolved per cycle. `None` here means the slot is not keyed at
+            // all; a link that names a source which has gone away still answers,
+            // with silence. See [`Sidechains`].
+            let aux = match sidechains.signal(slot.sidechain) {
+                Some(signal) => Aux::keyed(signal),
+                None => Aux::default(),
+            };
+
             let mut levels = Levels::default();
-            slot.plugin.process(audio, aux, &mut outs, ctx, &mut levels);
+            slot.plugin
+                .process(audio, &aux, &mut outs, ctx, &mut levels);
 
             if crossfading {
                 bypass.blend(audio, start, end);
             }
 
-            if let Some((input, output)) = levels.get() {
-                slot.levels.store(input, output);
+            // A plugin that reports neither leaves its cell alone rather than
+            // publishing silence over what was last read: an equalizer draws its
+            // curve from its parameters and has no operating point to show.
+            if let Some((input, output)) = levels.audio() {
+                // The operating point is a dynamics plugin's alone. Anything
+                // else sits at unity on a curve it does not draw, which is what
+                // reporting the audio unchanged says.
+                let (detector, curve_out) = levels.operating().unwrap_or((input, input));
+
+                slot.levels.store(input, output, detector, curve_out);
             }
         }
     }
@@ -204,6 +235,7 @@ impl Chain {
                     want.id,
                     want.kind,
                     want.enabled,
+                    want.sidechain,
                     want.settings.clone(),
                     want.levels.clone(),
                 ),
@@ -219,6 +251,7 @@ impl Chain {
             }
 
             slot.enabled = want.enabled;
+            slot.sidechain = want.sidechain;
             slot.engaged
                 .set_target(if want.enabled { 1.0 } else { 0.0 });
             if slot.settings != want.settings {
@@ -239,6 +272,7 @@ struct Wanted {
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
+    sidechain: Sidechain,
     settings: BTreeMap<ConfigKey, ConfigValue>,
     levels: Arc<AtomicPluginLevels>,
 }
@@ -256,6 +290,14 @@ impl Inserts {
     pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
         self.pre.advance(ctx, cycle_nanos, alpha);
         self.post.advance(ctx, cycle_nanos, alpha);
+    }
+
+    /// Every link either chain's plugins are keyed by.
+    #[inline]
+    pub(crate) fn sidechain_sources(&self) -> impl Iterator<Item = Sidechain> + '_ {
+        self.pre
+            .sidechain_sources()
+            .chain(self.post.sidechain_sources())
     }
 
     /// Apply one setting delta to whichever insertion contains the plugin.
@@ -282,6 +324,7 @@ impl Inserts {
                     id: p.id,
                     kind: p.kind,
                     enabled: p.enabled,
+                    sidechain: p.sidechain,
                     settings: p
                         .settings()
                         .map(|(key, value)| (key.clone(), value.clone()))
@@ -307,7 +350,7 @@ impl Inserts {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ConfigValue, PluginId, PluginKind};
+    use api::{ConfigValue, PluginId, PluginKind, Sidechain};
 
     use crate::shared::AtomicPluginLevels;
 
@@ -319,6 +362,7 @@ mod tests {
             id,
             PluginKind::Eq,
             true,
+            Sidechain::NONE,
             BTreeMap::new(),
             AtomicPluginLevels::shared(),
         );

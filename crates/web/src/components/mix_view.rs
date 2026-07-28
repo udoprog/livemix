@@ -19,6 +19,10 @@ use api::{BusId, DcaId, Direction, PortId};
 use serde::{Deserialize, Serialize};
 use yew::prelude::*;
 
+use crate::ui::{GraphFilter, WindowId};
+
+use crate::l10n::{L10n, args};
+
 /// Stored under the database's `mix` config key.
 ///
 /// Version 2 is the move from one mixer to several. A version 1 payload
@@ -47,13 +51,49 @@ pub(crate) type MixViewId = u32;
 /// closed was a tab you had to keep whether or not it was the one you wanted.
 pub(crate) const FIRST_VIEW: MixViewId = 1;
 
+/// The run of strips a [`StripKey`] is ordered within. Only strips sharing one
+/// can be dropped on each other, and each is paged separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Group {
+    Ports(Direction),
+    Buses,
+    Dcas,
+}
+
+impl Group {
+    /// The icon this run of strips is known by, wherever it is named.
+    ///
+    /// One answer rather than one per surface, for the same reason
+    /// [`WindowId::icon`] is one: a run of strips and the window that shows the
+    /// same thing wearing different pictures is two names for one idea.
+    ///
+    /// A port's is asked of the links window rather than repeated here, so that
+    /// what the mixer calls its inputs and what the patchbay calls the same side
+    /// of the graph cannot drift apart.
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Group::Ports(direction) => WindowId::Graph(GraphFilter::side(direction)).icon(),
+            // Sources summed into one signal, which is the whole of what a bus
+            // is.
+            Group::Buses => "square-3-stack-3d",
+            // A set of strips ridden together. Not a fader: a DCA carries no
+            // signal, only the strips under it.
+            Group::Dcas => "rectangle-group",
+        }
+    }
+}
+
 /// One strip, named in a way that survives being written to the database and
 /// read back by another browser.
 ///
-/// A strip is hidden per view, so this is what a view stores. The raw `u64`
-/// rather than the base64 an id prints as: this is a storage format, and one
-/// that reads back as a number is one that can be checked by eye against the
-/// tables the strips came from.
+/// This is the one name a strip has on the surface: what a view stores to hide
+/// it, what a drag carries, and what a run is paged by. They were two identical
+/// enums for a while, one per job, which meant every strip on the surface built
+/// itself both of them from the same two fields.
+///
+/// The raw `u64` rather than the base64 an id prints as: this is a storage
+/// format, and one that reads back as a number is one that can be checked by
+/// eye against the tables the strips came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StripKey {
     Port(Direction, PortId),
@@ -62,6 +102,17 @@ pub(crate) enum StripKey {
 }
 
 impl StripKey {
+    /// The run this strip is ordered within. Only strips sharing one can be
+    /// dropped on each other, and each is paged separately.
+    #[inline]
+    pub(crate) fn group(&self) -> Group {
+        match *self {
+            StripKey::Port(direction, _) => Group::Ports(direction),
+            StripKey::Bus(_) => Group::Buses,
+            StripKey::Dca(_) => Group::Dcas,
+        }
+    }
+
     fn to_token(self) -> String {
         match self {
             StripKey::Port(Direction::Input, id) => format!("pi:{}", id.get()),
@@ -373,23 +424,31 @@ impl MixView {
         self.configs.get(id)
     }
 
-    /// What one view is called, falling back to its number when it has never
-    /// been named.
-    pub(crate) fn name_of(&self, id: MixViewId) -> String {
+    /// What one view is called, falling back to its place in the set when it
+    /// has never been named.
+    ///
+    /// The number is only worth saying once there is something to tell it
+    /// apart from: a lone surface titled "Mixer 1" reads as one of several and
+    /// sends you looking for the rest, so it is simply the mixer.
+    pub(crate) fn name_of(&self, id: MixViewId, l10n: &L10n) -> String {
         let config = self.configs.get(id);
 
-        if config.name.is_empty() {
-            let position = self
-                .configs
-                .ids()
-                .iter()
-                .position(|&other| other == id)
-                .map_or(id as usize, |index| index + 1);
-
-            return format!("Mixer {position}");
+        if !config.name.is_empty() {
+            return config.name;
         }
 
-        config.name
+        let ids = self.configs.ids();
+
+        if ids.len() <= 1 {
+            return l10n.text("mix-untitled");
+        }
+
+        let position = ids
+            .iter()
+            .position(|&other| other == id)
+            .map_or(id as usize, |index| index + 1);
+
+        l10n.msg("mix-untitled-numbered", &args([("position", position)]))
     }
 
     /// Whether the surface may be rearranged: strips added, removed, hidden and

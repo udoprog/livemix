@@ -538,7 +538,9 @@ impl SharedClient {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PortId, SampleTarget};
+    use api::{
+        ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain,
+    };
 
     use super::ClientEvent;
     use crate::config::{Config, Plugin};
@@ -559,6 +561,7 @@ mod tests {
                 order: 0,
                 enabled: true,
                 settings: BTreeMap::new(),
+                sidechain: Sidechain::NONE,
             }],
         );
 

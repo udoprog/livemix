@@ -12,11 +12,11 @@ use e2e::prelude::*;
 use tokio::time;
 
 /// The fader on the one bus strip.
-const BUS_FADER: &str = "slider[data-target-type='bus'] input.thumb";
+const BUS_FADER: &str = "strip[data-target-type='bus'] input.thumb";
 
 /// The bus strip's solo button, and the same button once it is engaged.
-const BUS_SOLO: &str = "slider[data-target-type='bus'] [data-test='solo']";
-const BUS_SOLO_ACTIVE: &str = "slider[data-target-type='bus'] solo.active";
+const BUS_SOLO: &str = "strip[data-target-type='bus'] [data-test='solo']";
+const BUS_SOLO_ACTIVE: &str = "strip[data-target-type='bus'] [data-test='solo'].active";
 
 /// How long to watch the fader after the press. The revert this guards against
 /// arrives with the server's own restate rather than with the press, so the

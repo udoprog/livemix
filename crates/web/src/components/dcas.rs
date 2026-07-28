@@ -123,8 +123,9 @@ impl Component for Dcas {
                     <span class="member-tokens">
                         <span class="member-token dca-token">{dca.name.clone()}</span>
                     </span>
+
                     if is_assigned {
-                        <span class="icon check" />
+                        <span class="icon link" />
                     }
                 </section>
             }

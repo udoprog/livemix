@@ -20,10 +20,7 @@ port {
     // Both the name and the level indicator are kept to the band.
     overflow: hidden;
 
-    // A band whose colour was never chosen still reads as a band rather than
-    // disappearing into whatever it is drawn on.
-    background-color: var(--port-color, #{$input-background});
-    color: var(--port-text-color, inherit);
+    @include port-colour;
 
     // A band carrying a level is a block rather than a pill: the rule runs the
     // full width of the foot, and rounded corners would cut its ends off.
@@ -57,20 +54,19 @@ port {
     }
 }
 
-slider {
+strip {
     display: flex;
     flex-direction: column;
     gap: $gap;
 
     font-size: $font-size-sm;
     border-radius: $border-radius;
-    gap: $gap;
 
-    width: $slider-width;
+    width: $strip-width;
 
     // The strip being carried is dimmed rather than hidden, so the run it came
     // out of keeps its shape while the drag is under way.
-    &.slider-dragging {
+    &.dragging {
         opacity: 0.4;
     }
 
@@ -78,16 +74,16 @@ slider {
     // lights rather than one edge of it: a rule down a 64px strip in a row of
     // identical strips is not something you can pick out at a glance. The ring
     // is offset into the gap between strips, so nothing moves as it appears.
-    &.slider-drop {
+    &.drop-target {
         background-color: color.scale($primary-color, $alpha: -85%);
         outline: 2px solid $primary-color;
         outline-offset: 2px;
         border-radius: $border-radius;
     }
 
-    // Optional strip controls keep their slot so every fader has identical
-    // vertical geometry. Unavailable controls remain recognizable but cannot be
-    // mistaken for active ones.
+    // Present, but with nothing to act on. A control that cannot act is removed
+    // rather than drawn inert; what stays is what would move everything below
+    // it by going, which is the meter and the analyzer toggle beside it.
     .unavailable {
         opacity: 0.5;
         pointer-events: none;
@@ -107,7 +103,7 @@ slider {
         flex-direction: row;
         gap: 0.125em;
 
-        $height: round(calc(($knob-width * $slider-base-height) / $slider-base-width));
+        $height: round(calc(($knob-width * $fader-base-height) / $fader-base-width));
         $thumb-height: round(calc($height * $thumb-factor));
         $thumb-width: round(calc($thumb-height * ($thumb-base-width / $thumb-base-height)));
 
@@ -141,6 +137,8 @@ slider {
             background-position-y: center;
             background-size: auto 100%;
 
+            // Browser pseudo-elements, not our own naming: these are what a
+            // range input's parts are called, whatever we call the control.
             &::-webkit-slider-thumb {
                 height: $thumb-height;
                 width: $thumb-width;
@@ -177,97 +175,62 @@ slider {
         }
     }
 
-    channel, config, routes, analyze, plugins, sources {
-        height: $input-height;
-        border-radius: $border-radius;
-        user-select: none;
+    // How far the fader has been pushed, in decibels, and a press to put it back
+    // to unity.
+    >readout {
+        display: block;
+        font-weight: bold;
+        text-align: center;
     }
+}
 
-    // Taking the strip off the surface. Only there while the surface is
-    // unlocked, and drawn in the danger colour throughout rather than only on
-    // hover: it is the one control on a strip that does not change the mix but
-    // ends it, and it sits at the top, a whole strip's height away from the
-    // fader and the mutes that get used.
-    remove {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: $input-height;
-        border-radius: $border-radius;
-        user-select: none;
-        cursor: pointer;
+// One line of a strip, and the only shape a line of one ever takes.
+//
+// The blocks in it share the width between them, so a row of two gives each
+// half and a row of one gives it the lot. Every button on a strip is in one of
+// these, including the ones that stand alone, because that is what makes a
+// strip carrying two buttons exactly as tall there as a strip carrying one —
+// and a run of strips is only readable across if every strip's fader starts at
+// the same height. This was four separate rules that happened to agree.
+strip > row {
+    display: flex;
+    flex-direction: row;
+    gap: 0.125em;
 
-        @include block-variant($danger-color, $hover: true);
-
-        > .icon {
-            height: 60%;
-            --icon-color: currentColor;
-        }
+    > block,
+    > .rotary {
+        flex: 1 1 0;
+        min-width: 0;
     }
+}
 
-    // Mute and solo are read as a pair, so they are drawn as one: two halves of
-    // a single row, each initialled rather than spelled out.
-    states {
-        display: flex;
-        flex-direction: row;
-        gap: 0.125em;
+// One pressable block on a strip, and the whole of what a strip's buttons are.
+//
+// The cog, the routes button, mute, solo, the analyzer toggle, FX, the sources
+// button, the eye, the link and the bin are one object drawn ten ways: same
+// height, same corners, same centring, differing only in tint and glyph. They
+// were ten elements each restating that geometry, and nine ways for one of them
+// to drift out of line with the rest.
+//
+// The shape is here; what each one *is* is a tint, and those are on `workspace`
+// below so that a block reads as a control of the surface it is on.
+strip block {
+    display: flex;
+    align-items: center;
+    justify-content: center;
 
-        mute, solo {
-            flex: 1;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: $border-radius;
-            height: $input-height;
-            font-weight: bold;
-            user-select: none;
-        }
-    }
+    height: $input-height;
+    border-radius: $border-radius;
+    font-weight: bold;
+    user-select: none;
+    cursor: pointer;
 
-    // Whether the strip is on this surface at all: hidden from this view, or
-    // taken off the mixer entirely. The same shape `states` gives mute and
-    // solo, and a strip offering only one of them gives it the whole row.
-    strip-tools {
-        display: flex;
-        flex-direction: row;
-        gap: 0.125em;
-
-        > strip-shown,
-        > remove {
-            flex: 1 1 0;
-            min-width: 0;
-        }
-    }
-
-    // What the strip is, and where it is wired: the same shape `states` gives
-    // mute and solo, and for the same reason. Two presses that each open a
-    // window about this strip belong on one row, not on one each.
-    //
-    // A strip with no wiring of its own to show holds only the cog, which then
-    // takes the whole row — exactly what it did before it had company.
-    windows {
-        display: flex;
-        flex-direction: row;
-        gap: 0.125em;
-
-        > config,
-        > routes {
-            flex: 1 1 0;
-            min-width: 0;
-        }
-    }
-
-    // Trim and balance side by side. Two rotaries cost one row between them,
-    // where two labelled sliders cost four.
-    knobs {
-        display: flex;
-        flex-direction: row;
-        gap: 0.125em;
-
-        > .rotary {
-            flex: 1 1 0;
-            min-width: 0;
-        }
+    // A block whose whole label is a glyph: inset it so it reads as a symbol on
+    // a button rather than as a filled tile, and paint it in the colour the
+    // block's own tint already sets on its text.
+    > .icon {
+        height: 60%;
+        --icon-color: currentColor;
     }
 }
 
@@ -322,6 +285,12 @@ group {
         border-radius: $border-radius;
         background-color: $input-background;
         padding: 0.25em;
+
+        // What the run of strips is, read before the arrows that page it. It
+        // keeps its size while the name beside it is what gives way.
+        > .icon {
+            flex: 0 0 auto;
+        }
     }
 
     // With the heading pinned to the group's width, a name too long for it is
@@ -356,7 +325,7 @@ group {
     }
 }
 
-sliders {
+strips {
     display: flex;
     flex-direction: row;
     gap: $gap;
@@ -377,7 +346,7 @@ add-strip {
     justify-content: center;
     gap: $gap;
 
-    width: $slider-width;
+    width: $strip-width;
     min-height: 6em;
 
     border: 1px dashed color.scale($text-color, $alpha: -60%);
@@ -659,46 +628,72 @@ workspace {
     height: 100%;
     min-height: 0;
 
-    channel, config, routes, analyze, plugins, sources {
-        @include block-variant($button-color);
+    // What each block *is* is the whole of what it says here: one line per
+    // purpose, and the shape they share is `block`'s above.
+    //
+    // What the strip is and where it is wired are a pair of neighbouring
+    // buttons that both open a window about this strip, so they are tinted the
+    // same and told apart by their icons — each of which is the icon of the
+    // window it opens.
+    block.config,
+    block.routes,
+    block.plugins {
+        @include block-variant($button-color, $hover: true);
     }
 
-    solo {
-        cursor: pointer;
-        @include block-variant($solo-color, $hover: true);
-    }
-
-    mute {
-        cursor: pointer;
+    block.mute {
         @include block-variant($mute-color, $hover: true);
     }
 
-    analyze {
-        cursor: pointer;
-        @include block-variant($analyze-color, $hover: true);
+    block.solo {
+        @include block-variant($solo-color, $hover: true);
     }
 
-    // What the strip *is*, and where it is wired. A pair of neighbouring
-    // buttons that both open a window about this strip, so they are drawn the
-    // same and told apart by their icons — each of which is the icon of the
-    // window it opens.
-    config, routes {
-        cursor: pointer;
-        @include block-variant($button-color, $hover: true);
+    block.analyze {
+        @include block-variant($analyze-color, $hover: true);
     }
 
     // Revealing a bus's sources is a change of what the surface shows, not of
     // the signal, so it is tinted with the bus colour the strips it reveals are
     // grouped under rather than with a control colour.
-    sources {
-        cursor: pointer;
+    block.sources {
         @include block-variant($bus-color, $hover: true);
     }
 
-    plugins {
-        cursor: pointer;
+    // Taking the strip off the surface. Drawn in the danger colour throughout
+    // rather than only on hover: it is the one control on a strip that does not
+    // change the mix but ends it, and it sits at the top, a whole strip's
+    // height away from the fader and the mutes that get used.
+    block.remove {
+        @include block-variant($danger-color, $hover: true);
+    }
+
+    // Whether this view draws the strip at all, and whether the strip is wired
+    // to whatever the mixer is showing the sends of. Both are about the surface
+    // rather than the sound, so neither is tinted like a control: they carry no
+    // colour of their own until there is something to say.
+    block.shown,
+    block.link {
+        &:hover {
+            background: $alternate-color;
+        }
+    }
+
+    // A strip hidden in this view is still drawn while the surface is unlocked,
+    // and says so by being faded: it is here to be brought back, not to be
+    // mixed on. The eye carries the warning, not the block behind it.
+    block.shown.hidden > .icon {
+        --icon-color: #{$warning-color};
+    }
+
+    // Routed, or ridden. The tick is the same one the assignment lists use, so
+    // a strip that is in and a row that is in look alike.
+    block.link.active > .icon {
+        --icon-color: #{$success-color};
+    }
+
+    block.plugins {
         gap: 0.5em;
-        @include block-variant($button-color, $hover: true);
 
         // The chain rail sits directly beneath, so the button is the head of it
         // rather than a separate tile above it.
@@ -716,28 +711,6 @@ workspace {
 
             background: rgba(0, 0, 0, 0.35);
         }
-    }
-
-    // A block whose whole label is a glyph: inset it so it reads as a symbol on
-    // a button rather than as a filled tile, and paint it in the colour the
-    // block's own variant already sets on its text.
-    config, routes, analyze, sources {
-        > .icon {
-            height: 60%;
-            --icon-color: currentColor;
-        }
-    }
-
-    channel, mute, solo, analyze, config, routes, plugins, sources {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: bold;
-    }
-
-    .gain-value {
-        font-weight: bold;
-        text-align: center;
     }
 }
 
@@ -780,39 +753,9 @@ mix-edit-bar {
     }
 }
 
-// Whether this view draws the strip at all, and whether the strip is wired to
-// whatever the mixer is showing the sends of. Both sit above the name with the
-// remove button, because all three are about the surface rather than the sound.
-strip-shown,
-strip-link {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    border-radius: $border-radius;
-    height: $input-height;
-
-    >.icon {
-        height: 60%;
-    }
-
-    &:hover {
-        background: $alternate-color;
-    }
-}
-
 // A strip hidden in this view is still drawn while the surface is unlocked, and
 // says so by being faded: it is here to be brought back, not to be mixed on.
-strip-shown.hidden {
-    --icon-color: #{$warning-color};
-}
-
-slider:has(> strip-shown.hidden) {
+// The eye that says so is one row down, inside a row of its own.
+strip:has(block.shown.hidden) {
     opacity: 0.55;
-}
-
-// Routed, or ridden. The tick is the same one the assignment lists use, so a
-// strip that is in and a row that is in look alike.
-strip-link.active {
-    --icon-color: #{$success-color};
 }

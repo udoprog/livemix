@@ -87,8 +87,12 @@ mix-add = Add
 mix-add-port-hint = Add an { $direction } port — name, layout and colour are set from its own strip
 mix-add-bus-hint = Add a stereo bus — its name and layout are set from its own strip
 mix-add-dca-hint = Add a DCA — a fader that carries no signal, only the strips assigned to it
+# What a mixer nobody has named is called. Numbered only once there is more than
+# one of them: "Mixer 1" on its own invites you to go looking for the second.
+mix-untitled = Mixer
+mix-untitled-numbered = Mixer { $position }
 
-## Mixer strip (slider.rs)
+## Mixer strip (strip.rs)
 
 strip-name-feeding = { $name } feeding { $bus } — the fader, mute and solo here are the send's, not { $name }'s
 strip-name-drag = { " " }— drag to reorder
@@ -316,6 +320,12 @@ fx-drop-post = Drop post-fader
 fx-slot-hint = Drag to reorder or move across the fader
 fx-bypass = Bypass
 fx-engage = Engage
+fx-sidechain = Key from
+fx-sidechain-none = Its own input
+fx-sidechain-missing = Port unavailable
+fx-sidechain-hint = Which strip this detector listens to
+fx-sidechain-prompt = Key this detector from
+fx-sidechain-tap = Tapped at
 eq-highpass = High pass
 eq-lowpass = Low pass
 eq-band = Band
@@ -330,6 +340,15 @@ eq-remove-band = Remove this band
 window-mix = Mix
 window-rta = RTA
 window-routing = Routing
+window-sidechains = Sidechains
+status-sidechains = Show every sidechain link
+sidechains-key = Key
+sidechains-own = A plugin cannot be keyed off the strip it runs on
+sidechains-hint = Pick a detector to set where its key is tapped and which channels it reads.
+sidechains-column = { $kind } on { $host }
+sidechains-detail = { $source } keys the { $kind } on { $host }
+sidechains-no-detectors = No plugin here takes a sidechain. Add a compressor or an expander to a strip.
+sidechains-no-sources = There are no input ports to key anything from.
 window-routing-port = Routing · { $direction } · { $name }
 window-routing-bus = Routing · { $name }
 window-graph-inputs = Inputs

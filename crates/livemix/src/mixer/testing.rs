@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use api::{
     BusId as ApiBusId, ChannelMap, ConfigValue, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PortId as ApiPortId,
+    PortId as ApiPortId, Sidechain,
 };
 
 use crate::plugins::ConfigKey;
@@ -303,7 +303,13 @@ impl Rig {
         }
 
         let chain = [Plugin::from_state(
-            id, kind, insertion, 0, enabled, settings,
+            id,
+            kind,
+            insertion,
+            0,
+            enabled,
+            settings,
+            Sidechain::NONE,
         )];
 
         let inserts = match target {
@@ -313,6 +319,54 @@ impl Rig {
         };
 
         inserts.attach(&chain);
+    }
+
+    /// Attach one builtin to a target with its detector keyed off an input port,
+    /// tapped at `insertion`.
+    ///
+    /// Does what the control plane does: the chain carries the link, and the set
+    /// of links worth resolving is re-established from every chain there is.
+    pub fn key_builtin(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, ConfigValue>,
+        source: usize,
+        insertion: Insertion,
+    ) {
+        let source = self.mixer.inputs[self.inputs[source].slot].id;
+        let link = Sidechain::new(source, insertion, ChannelMap::AUTO);
+
+        self.attach_builtin(target, kind, settings, link);
+    }
+
+    /// Attach one builtin to a target with nothing keying it, so its detector
+    /// reads its own input.
+    pub fn attach_builtin(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, ConfigValue>,
+        sidechain: Sidechain,
+    ) {
+        let chain = [Plugin::from_state(
+            PluginId::new(9_000),
+            kind,
+            Insertion::PreFader,
+            0,
+            true,
+            settings,
+            sidechain,
+        )];
+
+        let inserts = match target {
+            Target::Input(i) => &mut self.mixer.inputs[self.inputs[i].slot].inserts,
+            Target::Bus(i) => &mut self.mixer.buses[i].inserts,
+            Target::Output(i) => &mut self.mixer.outputs[self.outputs[i].slot].inserts,
+        };
+
+        inserts.attach(&chain);
+        self.mixer.refresh_sidechains();
     }
 
     pub fn set_gain(&mut self, target: Target, gain: f32) {
@@ -678,6 +732,7 @@ impl Builder {
                 0,
                 true,
                 settings,
+                Sidechain::NONE,
             )];
 
             let inserts = match target {
@@ -761,6 +816,7 @@ impl Builder {
                 0,
                 true,
                 settings,
+                Sidechain::NONE,
             )];
 
             let inserts = match target {

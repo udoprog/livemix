@@ -14,41 +14,12 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    ChainSlot, ConfigTarget, MixConfig, MixView, MixViewId, Reorder, SampleSource, Slider, StripKey,
+    ChainSlot, ConfigTarget, Group, MixConfig, MixView, MixViewId, Reorder, SampleSource, Strip,
+    StripKey,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{GraphFilter, OpenWindows, RoutingFilter, WindowId};
-
-/// A strip whose position on the surface is its own to choose, and so can be
-/// dragged to a new one. Ordering runs per group, so a strip only ever lands
-/// among its own kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Strip {
-    Port(Direction, PortId),
-    Bus(BusId),
-    Dca(DcaId),
-}
-
-/// The run of strips a [`Strip`] is ordered within. Only strips sharing one can
-/// be dropped on each other, and each is paged separately.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Group {
-    Ports(Direction),
-    Buses,
-    Dcas,
-}
-
-impl Strip {
-    #[inline]
-    fn group(&self) -> Group {
-        match *self {
-            Strip::Port(direction, _) => Group::Ports(direction),
-            Strip::Bus(_) => Group::Buses,
-            Strip::Dca(_) => Group::Dcas,
-        }
-    }
-}
 
 /// What an empty slot at the end of a run of strips adds when pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,9 +99,9 @@ pub(crate) enum Msg {
     /// Add a DCA. It carries no signal, so there is no layout to choose.
     AddDca,
     /// A strip was picked up, hovered over, released, or let go of.
-    DragStart(Strip),
-    DragOver(Strip),
-    Drop(Strip),
+    DragStart(StripKey),
+    DragOver(StripKey),
+    Drop(StripKey),
     DragEnd,
 }
 
@@ -176,8 +147,8 @@ pub(crate) struct Mix {
     pages: BTreeMap<Group, usize>,
     /// The strip being dragged, and the one it is currently over. A drop moves
     /// the first into the second's place.
-    drag: Option<Strip>,
-    over: Option<Strip>,
+    drag: Option<StripKey>,
+    over: Option<StripKey>,
 }
 
 impl Component for Mix {
@@ -475,11 +446,11 @@ impl Component for Mix {
                 };
 
                 match source {
-                    Strip::Port(direction, port_id) => {
+                    StripKey::Port(direction, port_id) => {
                         self.global.reorder_port(direction, port_id, delta)
                     }
-                    Strip::Bus(bus_id) => self.global.reorder_bus(bus_id, delta),
-                    Strip::Dca(dca_id) => self.global.reorder_dca(dca_id, delta),
+                    StripKey::Bus(bus_id) => self.global.reorder_bus(bus_id, delta),
+                    StripKey::Dca(dca_id) => self.global.reorder_dca(dca_id, delta),
                 }
 
                 true
@@ -519,7 +490,7 @@ impl Component for Mix {
         // makes or breaks the route, so the surface that shows the sends is also
         // the one they are wired up on. An unrouted input's fader is its route's
         // default, which is what it will be the moment the button is pressed.
-        let send_sliders = |bus: &crate::state::Bus| -> Vec<Html> {
+        let send_strips = |bus: &crate::state::Bus| -> Vec<Html> {
             let bus_id = bus.id;
             let ports = self.global.ports().borrow();
             let default_state = crate::state::BusInput::default();
@@ -594,12 +565,11 @@ impl Component for Mix {
                     // this view. A reduced strip here meant the same port could
                     // be removed in one section and not in the other, which is
                     // this section lying about what it is showing.
-                    let strip = Strip::Port(Direction::Input, port);
-                    let key = StripKey::Port(Direction::Input, port);
-                    let shown = editing.then(|| config.shows(key));
+                    let strip = StripKey::Port(Direction::Input, port);
+                    let shown = editing.then(|| config.shows(strip));
                     let onshown = ctx
                         .link()
-                        .callback(move |shown| Msg::SetStripShown(key, shown));
+                        .callback(move |shown| Msg::SetStripShown(strip, shown));
                     let onremove = Some(
                         ctx.link()
                             .callback(move |()| Msg::RemovePort(Direction::Input, port)),
@@ -610,7 +580,7 @@ impl Component for Mix {
                     let ondragend = ctx.link().callback(|()| Msg::DragEnd);
 
                     html! {
-                        <Slider
+                        <Strip
                             key={format!("bus-input-{bus_id}-{port}")}
                             {ongain}
                             gain={state.fader.gain}
@@ -657,7 +627,7 @@ impl Component for Mix {
         //
         // Only the input ports. A DCA can ride a bus too, and a bus says so on
         // its own strip in the group below, which is where a bus already is.
-        let ride_sliders = |dca: &crate::state::Dca| -> Vec<Html> {
+        let ride_strips = |dca: &crate::state::Dca| -> Vec<Html> {
             let dca_id = dca.id;
             let ports = self.global.ports().borrow();
 
@@ -701,12 +671,11 @@ impl Component for Mix {
 
                     // See the sends section: these stand for the input ports,
                     // so they carry what an input strip carries.
-                    let strip = Strip::Port(Direction::Input, port_id);
-                    let key = StripKey::Port(Direction::Input, port_id);
-                    let shown = editing.then(|| config.shows(key));
+                    let strip = StripKey::Port(Direction::Input, port_id);
+                    let shown = editing.then(|| config.shows(strip));
                     let onshown = ctx
                         .link()
-                        .callback(move |shown| Msg::SetStripShown(key, shown));
+                        .callback(move |shown| Msg::SetStripShown(strip, shown));
                     let onremove = Some(
                         ctx.link()
                             .callback(move |()| Msg::RemovePort(Direction::Input, port_id)),
@@ -717,14 +686,13 @@ impl Component for Mix {
                     let ondragend = ctx.link().callback(|()| Msg::DragEnd);
 
                     html! {
-                        <Slider
+                        <Strip
                             key={format!("dca-ride-{dca_id}-{port_id}")}
                             {ongain}
                             gain={p.fader.gain}
                             disabled={!ctx.props().ready}
                             name={p.name.clone()}
                             style={p.style}
-                            channel={p.channel}
                             channels={p.kind.channels()}
                             sample_source={SampleSource::Port(port_id)}
                             {onmute}
@@ -748,7 +716,7 @@ impl Component for Mix {
                 .collect()
         };
 
-        let direction_sliders = |direction: Direction| {
+        let direction_strips = |direction: Direction| {
             let shown = match direction {
                 // Sends take the inputs' place, so asking for them is asking for
                 // this section whatever the toggle says: a press that produced
@@ -771,14 +739,18 @@ impl Component for Mix {
             if direction == Direction::Input
                 && let Some(feeding) = self.sends
             {
-                let (title, strips) = match feeding {
+                // The section is standing in for the inputs, so it wears the
+                // icon of whatever it has been given over to rather than the
+                // one the inputs would have had.
+                let (title, icon, strips) = match feeding {
                     Feeding::Bus(bus_id) => {
                         let bus = buses.get(&bus_id)?;
 
                         (
                             self.l10n
                                 .msg("mix-group-sends", &args([("bus", bus.name.as_str())])),
-                            send_sliders(bus),
+                            Group::Buses.icon(),
+                            send_strips(bus),
                         )
                     }
                     Feeding::Dca(dca_id) => {
@@ -788,7 +760,8 @@ impl Component for Mix {
                         (
                             self.l10n
                                 .msg("mix-group-rides", &args([("dca", dca.name.as_str())])),
-                            ride_sliders(dca),
+                            Group::Dcas.icon(),
+                            ride_strips(dca),
                         )
                     }
                 };
@@ -796,12 +769,13 @@ impl Component for Mix {
                 return Some(html! {
                     <group>
                         <h4 class="group-title">
+                            <span class={classes!("icon", icon)} aria-hidden="true" />
                             <span class="group-name" data-test="sends-title">{title}</span>
                         </h4>
 
-                        <sliders>
+                        <strips>
                             {for strips}
-                        </sliders>
+                        </strips>
                     </group>
                 });
             }
@@ -829,12 +803,13 @@ impl Component for Mix {
             Some(html! {
                 <group>
                     <h4 class="group-title">
+                        <span class={classes!("icon", group.icon())} aria-hidden="true" />
                         {previous}
                         <span class="group-name">{direction.long()}</span>
                         {next}
                     </h4>
 
-                    <sliders>
+                    <strips>
                         {for on_page.iter().map(|p| {
                             let port_id = p.id;
 
@@ -852,7 +827,7 @@ impl Component for Mix {
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
-                            let strip = Strip::Port(direction, port_id);
+                            let strip = StripKey::Port(direction, port_id);
                             let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
                             let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
                             let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
@@ -865,7 +840,7 @@ impl Component for Mix {
                             let onroutes = ctx.link().callback(move |()| Msg::OpenRoutes(routes));
 
                             // The strip asks first and only calls this once it
-                            // has an answer; see `Slider::onremove`.
+                            // has an answer; see `Strip::onremove`.
                             let onremove = Some(ctx.link().callback(move |()| {
                                 Msg::RemovePort(direction, port_id)
                             }));
@@ -887,12 +862,11 @@ impl Component for Mix {
 
                             // Hiding is the view's, so it is offered only while
                             // the surface is unlocked.
-                            let key = StripKey::Port(direction, port_id);
-                            let shown = editing.then(|| config.shows(key));
-                            let onshown = ctx.link().callback(move |shown| Msg::SetStripShown(key, shown));
+                            let shown = editing.then(|| config.shows(strip));
+                            let onshown = ctx.link().callback(move |shown| Msg::SetStripShown(strip, shown));
 
                             html! {
-                                <Slider
+                                <Strip
                                     key={format!("port-{port_id}")}
                                     {ongain}
                                     gain={p.fader.gain}
@@ -903,7 +877,6 @@ impl Component for Mix {
                                     disabled={!ctx.props().ready}
                                     name={p.name.clone()}
                                     style={p.style}
-                                    channel={p.channel}
                                     channels={p.kind.channels()}
                                     sample_source={SampleSource::Port(port_id)}
                                     {onmute}
@@ -937,7 +910,7 @@ impl Component for Mix {
                         if editing {
                             {self.add_strip(ctx, Add::Port(direction))}
                         }
-                    </sliders>
+                    </strips>
                 </group>
             })
         };
@@ -949,7 +922,7 @@ impl Component for Mix {
         // Buses toggle says, because the bus strip carries the button that turns
         // them off again — hiding it would leave the surface stuck showing sends
         // with nothing to press.
-        let bus_sliders = |bus: &&crate::state::Bus| -> Vec<Html> {
+        let bus_strips = |bus: &&crate::state::Bus| -> Vec<Html> {
             let bus_id = bus.id;
 
             if self.sends != Some(Feeding::Bus(bus_id)) && !config.show_buses {
@@ -1041,13 +1014,12 @@ impl Component for Mix {
                     _ => (None, Callback::noop()),
                 };
 
-                let key = StripKey::Bus(bus_id);
-                let shown = editing.then(|| config.shows(key));
+                let strip = StripKey::Bus(bus_id);
+                let shown = editing.then(|| config.shows(strip));
                 let onshown = ctx
                     .link()
-                    .callback(move |shown| Msg::SetStripShown(key, shown));
+                    .callback(move |shown| Msg::SetStripShown(strip, shown));
 
-                let strip = Strip::Bus(bus_id);
                 let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
                 let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
                 let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
@@ -1058,7 +1030,7 @@ impl Component for Mix {
                 let balance = bus.kind.is_stereo().then_some(bus.balance);
 
                 html! {
-                    <Slider
+                    <Strip
                         key={format!("bus-{bus_id}")}
                         {ongain}
                         gain={bus.fader.gain}
@@ -1108,7 +1080,7 @@ impl Component for Mix {
         // no chain, and nowhere it is wired to. What it *does* have — the strips
         // under it — is not a thing beside it on the surface, it is a list, and
         // that lives in the edit window with everything else set once.
-        let dca_slider = |dca: &&crate::state::Dca| -> Html {
+        let dca_strip = |dca: &&crate::state::Dca| -> Html {
             let dca_id = dca.id;
             let target = ControlTarget::Dca { id: dca_id };
 
@@ -1134,20 +1106,19 @@ impl Component for Mix {
 
             let onsources = ctx.link().callback(move |()| Msg::ToggleDcaTargets(dca_id));
 
-            let key = StripKey::Dca(dca_id);
-            let shown = editing.then(|| config.shows(key));
+            let strip = StripKey::Dca(dca_id);
+            let shown = editing.then(|| config.shows(strip));
             let onshown = ctx
                 .link()
-                .callback(move |shown| Msg::SetStripShown(key, shown));
+                .callback(move |shown| Msg::SetStripShown(strip, shown));
 
-            let strip = Strip::Dca(dca_id);
             let ondragstart = ctx.link().callback(move |()| Msg::DragStart(strip));
             let ondragover = ctx.link().callback(move |()| Msg::DragOver(strip));
             let ondrop = ctx.link().callback(move |()| Msg::Drop(strip));
             let ondragend = ctx.link().callback(|()| Msg::DragEnd);
 
             html! {
-                <Slider
+                <Strip
                     key={format!("dca-{dca_id}")}
                     {ongain}
                     gain={dca.fader.gain}
@@ -1175,14 +1146,14 @@ impl Component for Mix {
         };
 
         let mut inner = VList::default();
-        inner.extend(direction_sliders(Direction::Input));
+        inner.extend(direction_strips(Direction::Input));
 
         // A bus's own routes are shown beside it, so a page holds that many
         // buses rather than that many strips: paging by strip would cut a bus
         // off from the sends feeding it.
         let all_buses = buses.values().collect::<Vec<_>>();
         let (bus_page, shown_buses) = self.page_of(ctx, Group::Buses, &all_buses);
-        let bus_group = shown_buses.iter().flat_map(bus_sliders).collect::<Vec<_>>();
+        let bus_group = shown_buses.iter().flat_map(bus_strips).collect::<Vec<_>>();
 
         // The group stands even with no bus in it, because the slot that makes
         // the first one lives in it. Hiding the buses hides it too: a run of
@@ -1193,21 +1164,22 @@ impl Component for Mix {
             inner.push(html! {
                 <group>
                     <h4 class="group-title">
+                        <span class={classes!("icon", Group::Buses.icon())} aria-hidden="true" />
                         {previous}
                         <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
                         {next}
                     </h4>
-                    <sliders>
+                    <strips>
                         {for bus_group}
                         if config.show_buses && editing {
                             {self.add_strip(ctx, Add::Bus)}
                         }
-                    </sliders>
+                    </strips>
                 </group>
             });
         }
 
-        inner.extend(direction_sliders(Direction::Output));
+        inner.extend(direction_strips(Direction::Output));
 
         // Last on the surface, because a DCA is not a stage of the signal path
         // and putting it between two that are would read as though it were.
@@ -1224,16 +1196,17 @@ impl Component for Mix {
             inner.push(html! {
                 <group>
                     <h4 class="group-title">
+                        <span class={classes!("icon", Group::Dcas.icon())} aria-hidden="true" />
                         {previous}
                         <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
                         {next}
                     </h4>
-                    <sliders>
-                        {for shown_dcas.iter().map(dca_slider)}
+                    <strips>
+                        {for shown_dcas.iter().map(dca_strip)}
                         if editing {
                             {self.add_strip(ctx, Add::Dca)}
                         }
-                    </sliders>
+                    </strips>
                 </group>
             });
         }
@@ -1339,7 +1312,7 @@ impl Mix {
                     class="input-text"
                     data-test="mix-name"
                     type="text"
-                    placeholder={self.view.name_of(view)}
+                    placeholder={self.view.name_of(view, &self.l10n)}
                     value={config.name.clone()}
                     title={self.l10n.text("mix-name-hint")}
                     {oninput} />
@@ -1372,22 +1345,22 @@ impl Mix {
 
     /// Where a strip sits within its own group, counting only the strips it is
     /// ordered against.
-    fn index(&self, strip: Strip) -> Option<usize> {
+    fn index(&self, strip: StripKey) -> Option<usize> {
         match strip {
-            Strip::Port(direction, port_id) => self
+            StripKey::Port(direction, port_id) => self
                 .global
                 .ports()
                 .borrow()
                 .values()
                 .filter(|p| p.direction == direction)
                 .position(|p| p.id == port_id),
-            Strip::Bus(bus_id) => self
+            StripKey::Bus(bus_id) => self
                 .global
                 .buses()
                 .borrow()
                 .values()
                 .position(|b| b.id == bus_id),
-            Strip::Dca(dca_id) => self
+            StripKey::Dca(dca_id) => self
                 .global
                 .dcas()
                 .borrow()
@@ -1397,7 +1370,7 @@ impl Mix {
     }
 
     /// How far `source` has to move to land where `target` stands.
-    fn distance(&self, source: Strip, target: Strip) -> Option<i32> {
+    fn distance(&self, source: StripKey, target: StripKey) -> Option<i32> {
         let source = i32::try_from(self.index(source)?).ok()?;
         let target = i32::try_from(self.index(target)?).ok()?;
         Some(target - source)
@@ -1520,7 +1493,7 @@ impl Mix {
 
     /// How a strip should draw itself while a drag is in progress, or `None`
     /// when the surface is locked and there is no dragging to be done.
-    fn reorder_of(&self, strip: Strip) -> Option<Reorder> {
+    fn reorder_of(&self, strip: StripKey) -> Option<Reorder> {
         if !self.view.editing() {
             return None;
         }

@@ -10,7 +10,7 @@ use crate::error::{Error, ErrorSink, Message};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginLevels, PortId, SampleTarget, SessionId, Style,
+    PluginLevels, PortId, SampleTarget, SessionId, Sidechain, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -144,40 +144,6 @@ where
         }
         _ => false,
     }
-}
-
-/// Where every member of a run ends up after one of them moves `delta` places
-/// within it, as `(id, order)` pairs.
-///
-/// The same rearrangement the server performs, so that a move applied here as it
-/// is sent lands exactly where the server is about to put it — a reorder is not
-/// a value being set but a whole run being renumbered, and two ends renumbering
-/// it differently is a strip that jumps when the word comes back.
-fn reordered<K>(mut run: Vec<(u32, K)>, id: K, delta: i32) -> Vec<(K, u32)>
-where
-    K: Ord + Copy,
-{
-    let Ok(delta) = isize::try_from(delta) else {
-        return Vec::new();
-    };
-
-    run.sort();
-
-    let Some((from, to)) = run
-        .iter()
-        .position(|(_, k)| *k == id)
-        .map(|at| (at, at.saturating_add_signed(delta)))
-    else {
-        return Vec::new();
-    };
-
-    let moved = run.remove(from);
-    run.insert(to.min(run.len()), moved);
-
-    run.into_iter()
-        .enumerate()
-        .map(|(order, (_, k))| (k, order as u32))
-        .collect()
 }
 
 /// One saved way of looking at the mixer, as the picker lists it.
@@ -461,6 +427,9 @@ pub(crate) struct Plugin {
     pub(crate) enabled: bool,
     /// Every setting the server has for it, keyed by parameter key.
     pub(crate) settings: BTreeMap<String, ConfigValue>,
+    /// Where its detector reads instead of its own input, or
+    /// [`Sidechain::NONE`] for the ordinary case.
+    pub(crate) sidechain: Sidechain,
 }
 
 /// The chain-arranging rules are `api`'s, shared with the server: this copy is
@@ -493,6 +462,12 @@ impl Plugin {
     #[inline]
     pub(crate) fn params(&self) -> &'static [dsp::ParamDesc] {
         dsp::descriptor(self.kind).params
+    }
+
+    /// Whether this plugin has a detector that can be keyed off another port.
+    #[inline]
+    pub(crate) fn takes_sidechain(&self) -> bool {
+        dsp::descriptor(self.kind).inputs.len() > dsp::INPUT_SIDECHAIN
     }
 
     /// The current value of one parameter, as the number a control works in.
@@ -530,6 +505,17 @@ pub(crate) struct Plugins {
 }
 
 impl Plugins {
+    /// Every host that has a chain, with it.
+    ///
+    /// For the surfaces that are about plugins across the whole mixer rather
+    /// than about one host's, which is what a matrix of links is.
+    #[inline]
+    pub(crate) fn all(&self) -> impl Iterator<Item = (ChainHost, &[Plugin])> {
+        self.chains
+            .iter()
+            .map(|(host, chain)| (*host, chain.as_slice()))
+    }
+
     /// Drop all cached chains before an initial snapshot is replayed.
     #[inline]
     pub(crate) fn clear(&mut self) {
@@ -816,6 +802,14 @@ pub(crate) trait Identifiable<I> {
 
     /// Get the order specification for the item.
     fn order(&self) -> u32;
+
+    /// Put the item at a new place in its run.
+    ///
+    /// Only [`ById::reorder`] calls this, and that is the point: the order is
+    /// what the collection is kept sorted by, so a caller setting it through a
+    /// plain `&mut` would leave the collection saying one thing and reading as
+    /// another.
+    fn set_order(&mut self, order: u32);
 }
 
 impl Identifiable<PortId> for Port {
@@ -827,6 +821,11 @@ impl Identifiable<PortId> for Port {
     #[inline]
     fn order(&self) -> u32 {
         self.order
+    }
+
+    #[inline]
+    fn set_order(&mut self, order: u32) {
+        self.order = order;
     }
 }
 
@@ -840,6 +839,11 @@ impl Identifiable<BusId> for Bus {
     fn order(&self) -> u32 {
         self.order
     }
+
+    #[inline]
+    fn set_order(&mut self, order: u32) {
+        self.order = order;
+    }
 }
 
 impl Identifiable<DcaId> for Dca {
@@ -851,6 +855,11 @@ impl Identifiable<DcaId> for Dca {
     #[inline]
     fn order(&self) -> u32 {
         self.order
+    }
+
+    #[inline]
+    fn set_order(&mut self, order: u32) {
+        self.order = order;
     }
 }
 
@@ -875,10 +884,17 @@ where
     I: Copy + Hash + Eq + Ord,
 {
     pub(crate) fn insert(self, value: T) -> &'a mut T {
-        let at = self.collection.data.len();
-        self.collection.data.push(value);
-        self.collection.sort();
-        &mut self.collection.data[at]
+        let collection = self.collection;
+        let id = *value.id();
+
+        collection.data.push(value);
+        collection.sort();
+
+        // Looked up again rather than kept by index: sorting is what decides
+        // where it went, and the end of the vector is only where it was put
+        // down.
+        let at = collection.mapping[&id];
+        &mut collection.data[at]
     }
 }
 
@@ -908,14 +924,18 @@ impl<I, T> ById<I, T> {
         self.mapping.clear();
     }
 
-    /// Iterate over the collection.
+    /// Iterate over the collection, in the order its members are shown in.
+    ///
+    /// Every surface draws its strips straight off this, so what it yields is
+    /// the whole of what the order means: nothing downstream sorts again.
     #[inline]
     pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
         self.data.iter()
     }
 
     /// Iterate mutably over the collection. Order is fixed by [`Self::sort`], so
-    /// this must not touch anything the ordering is derived from.
+    /// this must not touch anything the ordering is derived from — which is why
+    /// setting it is [`Identifiable::set_order`]'s and not a caller's.
     #[inline]
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.data.iter_mut()
@@ -949,9 +969,25 @@ where
             .and_then(|&index| self.data.get_mut(index))
     }
 
+    /// Put the collection back into the order it is read in, and the index of
+    /// every member back with it.
+    ///
+    /// Every path that can move a member ends here, because [`Self::values`]
+    /// being in order is the whole of what the order means to a surface, and
+    /// nothing downstream re-establishes it.
     #[inline]
     pub(crate) fn sort(&mut self) {
         self.data.sort_by_key(|p| (p.order(), *p.id()));
+        self.reindex();
+    }
+
+    /// Restate where each member sits in [`Self::data`].
+    ///
+    /// Separate from [`Self::sort`] because a removal shifts every member after
+    /// it without disturbing the order, and an index left saying otherwise is a
+    /// lookup that quietly answers with its neighbour.
+    #[inline]
+    fn reindex(&mut self) {
         self.mapping.clear();
 
         for (index, p) in self.data.iter().enumerate() {
@@ -959,10 +995,67 @@ where
         }
     }
 
+    /// Move one member `delta` places within the run it belongs to, renumbering
+    /// the whole run, and report whether anything moved.
+    ///
+    /// A run is not always the whole collection — a port orders against its own
+    /// side and nothing else, which is what `in_run` picks out.
+    ///
+    /// This is the same rearrangement the server performs, so a move applied
+    /// here as it is sent lands exactly where the server is about to put it. A
+    /// reorder is not a value being set but a whole run being renumbered, and
+    /// two ends renumbering it differently is a strip that jumps when the word
+    /// comes back.
+    pub(crate) fn reorder(&mut self, id: I, delta: i32, in_run: impl Fn(&T) -> bool) -> bool {
+        let Ok(delta) = isize::try_from(delta) else {
+            return false;
+        };
+
+        // Read off `data`, which is already in order, so the run arrives in the
+        // order it is being looked at rather than in one worked out again here.
+        let mut run = self
+            .data
+            .iter()
+            .filter(|&item| in_run(item))
+            .map(|item| *item.id())
+            .collect::<Vec<_>>();
+
+        let Some(from) = run.iter().position(|other| *other == id) else {
+            return false;
+        };
+
+        // Past either end is the end: a drag carried further than the run is
+        // long is still a drag onto the last place in it.
+        let to = from.saturating_add_signed(delta).min(run.len() - 1);
+        let moved = run.remove(from);
+        run.insert(to, moved);
+
+        let mut changed = false;
+
+        for (order, id) in run.into_iter().enumerate() {
+            let order = order as u32;
+
+            if let Some(item) = self.get_mut(&id)
+                && item.order() != order
+            {
+                item.set_order(order);
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.sort();
+        }
+
+        changed
+    }
+
     #[inline]
     pub(crate) fn remove(&mut self, id: &I) -> Option<T> {
-        let index = self.mapping.remove(id)?;
-        Some(self.data.remove(index))
+        let index = *self.mapping.get(id)?;
+        let removed = self.data.remove(index);
+        self.reindex();
+        Some(removed)
     }
 }
 
@@ -1722,6 +1815,43 @@ impl Global {
         );
     }
 
+    /// Key a plugin's detector off another strip, or off its own input again.
+    pub(crate) fn set_plugin_sidechain(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        sidechain: Sidechain,
+    ) {
+        // A link to the strip the plugin runs on is not a link. The server says
+        // the same; saying it here too keeps the control from showing a source
+        // that is about to come back as none.
+        let sidechain = match host {
+            ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
+            _ if !sidechain.is_keyed() => Sidechain::NONE,
+            _ => sidechain,
+        };
+
+        // Applied here as it goes; see `remove_plugin`.
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .is_some_and(|plugin| set(&mut plugin.sidechain, Some(sidechain)));
+
+        if changed {
+            self.plugins_changed(Change::One(host));
+        }
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginSidechainRequest {
+                host,
+                plugin_id,
+                sidechain,
+            },
+        );
+    }
+
     /// Move a fader, or mute or solo what it carries.
     ///
     /// Applied here as it goes; see `set_port_analyze`. Knob-rate, so the
@@ -1992,21 +2122,7 @@ impl Global {
     #[inline]
     pub(crate) fn reorder_dca(&self, dca_id: DcaId, delta: i32) {
         // See `reorder_bus`. DCAs are one run, like buses.
-        let changed = {
-            let mut dcas = self.dcas().borrow_mut();
-
-            let run = dcas.values().map(|d| (d.order, d.id)).collect::<Vec<_>>();
-
-            let mut changed = false;
-
-            for (id, order) in reordered(run, dca_id, delta) {
-                if let Some(d) = dcas.get_mut(&id) {
-                    changed |= set(&mut d.order, Some(order));
-                }
-            }
-
-            changed
-        };
+        let changed = self.dcas().borrow_mut().reorder(dca_id, delta, |_| true);
 
         if changed {
             self.order_changed();
@@ -2093,25 +2209,10 @@ impl Global {
     pub(crate) fn reorder_port(&self, direction: Direction, port_id: PortId, delta: i32) {
         // Applied here as it goes; see `set_port_analyze`. A strip only orders
         // against its own side, which is what the server sorts too.
-        let changed = {
-            let mut ports = self.ports().borrow_mut();
-
-            let run = ports
-                .values()
-                .filter(|port| port.direction == direction)
-                .map(|port| (port.order, port.id))
-                .collect::<Vec<_>>();
-
-            let mut changed = false;
-
-            for (id, order) in reordered(run, port_id, delta) {
-                if let Some(port) = ports.get_mut(&id) {
-                    changed |= set(&mut port.order, Some(order));
-                }
-            }
-
-            changed
-        };
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .reorder(port_id, delta, |port| port.direction == direction);
 
         if changed {
             self.order_changed();
@@ -2132,24 +2233,7 @@ impl Global {
     pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
         // See `reorder_port`. Buses are one run, having no sides to order
         // against.
-        let changed = {
-            let mut buses = self.buses().borrow_mut();
-
-            let run = buses
-                .values()
-                .map(|bus| (bus.order, bus.id))
-                .collect::<Vec<_>>();
-
-            let mut changed = false;
-
-            for (id, order) in reordered(run, bus_id, delta) {
-                if let Some(bus) = buses.get_mut(&id) {
-                    changed |= set(&mut bus.order, Some(order));
-                }
-            }
-
-            changed
-        };
+        let changed = self.buses().borrow_mut().reorder(bus_id, delta, |_| true);
 
         if changed {
             self.order_changed();

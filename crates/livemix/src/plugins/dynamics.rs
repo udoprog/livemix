@@ -213,7 +213,20 @@ impl Shaper {
             }
         };
 
-        levels.set(peak_input_db, peak_output_db);
+        // Where the plugin is sitting on its curve, which is a function of the
+        // detector and so says nothing about the audio when a key is routed.
+        levels.set_operating(peak_input_db, peak_output_db);
+
+        // The audio itself is measured on the way past, in the same pass that
+        // applies the gain: a sidechained plugin's `in` and `out` meters are
+        // about the signal being processed, not about the signal deciding how
+        // hard to process it.
+        //
+        // Still two loops rather than one taking a makeup of `1.0`: unity is the
+        // overwhelmingly common case, and the branch is hoisted out of the
+        // sample loop here exactly as the detector's is above.
+        let mut audio_in = 0.0f32;
+        let mut audio_out = 0.0f32;
 
         if config.makeup == 1.0 {
             for channel in 0..channels {
@@ -228,7 +241,9 @@ impl Shaper {
                 };
 
                 for (sample, gain) in block.iter_mut().zip(gain.iter()) {
+                    audio_in = audio_in.max(sample.abs());
                     *sample *= *gain;
+                    audio_out = audio_out.max(sample.abs());
                 }
             }
         } else {
@@ -244,10 +259,14 @@ impl Shaper {
                 };
 
                 for (sample, gain) in block.iter_mut().zip(gain.iter()) {
+                    audio_in = audio_in.max(sample.abs());
                     *sample *= *gain * config.makeup;
+                    audio_out = audio_out.max(sample.abs());
                 }
             }
         }
+
+        levels.set(dsp::to_db(audio_in), dsp::to_db(audio_out));
     }
 
     /// Fill the gain arrays from the detector, returning the operating point at
@@ -577,7 +596,7 @@ mod tests {
     use api::MAX_CHANNELS;
     use dsp::{Detector, EnvelopeFollower};
 
-    use super::{Config, Curve, Shaper};
+    use super::{Config, Curve, Shaper, Signal};
     use crate::MAX_BLOCK_FRAMES;
     use crate::plugins::{Aux, Blocks, Ctx, Levels};
 
@@ -598,7 +617,81 @@ mod tests {
             &mut levels,
         );
 
-        levels.get().expect("a non-empty block reports levels")
+        levels
+            .operating()
+            .expect("a non-empty block reports an operating point")
+    }
+
+    /// Run one block with an external key, returning what the audio meters and
+    /// the operating point each read.
+    fn process_keyed(
+        shaper: &mut Shaper,
+        config: &Config,
+        audio: &mut [Vec<f32>],
+        key: &[f32],
+    ) -> (Option<(f32, f32)>, Option<(f32, f32)>) {
+        let frames = audio.first().map_or(0, Vec::len);
+
+        let mut blocks = Blocks::new(audio.iter_mut().map(Vec::as_mut_slice));
+        let mut levels = Levels::default();
+        let aux = Aux::keyed(Signal::new(std::iter::once(key)));
+
+        shaper.process(
+            config,
+            &mut blocks,
+            &aux,
+            &Ctx { rate: RATE, frames },
+            &mut levels,
+        );
+
+        (levels.audio(), levels.operating())
+    }
+
+    /// The `in` and `out` meters follow the audio; the operating point follows
+    /// the key. They coincide until something is keyed from elsewhere, which is
+    /// why one pair of numbers did for as long as nothing could be.
+    #[test]
+    fn a_keyed_detector_meters_the_audio_and_plots_the_key() {
+        let config = Config {
+            curve: Curve::Compressor {
+                threshold: -40.0,
+                ratio: 20.0,
+                knee: 0.0,
+            },
+            attack: 0.0,
+            release: 0.0,
+            hold: 0,
+            makeup: 1.0,
+            detector: Detector::Peak,
+            linked: true,
+        };
+
+        // Quiet programme, loud key: the two cannot be confused for each other,
+        // and the key is what decides how hard the programme is squashed.
+        let quiet = dsp::from_db(-20.0);
+        let loud = dsp::from_db(-3.0);
+
+        let mut shaper = Shaper::default();
+        let mut audio = vec![vec![quiet; 64]];
+        let key = vec![loud; 64];
+
+        let (audio_levels, operating) = process_keyed(&mut shaper, &config, &mut audio, &key);
+
+        let (in_db, out_db) = audio_levels.expect("a non-empty block meters its audio");
+        let (detector_db, _) = operating.expect("a keyed detector has an operating point");
+
+        // The meter reads the programme, not the key.
+        assert_close(in_db, -20.0);
+
+        // The curve is plotted where the detector actually got to.
+        assert_close(detector_db, -3.0);
+
+        // And the reduction really was driven by the key: a -20 dB programme
+        // would not have tripped a -40 dB threshold by anything like this much.
+        assert!(
+            out_db < in_db - 20.0,
+            "the key did not drive the gain: {in_db} in, {out_db} out"
+        );
     }
 
     fn assert_close(actual: f32, expected: f32) {

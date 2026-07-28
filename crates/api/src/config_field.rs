@@ -88,6 +88,19 @@ fields! {
     Predelay = "predelay",
     Size = "size",
     Width = "width",
+
+    // Generator. `freq` and `mix` are the equalizer's and the reverb's, which is
+    // the point of a shared field name: the same word means the same thing.
+    Waveform = "waveform",
+    Level = "level",
+    Stereo = "stereo",
+
+    // Limiter and the delays. `threshold`, `release`, `damping`, `low_cut` and
+    // `mix` are shared with the dynamics plugins and the reverb.
+    Lookahead = "lookahead",
+    Delay = "delay",
+    Time = "time",
+    Feedback = "feedback",
 }
 
 /// A field name no [`ConfigField`] answers to.

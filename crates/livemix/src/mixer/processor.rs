@@ -8,13 +8,13 @@ use api::{BusId as ApiBusId, Direction, Insertion, SampleTarget};
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
-use crate::plugins::{Aux, Blocks, Bypass, Ctx};
+use crate::plugins::{Blocks, Bypass, Ctx};
 use crate::shared::Health;
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, ChannelIndex, Delivery, Format, InputPort,
-    OutputPort, PortChannel, PortIndex, SoloBus, Transport,
+    OutputPort, PortChannel, PortIndex, Sidechains, SoloBus, Transport,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -71,6 +71,8 @@ pub(crate) struct Processor {
     pub(crate) buses: Vec<BusData>,
     /// What the monitors hear while anything is soloed.
     pub(crate) solo: SoloBus,
+    /// This cycle's copy of every port a plugin is keyed off.
+    pub(crate) sidechains: Sidechains,
     /// Reverse index from a transport input port to the (slot, channel) it
     /// backs.
     pub(crate) input_channels: ChannelIndex,
@@ -122,7 +124,7 @@ pub(crate) struct Processor {
 fn finish_output(
     d: &mut OutputPort,
     ctx: &Ctx,
-    aux: &Aux,
+    sidechains: &Sidechains,
     bypass: &mut Bypass,
     spectrum: &SpectrumConfig,
     solo: &mut SoloBus,
@@ -182,7 +184,7 @@ fn finish_output(
     // The pre-fader chain runs over the finished mix.
     if inserts.pre.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-        inserts.pre.process(&mut blocks, aux, ctx, bypass);
+        inserts.pre.process(&mut blocks, sidechains, ctx, bypass);
     }
 
     tap(analysis, channels, Insertion::PreFaderEffects);
@@ -212,7 +214,7 @@ fn finish_output(
     // placed here governs what actually leaves.
     if inserts.post.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-        inserts.post.process(&mut blocks, aux, ctx, bypass);
+        inserts.post.process(&mut blocks, sidechains, ctx, bypass);
     }
 
     tap(analysis, channels, Insertion::PostFaderEffects);
@@ -266,6 +268,7 @@ impl Processor {
             outputs: Vec::new(),
             buses: Vec::new(),
             solo: SoloBus::default(),
+            sidechains: Sidechains::default(),
             input_channels: ChannelIndex::default(),
             output_channels: ChannelIndex::default(),
             to_bus: HashMap::new(),
@@ -445,6 +448,7 @@ impl Processor {
             window,
             bypass,
             solo,
+            sidechains,
             ..
         } = self;
 
@@ -552,20 +556,18 @@ impl Processor {
             frames: duration,
         };
 
-        let aux = Aux::default();
-
+        // Trim and balance are a pass of their own so that every port's
+        // pre-fader signal is established before any chain has run over one.
+        // That is what a sidechain reads, and taking it here is what makes a
+        // plugin keyed off another port independent of the order the two are
+        // walked in — see [`Sidechains`].
         for d in inputs.iter_mut() {
             let InputPort {
                 channels,
                 active,
-                dynamics,
                 trim,
                 balance,
-                analysis,
-                inserts,
-                dry,
                 dry_ready,
-                post,
                 post_ready,
                 ..
             } = d;
@@ -606,6 +608,27 @@ impl Processor {
 
                 math::scale_ramp(&mut c.buffer, start, end);
             }
+        }
+
+        for d in inputs.iter_mut() {
+            let InputPort {
+                channels,
+                active,
+                dynamics,
+                analysis,
+                inserts,
+                dry,
+                dry_ready,
+                post,
+                post_ready,
+                ..
+            } = d;
+
+            if !*active {
+                continue;
+            }
+
+            let count = channels.len();
 
             // The pre-fader chain sits where trim and balance leave off, so a
             // tap that sits after it, and every route that injects after it,
@@ -627,7 +650,7 @@ impl Processor {
                 *dry_ready = true;
 
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.pre.process(&mut blocks, &aux, &ctx, bypass);
+                inserts.pre.process(&mut blocks, sidechains, &ctx, bypass);
             }
 
             // The input fader is otherwise never written into a block. It is
@@ -649,7 +672,9 @@ impl Processor {
                     math::copy_ramp(out, &c.buffer, fader_start, fader_end);
                 }
 
-                inserts.post.process(&mut post.blocks(), &aux, &ctx, bypass);
+                inserts
+                    .post
+                    .process(&mut post.blocks(), sidechains, &ctx, bypass);
                 *post_ready = true;
             }
 
@@ -684,6 +709,16 @@ impl Processor {
             }
         }
 
+        // Resolve every sidechain link now that all four of a source's tap
+        // points exist, for the same reason the solo pass below is its own: the
+        // walk above holds every field of a port borrowed apart, and
+        // `source_block` is the whole port answering where one of its points
+        // ended up. See [`Sidechains`] for which consumers this is in time for,
+        // and which read it one block late.
+        if !sidechains.is_empty() {
+            sidechains.capture(inputs, duration);
+        }
+
         // A soloed input is copied into the cue at whichever of the four points
         // the setting names, read exactly as a route into a bus reads its
         // source — so a pre-fader cue keeps hearing a muted channel and a
@@ -711,6 +746,26 @@ impl Processor {
         }
 
         Ok(())
+    }
+
+    /// Re-establish which ports anything is keyed off.
+    ///
+    /// Recomputed from every chain rather than accumulated as chains are
+    /// attached, because a source stops being wanted the moment the last plugin
+    /// naming it is removed or repointed, and a set that only ever grew would go
+    /// on copying a port nothing reads. Control plane only: this is where the
+    /// per-cycle cost of the whole feature is decided.
+    pub(crate) fn refresh_sidechains(&mut self) {
+        let wanted = self
+            .inputs
+            .iter()
+            .map(|d| &d.inserts)
+            .chain(self.outputs.iter().map(|d| &d.inserts))
+            .chain(self.buses.iter().map(|b| &b.inserts))
+            .flat_map(|inserts| inserts.sidechain_sources())
+            .collect::<Vec<_>>();
+
+        self.sidechains.want(wanted);
     }
 
     /// Phase 2: acquire a PipeWire buffer for every output port that is
@@ -861,11 +916,14 @@ impl Processor {
             buses,
             bypass,
             solo,
+            sidechains,
             ..
         } = self;
 
         for bus in buses.iter_mut() {
-            bus.mix(inputs, outputs, duration, spectrum, bypass, solo);
+            bus.mix(
+                inputs, outputs, duration, spectrum, bypass, solo, sidechains,
+            );
         }
     }
 
@@ -896,6 +954,7 @@ impl Processor {
             window,
             bypass,
             solo,
+            sidechains,
             ..
         } = self;
 
@@ -904,10 +963,8 @@ impl Processor {
             frames: duration,
         };
 
-        let aux = Aux::default();
-
         for d in outputs.iter_mut().filter(|d| !d.monitor) {
-            finish_output(d, &ctx, &aux, bypass, spectrum, solo);
+            finish_output(d, &ctx, sidechains, bypass, spectrum, solo);
         }
 
         for d in outputs.iter_mut().filter(|d| d.monitor) {
@@ -920,7 +977,7 @@ impl Processor {
                 solo.deliver(&mut d.channels);
             }
 
-            finish_output(d, &ctx, &aux, bypass, spectrum, solo);
+            finish_output(d, &ctx, sidechains, bypass, spectrum, solo);
         }
 
         for Output {

@@ -8,7 +8,7 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PortId, SampleTarget, SessionId, Style,
+    PluginKind, PortId, SampleTarget, SessionId, Sidechain, Style,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
@@ -1595,6 +1595,56 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PluginsChanged(host));
     }
 
+    /// Key a plugin's detector off another port, or off its own input again.
+    ///
+    /// A plugin may not be keyed off the port it is running on. That is not a
+    /// feedback path — the tap is taken ahead of the chain, so it would resolve
+    /// perfectly well — it is simply a longer way of writing what the detector
+    /// already does, and offering two ways to say the same thing means one of
+    /// them is eventually read as meaning something else.
+    pub(crate) fn set_plugin_sidechain(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        sidechain: Sidechain,
+    ) {
+        // A link to the strip the plugin is running on is not a link. Breaking
+        // it here rather than rejecting the request keeps the one rule in one
+        // place, whichever surface asked.
+        let sidechain = match host {
+            ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
+            _ if !sidechain.is_keyed() => Sidechain::NONE,
+            _ => sidechain,
+        };
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            // Only a plugin that declares a sidechain input has anywhere to put
+            // one. Storing it anyway would leave a routing edge that nothing
+            // reads and that the editor never shows, which is how a stale wire
+            // outlives the thing that wanted it.
+            if dsp::descriptor(plugin.kind).inputs.len() <= dsp::INPUT_SIDECHAIN {
+                return;
+            }
+
+            if plugin.sidechain == sidechain {
+                return;
+            }
+
+            plugin.sidechain = sidechain;
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
     /// Move a plugin between a host's pre-fader and post-fader chains.
     pub(crate) fn set_plugin_insertion(
         &self,
@@ -2363,6 +2413,12 @@ pub struct Plugin {
     /// defaults so an instance is fully described by what is stored for it and
     /// changing a default later cannot silently change an existing patch.
     settings: BTreeMap<ConfigKey, ConfigValue>,
+    /// Where this plugin's detector reads instead of its own input.
+    ///
+    /// Not a setting, and deliberately not in [`Self::settings`]: a parameter is
+    /// a number within a range its descriptor declares, and this is a link.
+    /// [`Sidechain::NONE`] is the ordinary case, detecting off its own input.
+    pub(crate) sidechain: Sidechain,
     /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
 }
@@ -2370,7 +2426,15 @@ pub struct Plugin {
 impl Plugin {
     /// Instantiate a plugin with every parameter at its default.
     pub(crate) fn new(id: PluginId, kind: PluginKind, insertion: Insertion, order: u32) -> Self {
-        Self::from_state(id, kind, insertion, order, true, BTreeMap::new())
+        Self::from_state(
+            id,
+            kind,
+            insertion,
+            order,
+            true,
+            BTreeMap::new(),
+            Sidechain::NONE,
+        )
     }
 
     /// Rebuild a plugin from what was stored for it.
@@ -2381,6 +2445,7 @@ impl Plugin {
         order: u32,
         enabled: bool,
         mut settings: BTreeMap<ConfigKey, ConfigValue>,
+        sidechain: Sidechain,
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
@@ -2408,6 +2473,12 @@ impl Plugin {
             order,
             enabled,
             settings,
+            // A source naming a port that has since gone is answered as absent
+            // when the chain is attached rather than being scrubbed here: the
+            // port may well come back, and forgetting the wiring because a
+            // device was unplugged is worse than a detector that reads its own
+            // input until it does.
+            sidechain,
             levels: AtomicPluginLevels::shared(),
         }
     }
@@ -2556,13 +2627,19 @@ impl AtomicValue {
     }
 }
 
-/// The operating point of one dynamics plugin, for its transfer curve.
+/// What one plugin is doing, for its meters and its transfer curve.
 ///
-/// Only the detector's input and output levels are stored: the gain reduction
-/// the UI shows is their difference, so it cannot disagree with the two levels
-/// it is drawn between. Both are packed into one atomic for the same reason
-/// [`AtomicMeter`] packs its pair: a curve drawn from a level and a gain that
-/// came from different cycles would jitter.
+/// Four figures, and they are four rather than two because the audio and the
+/// detector are only the same signal until something is keyed from elsewhere:
+/// the peak in, the peak out, the level the detector reached, and what the curve
+/// maps that level to. The gain reduction the UI shows is the last two's
+/// difference, so it cannot disagree with the point it is drawn at.
+///
+/// All four in one atomic for the same reason [`AtomicMeter`] packs its pair: a
+/// curve drawn from a level and a gain that came from different cycles would
+/// jitter. Four `f32` do not fit in a `u64`, so each is stored as hundredths of
+/// a decibel in an `i16` — 0.01 dB of resolution across ±327 dB, which is finer
+/// than a meter can be read and wider than [`dsp::SILENCE_DB`] reaches.
 #[derive(Debug)]
 pub struct AtomicPluginLevels {
     bits: AtomicU64,
@@ -2573,33 +2650,63 @@ impl AtomicPluginLevels {
     #[inline]
     pub(crate) fn shared() -> Arc<Self> {
         Arc::new(Self {
-            bits: AtomicU64::new(Self::pack(dsp::SILENCE_DB, dsp::SILENCE_DB)),
+            bits: AtomicU64::new(Self::pack(
+                dsp::SILENCE_DB,
+                dsp::SILENCE_DB,
+                dsp::SILENCE_DB,
+                dsp::SILENCE_DB,
+            )),
         })
     }
 
+    /// One decibel figure as hundredths, saturating rather than wrapping: a
+    /// level past the end of the scale is pinned to it, never folded to the
+    /// other end of the meter.
     #[inline]
-    fn pack(input: f32, output: f32) -> u64 {
-        u64::from(input.to_bits()) | (u64::from(output.to_bits()) << 32)
+    fn to_centi(db: f32) -> i64 {
+        let centi = (db * 100.0).round();
+
+        if !centi.is_finite() {
+            return i64::from(i16::MIN);
+        }
+
+        (centi as i64).clamp(i64::from(i16::MIN), i64::from(i16::MAX))
     }
 
-    /// Store the latest operating point, in dBFS.
     #[inline]
-    pub(crate) fn store(&self, input: f32, output: f32) {
-        self.bits
-            .store(Self::pack(input, output), Ordering::Relaxed);
+    fn from_centi(bits: u64, slot: u32) -> f32 {
+        f32::from((bits >> (slot * 16)) as u16 as i16) / 100.0
     }
 
-    /// Load the latest operating point.
+    #[inline]
+    fn pack(input: f32, output: f32, detector: f32, curve_out: f32) -> u64 {
+        let field = |db: f32, slot: u32| ((Self::to_centi(db) as i16) as u16 as u64) << (slot * 16);
+
+        field(input, 0) | field(output, 1) | field(detector, 2) | field(curve_out, 3)
+    }
+
+    /// Store the latest reading, in dBFS.
+    #[inline]
+    pub(crate) fn store(&self, input: f32, output: f32, detector: f32, curve_out: f32) {
+        self.bits.store(
+            Self::pack(input, output, detector, curve_out),
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Load the latest reading.
     #[inline]
     pub(crate) fn load(&self) -> api::PluginLevels {
         let bits = self.bits.load(Ordering::Relaxed);
-        let input = f32::from_bits(bits as u32);
-        let output = f32::from_bits((bits >> 32) as u32);
+
+        let detector = Self::from_centi(bits, 2);
+        let curve_out = Self::from_centi(bits, 3);
 
         api::PluginLevels {
-            input,
-            output,
-            reduction: output - input,
+            input: Self::from_centi(bits, 0),
+            output: Self::from_centi(bits, 1),
+            detector,
+            reduction: curve_out - detector,
         }
     }
 }
@@ -3158,6 +3265,67 @@ mod tests {
         assert_eq!(
             AtomicState::shared(base).load().gain.to_bits(),
             AtomicState::shared(both).load().gain.to_bits()
+        );
+    }
+}
+
+#[cfg(test)]
+mod plugin_levels_tests {
+    use super::AtomicPluginLevels;
+
+    /// The four figures survive being packed together and come back apart in the
+    /// right order.
+    ///
+    /// Four `f32` do not fit in the `u64` they share, so each is quantized; this
+    /// is the assertion that the quantization is a rounding and not a reshuffle.
+    #[test]
+    fn every_figure_round_trips_into_its_own_slot() {
+        let cell = AtomicPluginLevels::shared();
+
+        // Deliberately all different, and in an order that would be caught if
+        // any two slots were swapped.
+        cell.store(-6.0, -9.5, -3.25, -21.75);
+
+        let levels = cell.load();
+
+        assert!((levels.input - -6.0).abs() < 0.01, "input {}", levels.input);
+        assert!(
+            (levels.output - -9.5).abs() < 0.01,
+            "output {}",
+            levels.output
+        );
+        assert!(
+            (levels.detector - -3.25).abs() < 0.01,
+            "detector {}",
+            levels.detector
+        );
+
+        // Reduction is the difference the curve makes at the detector, derived
+        // rather than stored so it cannot disagree with the point it is drawn
+        // between.
+        assert!(
+            (levels.reduction - (-21.75 - -3.25)).abs() < 0.02,
+            "reduction {}",
+            levels.reduction
+        );
+    }
+
+    /// A level past the end of the scale is pinned to it rather than folded to
+    /// the other end, which is what wrapping would do to a meter.
+    #[test]
+    fn a_level_off_the_scale_is_pinned_rather_than_wrapped() {
+        let cell = AtomicPluginLevels::shared();
+
+        cell.store(f32::NEG_INFINITY, 1.0e9, f32::NAN, dsp::SILENCE_DB);
+
+        let levels = cell.load();
+
+        assert!(levels.input < 0.0, "input wrapped to {}", levels.input);
+        assert!(levels.output > 0.0, "output wrapped to {}", levels.output);
+        assert!(
+            levels.detector < 0.0,
+            "detector wrapped to {}",
+            levels.detector
         );
     }
 }

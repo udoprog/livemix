@@ -1,0 +1,68 @@
+@use 'sass:color';
+@use 'variables' as *;
+
+// The matrix of every sidechain link, and the one link being looked at.
+//
+// It borrows `.table-routing` for the grid itself, because it *is* that grid —
+// what differs is what a cell means, not how a matrix is drawn.
+.sidechains {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.5rem;
+    overflow: auto;
+}
+
+// A column names a detector by what it is and which strip it runs on. The kind
+// alone will not do: several strips have a compressor on them.
+.sidechain-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.1rem;
+    line-height: 1.1;
+
+    > .sidechain-column-kind {
+        font-weight: 600;
+    }
+
+    > .sidechain-column-host {
+        font-size: 0.85em;
+        opacity: 0.75;
+    }
+}
+
+// The cell where a plugin meets the strip it runs on. Not a toggle that refuses
+// to move, which reads as broken: nothing is offered there at all.
+.sidechain-own {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.sidechains-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.6rem;
+    border: 1px solid $table-border;
+    border-radius: 4px;
+}
+
+.sidechains-detail-head {
+    font-weight: 600;
+}
+
+.sidechains-detail-tap {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+// Both of these stand in for the grid rather than sitting beside it, so they
+// are given the room the grid would have had instead of being a line of text at
+// the top of an empty window.
+.sidechains-empty,
+.sidechains-hint {
+    padding: 1rem;
+    opacity: 0.7;
+}

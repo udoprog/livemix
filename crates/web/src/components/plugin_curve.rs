@@ -473,9 +473,15 @@ const SQ_MAX_DB: f64 = 0.0;
 #[derive(Properties, PartialEq)]
 pub(crate) struct TransferProps {
     pub(crate) plugin: Plugin,
-    /// The detector's current input level in dBFS, and what it is coming out as.
+    /// The audio on its way past, in dBFS: what arrives and what leaves.
     pub(crate) input_db: f32,
     pub(crate) output_db: f32,
+    /// The level the detector reached, which is the key when one is routed.
+    ///
+    /// Where the plugin sits along its curve, and so where the operating point
+    /// is plotted — never the audio, which under a sidechain is a different
+    /// signal entirely and would put the dot somewhere the curve does not go.
+    pub(crate) detector_db: f32,
     pub(crate) reduction_db: f32,
 }
 
@@ -511,7 +517,12 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
         // Only a dynamics plugin has a static gain curve to draw. Naming the
         // rest is what keeps a new kind from being drawn silently, and wrongly,
         // with the parameter indices of whichever one this arm fell through to.
-        PluginKind::Eq | PluginKind::Reverb => return html! {},
+        PluginKind::Eq
+        | PluginKind::Reverb
+        | PluginKind::Generator
+        | PluginKind::Limiter
+        | PluginKind::Align
+        | PluginKind::Delay => return html! {},
         PluginKind::Expander => {
             let (threshold, ratio, knee, range) = (
                 plugin.at(exp::THRESHOLD),
@@ -540,14 +551,17 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
     let threshold_x = x_of(threshold as f64);
 
     // The operating point only means anything while the plugin is engaged and
-    // something is actually going through it.
-    let live = plugin.enabled && props.input_db > SQ_MIN_DB as f32;
+    // the *detector* is hearing something: a keyed plugin sitting on a silent
+    // key is at rest however loud the audio through it happens to be.
+    let live = plugin.enabled && props.detector_db > SQ_MIN_DB as f32;
 
-    let out_level = apply_makeup(props.output_db, makeup);
+    // Where the curve puts the level the detector arrived at, which is the one
+    // point on the curve that is actually being used.
+    let curve_out = apply_makeup(props.detector_db + props.reduction_db, makeup);
 
     let point = live.then(|| {
-        let x = x_of(props.input_db as f64);
-        let y = y_of(out_level as f64);
+        let x = x_of(props.detector_db as f64);
+        let y = y_of(curve_out as f64);
 
         html! {
             <>
@@ -589,18 +603,28 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     reverse=true
                     active={live}
                 />
-                // What actually leaves the plugin, which is the reduced signal
-                // *plus* makeup — the same figure the operating point is plotted
-                // at. Metering the level before makeup would be metering a
-                // signal that never exists outside the processor, and would sit
-                // there unmoved while the one control it is there to help set was
-                // being turned.
+                // The audio measured on its way out, makeup and all. Derived
+                // from the curve it would be a figure about the detector, which
+                // under a sidechain describes no signal that leaves anything.
                 <DynamicsLevel
                     label="out"
-                    value_db={out_level}
-                    fraction={level_fraction(out_level)}
+                    value_db={props.output_db}
+                    fraction={level_fraction(props.output_db)}
                     active={live}
                 />
+
+                // What the detector is hearing, and only while that is
+                // something other than the audio. Unkeyed it would be a second
+                // copy of `in` sitting beside it, and a meter that only ever
+                // agrees with its neighbour teaches you to stop reading both.
+                if plugin.sidechain.is_keyed() {
+                    <DynamicsLevel
+                        label="key"
+                        value_db={props.detector_db}
+                        fraction={level_fraction(props.detector_db)}
+                        active={live}
+                    />
+                }
             </div>
         </div>
     }
@@ -684,6 +708,7 @@ pub(crate) fn transfer(plugin: &Plugin, levels: api::PluginLevels) -> Html {
             plugin={plugin.clone()}
             input_db={levels.input}
             output_db={levels.output}
+            detector_db={levels.detector}
             reduction_db={levels.reduction}
         />
     }

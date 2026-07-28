@@ -1,5 +1,5 @@
-mod slider;
-pub(crate) use self::slider::{ChainSlot, Reorder, Slider};
+mod strip;
+pub(crate) use self::strip::{ChainSlot, Reorder, Strip};
 
 mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
@@ -8,10 +8,14 @@ mod mix;
 pub(crate) use self::mix::Mix;
 
 mod mix_view;
-pub(crate) use self::mix_view::{FIRST_VIEW, MixConfig, MixConfigs, MixView, MixViewId, StripKey};
+pub(crate) use self::mix_view::{
+    FIRST_VIEW, Group, MixConfig, MixConfigs, MixView, MixViewId, StripKey,
+};
 
 mod routing;
+mod sidechains;
 pub(crate) use self::routing::Routing;
+pub(crate) use self::sidechains::Sidechains as SidechainsWindow;
 
 mod graph_links;
 pub(crate) use self::graph_links::GraphLinks;

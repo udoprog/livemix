@@ -4,8 +4,10 @@
 //! rather than written out per plugin, so a parameter cannot exist in the audio
 //! engine without appearing here, or appear here without existing there.
 
-use api::{ChainHost, Insertion, PluginId, PluginKind, SampleTarget};
-use dsp::{ParamDesc, Unit, eq};
+use api::{
+    ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
+};
+use dsp::{ParamDesc, Unit, eq, generator};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Document, Element, EventTarget, HtmlElement, HtmlInputElement};
@@ -16,7 +18,7 @@ use crate::components::plugin_curve;
 use crate::l10n::{L10n, args};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::WidthWatch;
+use crate::ui::{ContextMenu, WidthWatch, WindowId};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -39,6 +41,10 @@ fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Compressor => "arrows-pointing-in",
         PluginKind::Expander => "arrows-pointing-out",
         PluginKind::Reverb => "cube-transparent",
+        PluginKind::Generator => "signal",
+        PluginKind::Limiter => "shield-check",
+        PluginKind::Align => "arrows-right-left",
+        PluginKind::Delay => "arrow-uturn-left",
     }
 }
 
@@ -100,6 +106,14 @@ pub(crate) enum Msg {
     Drop(Insertion, u32),
     SetEnabled(PluginId, bool),
     SetParam(PluginId, &'static ParamDesc, f32),
+    /// Key a plugin's detector off another strip. Not a `SetParam`: a parameter
+    /// is a number within a range its descriptor declares, and this is a link,
+    /// which is why it carries its own message and its own control.
+    SetSidechain(PluginId, Sidechain),
+    /// Move where on the source a link is tapped, leaving the source alone.
+    SetSidechainTap(PluginId, Insertion),
+    /// Show or hide the strips a detector can be keyed off.
+    ToggleSidechain(bool),
     /// Work on one section of the equalizer being edited.
     SelectSection(Section),
     /// Engage or bypass one of its sections.
@@ -154,6 +168,10 @@ pub(crate) struct Plugins {
     drop_target: Option<(Insertion, u32)>,
     /// Which section of an equalizer they are the controls of.
     section: Section,
+    /// Whether the ports a detector can be keyed off are on show, and the press
+    /// they are anchored to. One of each, because one slot is edited at a time.
+    sidechain_open: bool,
+    sidechain_anchor: NodeRef,
     /// The editor's own element, against which a document-wide press is
     /// measured.
     root: NodeRef,
@@ -203,6 +221,8 @@ impl Component for Plugins {
             dragging: None,
             drop_target: None,
             section: Section::HighPass,
+            sidechain_open: false,
+            sidechain_anchor: NodeRef::default(),
             root: NodeRef::default(),
             width: WidthWatch::new(),
             narrow: false,
@@ -394,6 +414,31 @@ impl Component for Plugins {
                 self.set_param(ctx, plugin_id, param, value);
                 true
             }
+            Msg::SetSidechain(plugin_id, sidechain) => {
+                // Picking a source answers the question the menu was opened to
+                // ask, so it closes with the press.
+                self.sidechain_open = false;
+                self.global.set_plugin_sidechain(host, plugin_id, sidechain);
+                true
+            }
+            Msg::SetSidechainTap(plugin_id, insertion) => {
+                // Moving the tap is a second decision about the link that was
+                // just made, and is read against the source it was made for, so
+                // the menu stays up.
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
+
+                let sidechain =
+                    Sidechain::new(plugin.sidechain.port, insertion, plugin.sidechain.channels);
+
+                self.global.set_plugin_sidechain(host, plugin_id, sidechain);
+                true
+            }
+            Msg::ToggleSidechain(open) => {
+                self.sidechain_open = open;
+                true
+            }
             Msg::SelectSection(section) => {
                 // Choosing a section is working on this editor, which is also
                 // how it becomes the one a key press is meant for without a
@@ -523,6 +568,8 @@ impl Component for Plugins {
             html! {
                 <button
                     class="btn plugin-add"
+                    data-test="plugin-add"
+                    data-kind={kind.short()}
                     {onclick}
                     title={self.l10n.msg("fx-add", &args([("effect", kind.label())]))}
                 >
@@ -736,6 +783,7 @@ impl Plugins {
                 {ondragstart}
                 {ondragend}
                 data-test="plugin-slot"
+                data-kind={plugin.kind.short()}
                 title={self.l10n.text("fx-slot-hint")}
             >
                 <span class="plugin-grip" aria-hidden="true">
@@ -791,17 +839,45 @@ impl Plugins {
                 html! {
                     <>
                         { plugin_curve::transfer(plugin, levels) }
+                        { self.sidechain(ctx, plugin) }
                         <div class="plugin-params">{ for controls }</div>
                     </>
                 }
             }
             // A reverb has no curve to draw: what it does is a tail, and a
             // picture of one says less than the eight controls that shape it.
-            PluginKind::Reverb => {
+            // The delays and the limiter are the same case — a repeat, an
+            // offset and a ceiling are all things a control already states
+            // plainly — so they share the plain grid of controls.
+            PluginKind::Reverb | PluginKind::Limiter | PluginKind::Align | PluginKind::Delay => {
                 let controls = plugin
                     .params()
                     .iter()
                     .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <div class="plugin-params">{ for controls }</div>
+                }
+            }
+            // Which of the generator's controls mean anything depends on what
+            // it has been asked to produce: noise has no frequency to set, and
+            // a tone has no second stream to decorrelate. Drawing them anyway
+            // would leave a control that does nothing, which is a question to
+            // the reader rather than an answer.
+            PluginKind::Generator => {
+                let waveform = plugin.at(generator::WAVEFORM).round().max(0.0) as usize;
+                let tonal = generator::is_tonal(waveform);
+
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, _)| match *index {
+                        generator::FREQ => tonal,
+                        generator::STEREO_MODE => !tonal,
+                        _ => true,
+                    })
+                    .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
                     <div class="plugin-params">{ for controls }</div>
@@ -937,6 +1013,177 @@ impl Plugins {
                     { for controls }
                     { self.control(ctx, plugin, output, label_of(output.key)) }
                 </div>
+            </div>
+        }
+    }
+
+    /// Which port this plugin's detector reads, for the plugins that have one.
+    ///
+    /// The only control here that is not built from a [`ParamDesc`], because a
+    /// sidechain source is not a parameter: it names a port rather than taking a
+    /// number in a range. So it is a press that opens the ports, the same shape
+    /// the session picker and the buffer size take, rather than a `<select>` —
+    /// which would be the one native dropdown in the application, could not
+    /// carry a port's colour, and would put every source behind a control that
+    /// reads as text.
+    ///
+    /// The colours are the point of drawing it this way. A source is picked out
+    /// of a console's worth of inputs, and a strip is recognised on this surface
+    /// by its colour long before its name is read.
+    fn sidechain(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        if !plugin.takes_sidechain() {
+            return html! {};
+        }
+
+        let id = plugin.id;
+        let host = ctx.props().host;
+        let current = plugin.sidechain;
+        let link = ctx.link();
+
+        // A plugin cannot key off the strip it is running on, so that port is
+        // not offered: a control whose every use is silently undone reads as
+        // broken, and the entry means nothing anyway — detecting off its own
+        // input is what "none" already is.
+        let own = match host {
+            ChainHost::Port { id } => id,
+            ChainHost::Bus { .. } => PortId::EMPTY,
+        };
+
+        let ports = self.global.ports().borrow();
+
+        let mut sources = ports
+            .values()
+            .filter(|p| p.direction == Direction::Input && p.id != own)
+            .collect::<Vec<_>>();
+
+        sources.sort_by_key(|p| (p.order, p.id));
+
+        let chosen = sources.iter().find(|p| p.id == current.port);
+
+        // A source that has gone away is still what this plugin is wired to, so
+        // the press says so rather than quietly reading as "none" and inviting
+        // the wiring to be re-done against a port that may well come back.
+        let (label, style) = match (current.is_keyed(), chosen) {
+            (false, _) => (self.l10n.text("fx-sidechain-none"), Style::default()),
+            (true, Some(port)) => (port.name.clone(), port.style),
+            (true, None) => (self.l10n.text("fx-sidechain-missing"), Style::default()),
+        };
+
+        // Changing the source keeps the point it is tapped at, and vice versa:
+        // they are two halves of one link, and re-picking a port is not a
+        // statement about where on it the key is taken.
+        let option = |port_id: PortId, name: String, style: Style, active: bool| {
+            // Marked rather than merely uncoloured: "its own input" is the
+            // absence of a source, so it stays an ordinary button even if a
+            // default colour ever appears behind it.
+            let keyed = !port_id.is_empty();
+            let link_to = Sidechain::new(port_id, current.insertion, current.channels);
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetSidechain(id, link_to));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!(
+                        "btn",
+                        "plugin-source",
+                        (!keyed).then_some("plugin-source-none"),
+                        active.then_some("active"),
+                    )}
+                    style={style.port_style()}
+                    aria-pressed={active.to_string()}
+                    data-test="plugin-source"
+                    data-port={port_id.to_string()}
+                    {onclick}
+                >
+                    <span class="fill">{name}</span>
+                </button>
+            }
+        };
+
+        // Its own input comes first and carries no colour, because it is the
+        // absence of a source rather than one of them.
+        let none = option(
+            PortId::EMPTY,
+            self.l10n.text("fx-sidechain-none"),
+            Style::default(),
+            !current.is_keyed(),
+        );
+
+        let offered = sources
+            .iter()
+            .map(|p| option(p.id, p.name.clone(), p.style, p.id == current.port))
+            .collect::<Vec<_>>();
+
+        // Where on the source the key is taken. Only once there is a source: an
+        // insertion point on nothing is a control that cannot be read.
+        let taps = current.is_keyed().then(|| {
+            let button = |insertion: Insertion| {
+                let active = current.insertion.is_post_fader() == insertion.is_post_fader()
+                    && current.insertion.has_effects() == insertion.has_effects();
+
+                let onclick =
+                    link.callback(move |_: MouseEvent| Msg::SetSidechainTap(id, insertion));
+
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", active.then_some("active"))}
+                        aria-pressed={active.to_string()}
+                        data-test="plugin-source-tap"
+                        data-insertion={insertion.short()}
+                        {onclick}
+                    >
+                        {insertion.label()}
+                    </button>
+                }
+            };
+
+            html! {
+                <>
+                    <div class="context-menu-header">
+                        {self.l10n.text("fx-sidechain-tap")}
+                    </div>
+                    <div class="form-toggle-group form-toggle-grid">
+                        { for Insertion::ALL.iter().copied().map(button) }
+                    </div>
+                </>
+            }
+        });
+
+        html! {
+            <div class="plugin-sidechain">
+                <span class="plugin-sidechain-name">{self.l10n.text("fx-sidechain")}</span>
+                <button
+                    ref={self.sidechain_anchor.clone()}
+                    type="button"
+                    class={classes!("btn", "plugin-sidechain-pick")}
+                    style={style.port_style()}
+                    title={self.l10n.text("fx-sidechain-hint")}
+                    data-test="plugin-sidechain"
+                    onclick={link.callback(|_: MouseEvent| Msg::ToggleSidechain(true))}
+                >
+                    <span class="fill">{label}</span>
+                    if current.is_keyed() {
+                        <span class="plugin-sidechain-tap">{current.insertion.label()}</span>
+                    }
+                    <span class="icon chevron-down" aria-hidden="true" />
+                </button>
+
+                if self.sidechain_open {
+                    <ContextMenu
+                        icon={WindowId::Sidechains.icon()}
+                        prompt={self.l10n.text("fx-sidechain-prompt")}
+                        class="plugin-source-menu"
+                        anchor={self.sidechain_anchor.clone()}
+                        on_close={link.callback(|()| Msg::ToggleSidechain(false))}
+                    >
+                        <div class="plugin-sources">
+                            {none}
+                            { for offered }
+                        </div>
+                        {taps}
+                    </ContextMenu>
+                }
             </div>
         }
     }

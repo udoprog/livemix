@@ -7,10 +7,10 @@
 use api::{BusId as ApiBusId, ChannelMap, Insertion, Kind, PortId as ApiPortId};
 
 use crate::audio_math as math;
-use crate::plugins::{Aux, Bypass, Ctx, Inserts};
+use crate::plugins::{Bypass, Ctx, Inserts};
 use crate::spectrum::SpectrumConfig;
 
-use super::{Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch, SoloBus};
+use super::{Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch, Sidechains, SoloBus};
 
 /// The processing state of one source feeding a bus.
 #[derive(Default, Clone)]
@@ -131,6 +131,7 @@ impl BusData {
         spectrum: &SpectrumConfig,
         bypass: &mut Bypass,
         solo: &mut SoloBus,
+        sidechains: &Sidechains,
     ) {
         let BusData {
             inputs: links,
@@ -244,8 +245,6 @@ impl BusData {
             frames: duration,
         };
 
-        let aux = Aux::default();
-
         // The bus's own meter and analyzer see the bus signal at the
         // point they are set to tap it. Like an output port, the bus builds its
         // signal in one place, so the tap is offered each of the four points as
@@ -296,7 +295,7 @@ impl BusData {
         if inserts.pre.is_active() {
             inserts
                 .pre
-                .process(&mut scratch.blocks(), &aux, &ctx, bypass);
+                .process(&mut scratch.blocks(), sidechains, &ctx, bypass);
         }
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
@@ -324,7 +323,7 @@ impl BusData {
         if inserts.post.is_active() {
             inserts
                 .post
-                .process(&mut scratch.blocks(), &aux, &ctx, bypass);
+                .process(&mut scratch.blocks(), sidechains, &ctx, bypass);
         }
 
         tap(analysis, scratch, Insertion::PostFaderEffects);

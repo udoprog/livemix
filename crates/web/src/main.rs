@@ -534,57 +534,76 @@ impl Component for App {
                         analyze,
                         meter,
                         monitor,
-                    }) => match self.global.ports().borrow_mut().entry(port_id) {
-                        Entry::Occupied(e) => {
-                            let port = e.into_mut();
+                    }) => {
+                        let mut ports = self.global.ports().borrow_mut();
 
-                            // Control state is re-stated in bulk on every knob
-                            // change anywhere, so most of what arrives here
-                            // already matches. Re-rendering the surface for it
-                            // would fight whichever control is being turned.
-                            if port.direction == direction
-                                && port.order == order
-                                && port.kind == kind
-                                && port.analyze == analyze
-                                && port.meter == meter
-                                && port.trim == trim
-                                && port.balance == balance
-                                && port.monitor == monitor
-                                && port.fader == (Fader { gain, mute, solo })
-                            {
-                                return false;
+                        let moved = match ports.entry(port_id) {
+                            Entry::Occupied(e) => {
+                                let port = e.into_mut();
+
+                                // Control state is re-stated in bulk on every
+                                // knob change anywhere, so most of what arrives
+                                // here already matches. Re-rendering the surface
+                                // for it would fight whichever control is being
+                                // turned.
+                                if port.direction == direction
+                                    && port.order == order
+                                    && port.kind == kind
+                                    && port.analyze == analyze
+                                    && port.meter == meter
+                                    && port.trim == trim
+                                    && port.balance == balance
+                                    && port.monitor == monitor
+                                    && port.fader == (Fader { gain, mute, solo })
+                                {
+                                    return false;
+                                }
+
+                                let moved = port.order != order;
+
+                                port.direction = direction;
+                                port.order = order;
+                                port.kind = kind;
+                                port.analyze = analyze;
+                                port.meter = meter;
+                                port.trim = trim;
+                                port.balance = balance;
+                                port.monitor = monitor;
+                                port.fader = Fader { gain, mute, solo };
+                                moved
                             }
+                            Entry::Vacant(e) => {
+                                // Name, channel and colours follow as their own
+                                // events, so a fresh port starts at its defaults.
+                                e.insert(Port {
+                                    direction,
+                                    id: port_id,
+                                    order,
+                                    name: String::new(),
+                                    channel: api::Channel::default(),
+                                    kind,
+                                    style: api::Style::default(),
+                                    analyze,
+                                    meter,
+                                    trim,
+                                    balance,
+                                    monitor,
+                                    fader: Fader { gain, mute, solo },
+                                });
 
-                            port.direction = direction;
-                            port.order = order;
-                            port.kind = kind;
-                            port.analyze = analyze;
-                            port.meter = meter;
-                            port.trim = trim;
-                            port.balance = balance;
-                            port.monitor = monitor;
-                            port.fader = Fader { gain, mute, solo };
+                                // Inserting sorts, having just put one in.
+                                false
+                            }
+                        };
+
+                        // A port stating a new place has to be put in it. The
+                        // collection is read in order and nothing downstream
+                        // sorts again, so an order set and left unsorted is a
+                        // strip that stays where it was.
+                        if moved {
+                            ports.sort();
                         }
-                        Entry::Vacant(e) => {
-                            // Name, channel and colours follow as their own
-                            // events, so a fresh port starts at its defaults.
-                            e.insert(Port {
-                                direction,
-                                id: port_id,
-                                order,
-                                name: String::new(),
-                                channel: api::Channel::default(),
-                                kind,
-                                style: api::Style::default(),
-                                analyze,
-                                meter,
-                                trim,
-                                balance,
-                                monitor,
-                                fader: Fader { gain, mute, solo },
-                            });
-                        }
-                    },
+                    }
                     api::StateEvent::BusUpdated(api::BusUpdatedEvent {
                         bus_id,
                         order,
@@ -595,44 +614,58 @@ impl Component for App {
                         solo,
                         meter,
                         analyze,
-                    }) => match self.global.buses().borrow_mut().entry(bus_id) {
-                        Entry::Occupied(e) => {
-                            let b = e.into_mut();
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
 
-                            if b.fader == (Fader { gain, mute, solo })
-                                && b.order == order
-                                && b.kind == kind
-                                && b.balance == balance
-                                && b.meter == meter
-                                && b.analyze == analyze
-                            {
-                                return false;
+                        let moved = match buses.entry(bus_id) {
+                            Entry::Occupied(e) => {
+                                let b = e.into_mut();
+
+                                if b.fader == (Fader { gain, mute, solo })
+                                    && b.order == order
+                                    && b.kind == kind
+                                    && b.balance == balance
+                                    && b.meter == meter
+                                    && b.analyze == analyze
+                                {
+                                    return false;
+                                }
+
+                                let moved = b.order != order;
+
+                                b.kind = kind;
+                                b.order = order;
+                                b.balance = balance;
+                                b.meter = meter;
+                                b.analyze = analyze;
+                                b.fader = Fader { gain, mute, solo };
+                                moved
                             }
+                            Entry::Vacant(e) => {
+                                // Name and colours follow as their own events.
+                                e.insert(state::Bus {
+                                    id: bus_id,
+                                    order,
+                                    name: String::new(),
+                                    style: api::Style::default(),
+                                    kind,
+                                    meter,
+                                    analyze,
+                                    balance,
+                                    fader: Fader { gain, mute, solo },
+                                    inputs: HashMap::new(),
+                                    outputs: HashMap::new(),
+                                });
 
-                            b.kind = kind;
-                            b.order = order;
-                            b.balance = balance;
-                            b.meter = meter;
-                            b.analyze = analyze;
-                            b.fader = Fader { gain, mute, solo };
+                                false
+                            }
+                        };
+
+                        // See `PortUpdated`.
+                        if moved {
+                            buses.sort();
                         }
-                        Entry::Vacant(e) => {
-                            // Name and colours follow as their own events.
-                            e.insert(state::Bus {
-                                id: bus_id,
-                                order,
-                                name: String::new(),
-                                style: api::Style::default(),
-                                kind,
-                                meter,
-                                analyze,
-                                balance,
-                                fader: Fader { gain, mute, solo },
-                                inputs: HashMap::new(),
-                                outputs: HashMap::new(),
-                            });
-                        }
-                    },
+                    }
                     // Configuration arrives keyed, so a value added later needs
                     // no new arm, only a `ConfigField` and somewhere to put it.
                     api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
@@ -681,32 +714,47 @@ impl Component for App {
                         gain,
                         mute,
                         solo,
-                    }) => match self.global.dcas().borrow_mut().entry(dca_id) {
-                        Entry::Occupied(e) => {
-                            let d = e.into_mut();
+                    }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
 
-                            // Re-stated in bulk on every knob change anywhere,
-                            // exactly as a port and a bus are; see `PortUpdated`.
-                            if d.order == order && d.fader == (Fader { gain, mute, solo }) {
-                                return false;
+                        let moved = match dcas.entry(dca_id) {
+                            Entry::Occupied(e) => {
+                                let d = e.into_mut();
+
+                                // Re-stated in bulk on every knob change
+                                // anywhere, exactly as a port and a bus are; see
+                                // `PortUpdated`.
+                                if d.order == order && d.fader == (Fader { gain, mute, solo }) {
+                                    return false;
+                                }
+
+                                let moved = d.order != order;
+
+                                d.order = order;
+                                d.fader = Fader { gain, mute, solo };
+                                moved
                             }
+                            Entry::Vacant(e) => {
+                                // Name and colours follow as their own events,
+                                // and membership as its own too.
+                                e.insert(state::Dca {
+                                    id: dca_id,
+                                    order,
+                                    name: String::new(),
+                                    style: api::Style::default(),
+                                    targets: BTreeSet::new(),
+                                    fader: Fader { gain, mute, solo },
+                                });
 
-                            d.order = order;
-                            d.fader = Fader { gain, mute, solo };
+                                false
+                            }
+                        };
+
+                        // See `PortUpdated`.
+                        if moved {
+                            dcas.sort();
                         }
-                        Entry::Vacant(e) => {
-                            // Name and colours follow as their own events, and
-                            // membership as its own too.
-                            e.insert(state::Dca {
-                                id: dca_id,
-                                order,
-                                name: String::new(),
-                                style: api::Style::default(),
-                                targets: BTreeSet::new(),
-                                fader: Fader { gain, mute, solo },
-                            });
-                        }
-                    },
+                    }
                     api::StateEvent::DcaConfigUpdated(api::DcaConfigUpdatedEvent {
                         dca_id,
                         key,
@@ -765,6 +813,7 @@ impl Component for App {
                         order,
                         enabled,
                         settings,
+                        sidechain,
                     }) => {
                         // See `PortUpdated`: every chain is repeated in the
                         // bulk re-state, so most of these change nothing.
@@ -777,6 +826,7 @@ impl Component for App {
                                 order,
                                 enabled,
                                 settings: settings.into_iter().collect(),
+                                sidechain,
                             },
                         ) {
                             return false;
@@ -1423,6 +1473,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                 class="item-inline clickable"
                 title={l10n.text(hint)}
                 aria-pressed={open.to_string()}
+                data-test={hint}
                 {onclick}
             >
                 <span class={classes!("icon", id.icon(), open.then_some("primary"))} />
@@ -1573,6 +1624,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                     "status-graph-inputs",
                 )}
                 {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
+                {window_button(WindowId::Sidechains, "status-sidechains")}
                 {window_button(
                     WindowId::Graph(GraphFilter::side(Direction::Output)),
                     "status-graph-outputs",

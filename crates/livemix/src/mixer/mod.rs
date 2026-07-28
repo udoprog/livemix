@@ -20,6 +20,7 @@ mod buffers;
 mod bus;
 mod port;
 mod processor;
+mod sidechain;
 mod solo;
 mod strip;
 // The rig offers more than any one caller uses: tests reach for the counters and
@@ -54,6 +55,7 @@ pub(crate) use self::buffers::{PortChannel, Scratch};
 pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
 pub(crate) use self::port::{ChannelIndex, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;
+pub(crate) use self::sidechain::Sidechains;
 pub(crate) use self::solo::SoloBus;
 pub(crate) use self::strip::{Analysis, Balance, Dynamics, Trim};
 pub(crate) use self::transport::{

@@ -18,13 +18,26 @@ const STRIP_SHOWN: &str = "[data-test='strip-shown']";
 
 /// The one bus strip, its sources button, and the heading of the section its
 /// sends take over.
-const BUS_SOURCES: &str = "slider[data-target-type='bus'] [data-test='sources']";
+const BUS_SOURCES: &str = "strip[data-target-type='bus'] [data-test='sources']";
 const SENDS_TITLE: &str = "[data-test='sends-title']";
 
 /// Every input strip, and the link button each carries while sends are being
 /// wired up.
-const INPUT_STRIPS: &str = "slider[data-target-type='bus-input']";
+const INPUT_STRIPS: &str = "strip[data-target-type='bus-input']";
 const STRIP_LINK: &str = "[data-test='strip-link']";
+
+/// The row holding both of the presses about whether a strip is on the surface
+/// at all: hidden from this view, or taken off the mixer entirely.
+///
+/// Named by what is *in* it rather than by a class of its own, because every
+/// line of a strip is the same `row` — which is the point of the row — and
+/// what tells this one apart is that it holds those two.
+const PORT_TOOLS: &str = "strip[data-target-type='port'] \
+     row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
+
+/// The same row on a send strip. See [`PORT_TOOLS`].
+const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] \
+     row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
 
 /// Locked, a mixer is faders. Everything that says what it *shows* — the name,
 /// the group toggles, the page size, and the eye on each strip — belongs to the
@@ -78,7 +91,7 @@ async fn sends_replace_the_inputs_and_are_wired_from_there() -> Result<()> {
             .await?;
 
         driver
-            .wait_count("slider[data-target-type='port']", 1)
+            .wait_count("strip[data-target-type='port']", 1)
             .await?;
         driver.find_one_by(EDIT).await?.click().await?;
 
@@ -191,7 +204,7 @@ async fn a_send_strip_is_the_same_height_as_the_strips_beside_it() -> Result<()>
             .await?;
 
         driver
-            .wait_count("slider[data-target-type='port']", 1)
+            .wait_count("strip[data-target-type='port']", 1)
             .await?;
         driver.find_one_by(BUS_SOURCES).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 1).await?;
@@ -203,7 +216,7 @@ async fn a_send_strip_is_the_same_height_as_the_strips_beside_it() -> Result<()>
             .await?;
 
         let bus = driver
-            .find_one_by("slider[data-target-type='bus']")
+            .find_one_by("strip[data-target-type='bus']")
             .await?
             .prop("offsetHeight")
             .await?;
@@ -239,16 +252,15 @@ async fn a_send_strip_keeps_the_controls_an_input_strip_has() -> Result<()> {
             .await?;
 
         driver
-            .wait_count("slider[data-target-type='port']", 1)
+            .wait_count("strip[data-target-type='port']", 1)
             .await?;
 
-        // What the input strip offers while unlocked, on one row.
-        driver
-            .wait_count("slider[data-target-type='port'] strip-tools", 1)
-            .await?;
+        // What the input strip offers while unlocked, and that the eye and the
+        // bin share one row rather than costing the strip a row each.
+        driver.wait_count(PORT_TOOLS, 1).await?;
         driver
             .wait_count(
-                "slider[data-target-type='port'] [data-test='strip-remove']",
+                "strip[data-target-type='port'] [data-test='strip-remove']",
                 1,
             )
             .await?;
@@ -257,18 +269,16 @@ async fn a_send_strip_keeps_the_controls_an_input_strip_has() -> Result<()> {
         driver.wait_count(INPUT_STRIPS, 1).await?;
 
         // And the same strip in the sends section offers exactly the same.
-        driver
-            .wait_count("slider[data-target-type='bus-input'] strip-tools", 1)
-            .await?;
+        driver.wait_count(SEND_TOOLS, 1).await?;
         driver
             .wait_count(
-                "slider[data-target-type='bus-input'] [data-test='strip-shown']",
+                "strip[data-target-type='bus-input'] [data-test='strip-shown']",
                 1,
             )
             .await?;
         driver
             .wait_count(
-                "slider[data-target-type='bus-input'] [data-test='strip-remove']",
+                "strip[data-target-type='bus-input'] [data-test='strip-remove']",
                 1,
             )
             .await?;

@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PortId, SessionId, Sidechain,
+    Style,
 };
 
 use crate::shared;
@@ -414,6 +415,9 @@ pub(crate) struct Plugin {
     /// Every setting stored for it. A parameter that has never been written is
     /// simply absent, and falls back to its descriptor's default.
     pub(crate) settings: BTreeMap<ConfigKey, ConfigValue>,
+    /// Where its detector reads instead of its own input, or
+    /// [`Sidechain::NONE`] for the ordinary case.
+    pub(crate) sidechain: Sidechain,
 }
 
 impl Plugin {
@@ -426,6 +430,7 @@ impl Plugin {
             self.order,
             self.enabled,
             self.settings.clone(),
+            self.sidechain,
         )
     }
 }

@@ -270,6 +270,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPluginSidechain;
+    impl Endpoint for SetPluginSidechain {
+        impl Request for SetPluginSidechainRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetAnalyzerSetting;
     impl Endpoint for SetAnalyzerSetting {
         impl<'de> Request for SetAnalyzerSettingRequest<'de>;
@@ -622,6 +628,18 @@ pub enum PluginKind {
     /// An algorithmic reverb, carrying its dry and wet signals separately.
     #[musli(Text, name = "builtin:reverb")]
     Reverb,
+    /// A source of noise or a tone, mixed over whatever it was handed.
+    #[musli(Text, name = "builtin:generator")]
+    Generator,
+    /// A peak limiter with lookahead, which holds a ceiling rather than a ratio.
+    #[musli(Text, name = "builtin:limiter")]
+    Limiter,
+    /// A plain time offset, for aligning one source against another.
+    #[musli(Text, name = "builtin:align")]
+    Align,
+    /// An echo: a delay that feeds back, damped as it repeats.
+    #[musli(Text, name = "builtin:delay")]
+    Delay,
 }
 
 impl PluginKind {
@@ -631,6 +649,10 @@ impl PluginKind {
         PluginKind::Compressor,
         PluginKind::Expander,
         PluginKind::Reverb,
+        PluginKind::Delay,
+        PluginKind::Limiter,
+        PluginKind::Align,
+        PluginKind::Generator,
     ];
 
     /// The stable string this plugin is stored and displayed as.
@@ -641,6 +663,10 @@ impl PluginKind {
             PluginKind::Compressor => "builtin:compressor",
             PluginKind::Expander => "builtin:expander",
             PluginKind::Reverb => "builtin:reverb",
+            PluginKind::Generator => "builtin:generator",
+            PluginKind::Limiter => "builtin:limiter",
+            PluginKind::Align => "builtin:align",
+            PluginKind::Delay => "builtin:delay",
         }
     }
 
@@ -652,6 +678,10 @@ impl PluginKind {
             PluginKind::Compressor => "Compressor",
             PluginKind::Expander => "Expander",
             PluginKind::Reverb => "Reverb",
+            PluginKind::Generator => "Generator",
+            PluginKind::Limiter => "Limiter",
+            PluginKind::Align => "Alignment",
+            PluginKind::Delay => "Delay",
         }
     }
 
@@ -664,6 +694,10 @@ impl PluginKind {
             PluginKind::Compressor => "CMP",
             PluginKind::Expander => "EXP",
             PluginKind::Reverb => "RVB",
+            PluginKind::Generator => "GEN",
+            PluginKind::Limiter => "LIM",
+            PluginKind::Align => "ALN",
+            PluginKind::Delay => "DLY",
         }
     }
 }
@@ -685,6 +719,10 @@ impl FromStr for PluginKind {
             "builtin:compressor" => Ok(PluginKind::Compressor),
             "builtin:expander" => Ok(PluginKind::Expander),
             "builtin:reverb" => Ok(PluginKind::Reverb),
+            "builtin:generator" => Ok(PluginKind::Generator),
+            "builtin:limiter" => Ok(PluginKind::Limiter),
+            "builtin:align" => Ok(PluginKind::Align),
+            "builtin:delay" => Ok(PluginKind::Delay),
             _ => Err(()),
         }
     }
@@ -955,6 +993,58 @@ pub enum Insertion {
     #[musli(Text, name = "post-fx")]
     #[default]
     PostFaderEffects,
+}
+
+/// Where a plugin's detector reads, when it is keyed off another strip.
+///
+/// A link rather than a port identifier, and that is the whole reason it is
+/// stored as one. Which strip is only the first of three questions:
+///
+/// - **Where on it.** A key taken ahead of that strip's fader follows what the
+///   source *is*; one taken after it follows what the source is *contributing* —
+///   the difference between a microphone that is switched on and one that is
+///   being spoken into.
+/// - **Which channels.** A stereo source feeding a detector is the same
+///   question a source feeding a bus asks, and is answered the same way, by a
+///   [`ChannelMap`]. [`ChannelMap::AUTO`] is the natural fold, which is what an
+///   unset map means everywhere else.
+///
+/// Three fields with their own meanings is a row in a table of its own, not a
+/// column beside the plugin.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct Sidechain {
+    /// The port the detector reads. [`PortId::EMPTY`] is not keyed at all, and
+    /// is what every plugin is until it is told otherwise.
+    pub port: PortId,
+    /// Where on that port's strip the key is tapped.
+    pub insertion: Insertion,
+    /// Which of the source's channels reach which of the detector's.
+    pub channels: ChannelMap,
+}
+
+impl Sidechain {
+    /// Not keyed: the detector reads the plugin's own input.
+    pub const NONE: Sidechain = Sidechain {
+        port: PortId::EMPTY,
+        insertion: Insertion::PostFader,
+        channels: ChannelMap::AUTO,
+    };
+
+    /// A key from `port`, tapped at `insertion`, folded by `channels`.
+    #[inline]
+    pub const fn new(port: PortId, insertion: Insertion, channels: ChannelMap) -> Self {
+        Self {
+            port,
+            insertion,
+            channels,
+        }
+    }
+
+    /// Whether this names a source at all.
+    #[inline]
+    pub const fn is_keyed(self) -> bool {
+        !self.port.is_empty()
+    }
 }
 
 impl Insertion {
@@ -2952,6 +3042,24 @@ pub struct SetPluginInsertionRequest {
     pub insertion: Insertion,
 }
 
+/// Key a plugin's detector off another port, or off its own signal again.
+///
+/// Not a setting, though it looks like one from the outside. Every plugin
+/// parameter is a number inside a range its descriptor declares, and this names
+/// a port; giving it its own request is what keeps the descriptor honest about
+/// what a parameter is.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginSidechainRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// The link to make. [`Sidechain::NONE`] breaks it, keying the plugin off
+    /// its own input again, which is what every plugin does until told
+    /// otherwise.
+    pub sidechain: Sidechain,
+}
+
 /// Set one of a plugin's settings.
 #[derive(Debug, Encode, Decode)]
 pub struct SetPluginSettingRequest<'de> {
@@ -3141,6 +3249,9 @@ pub struct PluginUpdatedEvent {
     /// has never been touched is absent, and the client falls back to the
     /// descriptor's default.
     pub settings: Vec<(String, ConfigValue)>,
+    /// Where its detector reads, if it has been keyed off another strip.
+    /// [`Sidechain::NONE`] is the ordinary case: it detects off its own input.
+    pub sidechain: Sidechain,
 }
 
 /// A plugin has been removed.
@@ -3213,10 +3324,21 @@ pub struct SessionsPresenceEvent {
 /// curve's operating point.
 #[derive(Debug, Default, Clone, Copy, Encode, Decode)]
 pub struct PluginLevels {
-    /// The detector's level entering the plugin, in dBFS.
+    /// The peak of the audio entering the plugin, in dBFS.
+    ///
+    /// The audio on its way past, never the detector. The two are the same
+    /// signal until a sidechain is routed, and a meter that quietly showed the
+    /// key instead would be wrong exactly when the routing is worth looking at.
     pub input: f32,
-    /// The level leaving it, in dBFS.
+    /// The peak of the audio leaving it, in dBFS.
     pub output: f32,
+    /// The level the detector reached, in dBFS: the key when one is routed, and
+    /// the plugin's own input when it is not.
+    ///
+    /// Where the plugin is sitting along its transfer curve, so it is what the
+    /// operating point is plotted at — the curve is a function of this and of
+    /// nothing else.
+    pub detector: f32,
     /// How much gain the plugin is applying, in decibels. Negative for a
     /// compressor reducing, negative for an expander attenuating, zero at rest.
     pub reduction: f32,

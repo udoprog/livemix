@@ -251,6 +251,10 @@ fn eq(bencher: divan::Bencher, bands: usize) {
     PluginKind::Compressor,
     PluginKind::Expander,
     PluginKind::Reverb,
+    PluginKind::Generator,
+    PluginKind::Limiter,
+    PluginKind::Align,
+    PluginKind::Delay,
 ])]
 fn builtin(bencher: divan::Bencher, kind: PluginKind) {
     bencher

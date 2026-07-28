@@ -189,7 +189,7 @@ impl MeterCore {
     /// Advance one frame against `incoming` (a linear gain) and return the bar
     /// and the marker as percentages of the meter's travel.
     fn advance(&self, incoming: f32) -> (f32, Option<f32>) {
-        let target = gain::from_gain(incoming, gain::SLIDER_STEPS) as f32;
+        let target = gain::from_gain(incoming, gain::FADER_STEPS) as f32;
 
         let mut motion = self.motion.borrow_mut();
         let Motion { clock, level, peak } = &mut *motion;

@@ -1,12 +1,14 @@
 @use 'sass:color';
 
-$slider-base-height: 1000px;
-$slider-base-width: 140px;
+// The size the fader's artwork was cut at. The notches beside it and the thumb
+// on it are images, so the block is drawn at this ratio rather than stretched.
+$fader-base-height: 1000px;
+$fader-base-width: 140px;
 
 $thumb-base-height: 400px;
 $thumb-base-width: 200px;
 
-// The thumb knob is 140 / 1000 % the height of the slider.
+// The thumb knob is 140 / 1000 % the height of the fader.
 $thumb-factor: calc(140 / 1000);
 
 $link-color: #9cc4c7;
@@ -75,7 +77,7 @@ $gap: 10px;
 // outer frame and the seam between docks, `.window-dock` the seam between the
 // panels it holds.
 $workspace-gap: 0.5em;
-$slider-width: 64px;
+$strip-width: 64px;
 $knob-width: 64px - 8px;
 
 $mobile: 768px;

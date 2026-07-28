@@ -9,7 +9,8 @@
 //! Two things are worth knowing before changing anything here:
 //!
 //! - Delay memory is provisioned once, when the plugin is instantiated, for the
-//!   longest anything may be asked to hold at [`MAX_RATE`], a little under a
+//!   longest anything may be asked to hold at [`super::delay_line::MAX_RATE`],
+//!   a little under a
 //!   megabyte. [`Plugin::reconfigure`] runs on the audio thread, so it may only
 //!   ever compute *indices* into that memory, never resize it.
 //! - Feeding the network is scaled by how much it is already recirculating, so
@@ -24,6 +25,7 @@ use dsp::descriptor::reverb as param;
 
 use crate::audio_math as math;
 
+use super::delay_line::{Delay, delay_samples, memory_for, pole};
 use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 
 // The network produces a stereo pair, and the block it renders into is where
@@ -39,13 +41,6 @@ const LINES: usize = param::LINES;
 
 /// How many allpass stages diffuse the input before it reaches the network.
 const DIFFUSERS: usize = param::DIFFUSERS;
-
-/// The highest sample rate the delay memory is provisioned for.
-///
-/// Above it the delays are clamped to the memory that exists, so a graph
-/// running faster than this reverberates in a smaller room rather than reading
-/// past the end of a buffer or asking the audio thread for more.
-const MAX_RATE: f32 = 192_000.0;
 
 /// The length of each delay line, in milliseconds, at full size.
 ///
@@ -85,123 +80,6 @@ const HOUSEHOLDER: f32 = 2.0 / LINES as f32;
 /// Half the lines land on each side and they are mutually uncorrelated, so
 /// their sum grows as the square root of how many there are.
 const TAP_SCALE: f32 = 0.5;
-
-/// How much delay memory a line of `ms` needs, in samples.
-fn memory_for(ms: f32) -> usize {
-    (ms * 0.001 * MAX_RATE).ceil() as usize + 1
-}
-
-/// A time in milliseconds as a number of samples, bounded by what exists.
-fn delay_samples(ms: f32, rate: f32, longest: usize) -> usize {
-    let samples = (ms * 0.001 * rate).round();
-
-    if !samples.is_finite() || samples <= 0.0 {
-        return 0;
-    }
-
-    (samples as usize).min(longest)
-}
-
-/// The coefficient of a one-pole filter turning over at `hz`.
-fn pole(hz: f32, rate: f32) -> f32 {
-    if rate <= 0.0 {
-        return 1.0;
-    }
-
-    let coeff = 1.0 - (-std::f32::consts::TAU * hz / rate).exp();
-
-    if !coeff.is_finite() {
-        return 1.0;
-    }
-
-    coeff.clamp(0.0, 1.0)
-}
-
-/// A fixed-capacity delay line.
-///
-/// The buffer is the plugin's whole memory footprint and is never resized: a
-/// shorter delay is a nearer read, not a smaller buffer.
-struct Delay {
-    buffer: Vec<f32>,
-    write: usize,
-}
-
-impl Delay {
-    fn new(len: usize) -> Self {
-        Self {
-            buffer: vec![0.0; len.max(1)],
-            write: 0,
-        }
-    }
-
-    /// The longest delay this line can be asked for.
-    #[inline]
-    fn longest(&self) -> usize {
-        self.buffer.len()
-    }
-
-    /// The sample written `delay` steps ago.
-    ///
-    /// The clamp is deliberately kept here rather than hoisted to the caller.
-    /// It is the second line of defence behind [`delay_samples`], and dropping
-    /// it turns a total function into one whose misuse panics on the audio
-    /// thread, worth more than the few percent it costs the feedback network.
-    #[inline]
-    fn peek(&self, delay: usize) -> f32 {
-        let len = self.buffer.len();
-        let delay = delay.clamp(1, len);
-
-        let read = if self.write >= delay {
-            self.write - delay
-        } else {
-            self.write + len - delay
-        };
-
-        self.buffer[read]
-    }
-
-    #[inline]
-    fn push(&mut self, sample: f32) {
-        self.buffer[self.write] = sample;
-        self.write += 1;
-
-        if self.write == self.buffer.len() {
-            self.write = 0;
-        }
-    }
-
-    /// Push a sample and take the one `delay` steps behind it.
-    ///
-    /// A delay of nothing is the sample itself rather than the nearest one the
-    /// buffer holds, so a pre-delay turned all the way down is transparent
-    /// instead of costing a sample.
-    #[inline]
-    fn step(&mut self, input: f32, delay: usize) -> f32 {
-        if delay == 0 {
-            self.push(input);
-            return input;
-        }
-
-        let out = self.peek(delay);
-        self.push(input);
-        out
-    }
-
-    /// One stage of allpass diffusion through this line.
-    #[inline]
-    fn allpass(&mut self, input: f32, delay: usize, g: f32) -> f32 {
-        let delayed = self.peek(delay);
-        let stored = input + g * delayed;
-        self.push(stored);
-        delayed - g * stored
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        self.buffer.fill(0.0);
-        self.write = 0;
-    }
-}
 
 /// Everything the per-sample loop needs, derived once per parameter change.
 #[derive(Clone, Copy)]
@@ -544,7 +422,7 @@ mod tests {
     use api::{ConfigValue, PluginKind};
     use dsp::descriptor::reverb as param;
 
-    use super::{Aux, Blocks, ConfigKey, Ctx, Delay, Levels, Outs, Plugin, Reverb};
+    use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, Reverb};
 
     const RATE: f32 = 48_000.0;
 
@@ -750,31 +628,6 @@ mod tests {
         for buffer in reverb.dry.iter().chain(&reverb.wet) {
             assert!(buffer.capacity() >= crate::MAX_BLOCK_FRAMES);
         }
-    }
-
-    #[test]
-    fn a_pre_delay_of_nothing_costs_no_samples() {
-        // A delay line asked for nothing hands back what it was given, rather
-        // than the nearest thing it holds, which would be a sample of latency
-        // that a control turned all the way down did not ask for.
-        let mut delay = Delay::new(16);
-        assert_eq!(delay.step(1.0, 0), 1.0);
-        assert_eq!(delay.step(2.0, 1), 1.0);
-        assert_eq!(delay.step(3.0, 2), 1.0);
-    }
-
-    #[test]
-    fn a_delay_longer_than_its_memory_is_clamped_rather_than_wrapped() {
-        // Above the provisioned rate the room gets smaller; it does not
-        // silently become a much shorter one by wrapping around the buffer.
-        let mut delay = Delay::new(4);
-
-        for sample in 1..=4 {
-            delay.push(sample as f32);
-        }
-
-        assert_eq!(delay.peek(4), 1.0);
-        assert_eq!(delay.peek(400), 1.0);
     }
 
     #[test]

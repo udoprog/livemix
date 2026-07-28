@@ -206,3 +206,35 @@ CREATE TABLE bus_plugin_settings (
     value ANY NOT NULL,
     PRIMARY KEY (plugin_id, key)
 ) STRICT;
+
+-- Where a plugin's detector reads, when it is keyed off another strip.
+--
+-- A table rather than a column on the plugin, because a sidechain is a *link*
+-- and carries what every other link here carries: a source, the point on that
+-- source it is tapped at, and the channel map folding one onto the other. It is
+-- shaped like `bus_input_links` for exactly that reason, and read the same way.
+--
+-- One row per plugin: a plugin has a single detector, so a link either exists or
+-- it does not, and breaking it is deleting the row rather than writing a
+-- sentinel into it. A row per host kind, matching the settings tables — the two
+-- plugin tables have their own identifier spaces, so a foreign key has to name
+-- one of them.
+CREATE TABLE port_plugin_sidechains (
+    plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
+    source_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    insertion INTEGER NOT NULL DEFAULT 0,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin_id)
+) STRICT;
+
+CREATE INDEX port_plugin_sidechains_source ON port_plugin_sidechains (source_port);
+
+CREATE TABLE bus_plugin_sidechains (
+    plugin_id INTEGER NOT NULL REFERENCES bus_plugins (id) ON DELETE CASCADE,
+    source_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    insertion INTEGER NOT NULL DEFAULT 0,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin_id)
+) STRICT;
+
+CREATE INDEX bus_plugin_sidechains_source ON bus_plugin_sidechains (source_port);

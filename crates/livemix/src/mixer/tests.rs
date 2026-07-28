@@ -1034,3 +1034,185 @@ fn a_mono_solo_reaches_both_sides_of_a_stereo_monitor() {
     assert_eq!(rig.published(0, 0), &block[..]);
     assert_eq!(rig.published(0, 1), &block[..]);
 }
+
+/// A compressor keyed off another port ducks on that port's signal rather
+/// than its own — the whole point of a sidechain, and the thing the audio path
+/// has been able to do since it was written without any way to ask for it.
+#[test]
+fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
+    use std::collections::BTreeMap;
+
+    use api::{ConfigValue, PluginKind};
+
+    use crate::plugins::ConfigKey;
+
+    let settings = |pairs: &[(&str, f64)]| {
+        pairs
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.parse::<ConfigKey>().expect("descriptor key"),
+                    ConfigValue::Float(*value),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+
+    // Input 0 is the programme, input 1 the key. The programme sits well under
+    // a threshold it would never trip on its own, so anything that moves it can
+    // only have come from the other port.
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let config = settings(&[
+        ("threshold", -30.0),
+        ("ratio", 20.0),
+        ("attack", 0.1),
+        ("release", 5.0),
+        ("knee", 0.0),
+    ]);
+
+    let programme = vec![0.02f32; 64];
+    let key = vec![0.9f32; 64];
+
+    // Keyed, with the loud source present.
+    let mut ducked = build();
+    ducked.key_builtin(
+        Target::Input(0),
+        PluginKind::Compressor,
+        config.clone(),
+        1,
+        Insertion::PreFader,
+    );
+    ducked.feed(0, &programme);
+    ducked.feed(1, &key);
+    settle(&mut ducked);
+
+    // The same thing with nothing on the key port. Same plugin, same settings,
+    // so any difference is the sidechain and nothing else.
+    let mut open = build();
+    open.key_builtin(
+        Target::Input(0),
+        PluginKind::Compressor,
+        config,
+        1,
+        Insertion::PreFader,
+    );
+    open.feed(0, &programme);
+    open.feed(1, &vec![0.0f32; 64]);
+    settle(&mut open);
+
+    let peak = |block: &[f32]| block.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+
+    let with_key = peak(ducked.published(0, 0));
+    let without = peak(open.published(0, 0));
+
+    assert!(
+        with_key < without * 0.5,
+        "the key did not duck the programme: {with_key} against {without}"
+    );
+
+    // And the programme is still audible rather than gated away, which is what
+    // separates a duck from a mute.
+    assert!(with_key > 0.0, "the programme was silenced outright");
+}
+
+/// A key from a port that is never fed is *silence*, not the plugin's own input.
+///
+/// The bug this pins is the quiet one: if an unresolvable link fell back to
+/// internal detection, a compressor keyed off a microphone that is not running
+/// would duck on the programme it is sitting on — behaving exactly as though the
+/// routing had never been made, and saying nothing about it.
+#[test]
+fn a_key_from_a_port_that_never_runs_is_silence() {
+    use std::collections::BTreeMap;
+
+    use api::{ConfigValue, PluginKind};
+
+    use crate::plugins::ConfigKey;
+
+    let settings = |pairs: &[(&str, f64)]| {
+        pairs
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.parse::<ConfigKey>().expect("descriptor key"),
+                    ConfigValue::Float(*value),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+
+    // A threshold the programme trips on its own, so internal detection is
+    // plainly visible in the output and cannot be confused with no plugin.
+    let config = settings(&[
+        ("threshold", -30.0),
+        ("ratio", 20.0),
+        ("attack", 0.1),
+        ("release", 5.0),
+        ("knee", 0.0),
+    ]);
+
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let programme = vec![0.9f32; 64];
+    let peak = |block: &[f32]| block.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+
+    // Input 1 exists but is never fed, so the link cannot be resolved.
+    let mut keyed = build();
+    keyed.key_builtin(
+        Target::Input(0),
+        PluginKind::Compressor,
+        config.clone(),
+        1,
+        Insertion::PreFader,
+    );
+    keyed.feed(0, &programme);
+    settle(&mut keyed);
+
+    // The same plugin detecting off its own input, which is what a fallback
+    // would silently turn the above into.
+    let mut internal = build();
+    internal.attach_builtin(
+        Target::Input(0),
+        PluginKind::Compressor,
+        config,
+        api::Sidechain::NONE,
+    );
+    internal.feed(0, &programme);
+    settle(&mut internal);
+
+    let with_dead_key = peak(keyed.published(0, 0));
+    let detecting_itself = peak(internal.published(0, 0));
+
+    assert!(
+        detecting_itself < with_dead_key * 0.9,
+        "the programme did not trip the compressor on its own, so this proves nothing: \
+         {detecting_itself} against {with_dead_key}"
+    );
+
+    // The whole assertion: a dead key leaves the programme alone.
+    assert!(
+        (with_dead_key - 0.9).abs() < 0.01,
+        "a key that cannot be resolved still ducked the programme: {with_dead_key}"
+    );
+}

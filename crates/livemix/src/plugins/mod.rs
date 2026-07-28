@@ -11,11 +11,16 @@
 //! is a block-size change, which grows a scratch buffer exactly as
 //! [`crate::audio_backend`]'s own accumulators do.
 
+mod align;
 mod chain;
 mod compressor;
+mod delay;
+mod delay_line;
 mod dynamics;
 mod eq;
 mod expander;
+mod generator;
+mod limiter;
 mod reverb;
 
 use std::collections::BTreeMap;
@@ -115,6 +120,23 @@ pub(crate) struct Signal<'a> {
     len: usize,
 }
 
+impl<'a> Signal<'a> {
+    /// Collect up to [`MAX_CHANNELS`] blocks to listen to. Anything beyond that
+    /// is dropped, exactly as [`Blocks::new`] drops it: a detector reading a
+    /// prefix is better than a panic on the audio thread.
+    pub(crate) fn new(blocks: impl Iterator<Item = &'a [f32]>) -> Self {
+        let mut channels: [Option<&'a [f32]>; MAX_CHANNELS] = [const { None }; MAX_CHANNELS];
+        let mut len = 0;
+
+        for (slot, block) in channels.iter_mut().zip(blocks) {
+            *slot = Some(block);
+            len += 1;
+        }
+
+        Self { channels, len }
+    }
+}
+
 impl Signal<'_> {
     /// How many channels this signal carries.
     #[inline]
@@ -130,21 +152,18 @@ impl Signal<'_> {
 }
 
 /// Where a plugin's control input comes from this cycle.
-///
-/// Sidechain sends are not routed yet, so every control input currently
-/// resolves to `Internal` and a detector always has a signal to work from. When
-/// something does route one, it fills in `External`, no signature here changes.
 #[derive(Default, Clone, Copy)]
 pub(crate) enum Control<'a> {
     /// Detect off the plugin's own audio input.
     #[default]
     Internal,
-    /// Detect off a patched send carrying a control signal.
+    /// Detect off another port, copied for this cycle by
+    /// [`crate::mixer::Sidechains`].
     ///
-    /// Nothing routes a send yet, so nothing constructs this, which is the
-    /// point. The audio path already handles it, so routing one later is a
-    /// matter of filling it in rather than reshaping the trait around it.
-    #[expect(dead_code)]
+    /// A plugin keyed off a port that is gone, or that is being fed nothing,
+    /// gets `Internal` instead: falling back to its own input is what an unkeyed
+    /// plugin does anyway, and is quieter to live with than a gate latched shut
+    /// by a source that was unplugged.
     External(Signal<'a>),
 }
 
@@ -159,6 +178,14 @@ pub(crate) struct Aux<'a> {
 }
 
 impl<'a> Aux<'a> {
+    /// A plugin's inputs with its detector keyed off `signal`.
+    #[inline]
+    pub(crate) fn keyed(signal: Signal<'a>) -> Self {
+        let mut inputs = [const { Control::Internal }; dsp::MAX_INPUTS];
+        inputs[dsp::INPUT_SIDECHAIN] = Control::External(signal);
+        Self { inputs }
+    }
+
     /// What is feeding one of the plugin's inputs.
     #[inline]
     pub(crate) fn get(&self, input: usize) -> Control<'a> {
@@ -205,23 +232,51 @@ impl<'a> Outs<'a> {
 ///
 /// A plugin that has nothing to show, an equalizer, whose curve the browser
 /// draws from its parameters alone, simply never sets it.
+///
+/// The audio and the detector are reported **separately**, and that separation
+/// is the whole point of this type having two setters. They are the same signal
+/// for a plugin detecting off its own input, which is why one pair did for as
+/// long as nothing could be keyed from elsewhere. The moment a sidechain is
+/// routed they part company, and a meter labelled `in` that is quietly showing
+/// the key is a meter that lies exactly when the routing gets interesting.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Levels {
-    reported: Option<(f32, f32)>,
+    audio: Option<(f32, f32)>,
+    operating: Option<(f32, f32)>,
 }
 
 impl Levels {
-    /// Report the operating point: the detector's level entering the plugin and
-    /// the level leaving it, both in dBFS.
+    /// Report the audio passing through: the peak entering the plugin and the
+    /// peak leaving it, both in dBFS.
+    ///
+    /// This is what the `in` and `out` meters read, so it is the signal on the
+    /// way past — never the detector, however the detector is fed.
     #[inline]
     pub(crate) fn set(&mut self, input_db: f32, output_db: f32) {
-        self.reported = Some((input_db, output_db));
+        self.audio = Some((input_db, output_db));
     }
 
-    /// The reported operating point, if there was one.
+    /// Report where the plugin is sitting on its own transfer curve: the level
+    /// the detector arrived at, and what the curve maps it to, both in dBFS.
+    ///
+    /// The detector's level and not the audio's, because the curve is a function
+    /// of exactly that: plotting the operating point anywhere else would draw a
+    /// dot that is not on the curve it is drawn against.
     #[inline]
-    pub(crate) fn get(self) -> Option<(f32, f32)> {
-        self.reported
+    pub(crate) fn set_operating(&mut self, detector_db: f32, curve_out_db: f32) {
+        self.operating = Some((detector_db, curve_out_db));
+    }
+
+    /// The audio peaks, if they were reported.
+    #[inline]
+    pub(crate) fn audio(self) -> Option<(f32, f32)> {
+        self.audio
+    }
+
+    /// The operating point, if there was one.
+    #[inline]
+    pub(crate) fn operating(self) -> Option<(f32, f32)> {
+        self.operating
     }
 }
 
@@ -333,5 +388,9 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Compressor => Box::new(compressor::Compressor::default()),
         PluginKind::Expander => Box::new(expander::Expander::default()),
         PluginKind::Reverb => Box::new(reverb::Reverb::default()),
+        PluginKind::Generator => Box::new(generator::Generator::default()),
+        PluginKind::Limiter => Box::new(limiter::Limiter::default()),
+        PluginKind::Align => Box::new(align::Align::default()),
+        PluginKind::Delay => Box::new(delay::Echo::default()),
     }
 }
