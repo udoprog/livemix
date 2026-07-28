@@ -27,6 +27,8 @@ pub(crate) struct SoloBus {
     pub(crate) scratch: Scratch,
     /// Where a soloed strip is tapped, from the `solo` config row.
     pub(crate) insertion: Insertion,
+    /// Whether the cue is heard through a mute. See [`api::SoloConfig`].
+    pub(crate) ignores_mute: bool,
     /// Whether anything is soloed at all.
     ///
     /// Decided once per cycle, in `advance_dynamics`, before any audio is
@@ -48,6 +50,7 @@ impl Default for SoloBus {
         Self {
             scratch: Scratch::preallocated(),
             insertion: Insertion::default(),
+            ignores_mute: true,
             active: false,
         }
     }

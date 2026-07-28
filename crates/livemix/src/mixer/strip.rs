@@ -36,6 +36,17 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine, SpectrumRing};
 #[derive(Default, Clone)]
 pub(crate) struct Dynamics {
     pub(crate) gain: GainSmoother,
+    /// The same fader with mute left out, for the solo cue.
+    ///
+    /// Solo is a way of *finding* a signal, so muting a strip must not stop you
+    /// hearing it when you solo it — putting a channel on PFL to hear what is on
+    /// it is the reason mute and cue are separate switches at all.
+    ///
+    /// A second smoother rather than dividing the mute back out afterwards,
+    /// because mute is the fader's *target*: once it has been folded in there is
+    /// no gain left to recover. It is smoothed for the same reason the other one
+    /// is — a cue that stepped when the strip was unmuted would click.
+    pub(crate) cue: GainSmoother,
     /// Whether this strip is muted, by its own switch or by any DCA riding it.
     pub(crate) mute: bool,
     /// Whether this strip is soloed, by its own switch or by any DCA riding it.
@@ -72,19 +83,23 @@ impl Dynamics {
     /// mute silences what is under it whatever those strips say, and soloing a
     /// DCA is soloing each of them.
     #[inline]
-    fn fold(&self, state: State) -> (f32, bool, bool) {
+    fn fold(&self, state: State) -> (f32, f32, bool, bool) {
         let mut gain = Self::target(state.gain, state.mute);
+        // The cue takes every fader in the stack at its position and none of
+        // their mutes, so a strip silenced by a DCA is still findable.
+        let mut cue = state.gain;
         let mut mute = state.mute;
         let mut solo = state.solo;
 
         for dca in &self.dcas {
             let d = dca.load();
             gain *= Self::target(d.gain, d.mute);
+            cue *= d.gain;
             mute |= d.mute;
             solo |= d.solo;
         }
 
-        (gain, mute, solo)
+        (gain, cue, mute, solo)
     }
 
     /// Pull the latest control state and advance the smoother by the wall-clock
@@ -92,13 +107,16 @@ impl Dynamics {
     #[inline]
     pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if let Some(control) = &self.control {
-            let (gain, mute, solo) = self.fold(control.load());
+            let (gain, cue, mute, solo) = self.fold(control.load());
             self.gain.set_target(gain);
+            self.cue.set_target(cue);
             self.mute = mute;
             self.solo = solo;
         }
 
         self.gain
+            .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
+        self.cue
             .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
     }
 
@@ -128,6 +146,14 @@ impl Dynamics {
         (self.gain.previous(), self.gain.current())
     }
 
+    /// The same, for the solo cue: this fader's position with mute left out.
+    ///
+    /// See [`Dynamics::cue`] for why the cue does not follow a mute.
+    #[inline]
+    pub(crate) fn cue_ramp(&self) -> (f32, f32) {
+        (self.cue.previous(), self.cue.current())
+    }
+
     /// Whether this target is muted *and* has finished fading down to it.
     ///
     /// This is the point at which the mute is complete rather than under way:
@@ -155,12 +181,14 @@ impl Dynamics {
         // A target seen for the first time is already muted or not; there is no
         // previous signal for a fade to be continuous with, so it starts where
         // it belongs.
-        let (target, mute, solo) = self.fold(state);
+        let (target, cue, mute, solo) = self.fold(state);
 
         if snap {
             self.gain.reset(target);
+            self.cue.reset(cue);
         } else {
             self.gain.set_target(target);
+            self.cue.set_target(cue);
         }
 
         self.control = Some(control.clone());

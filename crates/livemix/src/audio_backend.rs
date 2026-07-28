@@ -1193,7 +1193,9 @@ impl Bridge {
                 // cycle so the process path finds it already decided, exactly
                 // as it finds every fader already polled.
                 ClientEvent::ConfigChanged(key) if key.as_str() == api::SoloConfig::KEY => {
-                    mixer.solo.insertion = client.shared().solo_config().insertion;
+                    let solo = client.shared().solo_config();
+                    mixer.solo.insertion = solo.insertion;
+                    mixer.solo.ignores_mute = solo.ignores_mute;
                 }
                 ClientEvent::ConfigChanged(_) => { /* not interested */ }
                 ClientEvent::ForceQuantum(quantum) => {

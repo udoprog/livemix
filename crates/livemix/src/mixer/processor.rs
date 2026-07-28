@@ -733,10 +733,11 @@ impl Processor {
         }
 
         // A soloed input is copied into the cue at whichever of the four points
-        // the setting names, read exactly as a route into a bus reads its
-        // source — so a pre-fader cue keeps hearing a muted channel and a
-        // post-fader one follows it down, which is what makes solo a way of
-        // finding a signal rather than of hearing the mix twice.
+        // the setting names, read as a route into a bus reads its source except
+        // that the cue does not follow a mute — see [`InputPort::source_cue`].
+        // Solo is a way of finding a signal rather than of hearing the mix
+        // twice, and a channel you have muted is exactly the one you reach for
+        // solo to identify.
         //
         // A pass of its own because the walk above holds every field of a port
         // borrowed apart, and `source_block` is the whole port answering where
@@ -746,10 +747,11 @@ impl Processor {
 
             for d in inputs.iter().filter(|d| d.active && d.dynamics.solo) {
                 let count = d.channels.len();
-                let (start, end) = d.source_ramp(insertion);
 
                 for channel in 0..count {
-                    let Some(block) = d.source_block(insertion, channel) else {
+                    let Some((block, start, end)) =
+                        d.source_cue(insertion, channel, solo.ignores_mute)
+                    else {
                         continue;
                     };
 

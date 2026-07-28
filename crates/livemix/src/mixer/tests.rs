@@ -1282,3 +1282,106 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
         "a post-fader analyzer kept reading through a mute: {post} against {pre}"
     );
 }
+
+/// A muted strip put on solo is heard on the monitor, and still contributes
+/// nothing to the mix.
+///
+/// Those two halves are the whole of what a cue is for. Muting a channel and
+/// then soloing it to hear what is on it is the ordinary way to identify one,
+/// so a cue that followed the mute would be silent exactly when it was reached
+/// for — while the mix must go on hearing nothing, because the channel really is
+/// muted.
+///
+/// Tapped after the fader, which is the point a mute would otherwise reach. A
+/// pre-fader cue never followed one, because mute rides in the fader it sits
+/// ahead of.
+#[test]
+fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
+    use crate::shared::State;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        // Output 0 carries the cue, output 1 carries the mix.
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PostFader);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+
+    rig.set_state(
+        Target::Input(0),
+        State {
+            gain: 1.0,
+            mute: true,
+            solo: true,
+        },
+    );
+
+    settle(&mut rig);
+
+    let peak = |block: &[f32]| block.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+
+    let cue = peak(rig.published(0, 0));
+    let mix = peak(rig.published(1, 0));
+
+    assert!(
+        cue > 0.4,
+        "a muted strip on solo was not heard on the monitor: {cue}"
+    );
+
+    assert!(mix < 1e-4, "a muted strip reached the mix after all: {mix}");
+}
+
+/// Told to follow the mute instead, the same cue goes quiet.
+///
+/// The setting is what makes this a choice rather than livemix's opinion:
+/// consoles genuinely disagree about whether a muted channel should be
+/// inaudible everywhere, including on the monitor.
+#[test]
+fn a_cue_told_to_follow_the_mute_does() {
+    use crate::shared::State;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PostFader);
+    rig.set_solo_ignores_mute(false);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+
+    rig.set_state(
+        Target::Input(0),
+        State {
+            gain: 1.0,
+            mute: true,
+            solo: true,
+        },
+    );
+
+    settle(&mut rig);
+
+    let cue = rig
+        .published(0, 0)
+        .iter()
+        .fold(0.0f32, |a, b| a.max(b.abs()));
+
+    assert!(
+        cue < 1e-4,
+        "the cue was heard through a mute it was told to follow: {cue}"
+    );
+}

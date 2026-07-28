@@ -114,6 +114,8 @@ pub(crate) enum Msg {
     /// Change which strips the mixer shows, or how many of each at a time.
     /// Where a soloed strip is tapped.
     SetSolo(Insertion),
+    /// Whether the cue is heard through a mute.
+    SetSoloIgnoresMute(bool),
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
@@ -258,7 +260,29 @@ impl Component for Settings {
                 false
             }
             Msg::SetSolo(insertion) => {
-                let next = SoloConfig { insertion };
+                let next = SoloConfig {
+                    insertion,
+                    ..props.solo
+                };
+
+                if next == props.solo {
+                    return false;
+                }
+
+                let Ok(payload) = next.encode() else {
+                    return false;
+                };
+
+                self.global
+                    .set_config(SoloConfig::KEY, payload, SoloConfig::SCOPE);
+
+                false
+            }
+            Msg::SetSoloIgnoresMute(ignores_mute) => {
+                let next = SoloConfig {
+                    ignores_mute,
+                    ..props.solo
+                };
 
                 if next == props.solo {
                     return false;
@@ -645,6 +669,21 @@ impl Settings {
 
                 {self.field("solo-tap", "solo-tap-hint", html! {
                     <div class="form-toggle-group form-toggle-grid">{ for taps }</div>
+                })}
+
+                {self.field("solo-mute", "solo-mute-hint", html! {
+                    <div class="form-toggle-group">
+                        {self.choice(
+                            self.l10n.text("solo-mute-ignore"),
+                            solo.ignores_mute,
+                            link.callback(|()| Msg::SetSoloIgnoresMute(true)),
+                        )}
+                        {self.choice(
+                            self.l10n.text("solo-mute-follow"),
+                            !solo.ignores_mute,
+                            link.callback(|()| Msg::SetSoloIgnoresMute(false)),
+                        )}
+                    </div>
                 })}
 
                 {self.field("solo-monitors", "solo-monitors-hint", monitors)}

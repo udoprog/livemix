@@ -404,6 +404,15 @@ impl Rig {
         });
     }
 
+    /// Store a target's whole control state at once.
+    ///
+    /// The helpers below each clear the switch they are not about, which is
+    /// convenient until a test needs two of them at the same time — muted *and*
+    /// soloed being exactly the case the cue exists for.
+    pub fn set_state(&mut self, target: Target, state: State) {
+        self.controls(target).state.store(state);
+    }
+
     pub fn set_mute(&mut self, target: Target, gain: f32, mute: bool) {
         let c = self.controls(target);
         c.state.store(State {
@@ -456,6 +465,11 @@ impl Rig {
     /// Where a soloed strip is tapped.
     pub fn set_solo_insertion(&mut self, insertion: Insertion) {
         self.mixer.solo.insertion = insertion;
+    }
+
+    /// Whether the cue is heard through a mute, as `SoloConfig` sets globally.
+    pub fn set_solo_ignores_mute(&mut self, ignores_mute: bool) {
+        self.mixer.solo.ignores_mute = ignores_mute;
     }
 
     /// Put a strip under a DCA, returning the cell that moves it.

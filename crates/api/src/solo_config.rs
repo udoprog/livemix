@@ -29,6 +29,11 @@ struct Stored {
     version: u32,
     #[serde(default)]
     insertion: Option<String>,
+    /// Absent in a payload written before the setting existed, which reads as
+    /// the default rather than as `false`: the behaviour it turns off is the one
+    /// livemix had when nothing could say otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ignores_mute: Option<bool>,
 }
 
 /// How soloing listens.
@@ -41,6 +46,20 @@ pub struct SoloConfig {
     /// solo a way of finding a signal. Post-fader is AFL: the strip is heard as
     /// it is being mixed.
     pub insertion: Insertion,
+    /// Whether the cue is heard even when the strip it comes from is muted.
+    ///
+    /// On by default, because muting a channel and then soloing it to hear what
+    /// is on it is the ordinary way to identify one, and a cue that went silent
+    /// exactly when it was reached for would have failed at its one job.
+    ///
+    /// A setting rather than a rule, because consoles genuinely disagree: some
+    /// treat mute as final and let it silence the cue too, which is the reading
+    /// that a muted channel should be inaudible *everywhere*. Turning this off
+    /// is asking for that.
+    ///
+    /// Only a post-fader tap is affected either way. Mute rides in the fader, so
+    /// a pre-fader cue never followed one to begin with.
+    pub ignores_mute: bool,
 }
 
 impl Default for SoloConfig {
@@ -51,6 +70,7 @@ impl Default for SoloConfig {
             // insertion default in livemix: a solo answers "what does this sound
             // like in the mix" until it is asked to answer something else.
             insertion: Insertion::PostFaderEffects,
+            ignores_mute: true,
         }
     }
 }
@@ -82,13 +102,17 @@ impl SoloConfig {
             .and_then(|s| s.parse::<Insertion>().ok())
             .unwrap_or_default();
 
-        Some(Self { insertion })
+        Some(Self {
+            insertion,
+            ignores_mute: stored.ignores_mute.unwrap_or(true),
+        })
     }
 
     pub fn encode(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(&Stored {
             version: VERSION,
             insertion: Some(self.insertion.short().to_owned()),
+            ignores_mute: Some(self.ignores_mute),
         })
     }
 }
@@ -101,10 +125,30 @@ mod tests {
     #[test]
     fn a_tap_point_survives_the_round_trip() {
         for insertion in Insertion::ALL {
-            let config = SoloConfig { insertion };
-            let payload = config.encode().unwrap();
-            assert_eq!(SoloConfig::decode(&payload), Some(config));
+            for ignores_mute in [true, false] {
+                let config = SoloConfig {
+                    insertion,
+                    ignores_mute,
+                };
+                let payload = config.encode().unwrap();
+                assert_eq!(SoloConfig::decode(&payload), Some(config));
+            }
         }
+    }
+
+    /// A setting written before the cue could be told to follow a mute reads as
+    /// the behaviour livemix has, not as the one it never had.
+    #[test]
+    fn a_payload_without_the_mute_setting_still_ignores_mute() {
+        let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
+
+        assert_eq!(
+            SoloConfig::decode(&older),
+            Some(SoloConfig {
+                insertion: Insertion::PostFader,
+                ignores_mute: true,
+            })
+        );
     }
 
     #[test]

@@ -159,15 +159,52 @@ impl BusData {
                 continue;
             };
 
-            // A muted source contributes nothing anywhere, including through
-            // its pre-fader routes. One that is still fading into a mute is not
-            // muted yet and keeps being mixed, so what the bus hears is the fade
-            // rather than a cut.
-            if !input.active || input.dynamics.is_muted() {
+            if !input.active {
                 continue;
             }
 
             let source_channels = input.channels.len();
+
+            // A soloed send reaches the cue whether or not anything in its path
+            // is muted. The cue is how a signal is *found*, so it is deliberately
+            // the one thing a mute does not reach — both the source's and this
+            // route's own; see [`InputPort::source_cue`]. It is done here, ahead
+            // of the mute check below, precisely because a muted source
+            // contributes nothing to the mix and would otherwise never be
+            // offered to the cue at all.
+            //
+            // A soloed send is heard as the send, not as the source: the signal
+            // where this route reads it, carrying the source fader, and this
+            // route's own fader when the cue is taken after one.
+            if link.dynamics.solo && solo.active {
+                let (link_start, link_end) = if solo.ignores_mute {
+                    link.dynamics.cue_ramp()
+                } else {
+                    link.dynamics.ramp()
+                };
+
+                for s in 0..source_channels {
+                    let Some((block, source_start, source_end)) =
+                        input.source_cue(link.insertion, s, solo.ignores_mute)
+                    else {
+                        continue;
+                    };
+
+                    let cue_start = source_start * solo.tap(link_start);
+                    let cue_end = source_end * solo.tap(link_end);
+
+                    solo.feed(s, source_channels, block, cue_start, cue_end);
+                }
+            }
+
+            // A muted source contributes nothing anywhere, including through
+            // its pre-fader routes. One that is still fading into a mute is not
+            // muted yet and keeps being mixed, so what the bus hears is the fade
+            // rather than a cut.
+            if input.dynamics.is_muted() {
+                continue;
+            }
+
             let (source_start, source_end) = input.source_ramp(link.insertion);
             let (link_start, link_end) = link.dynamics.ramp();
 
@@ -188,24 +225,6 @@ impl BusData {
                 };
 
                 link.analysis.feed(at, s, block, scale, spectrum);
-            }
-
-            // A soloed send is heard as the send, not as the source: the signal
-            // where this route reads it, carrying the source fader, and this
-            // route's own fader when the cue is taken after one. That is the
-            // same pair of scales its meter reads, which is what makes a soloed
-            // send sound like what its meter is showing.
-            if link.dynamics.solo && solo.active {
-                let cue_start = source_start * solo.tap(link_start);
-                let cue_end = source_end * solo.tap(link_end);
-
-                for s in 0..source_channels {
-                    let Some(block) = input.source_block(link.insertion, s) else {
-                        continue;
-                    };
-
-                    solo.feed(s, source_channels, block, cue_start, cue_end);
-                }
             }
 
             // Premultiply the source and route gains at the block's start and

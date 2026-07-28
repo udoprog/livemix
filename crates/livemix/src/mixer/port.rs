@@ -72,6 +72,48 @@ impl InputPort {
         self.dynamics.ramp()
     }
 
+    /// The block the solo cue reads for one channel, and the ramp to apply.
+    ///
+    /// The cue is a way of *finding* a signal, so it does not follow a mute: a
+    /// muted channel put on solo is heard, which is the whole point of being
+    /// able to do it. Where a route would read the fader in, the cue reads the
+    /// same point with [`Dynamics::cue_ramp`] instead — the fader's position,
+    /// without the mute folded into it.
+    ///
+    /// One point is the exception and cannot be un-muted: after the post-fader
+    /// chain the block has already been *materialized* with the fader in it, so
+    /// on a muted strip there is no un-muted copy of it anywhere to read. The
+    /// cue falls back to the same signal at the fader's position without that
+    /// chain, which is the nearest thing that exists — silence would be the
+    /// alternative, and a cue that goes quiet is a cue that has failed at its
+    /// one job.
+    pub(crate) fn source_cue(
+        &self,
+        insertion: Insertion,
+        channel: usize,
+        ignores_mute: bool,
+    ) -> Option<(&[f32], f32, f32)> {
+        // A pre-fader point never had a fader in it to begin with, so it hears
+        // through a mute either way and the setting cannot reach it.
+        if !insertion.is_post_fader() {
+            return Some((self.source_block(insertion, channel)?, 1.0, 1.0));
+        }
+
+        // Told to follow the mute, the cue is simply a route: the same block a
+        // destination would read, at the same gain.
+        if !ignores_mute {
+            let (start, end) = self.source_ramp(insertion);
+            return Some((self.source_block(insertion, channel)?, start, end));
+        }
+
+        if insertion.has_effects() && self.post_ready && !self.dynamics.mute {
+            return Some((self.post.get(channel)?, 1.0, 1.0));
+        }
+
+        let (start, end) = self.dynamics.cue_ramp();
+        Some((self.channels.get(channel)?.buffer.as_slice(), start, end))
+    }
+
     /// The block a route reads for one source channel.
     ///
     /// Three of the four points are already materialized: `dry` ahead of the
