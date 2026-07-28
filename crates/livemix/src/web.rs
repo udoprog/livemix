@@ -1305,16 +1305,18 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::Request::ReorderPlugin => {
-                let Some(request) = incoming.read::<api::ReorderPluginRequest>() else {
+            api::Request::PlacePlugin => {
+                let Some(request) = incoming.read::<api::PlacePluginRequest>() else {
                     return Ok(());
                 };
 
-                shared.reorder_plugin(
-                    request.host,
+                shared.place_plugin(
+                    request.from,
                     request.plugin_id,
+                    request.to,
                     request.insertion.to_chain(),
                     request.position,
+                    request.transfer,
                 );
 
                 outgoing.write(api::Empty);

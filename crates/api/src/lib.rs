@@ -252,9 +252,9 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type ReorderPlugin;
-    impl Endpoint for ReorderPlugin {
-        impl Request for ReorderPluginRequest;
+    pub type PlacePlugin;
+    impl Endpoint for PlacePlugin {
+        impl Request for PlacePluginRequest;
         type Response<'de> = Empty;
     }
 
@@ -1295,6 +1295,57 @@ where
         plugin.set_order(order as u32);
     }
 
+    u32::try_from(destination).unwrap_or(u32::MAX)
+}
+
+/// Take a plugin out of a chain, leaving the rest numbered as if it had never
+/// been there.
+///
+/// The other half of a move across hosts; see [`attach_plugin`]. Answers the
+/// plugin itself, since the chain it is going into is the only thing that still
+/// wants it.
+pub fn detach_plugin<P>(chain: &mut Vec<P>, plugin_id: PluginId) -> Option<P>
+where
+    P: ChainPlugin,
+{
+    let index = chain
+        .iter()
+        .position(|plugin| plugin.plugin_id() == plugin_id)?;
+
+    let plugin = chain.remove(index);
+    renumber_chain(chain);
+    Some(plugin)
+}
+
+/// Put a plugin into a chain it is not already in, at one of its visible gaps.
+///
+/// Answers the number it ends up with, which is what a client that opened the
+/// gap is expecting it to have.
+///
+/// Separate from [`place_plugin`] because that one is a *move within* a chain,
+/// and has to take an index back when something travels toward the tail of the
+/// side it already occupies. Nothing arriving from elsewhere is in the run being
+/// counted, so there is no such correction to make — applying it anyway lands
+/// the plugin one slot above where it was dropped.
+pub fn attach_plugin<P>(
+    chain: &mut Vec<P>,
+    mut plugin: P,
+    insertion: Insertion,
+    position: u32,
+) -> u32
+where
+    P: ChainPlugin,
+{
+    plugin.set_insertion(insertion);
+
+    let destination = chain_destination(
+        chain,
+        insertion,
+        usize::try_from(position).unwrap_or(usize::MAX),
+    );
+
+    chain.insert(destination, plugin);
+    renumber_chain(chain);
     u32::try_from(destination).unwrap_or(u32::MAX)
 }
 
@@ -3162,7 +3213,7 @@ pub struct AddPluginRequest {
     /// Which of the host's two chains to put it in.
     pub insertion: Insertion,
     /// The gap within that side's chain to put it in, addressed exactly as
-    /// [`ReorderPluginRequest::position`] is — an add is made from the same
+    /// [`PlacePluginRequest::position`] is — an add is made from the same
     /// gaps a drop is, so the two name a place the same way. A position past
     /// the end of that side appends, which is what a request that has no
     /// opinion sends.
@@ -3178,18 +3229,48 @@ pub struct RemovePluginRequest {
     pub plugin_id: PluginId,
 }
 
-/// Place a plugin at an exact position on either side of the fader.
+/// What a drop does with the plugin it is carrying.
+///
+/// An enum rather than a `copy` flag because it is the whole meaning of the
+/// gesture, and the two answers are not "the normal one and a variation": a
+/// move leaves the source chain shorter and a copy leaves it exactly as it was,
+/// which is a different edit to a different host.
+/// Serialized as the word for it, like [`PluginKind`], so a wire capture says
+/// which of the two a drop was without a discriminant to look up.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    /// Take it out of the chain it is in.
+    #[musli(Text, name = "move")]
+    Move,
+    /// Leave it where it is and instantiate another like it. The copy is a new
+    /// plugin with its own identifier, carrying every setting the original had.
+    #[musli(Text, name = "copy")]
+    Copy,
+}
+
+/// Put a plugin in an exact gap of an exact chain.
+///
+/// One request for every drop there is, because a drop is one gesture: the gaps
+/// either side of a fader, the two chains of one host, and the chain of any
+/// other host are all just *places*, and having a separate request for the ones
+/// that happen to stay put would mean the client deciding which kind of edit it
+/// had made before it could send it.
 #[derive(Debug, Encode, Decode)]
-pub struct ReorderPluginRequest {
-    /// The chain host the plugin belongs to.
-    pub host: ChainHost,
-    /// The plugin to move.
+pub struct PlacePluginRequest {
+    /// The chain host the plugin is in now.
+    pub from: ChainHost,
+    /// The plugin being placed.
     pub plugin_id: PluginId,
-    /// Which side of the fader to place it on.
+    /// The chain host it is to end up in, which may be the one it is in.
+    pub to: ChainHost,
+    /// Which side of `to`'s fader to place it on.
     pub insertion: Insertion,
-    /// The drop gap within that side's chain, before removing the dragged
-    /// plugin. This makes every visible gap an addressable destination.
+    /// The gap within that side's chain, addressed as it is on screen — before
+    /// the dragged plugin is taken out of it, when it is coming out of that
+    /// same side. This makes every visible gap an addressable destination.
     pub position: u32,
+    /// Whether the plugin moves or is copied.
+    pub transfer: Transfer,
 }
 
 /// Bypass or engage a plugin, leaving it in its chain either way.
@@ -3931,7 +4012,9 @@ mod tests {
 
     impl super::ChainPlugin for Slot {
         fn plugin_id(&self) -> super::PluginId {
-            unimplemented!("nothing here moves an existing member")
+            // Its name, so a chain can be written as characters and still be
+            // addressed by identifier the way a real one is.
+            super::PluginId::new(self.name as u64)
         }
 
         fn insertion(&self) -> Insertion {
@@ -4026,6 +4109,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Taking a plugin out of one chain and putting it in another leaves both
+    /// numbered from zero with no gap, which is what `ord` means. The client
+    /// applies a cross-strip move to its own copy as it sends it, so a chain
+    /// the two ends number differently is an effect that jumps when the next
+    /// restate arrives.
+    #[test]
+    fn carrying_a_plugin_between_chains_renumbers_both() {
+        const PRE: Insertion = Insertion::PreFader;
+        const POST: Insertion = Insertion::PostFader;
+
+        let mut source = chain(&[('a', PRE), ('b', PRE), ('c', POST)]);
+        let mut destination = chain(&[('x', PRE), ('y', POST)]);
+
+        assert!(
+            super::detach_plugin(&mut source, super::PluginId::EMPTY).is_none(),
+            "a plugin that is not in the chain cannot be taken out of it"
+        );
+
+        let plugin = super::detach_plugin(&mut source, super::PluginId::new('b' as u64))
+            .expect("the plugin is in the chain it is being taken out of");
+
+        let order = super::attach_plugin(&mut destination, plugin, POST, 0);
+
+        assert_eq!(
+            source.iter().map(|s| (s.name, s.order)).collect::<Vec<_>>(),
+            [('a', 0), ('c', 1)],
+            "the chain it left is not numbered from zero"
+        );
+
+        // Dropped at the head of the post-fader side, which is after the whole
+        // of the pre-fader side in the run the two share.
+        assert_eq!(
+            destination
+                .iter()
+                .map(|s| (s.name, s.insertion, s.order))
+                .collect::<Vec<_>>(),
+            [('x', PRE, 0), ('b', POST, 1), ('y', POST, 2)],
+            "the chain it joined did not take it at the gap it was dropped in"
+        );
+
+        assert_eq!(order, 1, "the number reported is not the number it has");
     }
 
     #[test]

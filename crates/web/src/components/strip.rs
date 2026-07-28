@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use api::{ChainHost, ControlTarget, Insertion, PluginId, PluginKind, Style};
+use api::{ChainHost, ControlTarget, Insertion, PluginId, PluginKind, Style, Transfer};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -11,7 +11,7 @@ use crate::components::{
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
-use crate::ui::ContextMenu;
+use crate::ui::{Carried, Carry, ContextMenu, Over};
 use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";
@@ -27,11 +27,15 @@ pub(crate) enum Msg {
     SetTrim(i32),
     SetL10n(L10n),
     /// An effect in the rail was picked up, hovered over a gap, or let go of.
+    /// The carry itself is shared (see [`Carry`]); what a gap is *over* is not,
+    /// because only the rail under the pointer redraws for it.
     ChainDragStart(PluginId),
     ChainDragEnd,
-    ChainHoverDrop(Insertion, u32),
+    ChainHoverDrop(Over),
     ChainLeaveDrop(Insertion, u32),
-    ChainDrop(Insertion, u32),
+    ChainDrop(Over),
+    /// The shared carry changed: something was picked up or put down, anywhere.
+    SetCarry(Carry),
     /// Ask which effect goes in one of the rail's gaps, or drop the question.
     /// The gap is the answer to *where* — asked and answered by the same press,
     /// which is what a `+` sitting in the gap means.
@@ -239,14 +243,28 @@ pub(crate) struct Props {
     /// state it should take.
     #[prop_or_default]
     pub(crate) onpluginenabled: Callback<(PluginId, bool)>,
-    /// Fired when an effect is dropped into a new place in the rail, with the
-    /// side of the fader it landed on and its position within that side.
+    /// Fired when an effect is dropped into this rail: what was carried and
+    /// where it came from, the side of the fader it landed on, its position
+    /// within that side, and whether it moves or is copied.
+    ///
+    /// Where it *lands* is this strip's own host, so it is not restated here.
     #[prop_or_default]
-    pub(crate) onpluginreorder: Callback<(PluginId, Insertion, u32)>,
+    pub(crate) onpluginplace: Callback<(Carried, Insertion, u32, Transfer)>,
     /// Fired when an effect is to be added to one of the rail's gaps, named the
     /// same way a drop names one.
     #[prop_or_default]
     pub(crate) onpluginadd: Callback<(PluginKind, Insertion, u32)>,
+    /// Whether the surface this strip is on is unlocked.
+    ///
+    /// The rail shows where an effect could go only while it is, for the reason
+    /// everything else behind that lock is behind it: it is a change nobody
+    /// makes mid-mix, and the gaps opening to hold a `+` move every slot below
+    /// them — on a surface that is otherwise only *read*, a rail that changes
+    /// shape is a rail that cannot be read across. Dragging an effect already
+    /// in the chain is not gated: that is a gesture, and it says what it is
+    /// doing while it is happening.
+    #[prop_or_default]
+    pub(crate) editing: bool,
     /// Number of effects currently engaged (not bypassed) on the chain host.
     #[prop_or_default]
     pub(crate) enabled_plugins: usize,
@@ -300,11 +318,11 @@ struct Look<'a> {
         &'a Rc<Vec<ChainSlot>>,
         &'a usize,
     ),
-    /// Where the meter reads, and how many points it may be moved to. A group
-    /// of its own rather than a thirteenth member of `more`: the standard
-    /// library stops implementing `PartialEq` for tuples at twelve, so the one
-    /// above is full.
-    tap: (&'a Option<Insertion>, &'a bool),
+    /// Where the meter reads, how many points it may be moved to, and whether
+    /// the surface is unlocked. A group of its own rather than more members of
+    /// `more`: the standard library stops implementing `PartialEq` for tuples
+    /// at twelve, so the one above is full.
+    tap: (&'a Option<Insertion>, &'a bool, &'a bool),
     control_target: &'a Option<ControlTarget>,
 }
 
@@ -335,6 +353,7 @@ impl<'a> Look<'a> {
             plugins_open,
             chain,
             enabled_plugins,
+            editing,
             meter,
             meter_effects,
             control_target,
@@ -356,7 +375,7 @@ impl<'a> Look<'a> {
             ondragover: _,
             ondrop: _,
             onpluginenabled: _,
-            onpluginreorder: _,
+            onpluginplace: _,
             onpluginadd: _,
             onplugins: _,
         } = props;
@@ -394,7 +413,7 @@ impl<'a> Look<'a> {
                 chain,
                 enabled_plugins,
             ),
-            tap: (meter, meter_effects),
+            tap: (meter, meter_effects, editing),
             control_target,
         }
     }
@@ -563,11 +582,16 @@ pub(crate) struct Strip {
     /// to the server second; see [`Knob`]. The knobs beside it own theirs the
     /// same way, so there is nothing of theirs here.
     gain: Knob<u32>,
-    /// The effect being carried up or down the rail, and the gap it is over.
-    /// Local because it is a gesture, not a fact about the mix, nothing outside
-    /// this strip has any use for it until it is dropped.
-    chain_drag: Option<PluginId>,
-    chain_over: Option<(Insertion, u32)>,
+    /// What is being carried, anywhere on the surface, and which of *this*
+    /// rail's gaps it is over.
+    ///
+    /// The carry is shared because a drop lands on the destination and only the
+    /// source knows what was picked up; see [`Carry`]. What it is over stays
+    /// here, because the pointer is over one rail and that is the only one with
+    /// anything to redraw.
+    carry: Carry,
+    _carry_handle: ContextHandle<Carry>,
+    chain_over: Option<Over>,
     /// The gap an effect is being picked for, and the element the menu hangs
     /// off — one anchor, because one gap is ever being added to and the ref is
     /// on that gap for as long as that holds. Local for the same reason the
@@ -599,10 +623,16 @@ impl Component for Strip {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let (carry, _carry_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetCarry))
+            .expect_throw("missing carry");
+
         Self {
             node: NodeRef::default(),
             gain: Knob::new(gain::from_gain(ctx.props().gain, &gain::FADER_STEPS)),
-            chain_drag: None,
+            carry,
+            _carry_handle,
             chain_over: None,
             chain_add: None,
             add_anchor: NodeRef::default(),
@@ -644,10 +674,27 @@ impl Component for Strip {
                 self.l10n = l10n;
                 true
             }
-            Msg::ChainDragStart(plugin_id) => {
-                self.chain_drag = Some(plugin_id);
-                self.chain_over = None;
+            Msg::SetCarry(carry) => {
+                // A carry that has ended takes this rail's hover with it: the
+                // gap was only ever marked because something was over it, and
+                // `dragleave` does not fire on the rail a drop landed in.
+                if !carry.is_carrying() {
+                    self.chain_over = None;
+                }
+
+                self.carry = carry;
                 true
+            }
+            Msg::ChainDragStart(plugin_id) => {
+                let Some(host) = ctx.props().chain_host else {
+                    return false;
+                };
+
+                self.chain_over = None;
+                self.carry.take_up(host, plugin_id);
+                // The carry comes back as a context update, which is what
+                // redraws this rail and every other.
+                false
             }
             Msg::OpenAdd(gap) => {
                 let gap = gap.map(|(insertion, position)| (insertion.to_chain(), position));
@@ -668,43 +715,51 @@ impl Component for Strip {
                 true
             }
             Msg::ChainDragEnd => {
-                let carried = self.chain_drag.take().is_some();
-                let hovered = self.chain_over.take().is_some();
-                carried || hovered
+                // Fires whether the drag was dropped or abandoned, so it is
+                // what puts the carry down in either case.
+                self.chain_over = None;
+                self.carry.put_down();
+                false
             }
-            Msg::ChainHoverDrop(insertion, position) => {
-                if self.chain_drag.is_none() {
+            Msg::ChainHoverDrop(over) => {
+                if !self.carry.is_carrying() {
                     return false;
                 }
 
-                let target = Some((insertion.to_chain(), position));
-
-                if self.chain_over == target {
+                if self.chain_over == Some(over) {
                     return false;
                 }
 
-                self.chain_over = target;
+                self.chain_over = Some(over);
                 true
             }
             Msg::ChainLeaveDrop(insertion, position) => {
-                if self.chain_over != Some((insertion.to_chain(), position)) {
+                let left = self
+                    .chain_over
+                    .is_some_and(|over| over.is_at(insertion, position));
+
+                if !left {
                     return false;
                 }
 
                 self.chain_over = None;
                 true
             }
-            Msg::ChainDrop(insertion, position) => {
-                // A gap can be dropped on by a strip being dragged past it as
-                // well, which is not a move of anything in this rail.
-                let Some(plugin_id) = self.chain_drag.take() else {
+            Msg::ChainDrop(over) => {
+                // A gap can be dropped on by a *strip* being dragged past it as
+                // well, which is not a move of anything in any rail.
+                let Some(carried) = self.carry.get() else {
                     return false;
                 };
 
                 self.chain_over = None;
-                ctx.props()
-                    .onpluginreorder
-                    .emit((plugin_id, insertion, position));
+                self.carry.put_down();
+                ctx.props().onpluginplace.emit((
+                    carried,
+                    over.insertion,
+                    over.position,
+                    over.transfer,
+                ));
                 true
             }
             Msg::ArmRemove(armed) => {
@@ -990,15 +1045,12 @@ impl Component for Strip {
         // Always on show: an effect nobody can see is one nobody remembers is
         // on, and the count on the FX button says how many without saying
         // which.
-        //
-        // A strip with nowhere to put an effect still has the rail, empty. It is
-        // what takes up the room the controls this strip does not have would
-        // otherwise have filled, so a DCA beside a port ends up with its fader
-        // at the same height rather than riding six pixels above it. It offers
-        // no drop zones, because there is nothing to drop into.
-        let chain = if ctx.props().chain_host.is_none() {
-            html! { <chain class="empty" /> }
-        } else {
+        let chain = if let Some(host) = ctx.props().chain_host {
+            // The one being carried, if it came out of *this* rail. A copy is
+            // not taken out of anything, so nothing is dimmed for one.
+            let carried = self.carry.get();
+            let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
+
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
                 let enabled = plugin.enabled;
@@ -1032,8 +1084,11 @@ impl Component for Strip {
 
                 let ondragstart = link.callback(move |event: DragEvent| {
                     // A drag that carries nothing never starts in Firefox.
+                    // `copyMove` rather than `move`, because holding shift over
+                    // a gap is what turns this into a copy and the browser will
+                    // not offer an effect the drag did not allow.
                     if let Some(transfer) = event.data_transfer() {
-                        transfer.set_effect_allowed("move");
+                        transfer.set_effect_allowed("copyMove");
                         _ = transfer.set_data("text/plain", "effect");
                     }
 
@@ -1048,7 +1103,7 @@ impl Component for Strip {
                         class={classes!(
                             side,
                             (!enabled).then_some("bypassed"),
-                            (self.chain_drag == Some(id)).then_some("dragging"),
+                            (lifted == Some(id)).then_some("dragging"),
                         )}
                         {title}
                         draggable="true"
@@ -1067,11 +1122,17 @@ impl Component for Strip {
             // same gesture the editor's chain uses, in the width a strip has.
             //
             // It is also where an effect is *added*, which is the same fact
-            // about the chain said twice and so the same element: a `+` ghosts
-            // in when the rail is pointed at, and pressing it asks which effect
-            // goes exactly there. There is no separate add control on a strip,
-            // and there is no room for one — this is a column a few characters
-            // wide with a fader under it.
+            // about the chain said twice and so the same element, at one size,
+            // whichever of the two is going on. There is no separate add
+            // control on a strip and no room for one — this is a column a few
+            // characters wide with a fader under it.
+            //
+            // What reveals it is a *mode*, never a hover: the gaps opening move
+            // every slot below them, and a rail that changes shape under the
+            // pointer is one the eye cannot follow. The mode here is the
+            // surface's own lock; see `Props::editing`.
+            let adding = ctx.props().editing;
+
             let zone = |insertion: Insertion, position: u32| {
                 let link = link;
 
@@ -1082,11 +1143,13 @@ impl Component for Strip {
                     event.prevent_default();
                     event.stop_propagation();
 
-                    if let Some(transfer) = event.data_transfer() {
-                        transfer.set_drop_effect("move");
+                    let over = Over::of(&event, insertion, position);
+
+                    if let Some(data) = event.data_transfer() {
+                        data.set_drop_effect(over.drop_effect());
                     }
 
-                    Msg::ChainHoverDrop(insertion, position)
+                    Msg::ChainHoverDrop(over)
                 });
 
                 let ondragleave =
@@ -1095,35 +1158,47 @@ impl Component for Strip {
                 let ondrop = link.callback(move |event: DragEvent| {
                     event.prevent_default();
                     event.stop_propagation();
-                    Msg::ChainDrop(insertion, position)
+                    Msg::ChainDrop(Over::of(&event, insertion, position))
                 });
 
-                let adding = self.chain_add == Some((insertion.to_chain(), position));
+                let picking = self.chain_add == Some((insertion.to_chain(), position));
 
-                let onclick = link.callback(move |event: MouseEvent| {
-                    // The strip beneath would otherwise read the press as one
-                    // on itself, the way it reads a hover as an offer to
-                    // reorder.
-                    event.stop_propagation();
-                    Msg::OpenAdd(Some((insertion, position)))
+                // Only while the surface is unlocked. Offered otherwise, it
+                // would be a press that opens a menu in the middle of a mix.
+                let onclick = adding.then(|| {
+                    link.callback(move |event: MouseEvent| {
+                        // The strip beneath would otherwise read the press as
+                        // one on itself, the way it reads a hover as an offer
+                        // to reorder.
+                        event.stop_propagation();
+                        Msg::OpenAdd(Some((insertion, position)))
+                    })
                 });
+
+                let aimed = self
+                    .chain_over
+                    .filter(|over| over.is_at(insertion, position));
 
                 html! {
                     <chain-drop
                         class={classes!(
                             if insertion.is_post_fader() { "post-fader" } else { "pre-fader" },
-                            (self.chain_over == Some((insertion.to_chain(), position)))
-                                .then_some("target"),
-                            adding.then_some("adding"),
+                            aimed.map(|_| "target"),
+                            aimed
+                                .filter(|over| over.transfer == Transfer::Copy)
+                                .map(|_| "copying"),
+                            picking.then_some("picking"),
                         )}
-                        ref={adding.then(|| self.add_anchor.clone()).unwrap_or_default()}
-                        title={self.l10n.text("fx-add-here")}
+                        ref={picking.then(|| self.add_anchor.clone()).unwrap_or_default()}
+                        title={adding.then(|| self.l10n.text("fx-add-here"))}
                         {ondragover}
                         {ondragleave}
                         {ondrop}
-                        {onclick}
+                        onclick={onclick.unwrap_or_default()}
                     >
-                        <span class="icon plus chain-add" aria-hidden="true" />
+                        if adding {
+                            <span class="icon plus chain-add" aria-hidden="true" />
+                        }
                     </chain-drop>
                 }
             };
@@ -1186,15 +1261,26 @@ impl Component for Strip {
 
             html! {
                 <>
+                    // Every rail opens while *anything* is being carried, not
+                    // just the one it came out of: that is what makes the other
+                    // strips somewhere to drop it.
                     <chain class={classes!(
-                        self.chain_drag.is_some().then_some("dragging"),
-                        self.chain_add.is_some().then_some("adding"),
+                        self.carry.is_carrying().then_some("dragging"),
+                        adding.then_some("adding"),
                     )}>
                         { for rail }
                     </chain>
                     {picker}
                 </>
             }
+        } else {
+            // A strip with nowhere to put an effect still has the rail, empty.
+            // It is what takes up the room the controls this strip does not
+            // have would otherwise have filled, so a DCA beside a port ends up
+            // with its fader at the same height rather than riding six pixels
+            // above it. It offers no gaps, because there is nothing to drop
+            // into and nothing to add to.
+            html! { <chain class="empty" /> }
         };
 
         // What kind of thing this strip is working, for the browser tests and
@@ -1326,10 +1412,12 @@ impl Component for Strip {
         // the name is a small thing to aim a drag at, and the strip beneath it
         // is unambiguously the place being pointed to. A strip that cannot be
         // reordered takes no listeners at all, so the browser refuses a drop on
-        // it rather than swallowing one, and neither does one whose own rail is
-        // mid-drag, or carrying an effect across the strip would read as an
-        // offer to move the strip.
-        let (ondragover, ondrop) = match ctx.props().reorder.filter(|_| self.chain_drag.is_none()) {
+        // it rather than swallowing one — and neither does *any* strip while an
+        // effect is in the air, since carrying one across the surface would
+        // otherwise read as an offer to move whatever strip it passed over.
+        // That is now every strip rather than only the rail it came from, which
+        // is the whole point of the effect being able to leave its own strip.
+        let (ondragover, ondrop) = match ctx.props().reorder.filter(|_| !self.carry.is_carrying()) {
             Some(_) => {
                 let ondragover = {
                     let ondragover = ctx.props().ondragover.clone();

@@ -1599,8 +1599,8 @@ pub(crate) enum Msg {
     ViewportResized,
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
-    /// Unlock or lock the mixing surface, from the mixer's own titlebar.
-    SetEditing(bool),
+    /// Unlock or lock one mixing surface, from that mixer's own titlebar.
+    SetEditing(MixViewId, bool),
     /// Show the settings, on the page describing whichever window asked.
     /// Persist which settings page is on show, so that everyone in the session
     /// is looking at the one that was picked.
@@ -2551,11 +2551,13 @@ impl WindowManager {
             };
         }
 
-        if !matches!(id, WindowId::Mix(_)) {
+        // The lock is this mixer's, not the mixers': the pencil is in one
+        // titlebar and what it unlocks is the arrangement under it.
+        let WindowId::Mix(view) = id else {
             return html!();
-        }
+        };
 
-        let editing = self.view.editing();
+        let editing = self.view.editing(view);
 
         html! {
             <>
@@ -2564,7 +2566,7 @@ impl WindowManager {
                     title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
                     aria-pressed={editing.to_string()}
                     data-test="mix-edit"
-                    onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(!editing))}
+                    onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(view, !editing))}
                 >
                     <span class="icon pencil-square" />
                 </span>
@@ -2916,8 +2918,8 @@ impl Component for WindowManager {
                 self.view = view;
                 true
             }
-            Msg::SetEditing(editing) => {
-                self.view.set_editing(editing);
+            Msg::SetEditing(view, editing) => {
+                self.view.set_editing(view, editing);
                 false
             }
             // Opens rather than toggles: a press that names the page to show

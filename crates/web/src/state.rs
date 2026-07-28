@@ -602,6 +602,42 @@ impl Plugins {
         api::place_plugin(chain, id, insertion, position)
     }
 
+    /// Carry a plugin from one host's chain into another's.
+    ///
+    /// By `api::detach_plugin` and `api::attach_plugin`, the same pair the
+    /// server does it with. Reports whether the plugin was there to carry.
+    ///
+    /// Two chains are taken out of the map and put back rather than borrowed at
+    /// once, which `BTreeMap` will not do — and which is just as well, since a
+    /// drop onto the chain a plugin is already in is a *reorder*, and goes
+    /// through `place` instead. That is not an optimization: `place_plugin`
+    /// takes an index back when something travels toward the tail of its own
+    /// side, and detaching first would have already closed that gap.
+    pub(crate) fn transfer(
+        &mut self,
+        from: ChainHost,
+        to: ChainHost,
+        id: PluginId,
+        insertion: Insertion,
+        position: u32,
+    ) -> bool {
+        let Some(source) = self.chains.get_mut(&from) else {
+            return false;
+        };
+
+        let Some(plugin) = api::detach_plugin(source, id) else {
+            return false;
+        };
+
+        if source.is_empty() {
+            self.chains.remove(&from);
+        }
+
+        let destination = self.chains.entry(to).or_default();
+        api::attach_plugin(destination, plugin, insertion, position);
+        true
+    }
+
     /// Make room in a host's chain for a plugin the server has yet to name.
     ///
     /// By `api::open_chain_gap`, the same numbering the server will state.
@@ -1782,7 +1818,7 @@ impl Global {
         insertion: Insertion,
         position: u32,
     ) {
-        // Normalized to one of the two chains for the reason `reorder_plugin`
+        // Normalized to one of the two chains for the reason `place_plugin`
         // does it: a gap opened against `PreFaderEffects` and a plugin restated
         // against `PreFader` are the same side counted twice.
         if self
@@ -1820,34 +1856,65 @@ impl Global {
         );
     }
 
-    /// Move an effect within its chain, possibly across the fader.
-    #[inline]
-    pub(crate) fn reorder_plugin(
+    /// Put an effect in an exact gap: across the fader, across strips, or
+    /// copied into either.
+    ///
+    /// Every drop goes through here, because a drop is one gesture. What
+    /// differs is only what can be applied locally, and that follows the rule
+    /// the whole frontend follows — a move is a rearrangement of things this
+    /// copy already holds, so it happens here as it is sent; a copy is a plugin
+    /// the *server* names, so all this copy can do is open the gap it will land
+    /// in. See `add_plugin`, which is the same split.
+    pub(crate) fn place_plugin(
         &self,
-        host: ChainHost,
+        from: ChainHost,
         plugin_id: PluginId,
+        to: ChainHost,
         insertion: Insertion,
         position: u32,
+        transfer: api::Transfer,
     ) {
-        // Moved here as it goes; see `remove_plugin`. The server normalizes the
-        // insertion point to one of the two chains before placing, so this does
-        // too — placing against `PreFaderEffects` and being re-stated against
+        // Normalized to one of the two chains, as the server does before
+        // placing: aiming at `PreFaderEffects` and being re-stated against
         // `PreFader` would be the same plugin in two places.
-        if self
-            .plugins()
-            .borrow_mut()
-            .place(host, plugin_id, insertion.to_chain(), position)
-        {
-            self.plugins_changed(Change::One(host));
+        let chain = insertion.to_chain();
+
+        let changed = match transfer {
+            // A drop back into the chain it came from is a reorder, and has to
+            // be: `place` takes an index back when something travels toward the
+            // tail of its own side, which a detach-then-attach has already
+            // spent.
+            api::Transfer::Move if from == to => self
+                .plugins()
+                .borrow_mut()
+                .place(from, plugin_id, chain, position),
+            api::Transfer::Move => self
+                .plugins()
+                .borrow_mut()
+                .transfer(from, to, plugin_id, chain, position),
+            api::Transfer::Copy => self.plugins().borrow_mut().open_gap(to, chain, position),
+        };
+
+        if changed {
+            // Both ends of a move, so the strip it left redraws without it. The
+            // two are the same host for a reorder, and `Change::One` twice for
+            // one host is one redraw either way.
+            self.plugins_changed(Change::One(from));
+
+            if to != from {
+                self.plugins_changed(Change::One(to));
+            }
         }
 
         self.send(
             Message::UpdatingPlugins,
-            api::ReorderPluginRequest {
-                host,
+            api::PlacePluginRequest {
+                from,
                 plugin_id,
+                to,
                 insertion,
                 position,
+                transfer,
             },
         );
     }

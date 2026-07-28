@@ -30,6 +30,26 @@ fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
 
     base.to_owned()
 }
+
+/// A key as `host` is allowed to have it.
+///
+/// A plugin may not be keyed off the port it is running on. That is not a
+/// feedback path — the tap is taken ahead of the chain, so it would resolve
+/// perfectly well — it is simply a longer way of writing what the detector
+/// already does, and offering two ways to say the same thing means one of them
+/// is eventually read as meaning something else.
+///
+/// Broken here rather than the request being rejected, and in one place rather
+/// than at each of the ways a plugin can come to be on a host: it is asked when
+/// a key is *set*, and again when a plugin is carried or copied onto the very
+/// strip it was reading.
+fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
+    match host {
+        ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
+        _ if !sidechain.is_keyed() => Sidechain::NONE,
+        _ => sidechain,
+    }
+}
 use system::EventFd;
 use tokio::sync::Notify;
 
@@ -1685,23 +1705,14 @@ impl<'a> SharedState<'a> {
             // Inserted where the gap is rather than appended and then moved:
             // the chain is one run holding both sides of the fader, so an
             // append puts a pre-fader effect after every post-fader one and
-            // leaves the run out of signal order. `api::chain_destination` is
-            // the same function the requesting client resolved the same gap
+            // leaves the run out of signal order. `api::attach_plugin` resolves
+            // the gap with the same function the requesting client opened it
             // with, which is what makes the number this plugin comes back
             // holding the number that client left free for it.
-            let destination = api::chain_destination(
-                chain,
-                insertion,
-                usize::try_from(position).unwrap_or(usize::MAX),
-            );
+            let plugin = Plugin::new(plugin_id, kind, insertion, 0);
+            let order = api::attach_plugin(chain, plugin, insertion, position);
 
-            chain.insert(
-                destination,
-                Plugin::new(plugin_id, kind, insertion, destination as u32),
-            );
-            api::renumber_chain(chain);
-
-            destination + 1 < chain.len()
+            (order as usize) + 1 < chain.len()
         };
 
         // The one new plugin is the whole of the change to whoever asked; see
@@ -1740,26 +1751,114 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PluginsChanged(host));
     }
 
-    /// Place a plugin in an exact visible gap, possibly across the fader.
-    pub(crate) fn reorder_plugin(
+    /// Place a plugin in an exact visible gap: across the fader, across hosts,
+    /// or copied into either.
+    ///
+    /// Every drop there is arrives here, because a drop is one gesture — see
+    /// [`api::PlacePluginRequest`]. What differs is only which chains end up
+    /// restated.
+    pub(crate) fn place_plugin(
         &self,
-        host: ChainHost,
+        from: ChainHost,
         plugin_id: PluginId,
+        to: ChainHost,
         insertion: Insertion,
         position: u32,
+        transfer: api::Transfer,
     ) {
-        let changed = {
-            let mut plugins = self.inner.plugins.lock();
+        if !self.host_exists(to) {
+            return;
+        }
 
-            let Some(chain) = plugins.get_mut(&host) else {
-                return;
-            };
+        let insertion = insertion.to_chain();
 
-            api::place_plugin(chain, plugin_id, insertion.to_chain(), position)
-        };
+        match transfer {
+            // Within one chain this is a reorder and nothing leaves anything,
+            // so it stays the single-chain edit it always was.
+            api::Transfer::Move if from == to => {
+                let changed = {
+                    let mut plugins = self.inner.plugins.lock();
 
-        if changed {
-            self.notify(ClientEvent::PluginsChanged(host));
+                    let Some(chain) = plugins.get_mut(&from) else {
+                        return;
+                    };
+
+                    api::place_plugin(chain, plugin_id, insertion, position)
+                };
+
+                if changed {
+                    self.notify(ClientEvent::PluginsChanged(from));
+                }
+            }
+            api::Transfer::Move => {
+                {
+                    let mut plugins = self.inner.plugins.lock();
+
+                    let Some(source) = plugins.get_mut(&from) else {
+                        return;
+                    };
+
+                    let Some(mut plugin) = api::detach_plugin(source, plugin_id) else {
+                        return;
+                    };
+
+                    // The whole instance travels — settings, and the lock-free
+                    // cells the audio thread publishes its levels and spectrum
+                    // into. It is the same plugin, on a different strip.
+                    //
+                    // Except for a key it can no longer have: landing on the
+                    // very port it was reading is the one thing a detector may
+                    // not do, and it has just been carried there.
+                    plugin.sidechain = keyable(to, plugin.sidechain);
+
+                    let destination = plugins.entry(to).or_default();
+                    api::attach_plugin(destination, plugin, insertion, position);
+                }
+
+                // The source loses a row, and it has to lose it before either
+                // chain is restated — persistence would otherwise write the row
+                // back out after deleting it, exactly as in `remove_plugin`.
+                // The identifier is the same on both sides, and that is safe
+                // because a plugin identifier is unique within its host's own
+                // table rather than across the store.
+                self.notify(ClientEvent::PluginRemoved(from, plugin_id));
+                self.notify(ClientEvent::PluginsChanged(from));
+                self.notify(ClientEvent::PluginsChanged(to));
+            }
+            api::Transfer::Copy => {
+                let copy_id = PluginId::random();
+
+                let renumbered = {
+                    let mut plugins = self.inner.plugins.lock();
+
+                    let Some(original) = plugins
+                        .get(&from)
+                        .and_then(|chain| chain.iter().find(|p| p.id == plugin_id))
+                    else {
+                        return;
+                    };
+
+                    // Everything the original *is*, under a new name and with
+                    // its own lock-free cells: two plugins publishing into one
+                    // set of meters is two readings of one signal.
+                    let mut copy = original.duplicate(copy_id);
+                    copy.sidechain = keyable(to, copy.sidechain);
+
+                    let destination = plugins.entry(to).or_default();
+                    let order = api::attach_plugin(destination, copy, insertion, position);
+
+                    (order as usize) + 1 < destination.len()
+                };
+
+                // Unattributed, because the copy is a thing the server named and
+                // the client asking has nothing to put in its model until it is
+                // told what it is called. See `ClientEvent::PluginAdded`.
+                self.notify_created(ClientEvent::PluginAdded(to, copy_id));
+
+                if renumbered {
+                    self.notify(ClientEvent::PluginsChanged(to));
+                }
+            }
         }
     }
 
@@ -1798,14 +1897,7 @@ impl<'a> SharedState<'a> {
         plugin_id: PluginId,
         sidechain: Sidechain,
     ) {
-        // A link to the strip the plugin is running on is not a link. Breaking
-        // it here rather than rejecting the request keeps the one rule in one
-        // place, whichever surface asked.
-        let sidechain = match host {
-            ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
-            _ if !sidechain.is_keyed() => Sidechain::NONE,
-            _ => sidechain,
-        };
+        let sidechain = keyable(host, sidechain);
 
         {
             let mut plugins = self.inner.plugins.lock();
@@ -2644,6 +2736,28 @@ impl Plugin {
             BTreeMap::new(),
             Sidechain::NONE,
         )
+    }
+
+    /// Another plugin exactly like this one, under a new name.
+    ///
+    /// Everything that says what it *does* is carried: its kind, whether it is
+    /// engaged, every setting, and the key its detector reads. What is not
+    /// carried is where it sits — the caller is placing it — and the lock-free
+    /// cells, which are fresh: they are where the audio thread publishes what
+    /// this instance is doing, and two plugins sharing a set of them would be
+    /// two signals reported as one.
+    pub(crate) fn duplicate(&self, id: PluginId) -> Self {
+        Self {
+            id,
+            kind: self.kind,
+            insertion: self.insertion,
+            order: self.order,
+            enabled: self.enabled,
+            settings: self.settings.clone(),
+            sidechain: self.sidechain,
+            levels: AtomicPluginLevels::shared(),
+            spectrum: AtomicSpectrum::shared(),
+        }
     }
 
     /// Rebuild a plugin from what was stored for it.

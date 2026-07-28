@@ -50,6 +50,8 @@
     list-style: none;
 }
 
+// One addressable gap in a side of the chain, and the whole of how both a drop
+// and an add are aimed. Closed to the rail's own spacing at rest.
 .plugin-drop-zone {
     position: relative;
     flex: 0 0 0.2rem;
@@ -57,43 +59,12 @@
     border-radius: $border-radius;
     transition:
         flex-basis 100ms ease,
-        background 100ms ease;
-
-    &::before {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        content: attr(data-drop-label);
-        font-size: 0.75rem;
-        font-weight: 600;
-        opacity: 0;
-        pointer-events: none;
-    }
-
-    &::after {
-        position: absolute;
-        inset: calc(50% - 1px) 0 auto;
-        height: 2px;
-        border-radius: 1px;
-        content: '';
-        opacity: 0;
-    }
-
-    &.pre-fader::after {
-        background: $danger-color;
-    }
-
-    &.post-fader::after {
-        background: $success-color;
-    }
+        background 100ms ease,
+        border-color 100ms ease;
 }
 
-// A gap is also where an effect is added, so it holds a `+` — a ghost, and only
-// while the chain is being pointed at. Drawn solid it would be a column of
-// buttons running down the chain, weighing the same as the slots that say what
-// is actually in it, and the list would no longer read as the signal path.
+// The `+` a revealed gap holds. Absent from the picture until the chain has
+// been asked to show where things can go.
 .plugin-drop-add {
     position: absolute;
     top: 50%;
@@ -108,40 +79,43 @@
     transition: opacity 100ms ease;
 }
 
-// Not while something is being carried: a drag is already aiming at these gaps,
-// and a `+` under the pointer would be offering a second thing to do with the
-// one gesture.
-.plugin-chains:not(.dragging) .plugin-slots:hover .plugin-drop-zone {
+// Revealed by a *mode* — add mode, or a drag in progress — and never by a
+// hover. A rail that opens under the pointer moves the very slots being aimed
+// at, and what a chain is read for is its order.
+//
+// One size and one appearance for both modes, because they are the same places:
+// somewhere an effect can go. Which side of the fader that is comes across in
+// the colours the slots already carry, so a gap is read the way its neighbours
+// are. This replaced a drop zone that grew to four times this height to hold the
+// words "Drop pre-fader", which said the same thing and moved the chain to say
+// it.
+.plugin-chains.adding .plugin-drop-zone,
+.plugin-chains.dragging .plugin-drop-zone {
     flex-basis: 1.1rem;
-    cursor: pointer;
 
     .plugin-drop-add {
-        opacity: 0.35;
+        opacity: 0.55;
     }
 
-    &:hover {
-        background: rgba(255, 255, 255, 0.08);
+    &.pre-fader {
+        border-color: color.change($danger-color, $alpha: 0.5);
+        background: color.change($danger-color, $alpha: 0.18);
+    }
 
-        .plugin-drop-add {
-            opacity: 1;
-        }
-
-        &.pre-fader {
-            border-color: $danger-color;
-        }
-
-        &.post-fader {
-            border-color: $success-color;
-        }
+    &.post-fader {
+        border-color: color.change($success-color, $alpha: 0.5);
+        background: color.change($success-color, $alpha: 0.18);
     }
 }
 
-// The gap the open menu is asking about, which stays marked once the pointer
-// has left the chain to reach that menu — otherwise the question is on screen
-// with nothing left saying what it is about.
-.plugin-chains:not(.dragging) .plugin-drop-zone.adding {
-    flex-basis: 1.1rem;
-    background: rgba(255, 255, 255, 0.08);
+// The one being aimed at: hovered in add mode, carrying the open menu, or under
+// a drag. `.picking` is what keeps it marked once the pointer has left the
+// chain to reach that menu — otherwise the question is on screen with nothing
+// left saying what it is about.
+.plugin-chains.adding .plugin-drop-zone:hover,
+.plugin-chains.adding .plugin-drop-zone.picking,
+.plugin-chains.dragging .plugin-drop-zone.target {
+    cursor: pointer;
 
     .plugin-drop-add {
         opacity: 1;
@@ -149,46 +123,12 @@
 
     &.pre-fader {
         border-color: $danger-color;
+        background: color.change($danger-color, $alpha: 0.45);
     }
 
     &.post-fader {
         border-color: $success-color;
-    }
-}
-
-.plugin-chains.dragging .plugin-drop-zone {
-    flex-basis: 0.8rem;
-
-    &:hover {
-        background: rgba(255, 255, 255, 0.08);
-
-        &::after {
-            opacity: 1;
-        }
-    }
-
-    &.target {
-        flex-basis: 2.25rem;
-
-        &::before {
-            opacity: 1;
-        }
-
-        &::after {
-            opacity: 0;
-        }
-
-        &.pre-fader {
-            color: $danger-color;
-            border-color: $danger-color;
-            background: color.change($danger-color, $alpha: 0.1);
-        }
-
-        &.post-fader {
-            color: $success-color;
-            border-color: $success-color;
-            background: color.change($success-color, $alpha: 0.1);
-        }
+        background: color.change($success-color, $alpha: 0.45);
     }
 }
 
@@ -363,6 +303,19 @@
 
 .plugin-add {
     justify-content: center;
+
+    // Held down for as long as the chain is showing where things can go. A mode
+    // with nothing on screen saying it is on is a mode you leave by accident,
+    // and this one changes what a press on the chain means.
+    &.active {
+        border-color: $primary-color;
+        background: color.change($primary-color, $alpha: 0.22);
+        color: $primary-color;
+
+        .icon {
+            --icon-color: #{$primary-color};
+        }
+    }
 }
 
 // The menu of kinds. A column, and every row starting at the same place: this
@@ -836,4 +789,14 @@
     .transfer-gain {
         margin-left: 0;
     }
+}
+
+// A drop that would *copy* rather than move. The gap is already saying where,
+// and the cursor is already saying which — this says it a third time, where the
+// eye actually is. Neutral rather than a third colour of its own: which side of
+// the fader a gap is stays the thing its tint means.
+.plugin-chains.dragging .plugin-drop-zone.target.copying {
+    border-style: solid;
+    border-color: $primary-color;
+    box-shadow: inset 0 0 0 1px $primary-color;
 }

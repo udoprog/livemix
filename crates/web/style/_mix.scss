@@ -12,6 +12,7 @@ port {
     border-radius: $border-radius;
     align-items: center;
     justify-content: center;
+    text-align: center;
     height: $input-height;
     gap: 0.25em;
     // A band that sizes itself to its name, anywhere the width is not already
@@ -425,6 +426,10 @@ add-strip {
     background-size: auto 100%;
     overflow: hidden;
 
+    &.transfer-level {
+        background-image: url('/assets/line-levels.svg');
+    }
+
     // Gain reduction grows away from 0 dB in the opposite direction to an
     // absolute signal level.
     &.reverse {
@@ -462,9 +467,35 @@ line-meter {
     position: relative;
     width: $levels-size;
     height: 4px;
-    background: url('/assets/line-levels.svg') no-repeat center center;
-    background-size: 100% auto;
     overflow: hidden;
+
+    // There is one drawing of the scale (`levels.svg`, drawn vertically) and a
+    // horizontal meter is it given a quarter turn clockwise, so that the top of
+    // it — 0 dB — lands at the right, which is where `.cover` and `.peak` are
+    // positioned from. A background image cannot be rotated, so it is carried
+    // by a pseudo-element; it cannot be `line-meter` itself, which also holds
+    // the cover and the peak, and those are placed along the meter's own axis.
+    //
+    // The turned box is as wide as this element is tall and as tall as it is
+    // long, and the length is not known here — a meter ruled along the foot of
+    // a band is `width: auto`. Percentage *padding* resolves against the
+    // containing block's width whichever axis it is on, which is the one way to
+    // read that length back out; `margin: auto` against `inset: 0` then centres
+    // the result, and the rotation is about the centre, so the two agree
+    // whatever the length turns out to be. Everything the drawing overhangs is
+    // clipped by `overflow` above, exactly as it is on a vertical meter.
+    &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: 4px;
+        height: 0;
+        padding-top: 100%;
+        transform: rotate(90deg);
+        background: url('/assets/line-levels.svg') no-repeat center center;
+        background-size: auto 100%;
+    }
 
     // See `.meter-cover`.
     >.cover {
@@ -527,11 +558,8 @@ chain {
     }
 }
 
-// One addressable gap in the rail, and the whole of how a drop is aimed. Closed
-// to nothing at rest, so the rail reads as a stack of slots; opened to a
-// hairline while something is being carried, and to a landing strip under the
-// pointer. The same gesture, timing and colours as the editor's own chain (see
-// `.plugin-drop-zone`), in the width a strip has.
+// One addressable gap in the rail, and the whole of how both a drop and an add
+// are aimed. Closed to nothing at rest, so the rail reads as a stack of slots.
 chain-drop {
     display: block;
     position: relative;
@@ -544,11 +572,10 @@ chain-drop {
         background 100ms ease;
 }
 
-// A gap is also where an effect is added, so it holds a `+`. A ghost, and only
-// while the rail is being pointed at: a strip is a few characters wide with a
-// fader under it, and a column of solid buttons down it would outweigh the
-// slots saying what the strip actually runs through. It is the only add control
-// a strip has, and it needs no room of its own — the gaps are already there.
+// The `+` a revealed gap holds. Only ever rendered while the surface is
+// unlocked — adding is a change to the signal path, and a strip is a column a
+// few characters wide with a fader under it, so there is no room for an add
+// control of its own and no reason for one mid-mix.
 .chain-add {
     position: absolute;
     top: 50%;
@@ -563,36 +590,18 @@ chain-drop {
     transition: opacity 100ms ease;
 }
 
-// Not while something is being carried: a drag is already aiming at these gaps,
-// and a `+` under the pointer would offer a second thing to do with the one
-// gesture.
-chain:not(.dragging):hover chain-drop,
-chain:not(.dragging) chain-drop.adding {
+// Revealed by a *mode* — the surface being unlocked, or a drag in progress —
+// and never by a hover: the gaps opening move every slot below them, and a run
+// of strips can only be read across while the slots on it stay put. The same
+// gesture, timing and colours as the editor's own chain (see
+// `.plugin-drop-zone`), in the width a strip has.
+chain.adding chain-drop,
+chain.dragging chain-drop {
     flex-basis: 0.9rem;
-    cursor: pointer;
 
     > .chain-add {
-        opacity: 0.35;
+        opacity: 0.55;
     }
-
-    &:hover,
-    &.adding {
-        > .chain-add {
-            opacity: 1;
-        }
-
-        &.pre-fader {
-            background: color.change($danger-color, $alpha: 0.35);
-        }
-
-        &.post-fader {
-            background: color.change($success-color, $alpha: 0.35);
-        }
-    }
-}
-
-chain.dragging chain-drop {
-    flex-basis: 0.35rem;
 
     &.pre-fader {
         background: color.change($danger-color, $alpha: 0.25);
@@ -601,17 +610,26 @@ chain.dragging chain-drop {
     &.post-fader {
         background: color.change($success-color, $alpha: 0.25);
     }
+}
 
-    &.target {
-        flex-basis: 1.4rem;
+// The one being aimed at: hovered while unlocked, carrying the open menu, or
+// under a drag. `.picking` is what keeps it marked once the pointer has left
+// the rail to reach that menu.
+chain.adding chain-drop:hover,
+chain.adding chain-drop.picking,
+chain.dragging chain-drop.target {
+    cursor: pointer;
 
-        &.pre-fader {
-            background: color.change($danger-color, $alpha: 0.5);
-        }
+    > .chain-add {
+        opacity: 1;
+    }
 
-        &.post-fader {
-            background: color.change($success-color, $alpha: 0.5);
-        }
+    &.pre-fader {
+        background: color.change($danger-color, $alpha: 0.5);
+    }
+
+    &.post-fader {
+        background: color.change($success-color, $alpha: 0.5);
     }
 }
 
@@ -859,4 +877,9 @@ mix-edit-bar {
 // The eye that says so is one row down, inside a row of its own.
 strip:has(block.shown.hidden) {
     opacity: 0.55;
+}
+
+// A drop that would *copy* rather than move; see `.plugin-drop-zone.copying`.
+chain.dragging chain-drop.target.copying {
+    box-shadow: inset 0 0 0 1px $primary-color;
 }

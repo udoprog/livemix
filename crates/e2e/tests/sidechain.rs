@@ -21,10 +21,15 @@ const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 /// The window a strip's FX button opens.
 const EDITOR: &str = "[data-test='plugin-editor']";
 
-/// Adding a builtin is two presses: the window's Add button, then the kind in
-/// the menu it opens. The kinds are behind that press rather than listed beside
-/// the chain, so there is nothing to click until the menu is up.
+/// Adding a builtin is three presses: Add, which shows the chain where an
+/// effect could go; the gap to put it in; then the kind. Nothing is listed
+/// beside the chain any more, so there is nothing to click until each press has
+/// produced the next thing.
 const ADD: &str = "[data-test='plugin-add']";
+
+/// The gaps, once Add has revealed them. `.adding` is the chain's own class for
+/// being in add mode, which is what tells a revealed gap from a resting one.
+const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
 const PICK_COMPRESSOR: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
 const PICK_EQ: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
 const COMPRESSOR_SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
@@ -79,12 +84,18 @@ async fn open_link(driver: &mut TestDriver) -> Result<()> {
     Ok(())
 }
 
-/// Press Add, then pick a kind out of the menu it opens.
+/// Press Add, take the first gap it reveals, then pick a kind from the menu.
 ///
-/// The menu is waited for rather than assumed: it is placed after it has been
-/// measured, so there is a frame between the press and anything to click.
+/// The first gap is the head of the pre-fader chain, which always exists — an
+/// empty chain still has the one gap either side of its fader. Which gap it is
+/// does not matter to these tests; that it is *a* gap, and that the effect
+/// lands, is what they are about.
+///
+/// Each step is waited for rather than assumed: the gaps appear on the render
+/// after Add, and the menu is placed only once it has been measured.
 async fn add_plugin(driver: &mut TestDriver, pick: &str) -> Result<()> {
     driver.find_one_by(ADD).await?.click().await?;
+    driver.press_nth(GAP, 0).await?;
     driver.wait_count(pick, 1).await?;
     driver.find_one_by(pick).await?.click().await?;
     Ok(())

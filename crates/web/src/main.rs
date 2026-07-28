@@ -23,12 +23,13 @@ use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, Listener, use_changes};
 use crate::ui::{
-    ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost, Press,
-    RoutingFilter, SessionSelector, WindowId, WindowManager,
+    Carried, Carry, ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost,
+    Press, RoutingFilter, SessionSelector, WindowId, WindowManager,
 };
 
 use self::components::{
     Band, ClockStatus, ConfigTarget, DspModal, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView,
+    MixViewId,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -42,6 +43,9 @@ enum Msg {
     Error(Error),
     ClearError,
     SetLang(Locale),
+    /// An effect was picked up out of some chain, or put down again. See
+    /// [`Carry`] for why this is the root's to hold.
+    SetCarried(Option<Carried>),
     /// A press on something that stands for a window. What it asks for is the
     /// [`Press`]: a button standing for a window toggles it, while a press
     /// naming what to look at only ever opens.
@@ -54,8 +58,8 @@ enum Msg {
     ConfigChanged,
     /// Change what the mixer is showing, and remember it.
     SetMixConfig(MixConfigs),
-    /// Unlock or lock the mixer for rearranging.
-    SetEditing(bool),
+    /// Unlock or lock one mixer for rearranging.
+    SetEditing(MixViewId, bool),
     /// Ask to look through another session. What comes back is a
     /// `SessionJoined`, which is what actually moves this client.
     JoinSession(SessionId),
@@ -209,6 +213,11 @@ struct App {
     /// The effect a window was last opened onto, from a double-click on the
     /// strip that owns it.
     plugin_focus: Option<(api::ChainHost, api::PluginId)>,
+    /// The effect a drag is carrying. Here, at the root, because a drop lands
+    /// on the destination and only the source knows what was picked up; see
+    /// [`Carry`]. View state and never persisted — it is a gesture, and it is
+    /// over by the time anything would be written.
+    carried: Option<Carried>,
     /// The strip the edit window was last pointed at. There is one such window,
     /// so this is one target rather than one per host.
     config_target: Option<ConfigTarget>,
@@ -232,10 +241,13 @@ struct App {
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
     mix: Rc<MixConfigs>,
-    /// Whether the mixer is unlocked for rearranging. Deliberately not
-    /// persisted: a mode that outlives the session it was needed in is a mode
-    /// nobody remembers turning on.
-    editing: bool,
+    /// Which mixers are unlocked for rearranging. Deliberately not persisted: a
+    /// mode that outlives the session it was needed in is a mode nobody
+    /// remembers turning on.
+    ///
+    /// By mixer, because the pencil is in one mixer's titlebar and what it
+    /// guards is that mixer's own arrangement.
+    editing: Rc<BTreeSet<MixViewId>>,
     /// The session this browser is looking through. Remembered locally and
     /// asked for on every connect; the server is what confirms it, so this only
     /// moves when a `SessionJoined` says it has.
@@ -376,6 +388,7 @@ impl Component for App {
             open_windows: Rc::new(BTreeSet::new()),
             open_windows_revision: 0,
             plugin_focus: None,
+            carried: None,
             config_target: None,
             retarget: None,
             shown: None,
@@ -383,7 +396,7 @@ impl Component for App {
             graph: api::GraphConfig::default(),
             solo: api::SoloConfig::default(),
             mix: Rc::new(MixConfigs::default()),
-            editing: false,
+            editing: Rc::new(BTreeSet::new()),
             session: session::load(),
         }
     }
@@ -914,6 +927,11 @@ impl Component for App {
                         // read as its default rather than as what was there.
                         self.global.session_configs().borrow_mut().clear();
                         self.mix = Rc::new(MixConfigs::default());
+                        // A lock names a view, and a view id only means anything
+                        // within the session that numbered it — kept, it would
+                        // arm whichever mixer of the new session happened to
+                        // take the same number.
+                        self.editing = Rc::new(BTreeSet::new());
 
                         self.session = session_id;
                         session::store(session_id);
@@ -1179,6 +1197,14 @@ impl Component for App {
                 l10n::store(lang);
                 true
             }
+            Msg::SetCarried(carried) => {
+                if self.carried == carried {
+                    return false;
+                }
+
+                self.carried = carried;
+                true
+            }
             Msg::PressWindow((id, press)) => {
                 let mut open = (*self.open_windows).clone();
 
@@ -1273,12 +1299,19 @@ impl Component for App {
 
                 true
             }
-            Msg::SetEditing(editing) => {
-                if self.editing == editing {
+            Msg::SetEditing(view, editing) => {
+                if self.editing.contains(&view) == editing {
                     return false;
                 }
 
-                self.editing = editing;
+                let unlocked = Rc::make_mut(&mut self.editing);
+
+                if editing {
+                    unlocked.insert(view);
+                } else {
+                    unlocked.remove(&view);
+                }
+
                 true
             }
             Msg::JoinSession(session_id) => {
@@ -1312,10 +1345,13 @@ impl Component for App {
 
         let mix_view = MixView::new(
             self.mix.clone(),
-            self.editing,
+            self.editing.clone(),
             ctx.link().callback(Msg::SetMixConfig),
-            ctx.link().callback(Msg::SetEditing),
+            ctx.link()
+                .callback(|(view, editing)| Msg::SetEditing(view, editing)),
         );
+
+        let carry = Carry::new(self.carried, ctx.link().callback(Msg::SetCarried));
 
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
@@ -1325,6 +1361,7 @@ impl Component for App {
                     <ContextProvider<PortalHost> context={self.portal.clone()}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<MixView> context={mix_view}>
+                    <ContextProvider<Carry> context={carry}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         // No router and no page: everything livemix shows is
                         // a window, and the window manager is the whole of the
@@ -1352,6 +1389,7 @@ impl Component for App {
                             />
                         </section>
                     </ContextProvider<L10n>>
+                    </ContextProvider<Carry>>
                     </ContextProvider<MixView>>
                     </ContextProvider<OpenWindows>>
                     </ContextProvider<PortalHost>>

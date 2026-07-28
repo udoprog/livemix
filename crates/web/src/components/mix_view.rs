@@ -1,4 +1,4 @@
-//! What the mixers are showing, and whether they may be rearranged.
+//! What the mixers are showing, and which of them may be rearranged.
 //!
 //! None of this belongs to the model: it is how one browser is looking at the
 //! model right now. It lives above the surface all the same, because it is
@@ -410,21 +410,25 @@ impl MixConfigs {
 }
 
 /// The mixers' view state as everyone else sees it: every view's settings,
-/// whether the surface is unlocked, and the ways of changing either.
+/// which of them are unlocked, and the ways of changing either.
 #[derive(Clone, PartialEq)]
 pub(crate) struct MixView {
     configs: Rc<MixConfigs>,
-    editing: bool,
+    /// The views that are unlocked, by id. A set rather than one flag, because
+    /// the lock belongs to the mixer whose pencil was pressed: what it guards is
+    /// that mixer's own arrangement, and two mixers can be on screen at once —
+    /// one unlocked to be rearranged beside another being mixed on.
+    editing: Rc<BTreeSet<MixViewId>>,
     set_configs: Callback<MixConfigs>,
-    set_editing: Callback<bool>,
+    set_editing: Callback<(MixViewId, bool)>,
 }
 
 impl MixView {
     pub(crate) fn new(
         configs: Rc<MixConfigs>,
-        editing: bool,
+        editing: Rc<BTreeSet<MixViewId>>,
         set_configs: Callback<MixConfigs>,
-        set_editing: Callback<bool>,
+        set_editing: Callback<(MixViewId, bool)>,
     ) -> Self {
         Self {
             configs,
@@ -467,14 +471,17 @@ impl MixView {
         l10n.msg("mix-untitled-numbered", &args([("position", position)]))
     }
 
-    /// Whether the surface may be rearranged: strips added, removed, hidden and
+    /// Whether one view may be rearranged: strips added, removed, hidden and
     /// dragged into place.
     ///
     /// Off by default, because every one of those actions is a mistake waiting
-    /// to happen on a surface that is otherwise only ever mixed on.
+    /// to happen on a surface that is otherwise only ever mixed on. Asked per
+    /// view for the same reason it is off by default: a mixer nobody unlocked is
+    /// a mixer nobody can disarrange, and one pencil unlocking every tab is the
+    /// mistake waiting to happen on all the ones that were not being looked at.
     #[inline]
-    pub(crate) fn editing(&self) -> bool {
-        self.editing
+    pub(crate) fn editing(&self, id: MixViewId) -> bool {
+        self.editing.contains(&id)
     }
 
     #[inline]
@@ -495,14 +502,20 @@ impl MixView {
 
     /// Forget a mixer's arrangement. The window is closed by whoever owns the
     /// layout; this is only the settings going with it.
+    ///
+    /// Its lock goes the same way. An id is never handed out twice, so a left
+    /// behind one could not be inherited by the next mixer opened — but the set
+    /// is what says which mixers are unlocked, and one naming a mixer that is
+    /// not there is a statement about nothing.
     pub(crate) fn remove_view(&self, id: MixViewId) {
         self.set_configs.emit(self.configs.without(id));
+        self.set_editing(id, false);
     }
 
     #[inline]
-    pub(crate) fn set_editing(&self, editing: bool) {
-        if self.editing != editing {
-            self.set_editing.emit(editing);
+    pub(crate) fn set_editing(&self, id: MixViewId, editing: bool) {
+        if self.editing(id) != editing {
+            self.set_editing.emit((id, editing));
         }
     }
 }

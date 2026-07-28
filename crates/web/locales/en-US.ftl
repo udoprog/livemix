@@ -340,13 +340,12 @@ cancel = Cancel
 ## Plugin chains and the equalizer (plugins.rs, eq.rs)
 
 fx-add = Add
-fx-add-hint = Add an effect at the end of the pre-fader chain
+fx-add-hint = Show where an effect can go
+fx-add-cancel-hint = Stop showing where an effect can go
 fx-add-here = Add an effect here
 fx-add-title = Add an effect — { $side }
 fx-fader = Fader
 fx-empty = No plugins on this channel yet.
-fx-drop-pre = Drop pre-fader
-fx-drop-post = Drop post-fader
 fx-slot-hint = Drag to reorder or move across the fader
 fx-bypass = Bypass
 fx-engage = Engage

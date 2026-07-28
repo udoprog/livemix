@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, ChannelMap, ControlTarget, DcaId, Direction, Insertion, Kind, PluginId,
-    PluginKind, PortId,
+    PluginKind, PortId, Transfer,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -19,7 +19,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{GraphFilter, OpenWindows, RoutingFilter, WindowId};
+use crate::ui::{Carried, GraphFilter, OpenWindows, RoutingFilter, WindowId};
 
 /// What an empty slot at the end of a run of strips adds when pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,8 +71,12 @@ pub(crate) enum Msg {
     TogglePlugins(ChainHost, Option<PluginId>),
     /// Engage or bypass one effect from the strip it sits on.
     SetPluginEnabled(ChainHost, PluginId, bool),
-    /// Move one effect within its chain, from the strip it sits on.
-    ReorderPlugin(ChainHost, PluginId, Insertion, u32),
+    /// An effect was dropped into a strip's rail: what was carried and where
+    /// from, the strip it landed on, the gap within it, and whether it moves or
+    /// is copied. One message for every drop, because a drop is one gesture —
+    /// the source and destination being the same strip is not a different kind
+    /// of edit, it is the same edit with the same two ends.
+    PlacePlugin(Carried, ChainHost, Insertion, u32, Transfer),
     /// Put an effect into one of a strip's own chain gaps, picked from the rail.
     AddPlugin(ChainHost, PluginKind, Insertion, u32),
     /// Show or hide the sources feeding one bus.
@@ -151,8 +155,10 @@ pub(crate) struct Mix {
     _plugins: Listener<Change<ChainHost>>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// What to show and whether the surface is unlocked. Owned above the mixer
-    /// because it is persisted: the surface comes back the way it was left.
+    /// What every mixer shows, and which of them are unlocked. Owned above the
+    /// mixer because what it shows is persisted: the surface comes back the way
+    /// it was left. Both are asked by `ctx.props().view` — this component is one
+    /// mixer, and neither answer is the same for the tab beside it.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
@@ -297,9 +303,15 @@ impl Component for Mix {
                 self.global.set_plugin_enabled(host, plugin_id, enabled);
                 false
             }
-            Msg::ReorderPlugin(host, plugin_id, insertion, position) => {
-                self.global
-                    .reorder_plugin(host, plugin_id, insertion, position);
+            Msg::PlacePlugin(carried, to, insertion, position, transfer) => {
+                self.global.place_plugin(
+                    carried.from,
+                    carried.plugin_id,
+                    to,
+                    insertion,
+                    position,
+                    transfer,
+                );
                 false
             }
             Msg::AddPlugin(host, kind, insertion, position) => {
@@ -557,7 +569,7 @@ impl Component for Mix {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let buses = self.global.buses().borrow();
         let config = self.view.config(ctx.props().view);
-        let editing = self.view.editing();
+        let editing = self.view.editing(ctx.props().view);
 
         // The sends feeding one bus, drawn where the input strips would be.
         //
@@ -696,7 +708,7 @@ impl Component for Mix {
                             {shown}
                             {onshown}
                             {onremove}
-                            reorder={self.reorder_of(strip)}
+                            reorder={self.reorder_of(ctx, strip)}
                             {ondragstart}
                             {ondragend}
                             {ondragover}
@@ -795,7 +807,7 @@ impl Component for Mix {
                             {shown}
                             {onshown}
                             {onremove}
-                            reorder={self.reorder_of(strip)}
+                            reorder={self.reorder_of(ctx, strip)}
                             {ondragstart}
                             {ondragend}
                             {ondragover}
@@ -939,7 +951,7 @@ impl Component for Mix {
                             let host = ChainHost::Port { id: port_id };
                             let onplugins = ctx.link().callback(move |focus| Msg::TogglePlugins(host, focus));
                             let onpluginenabled = ctx.link().callback(move |(plugin_id, enabled)| Msg::SetPluginEnabled(host, plugin_id, enabled));
-                            let onpluginreorder = ctx.link().callback(move |(plugin_id, insertion, position)| Msg::ReorderPlugin(host, plugin_id, insertion, position));
+                            let onpluginplace = ctx.link().callback(move |(carried, insertion, position, transfer)| Msg::PlacePlugin(carried, host, insertion, position, transfer));
                             let onpluginadd = ctx.link().callback(move |(kind, insertion, position)| Msg::AddPlugin(host, kind, insertion, position));
                             let enabled_plugins =
                                 self.global.plugins().borrow().enabled_count(host);
@@ -990,10 +1002,11 @@ impl Component for Mix {
                                     {enabled_plugins}
                                     {onplugins}
                                     {onpluginenabled}
-                                    {onpluginreorder}
+                                    {onpluginplace}
                                     {onpluginadd}
+                                    {editing}
                                     chain={self.chain_of(host)}
-                                    reorder={self.reorder_of(strip)}
+                                    reorder={self.reorder_of(ctx, strip)}
                                     {ondragstart}
                                     {ondragend}
                                     {ondragover}
@@ -1083,10 +1096,10 @@ impl Component for Mix {
                 let onpluginenabled = ctx.link().callback(move |(plugin_id, enabled)| {
                     Msg::SetPluginEnabled(host, plugin_id, enabled)
                 });
-                let onpluginreorder =
+                let onpluginplace =
                     ctx.link()
-                        .callback(move |(plugin_id, insertion, position)| {
-                            Msg::ReorderPlugin(host, plugin_id, insertion, position)
+                        .callback(move |(carried, insertion, position, transfer)| {
+                            Msg::PlacePlugin(carried, host, insertion, position, transfer)
                         });
                 let onpluginadd = ctx.link().callback(move |(kind, insertion, position)| {
                     Msg::AddPlugin(host, kind, insertion, position)
@@ -1166,10 +1179,11 @@ impl Component for Mix {
                         {enabled_plugins}
                         {onplugins}
                         {onpluginenabled}
-                        {onpluginreorder}
+                        {onpluginplace}
                         {onpluginadd}
+                        {editing}
                         chain={self.chain_of(host)}
-                        reorder={self.reorder_of(strip)}
+                        reorder={self.reorder_of(ctx, strip)}
                         {ondragstart}
                         {ondragend}
                         {ondragover}
@@ -1241,7 +1255,7 @@ impl Component for Mix {
                     {onshown}
                     sources={Some(self.sends == Some(Feeding::Dca(dca_id)))}
                     {onsources}
-                    reorder={self.reorder_of(strip)}
+                    reorder={self.reorder_of(ctx, strip)}
                     {ondragstart}
                     {ondragend}
                     {ondragover}
@@ -1338,7 +1352,7 @@ impl Mix {
     /// each it shows at a time. Nothing here changes a signal, which is exactly
     /// why it is behind the same lock that guards adding and removing strips.
     fn edit_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
-        if !self.view.editing() {
+        if !self.view.editing(ctx.props().view) {
             return html!();
         }
 
@@ -1631,7 +1645,7 @@ impl Mix {
         }
 
         let link = ctx.link();
-        let editing = self.view.editing();
+        let editing = self.view.editing(ctx.props().view);
 
         let button = |to: usize| {
             let (from, until) = config.page_label(to, total)?;
@@ -1713,8 +1727,8 @@ impl Mix {
 
     /// How a strip should draw itself while a drag is in progress, or `None`
     /// when the surface is locked and there is no dragging to be done.
-    fn reorder_of(&self, strip: StripKey) -> Option<Reorder> {
-        if !self.view.editing() {
+    fn reorder_of(&self, ctx: &Context<Self>, strip: StripKey) -> Option<Reorder> {
+        if !self.view.editing(ctx.props().view) {
             return None;
         }
 

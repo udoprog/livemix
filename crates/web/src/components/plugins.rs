@@ -18,7 +18,7 @@ use crate::components::{PluginPicker, plugin_curve, plugin_icon};
 use crate::l10n::L10n;
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, WidthWatch, WindowId};
+use crate::ui::{Carry, ContextMenu, Over, WidthWatch, WindowId};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -83,19 +83,29 @@ pub(crate) enum Msg {
     SetNarrow(bool),
     SetSamples(GlobalSamples),
     Select(PluginId),
-    /// Ask which effect to put in one of the chain's gaps. Every add names a
-    /// gap, the window's own Add button included — it names the last one ahead
-    /// of the fader, rather than carrying a sentinel meaning "wherever".
-    OpenAdd(Add),
+    /// Enter or leave add mode, which is the whole of what the Add button does:
+    /// it shows the chain the places an effect can go, and asks nothing until
+    /// one of them is pressed.
+    ToggleAddMode,
+    /// Ask which effect to put in a named gap, or drop the question. Leaving the
+    /// question does not leave add mode — the gaps stay on show, so a menu
+    /// dismissed because it opened on the wrong gap is one press from the right
+    /// one.
+    OpenAdd(Insertion, u32),
     CloseAdd,
     /// Put the picked effect wherever [`Msg::OpenAdd`] was aimed.
     Add(PluginKind),
     Remove(PluginId),
+    /// An effect in this chain was picked up, or a drag anywhere ended. The
+    /// carry itself is shared (see [`Carry`]); which gap it is over is not,
+    /// because only the chain under the pointer redraws for it.
     BeginDrag(PluginId),
     EndDrag,
-    HoverDrop(Insertion, u32),
+    HoverDrop(Over),
     LeaveDrop(Insertion, u32),
-    Drop(Insertion, u32),
+    Drop(Over),
+    /// The shared carry changed: something was picked up or put down, anywhere.
+    SetCarry(Carry),
     SetEnabled(PluginId, bool),
     SetParam(PluginId, &'static ParamDesc, f32),
     /// Key a plugin's detector off another strip. Not a `SetParam`: a parameter
@@ -122,38 +132,6 @@ pub(crate) enum Msg {
     PressedAnywhere(Option<Element>),
     /// A key was pressed somewhere in the document.
     KeyAnywhere(KeyboardEvent),
-}
-
-/// An add waiting on an answer: where the effect will land, and which press
-/// asked for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Add {
-    /// Which side of the fader, always as one of the two chains.
-    insertion: Insertion,
-    /// Which of that side's gaps, addressed exactly as a drop is.
-    position: u32,
-    /// Whether the window's own button asked, rather than a gap in the chain.
-    /// The two can name the same gap, and a menu has to hang off the thing that
-    /// was actually pressed or it opens somewhere nothing was pointed at.
-    from_button: bool,
-}
-
-impl Add {
-    fn gap(insertion: Insertion, position: u32) -> Self {
-        Self {
-            insertion: insertion.to_chain(),
-            position,
-            from_button: false,
-        }
-    }
-
-    fn button(position: u32) -> Self {
-        Self {
-            insertion: Insertion::PreFader,
-            position,
-            from_button: true,
-        }
-    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -186,16 +164,23 @@ pub(crate) struct Plugins {
     _samples_handle: ContextHandle<GlobalSamples>,
     /// Which slot's controls are on screen.
     selected: Option<PluginId>,
-    /// The slot currently being placed in the signal-flow chain.
-    dragging: Option<PluginId>,
-    /// The exact gap currently offered as the drop destination.
-    drop_target: Option<(Insertion, u32)>,
-    /// The add waiting on an answer, and the two things a menu can hang off.
-    /// One gap anchor rather than one per gap: only one gap is ever being added
-    /// to, and it is the one the ref is attached to for as long as that holds.
-    adding: Option<Add>,
+    /// What is being carried, anywhere on the surface, and which of *this*
+    /// chain's gaps it is over. The carry is shared because a drop lands on the
+    /// destination and only the source knows what was picked up; see [`Carry`].
+    carry: Carry,
+    _carry_handle: ContextHandle<Carry>,
+    drop_target: Option<Over>,
+    /// Whether the chain is showing where an effect could go. This is the whole
+    /// of what the Add button does: a mode rather than a hover, so the chain
+    /// only ever changes shape because it was asked to. It reveals exactly the
+    /// gaps a drag reveals, since they are the same places.
+    add_mode: bool,
+    /// The gap whose "which effect?" menu is up, and the element it hangs off.
+    /// One anchor rather than one per gap: only one gap is ever being asked
+    /// about, and it is the one the ref is attached to for as long as that
+    /// holds.
+    adding: Option<(Insertion, u32)>,
     add_anchor: NodeRef,
-    add_button: NodeRef,
     /// Which section of an equalizer they are the controls of.
     section: Section,
     /// Whether the ports a detector can be keyed off are on show, and the press
@@ -239,6 +224,11 @@ impl Component for Plugins {
             .context(ctx.link().callback(Msg::SetSamples))
             .expect_throw("missing global samples");
 
+        let (carry, _carry_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetCarry))
+            .expect_throw("missing carry");
+
         Self {
             global,
             _global_handle,
@@ -248,11 +238,12 @@ impl Component for Plugins {
             samples,
             _samples_handle,
             selected: ctx.props().focus,
-            dragging: None,
+            carry,
+            _carry_handle,
             drop_target: None,
+            add_mode: false,
             adding: None,
             add_anchor: NodeRef::default(),
-            add_button: NodeRef::default(),
             section: Section::HighPass,
             sidechain_open: false,
             sidechain_anchor: NodeRef::default(),
@@ -384,18 +375,28 @@ impl Component for Plugins {
                 ctx.props().onselect.emit(self.selected);
                 true
             }
-            Msg::OpenAdd(add) => {
-                self.adding = Some(add);
+            Msg::ToggleAddMode => {
+                self.add_mode = !self.add_mode;
+                self.adding = None;
+                true
+            }
+            Msg::OpenAdd(insertion, position) => {
+                // Normalized to one of the two chains, so the gap this is
+                // compared against while drawing is named the way it names
+                // itself.
+                self.adding = Some((insertion.to_chain(), position));
                 true
             }
             Msg::CloseAdd => self.adding.take().is_some(),
             Msg::Add(kind) => {
-                let Some(add) = self.adding.take() else {
+                let Some((insertion, position)) = self.adding.take() else {
                     return false;
                 };
 
-                self.global
-                    .add_plugin(host, kind, add.insertion, add.position);
+                // Done asking: the gaps come down with the answer, so an add is
+                // one pass through the mode rather than a state to get out of.
+                self.add_mode = false;
+                self.global.add_plugin(host, kind, insertion, position);
                 true
             }
             Msg::Remove(plugin_id) => {
@@ -407,46 +408,71 @@ impl Component for Plugins {
                 self.global.remove_plugin(host, plugin_id);
                 true
             }
-            Msg::BeginDrag(plugin_id) => {
-                self.dragging = Some(plugin_id);
-                self.drop_target = None;
+            Msg::SetCarry(carry) => {
+                // A carry that has ended takes this chain's hover with it: the
+                // gap was only ever marked because something was over it, and
+                // `dragleave` does not fire on the chain a drop landed in.
+                if !carry.is_carrying() {
+                    self.drop_target = None;
+                }
+
+                self.carry = carry;
                 true
             }
-            Msg::EndDrag => {
-                let was_dragging = self.dragging.take().is_some();
-                let had_target = self.drop_target.take().is_some();
-                was_dragging || had_target
+            Msg::BeginDrag(plugin_id) => {
+                self.drop_target = None;
+                self.carry.take_up(host, plugin_id);
+                // The carry comes back as a context update, which is what
+                // redraws this chain and every other.
+                false
             }
-            Msg::HoverDrop(insertion, position) => {
-                if self.dragging.is_none() {
+            Msg::EndDrag => {
+                // Fires whether the drag was dropped or abandoned, so it is what
+                // puts the carry down in either case.
+                self.drop_target = None;
+                self.carry.put_down();
+                false
+            }
+            Msg::HoverDrop(over) => {
+                if !self.carry.is_carrying() {
                     return false;
                 }
 
-                let target = Some((insertion.to_chain(), position));
-                if self.drop_target == target {
+                if self.drop_target == Some(over) {
                     return false;
                 }
 
-                self.drop_target = target;
+                self.drop_target = Some(over);
                 true
             }
             Msg::LeaveDrop(insertion, position) => {
-                let target = Some((insertion.to_chain(), position));
-                if self.drop_target != target {
+                let left = self
+                    .drop_target
+                    .is_some_and(|over| over.is_at(insertion, position));
+
+                if !left {
                     return false;
                 }
 
                 self.drop_target = None;
                 true
             }
-            Msg::Drop(insertion, position) => {
-                let Some(plugin_id) = self.dragging.take() else {
+            Msg::Drop(over) => {
+                let Some(carried) = self.carry.get() else {
                     return false;
                 };
-                self.drop_target = None;
 
-                self.global
-                    .reorder_plugin(host, plugin_id, insertion, position);
+                self.drop_target = None;
+                self.carry.put_down();
+
+                self.global.place_plugin(
+                    carried.from,
+                    carried.plugin_id,
+                    host,
+                    over.insertion,
+                    over.position,
+                    over.transfer,
+                );
                 true
             }
             Msg::SetEnabled(plugin_id, enabled) => {
@@ -565,6 +591,16 @@ impl Component for Plugins {
                     return false;
                 }
 
+                // Add mode is a mode, so it needs the way out every mode has.
+                // Before the editor's own keys, since it is the thing most
+                // recently asked for and so the thing an escape is aimed at.
+                if event.key() == "Escape" && self.add_mode {
+                    event.prevent_default();
+                    self.add_mode = false;
+                    self.adding = None;
+                    return true;
+                }
+
                 let Some(plugin) = self.editing(host) else {
                     return false;
                 };
@@ -600,48 +636,43 @@ impl Component for Plugins {
             nodes
         };
 
-        // The window's own way in, for when the answer is "somewhere sensible"
-        // rather than a particular gap: it names the last gap ahead of the
-        // fader, which is where processing that shapes a signal belongs — the
-        // fader then rides what the chain has already made of it, rather than
-        // the chain reacting to fader moves.
+        // The Add button asks nothing. It turns the chain into a picture of
+        // where an effect could go and waits — *where* first, because it is the
+        // question with an answer on screen, and a menu of eight kinds opened
+        // before the chain was pointed at would have to be answered twice
+        // anyway.
         //
         // It replaces a row holding every kind there is, drawn beside the chain
         // whether or not anything was being added. That row was a permanent
         // list of what is *not* on the channel, printed next to the one list
         // that says what is, and it grew a column every time a plugin was
         // written.
-        let end_of_pre = plugins.at(host, Insertion::PreFader).count() as u32;
-
         let add = html! {
             <button
-                class="btn plugin-add"
+                class={classes!("btn", "plugin-add", self.add_mode.then_some("active"))}
                 data-test="plugin-add"
-                ref={self.add_button.clone()}
-                onclick={ctx.link().callback(move |_: MouseEvent| {
-                    Msg::OpenAdd(Add::button(end_of_pre))
+                aria-pressed={self.add_mode.to_string()}
+                onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleAddMode)}
+                title={self.l10n.text(if self.add_mode {
+                    "fx-add-cancel-hint"
+                } else {
+                    "fx-add-hint"
                 })}
-                title={self.l10n.text("fx-add-hint")}
             >
-                <span class="icon plus" aria-hidden="true" />
-                <span>{self.l10n.text("fx-add")}</span>
+                <span class={classes!("icon", if self.add_mode { "x-mark" } else { "plus" })}
+                    aria-hidden="true" />
+                <span>{self.l10n.text(if self.add_mode { "cancel" } else { "fx-add" })}</span>
             </button>
         };
 
-        // Anchored against whichever was pressed — a gap in the chain, or the
-        // button above. One menu, because one add is being made.
-        let picker = self.adding.map(|add| {
-            let anchor = if add.from_button {
-                self.add_button.clone()
-            } else {
-                self.add_anchor.clone()
-            };
-
+        // Anchored to the gap that was pressed. One menu, because one gap is
+        // being asked about.
+        let picker = self.adding.map(|(insertion, _)| {
             html! {
                 <PluginPicker
-                    {anchor}
+                    anchor={self.add_anchor.clone()}
                     l10n={self.l10n.clone()}
-                    insertion={add.insertion}
+                    {insertion}
                     on_close={ctx.link().callback(|()| Msg::CloseAdd)}
                     on_pick={ctx.link().callback(Msg::Add)}
                 />
@@ -653,7 +684,11 @@ impl Component for Plugins {
                 class={classes!("plugin-window", self.narrow.then_some("plugin-narrow"))}
                 ref={self.root.clone()}
             >
-                <div class={classes!("plugin-chains", self.dragging.is_some().then_some("dragging"))}>
+                <div class={classes!(
+                    "plugin-chains",
+                    self.carry.is_carrying().then_some("dragging"),
+                    self.add_mode.then_some("adding"),
+                )}>
                     <ol class="plugin-slots">
                         { for side(Insertion::PreFader) }
                         <li class="plugin-fader" aria-label="Fader">
@@ -770,11 +805,13 @@ impl Plugins {
         let ondragover = ctx.link().callback(move |event: DragEvent| {
             event.prevent_default();
 
-            if let Some(transfer) = event.data_transfer() {
-                transfer.set_drop_effect("move");
+            let over = Over::of(&event, insertion, position);
+
+            if let Some(data) = event.data_transfer() {
+                data.set_drop_effect(over.drop_effect());
             }
 
-            Msg::HoverDrop(insertion, position)
+            Msg::HoverDrop(over)
         });
         let ondragleave = ctx
             .link()
@@ -782,18 +819,27 @@ impl Plugins {
         let ondrop = ctx.link().callback(move |event: DragEvent| {
             event.prevent_default();
             event.stop_propagation();
-            Msg::Drop(insertion, position)
+            Msg::Drop(Over::of(&event, insertion, position))
         });
 
         // A gap is where an effect is dropped and where one is added, which is
-        // the same fact about the chain said twice — so it is the same element.
-        // The `+` is a ghost until the gap is pointed at; drawn solid it would
-        // be a column of buttons down a chain, competing with the slots that
-        // say what is actually in it.
-        let adding = self.adding == Some(Add::gap(insertion, position));
+        // the same fact about the chain said twice — so it is one element, at
+        // one size, whichever of the two is going on. It is revealed by a
+        // *mode* (add mode, or a drag in progress) and never by a hover: a rail
+        // that changes shape under the pointer moves the very slots being aimed
+        // at, and the reading of a chain is its order.
+        //
+        // What the gap says while it is on show is which side of the fader it
+        // is, in the colours the slots already carry for that. The drop label
+        // it used to grow to hold said the same thing in words, at four times
+        // the height.
+        let picking = self.adding == Some(target);
+        let aimed = self
+            .drop_target
+            .filter(|over| over.is_at(insertion, position));
         let onclick = ctx
             .link()
-            .callback(move |_: MouseEvent| Msg::OpenAdd(Add::gap(insertion, position)));
+            .callback(move |_: MouseEvent| Msg::OpenAdd(insertion, position));
 
         html! {
             <li
@@ -801,19 +847,17 @@ impl Plugins {
                     "plugin-drop-zone",
                     insertion.is_post_fader().then_some("post-fader"),
                     (!insertion.is_post_fader()).then_some("pre-fader"),
-                    (self.drop_target == Some(target)).then_some("target"),
-                    adding.then_some("adding"),
+                    aimed.map(|_| "target"),
+                    aimed
+                        .filter(|over| over.transfer == api::Transfer::Copy)
+                        .map(|_| "copying"),
+                    picking.then_some("picking"),
                 )}
-                ref={adding.then(|| self.add_anchor.clone()).unwrap_or_default()}
+                ref={picking.then(|| self.add_anchor.clone()).unwrap_or_default()}
                 {ondragover}
                 {ondragleave}
                 {ondrop}
                 {onclick}
-                data-drop-label={self.l10n.text(if insertion.is_post_fader() {
-                    "fx-drop-post"
-                } else {
-                    "fx-drop-pre"
-                })}
                 data-test="plugin-drop-zone"
                 title={self.l10n.text("fx-add-here")}
             >
@@ -830,6 +874,14 @@ impl Plugins {
         let is_selected = selected.is_some_and(|s| s.id == id);
         let enabled = plugin.enabled;
 
+        // The one being carried, if it came out of *this* chain. A copy is not
+        // taken out of anything, so nothing is dimmed for one.
+        let lifted = self
+            .carry
+            .get()
+            .filter(|c| c.from == ctx.props().host)
+            .map(|c| c.plugin_id);
+
         let post_fader = plugin.insertion.is_post_fader();
         let class = classes!(
             "plugin-slot",
@@ -837,13 +889,13 @@ impl Plugins {
             (!post_fader).then_some("pre-fader"),
             is_selected.then_some("selected"),
             (!enabled).then_some("bypassed"),
-            (self.dragging == Some(id)).then_some("dragging"),
+            (lifted == Some(id)).then_some("dragging"),
         );
 
         let onselect = link.callback(move |_: MouseEvent| Msg::Select(id));
         let ondragstart = link.callback(move |event: DragEvent| {
             if let Some(transfer) = event.data_transfer() {
-                transfer.set_effect_allowed("move");
+                transfer.set_effect_allowed("copyMove");
                 let _ = transfer.set_data("text/plain", "effect");
             }
 

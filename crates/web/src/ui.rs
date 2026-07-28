@@ -21,6 +21,9 @@ pub(crate) use self::session_selector::SessionSelector;
 mod width;
 pub(crate) use self::width::WidthWatch;
 
+mod carry;
+pub(crate) use self::carry::{Carried, Carry, Over};
+
 mod window;
 pub(crate) use self::window::{
     GraphFilter, OpenWindows, Press, RoutingFilter, WindowId, WindowManager,
