@@ -101,6 +101,11 @@ enum Changed {
     /// The graph outside livemix: links, the ports they reach, which are live.
     Graph,
     Sessions,
+    /// This browser moved into a session. Everything that session is showing
+    /// arrives behind it, and everything the last one was showing has just been
+    /// dropped, so every session-scoped setting has moved without any one of
+    /// them being announced.
+    Joined,
     Config(Change<String>),
     Clock,
     Autostart,
@@ -134,8 +139,8 @@ impl Changed {
             api::StateEvent::SessionUpdated(..)
             | api::StateEvent::SessionConfigUpdated(..)
             | api::StateEvent::SessionRemoved(..)
-            | api::StateEvent::SessionJoined(..)
             | api::StateEvent::SessionsPresence(..) => Changed::Sessions,
+            api::StateEvent::SessionJoined(..) => Changed::Joined,
             api::StateEvent::GraphLinkUpdated(..)
             | api::StateEvent::GraphLinkRemoved(..)
             | api::StateEvent::GraphNodeUpdated(..)
@@ -174,6 +179,15 @@ impl Changed {
             Changed::Plugins(change) => global.plugins_changed(change),
             Changed::Graph => global.graph_changed(),
             Changed::Sessions => global.sessions_changed(),
+            // A join drops everything the last session was showing and states
+            // the new one's behind it, so the settings that moved are exactly
+            // the ones that are *not* about to be announced: a key the new
+            // session never stored has no event of its own, and whoever holds
+            // it decoded would go on showing the last session's value.
+            Changed::Joined => {
+                global.sessions_changed();
+                global.config_changed(Change::All);
+            }
             Changed::Config(change) => global.config_changed(change),
             Changed::Clock => global.clock_changed(),
             Changed::Autostart => global.autostart_changed(),
@@ -339,14 +353,18 @@ impl App {
         changed
     }
 
-    /// Close a host's editor when that host no longer exists.
-    fn close_plugin_window(&mut self, host: api::ChainHost) {
+    /// Close a host's editor when that host no longer exists, reporting whether
+    /// there was one to close.
+    fn close_plugin_window(&mut self, host: api::ChainHost) -> bool {
         let mut open = (*self.open_windows).clone();
 
-        if open.remove(&WindowId::Plugins(host)) {
-            self.open_windows = Rc::new(open);
-            self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        if !open.remove(&WindowId::Plugins(host)) {
+            return false;
         }
+
+        self.open_windows = Rc::new(open);
+        self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        true
     }
 }
 
@@ -499,6 +517,18 @@ impl Component for App {
                     }
                 };
 
+                // Whether this component's *own* state moved, as opposed to the
+                // model's. Everything in the model is announced on a topic and
+                // redrawn by whoever is watching it, so nothing there is a
+                // reason to render here — but the settings decoded in this
+                // component, which session this browser is in and which windows
+                // are open are handed down as props and context, and nothing
+                // else announces them. Left unanswered, they reached the model
+                // and never reached the screen: a session switch only took hold
+                // when a meter frame happened along and rendered the app for
+                // unrelated reasons.
+                let mut redraw = false;
+
                 // Decided before the event is consumed below, and emitted after
                 // it has been applied, so a component woken by it reads a model
                 // that already holds the change.
@@ -524,6 +554,7 @@ impl Component for App {
                         // what puts them all back.
                         self.open_windows = Rc::new(BTreeSet::new());
                         self.ready = false;
+                        redraw = true;
 
                         // Nothing about a session is sent until one is asked
                         // for, so this is what makes the surface appear at all,
@@ -532,6 +563,7 @@ impl Component for App {
                     }
                     api::StateEvent::Started => {
                         self.ready = true;
+                        redraw = true;
 
                         // Everything that arrived before this was applied to the
                         // model without waking anybody, because nothing should
@@ -561,7 +593,7 @@ impl Component for App {
 
                         let host = api::ChainHost::Port { id: port_id };
                         self.global.plugins().borrow_mut().remove_host(host);
-                        self.close_plugin_window(host);
+                        redraw |= self.close_plugin_window(host);
                     }
                     api::StateEvent::PortUpdated(api::PortUpdatedEvent {
                         direction,
@@ -760,7 +792,7 @@ impl Component for App {
                         }
                         let host = api::ChainHost::Bus { id: bus_id };
                         self.global.plugins().borrow_mut().remove_host(host);
-                        self.close_plugin_window(host);
+                        redraw |= self.close_plugin_window(host);
                     }
                     api::StateEvent::DcaUpdated(api::DcaUpdatedEvent {
                         dca_id,
@@ -920,7 +952,14 @@ impl Component for App {
                         // Read back out of the store rather than off the event,
                         // so a change reported from elsewhere and one made here
                         // land by the same door. See `reload_configs`.
-                        _ = self.reload_configs();
+                        //
+                        // The answer is kept rather than dropped: the topic
+                        // emitted below comes back as `Msg::ConfigChanged` and
+                        // re-reads, but by then this call has already applied
+                        // the change, so that one finds nothing moved and asks
+                        // for no render. Dropping it here was a setting that
+                        // reached every decoded copy and none of the screens.
+                        redraw |= self.reload_configs();
                     }
                     api::StateEvent::SessionUpdated(api::SessionUpdatedEvent { session_id }) => {
                         // Its name and colours follow as their own events, so a
@@ -959,7 +998,15 @@ impl Component for App {
                         // now: a setting the new session never stored has to
                         // read as its default rather than as what was there.
                         self.global.session_configs().borrow_mut().clear();
-                        self.mix = Rc::new(MixConfigs::default());
+
+                        // Read back against the now-empty set rather than
+                        // restated one field at a time: whatever is decoded from
+                        // a session-scoped setting goes to its default by the
+                        // same door every other change to it arrives through,
+                        // and a setting added later is covered without this arm
+                        // being remembered.
+                        _ = self.reload_configs();
+
                         // A lock names a view, and a view id only means anything
                         // within the session that numbered it — kept, it would
                         // arm whichever mixer of the new session happened to
@@ -970,6 +1017,14 @@ impl Component for App {
 
                         self.session = session_id;
                         session::store(session_id);
+
+                        // The session is a prop of the window manager and of the
+                        // status bar, and moving it is the whole of what puts
+                        // the surface back: without a render here the manager is
+                        // never told it has changed session, so a session that
+                        // has never been arranged goes on showing the last one's
+                        // windows.
+                        redraw = true;
                     }
                     api::StateEvent::SessionsPresence(api::SessionsPresenceEvent { counts }) => {
                         *self.global.session_presence().borrow_mut() = counts.into_iter().collect();
@@ -1154,9 +1209,9 @@ impl Component for App {
                     changed.emit(&self.global);
                 }
 
-                // Rendering is a listener's business now, so this message never
-                // redraws the app on its own account.
-                false
+                // Rendering the model is a listener's business; this component's
+                // own state is nobody else's, so it says here when it moved.
+                redraw
             }
             Msg::OutputSamples(Err(error)) => {
                 self.error = Some(RcError::from(Error::from(error)));

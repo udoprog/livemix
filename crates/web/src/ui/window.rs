@@ -2528,7 +2528,17 @@ impl WindowManager {
         });
 
         html! {
-            <div key={id.key()} {class} style={style} ref={self.window_ref(id)} onmousedown={on_focus}>
+            // `data-window` is what the browser tests read to say which windows
+            // are up; see `crate::e2e`. The same string the key is derived from,
+            // because they answer the same question — which window this is.
+            <div
+                key={id.key()}
+                data-window={id.key()}
+                {class}
+                style={style}
+                ref={self.window_ref(id)}
+                onmousedown={on_focus}
+            >
                 <div class="window-title" onmousedown={on_drag_start}>
                     <span class={classes!("icon", id.icon())} aria-hidden="true" />
                     <span class="window-title-text">{self.window_title(id)}</span>
@@ -2923,7 +2933,12 @@ impl WindowManager {
         });
 
         html! {
-            <div key={id.key()} class="window window-minimized" ref={self.window_ref(id)}>
+            <div
+                key={id.key()}
+                data-window={id.key()}
+                class="window window-minimized"
+                ref={self.window_ref(id)}
+            >
                 <div class="window-title" onclick={on_restore} title={self.l10n.text("window-expand")}>
                     <span class={classes!("icon", id.icon())} aria-hidden="true" />
                     <span class="window-title-text">{self.window_title(id)}</span>
@@ -3227,14 +3242,42 @@ impl Component for WindowManager {
                 }
 
                 if should_persist {
-                    // Placed only if it has never been placed. A window that has
-                    // been moved since keeps where it was left.
                     for id in opened {
+                        // Placed only if it has never been placed. A window that
+                        // has been moved since keeps where it was left.
+                        //
+                        // First in its dock rather than last: a window is placed
+                        // at the moment it is asked for, and the dock it lands
+                        // in already holds whatever was asked for before it, so
+                        // appending puts the one thing the hand is reaching for
+                        // furthest from the top and, in a dock that is already
+                        // full, off the bottom of it.
                         if !self.windows.contains_key(&id) {
                             let side = id.default_dock();
                             let docked = self.docked_window_ids(side, Some(id));
-                            let index = docked.len();
-                            dock_window_at(&mut self.windows, side, docked, id, index);
+                            dock_window_at(&mut self.windows, side, docked, id, 0);
+                        }
+
+                        // And it is given the dock to itself. A side dock is one
+                        // column, so a third window opened onto two already
+                        // there is three panels sharing the height and none of
+                        // them tall enough to read; the others stay as titles,
+                        // one press from being back.
+                        //
+                        // The centre is left alone, because it already answers
+                        // this: what is in it takes the whole of the room and
+                        // the windows take turns as tabs, so there is nothing
+                        // for a minimize to win back there.
+                        let Some(&ui) = self.windows.get(&id) else {
+                            continue;
+                        };
+
+                        if ui.floating || ui.dock == DockSide::Center {
+                            continue;
+                        }
+
+                        for other in self.docked_window_ids(ui.dock, Some(id)) {
+                            entry(&mut self.windows, other).minimized = true;
                         }
                     }
 

@@ -14,7 +14,13 @@
 //! object to install, nothing extra to ship to anyone who is not running the
 //! tests, and what a test reads is the same thing devtools shows.
 //!
-//! Nothing else is announced. Waiting for a *response* used to be announced here
+//! Nothing else is *announced*. A window states which window it is on
+//! `data-window` (`ui::window`), but that is a fact about the element rather
+//! than a report from the application: it is written wherever a window is drawn,
+//! by the same identity the render is keyed on, and it says what is on screen at
+//! the moment it is read.
+//!
+//! Waiting for a *response* used to be announced here
 //! too, which put a line of test scaffolding in every request handler in the
 //! application and a string format on every websocket response. The tests retry
 //! their assertions instead, which waits on the result being asserted rather
