@@ -539,6 +539,24 @@ mod tests {
         );
     }
 
+    /// The same as [`run`], with the one channel a mono strip has.
+    fn run_mono(reverb: &mut Reverb, mono: &mut [f32]) {
+        let ctx = Ctx {
+            rate: RATE,
+            frames: mono.len(),
+        };
+
+        let mut blocks = Blocks::new([mono].into_iter());
+
+        reverb.process(
+            &mut blocks,
+            &Aux::default(),
+            &mut Outs::default(),
+            &ctx,
+            &mut Levels::default(),
+        );
+    }
+
     fn peak(block: &[f32]) -> f32 {
         block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))
     }
@@ -732,30 +750,41 @@ mod tests {
         assert_eq!(peak(&right), 0.0);
     }
 
+    /// One channel in, one channel out, and nothing read from a second one that
+    /// is not there.
+    ///
+    /// Driven for as long as the stereo tail test is, and for the same reason:
+    /// fully wet there is no dry signal left to come straight back, and the
+    /// shortest line in the network is `LINE_MS[0]`, 42.1 ms — a little over
+    /// 2000 samples at this rate, four times a 512-frame block. Asserting that
+    /// one such block already carried the tail was asserting that the room has
+    /// no depth, and the reverb was answering correctly with the silence that
+    /// precedes an echo.
     #[test]
     fn a_mono_block_reverberates_without_reading_a_channel_it_does_not_have() {
         let mut reverb = configured(&[(param::MIX, 100.0)]);
 
-        let ctx = Ctx {
-            rate: RATE,
-            frames: 512,
-        };
-
-        let mut mono = vec![0.0f32; 512];
+        let mut mono = vec![0.0f32; 4096];
         mono[0] = 1.0;
+        run_mono(&mut reverb, &mut mono);
 
-        let mut blocks = Blocks::new([mono.as_mut_slice()].into_iter());
+        assert!(mono.iter().all(|s| s.is_finite()), "the first block");
 
-        reverb.process(
-            &mut blocks,
-            &Aux::default(),
-            &mut Outs::default(),
-            &ctx,
-            &mut Levels::default(),
+        // Silence from here on, so anything that arrives is the room answering.
+        let mut tail = Vec::new();
+
+        for _ in 0..4 {
+            let mut mono = vec![0.0f32; 4096];
+            run_mono(&mut reverb, &mut mono);
+
+            assert!(mono.iter().all(|s| s.is_finite()), "a tail block");
+            tail.push(peak(&mono));
+        }
+
+        assert!(
+            tail.iter().any(|peak| *peak > 0.0),
+            "an impulse left no tail behind it: {tail:?}"
         );
-
-        assert!(peak(&mono) > 0.0);
-        assert!(mono.iter().all(|s| s.is_finite()));
     }
 
     #[test]

@@ -1078,10 +1078,21 @@ fn magnitude_color(db: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attack, Ballistics, BallisticsDisplay, FLOOR_DB, Release, Viewport, analyzer_bands,
-        bands_for_width, magnitude_color,
+        Attack, BAND1, BAND2, Ballistics, BallisticsDisplay, FLOOR_DB, Release, Viewport,
+        analyzer_bands, bands_for_width, magnitude_color,
     };
     use api::{PortId, SampleTarget};
+
+    /// How far a tenth of a second moves a value at the rates below.
+    ///
+    /// Worked out from the display rather than written down as decibels. A rate
+    /// is a *time to cross the whole display* (see `ballistics`), so what a
+    /// tenth of a second is worth depends on [`FLOOR_DB`] — and that is a visual
+    /// decision, which has moved before and took these expectations with it.
+    /// Both rates named here happen to be 0.6 s, but they are two different
+    /// settings on two different enums, so they are stated twice.
+    const RELEASE_MEDIUM: f32 = (FLOOR_DB / 0.6 * 0.1) as f32;
+    const ATTACK_SLOW: f32 = (FLOOR_DB / 0.6 * 0.1) as f32;
 
     #[test]
     fn release_falls_at_the_selected_rate() {
@@ -1093,13 +1104,18 @@ mod tests {
             display.apply((target, 0), vec![-30.0], 0.0, ballistics),
             vec![-30.0]
         );
+
+        // A fast attack has no rate at all: it is wherever the level is.
         assert_eq!(
             display.apply((target, 0), vec![-20.0], 0.1, ballistics),
             vec![-20.0]
         );
+
+        // Falling is rated, so a tenth of a second gets one step of the way
+        // towards the level rather than to it.
         assert_eq!(
             display.apply((target, 0), vec![-40.0], 0.1, ballistics),
-            vec![-30.0]
+            vec![-20.0 - RELEASE_MEDIUM]
         );
     }
 
@@ -1113,9 +1129,12 @@ mod tests {
             display.apply((target, 0), vec![-50.0], 0.0, ballistics),
             vec![-50.0]
         );
+
+        // Well short of the level it is climbing towards: a slow attack takes
+        // the whole display in 0.6 s, and this is a tenth of a second of it.
         assert_eq!(
             display.apply((target, 0), vec![-10.0], 0.1, ballistics),
-            vec![-40.0]
+            vec![-50.0 + ATTACK_SLOW]
         );
     }
 
@@ -1130,23 +1149,36 @@ mod tests {
         display.apply((target, 0), vec![-10.0], 0.0, ballistics);
         display.apply((target, 1), vec![-50.0], 0.0, ballistics);
 
+        // Each falls one step from where *it* was, rather than from where the
+        // other one was, which is the whole of what a key is for here.
         assert_eq!(
             display.apply((target, 0), vec![-60.0], 0.1, ballistics),
-            vec![-20.0]
+            vec![-10.0 - RELEASE_MEDIUM]
         );
         assert_eq!(
             display.apply((target, 1), vec![-60.0], 0.1, ballistics),
-            vec![-60.0]
+            vec![-50.0 - RELEASE_MEDIUM]
         );
     }
 
+    /// Written against the thresholds rather than against particular decibels.
+    /// Where the bands sit is a visual decision — it has moved once already,
+    /// which left every line of this test asserting a colour for a level that
+    /// was no longer a threshold or a midpoint of anything.
     #[test]
     fn magnitude_colour_uses_thresholds_and_smooth_transitions() {
-        assert_eq!(magnitude_color(-30.0), "rgb(150, 145, 128)");
-        assert_eq!(magnitude_color(-20.0), "rgb(255, 152, 0)");
-        assert_eq!(magnitude_color(-15.0), "rgb(252, 127, 13)");
-        assert_eq!(magnitude_color(-10.0), "rgb(250, 102, 26)");
+        // The three stops the ramp is built from.
+        assert_eq!(magnitude_color(BAND1), "rgb(45, 137, 255)");
+        assert_eq!(magnitude_color(BAND2), "rgb(255, 152, 0)");
         assert_eq!(magnitude_color(0.0), "rgb(244, 52, 52)");
+
+        // Nothing below the first stop is bluer than blue.
+        assert_eq!(magnitude_color(BAND1 - 10.0), "rgb(45, 137, 255)");
+
+        // And halfway between two stops is the two of them mixed, which is what
+        // "smooth" is being asserted about.
+        assert_eq!(magnitude_color((BAND1 + BAND2) / 2.0), "rgb(150, 145, 128)");
+        assert_eq!(magnitude_color(BAND2 / 2.0), "rgb(250, 102, 26)");
     }
 
     #[test]

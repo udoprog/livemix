@@ -78,9 +78,9 @@
 }
 
 // What the rule reaches, set off from the rule itself by a rule down its left.
-// The heading and the list are two things rather than one, so they are a
-// row-gap apart; the matches under it are one list and are set tight, exactly
-// as a menu's rows are.
+// The heading and what is under it are two things rather than one, so they are
+// a row-gap apart; what is under it is the inspector, narrowed to those matches
+// and bringing its own spacing.
 .rules-matches {
     gap: $padding;
     padding: $padding-sm 0 $padding-sm $padding-lg;
@@ -94,46 +94,3 @@
     @include helped;
 }
 
-.rules-match-list {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-xs;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-// A match reads as one line: what the device is called, then which port of it.
-// A button, because it leads to that port in the inspector — the list of what a
-// rule matched is exactly where you notice you need to read its properties.
-.rules-match {
-    display: flex;
-    gap: $text-gap;
-    width: 100%;
-    padding: $padding-xs $padding-sm;
-    border: 0;
-    border-radius: $border-radius-sm;
-    background: transparent;
-    font-size: $font-size-sm;
-    text-align: left;
-    cursor: pointer;
-
-    &:hover {
-        background: $hover-background-color;
-    }
-
-    &:focus-visible {
-        outline: none;
-
-        @include ring($primary-color);
-    }
-}
-
-.rules-match-node {
-    color: $text-color;
-}
-
-.rules-match-port {
-    font-family: $monospace-font;
-    color: $hint-color;
-}

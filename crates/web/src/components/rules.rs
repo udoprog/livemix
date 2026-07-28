@@ -15,14 +15,16 @@
 //! writing `node.name ~ "^al` to the database and asking the audio backend what
 //! it matches.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use api::{Direction, GlobalId, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
+use api::{Direction, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Inspector;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowId};
@@ -32,9 +34,9 @@ pub(crate) enum Msg {
     SetOpenWindows(OpenWindows),
     /// Narrow this window to one livemix port.
     Filter(PortId),
-    /// Show one graph object in the inspector, which is where a name in the
-    /// match list leads.
-    Inspect(GlobalId),
+    /// A property was pressed in the inline inspector under one rule: narrow
+    /// that rule by it.
+    AddCondition(GraphLinkId, String, String),
     /// Something this component reads moved.
     Changed,
     /// A keystroke in one rule's field. Held as a draft until it is committed,
@@ -134,9 +136,23 @@ impl Component for Rules {
 
                 false
             }
-            Msg::Inspect(id) => {
-                self.open_windows.inspect(id);
-                false
+            Msg::AddCondition(id, key, value) => {
+                // Built as a *rule* and then written out, rather than by
+                // appending ` and …` to the text: the language is what a tree is
+                // written as, so the tree is what is changed and the field is
+                // told what it now says. Quoting, precedence and the flattening
+                // of a run of `and` all come out of that for nothing — where a
+                // string append would have to get each of them right, and would
+                // get `a or b` wrong on the first press.
+                let Some(current) = self.current_rule(id) else {
+                    return false;
+                };
+
+                let narrowed = Rule::all([current, Rule::equals(key, value)]);
+
+                self.drafts.remove(&id);
+                self.global.set_graph_link_rule(id, narrowed);
+                true
             }
             Msg::Changed => {
                 // Let go of a draft once the link is showing what it says, so a
@@ -246,6 +262,25 @@ impl Component for Rules {
 }
 
 impl Rules {
+    /// What a link's rule is *now*: the draft where one is being typed and
+    /// parses, and what the link says otherwise.
+    ///
+    /// The draft first, because the matches shown under it are the draft's and a
+    /// condition is added to the rule somebody is looking at.
+    fn current_rule(&self, id: GraphLinkId) -> Option<Rule> {
+        if let Some(draft) = self.drafts.get(&id)
+            && let Ok(rule) = Rule::parse(draft)
+        {
+            return Some(rule);
+        }
+
+        self.global
+            .graph_links()
+            .borrow()
+            .get(&id)
+            .map(|gl| gl.rule.clone())
+    }
+
     /// The rules on one channel of one port, and the button that adds another.
     fn section(
         &self,
@@ -391,7 +426,7 @@ impl Rules {
                 </div>
 
                 {self.problem(&text, parsed.as_ref().err())}
-                {self.matches(ctx, parsed.as_ref().ok(), direction)}
+                {self.matches(ctx, id, parsed.as_ref().ok(), direction)}
 
                 // Nothing is wired while the switch is off, whatever the rule
                 // says, so it is worth saying outright rather than leaving the
@@ -437,7 +472,13 @@ impl Rules {
     /// The same question the server asks, asked here against the same model, so
     /// a rule that lists nothing here is a rule that will connect nothing —
     /// which is the whole reason to show it while it is being written.
-    fn matches(&self, ctx: &Context<Self>, rule: Option<&Rule>, direction: Direction) -> Html {
+    fn matches(
+        &self,
+        ctx: &Context<Self>,
+        id: GraphLinkId,
+        rule: Option<&Rule>,
+        direction: Direction,
+    ) -> Html {
         let Some(rule) = rule else {
             return Html::default();
         };
@@ -446,7 +487,7 @@ impl Rules {
         let ports = self.global.graph_ports().borrow();
         let wanted = direction.opposite();
 
-        let mut found: Vec<(String, String, GlobalId)> = Vec::new();
+        let mut found = BTreeSet::new();
 
         for port in ports.values() {
             if port.direction != wanted {
@@ -458,32 +499,23 @@ impl Rules {
             };
 
             if rule.is_match(&port.matched(node)) {
-                found.push((node.label(), port.label(), port.id));
+                found.insert(port.id);
             }
         }
 
-        found.sort();
-
         let count = found.len();
 
-        // Each match leads to the object it names. A rule is written by reading
-        // properties, and the list of what it matched is exactly where you
-        // notice that you need to see them.
-        let entries = found.into_iter().map(|(node, port, id)| {
-            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Inspect(id));
+        // The inspector itself, narrowed to what this rule matched. The same
+        // component the window is, so a property read here is the property read
+        // there — and handed a callback, which is what puts a button beside
+        // every one of them.
+        let inspector = (count > 0).then(|| {
+            let on_add = ctx
+                .link()
+                .callback(move |(key, value)| Msg::AddCondition(id, key, value));
 
             html! {
-                <li key={id}>
-                    <button
-                        class="rules-match"
-                        title={self.l10n.text("rules-match-hint")}
-                        data-test="rule-match"
-                        {onclick}
-                    >
-                        <span class="rules-match-node">{node}</span>
-                        <span class="rules-match-port">{port}</span>
-                    </button>
-                </li>
+                <Inspector only={Rc::new(found)} opened={true} {on_add} />
             }
         });
 
@@ -499,7 +531,7 @@ impl Rules {
                         {self.l10n.text("rules-matches-none")}
                     </span>
                 } else {
-                    <ul class="rules-match-list">{for entries}</ul>
+                    {inspector}
                 }
             </div>
         }

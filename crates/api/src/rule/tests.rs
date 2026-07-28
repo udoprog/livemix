@@ -157,6 +157,51 @@ fn several_expressions_join_into_one_rule() {
     );
 }
 
+/// Narrowing a rule by one more condition, which is how a surface offering a
+/// button beside a property does it: build the tree and write it out, never
+/// append ` and …` to the text.
+///
+/// Everything that makes the text right falls out of that — quoting a value with
+/// a quote in it, bracketing a disjunction so the new condition does not bind to
+/// its last branch alone, keeping a run of `and` flat however many times the
+/// button is pressed. An append has to get each of those right separately, and
+/// gets the second one wrong on the very first press.
+#[test]
+fn a_rule_is_narrowed_by_building_it_rather_than_by_appending_to_it() {
+    let narrow = |text: &str, key: &str, value: &str| {
+        Rule::all([parse(text), Rule::equals(key, value)]).to_string()
+    };
+
+    assert_eq!(
+        narrow(r#"node.name = "x""#, "port.name", "capture_FL"),
+        r#"node.name = "x" and port.name = "capture_FL""#
+    );
+
+    // The one an append gets wrong: without the brackets this reads as
+    // `a or (b and c)`, which still matches everything `a` did.
+    assert_eq!(
+        narrow(r#"a = "1" or b = "2""#, "c", "3"),
+        r#"(a = "1" or b = "2") and c = "3""#
+    );
+
+    // A run of conditions stays one flat conjunction, however many are added.
+    let once = narrow(r#"a = "1""#, "b", "2");
+    assert_eq!(
+        narrow(&once, "c", "3"),
+        r#"a = "1" and b = "2" and c = "3""#
+    );
+
+    // Narrowing what matched everything leaves the condition standing alone,
+    // since that is what `true and x` is.
+    assert_eq!(narrow("true", "a", "1"), r#"a = "1""#);
+
+    // And a value is quoted by the writer, whatever is in it.
+    assert_eq!(
+        narrow("true", "node.description", "Bob's \"Mic\""),
+        "node.description = \"Bob's \\\"Mic\\\"\""
+    );
+}
+
 #[test]
 fn strings_carry_what_was_escaped_into_them() {
     let rule = parse(r#"a = "quote \" slash \\ nl \n cr \r tab \t nul \0 u \u{41}""#);

@@ -68,6 +68,68 @@
     font-size: $font-size-sm;
 }
 
+// A table whose rows can be acted on: the action sits in a column of its own at
+// the end, so the values stay in one column whether or not a row carries a
+// button, and a table that grows one does not reflow.
+.data-table.actionable {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+// What that column holds. Dimmed until it is wanted, exactly as a field's help
+// mark is: one sits on every row, and a column of bright buttons would compete
+// with the values they belong to.
+.data-action {
+    grid-column: 3;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 $padding-xs;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: transparent;
+    color: $text-color;
+    cursor: pointer;
+    opacity: 0.4;
+
+    .icon {
+        height: 0.9em;
+    }
+
+    &:hover,
+    &:focus-visible {
+        opacity: 1;
+        background: $hover-background-color;
+    }
+
+    &:focus {
+        outline: none;
+    }
+
+    &:focus-visible {
+        @include ring($primary-color);
+    }
+}
+
+// The way out of a narrowed list to the window that holds all of it. Sits at the
+// end of the row it belongs to, dimmed like the action column and for the same
+// reason.
+.data-elsewhere {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    padding: 0 $padding-xs;
+    border-radius: $border-radius-sm;
+    opacity: 0.4;
+
+    .icon {
+        height: 0.9em;
+    }
+
+    &:hover {
+        opacity: 1;
+        background: $hover-background-color;
+    }
+}
+
 // A row that opens. A button rather than a div with a click handler, so it is
 // reachable and operable from the keyboard for nothing, and `aria-expanded`
 // says which way it is facing without a second source of truth.
