@@ -723,7 +723,7 @@ impl Stream {
         let mut matches = Vec::new();
 
         for port in self.graph_ports.values() {
-            if port.name.as_deref() != Some(port_name) {
+            if port.name() != Some(port_name) {
                 continue;
             }
 
@@ -731,7 +731,7 @@ impl Stream {
                 continue;
             };
 
-            if node.name.as_deref() == Some(node_name) {
+            if node.name() == Some(node_name) {
                 matches.push((port.node, port.id));
             }
         }
@@ -1251,24 +1251,15 @@ impl Stream {
                 }
             }
             consts::INTERFACE_NODE => {
-                let name = registry.props.get(prop::NODE_NAME).map(|s| s.to_owned());
-                let description = registry
-                    .props
-                    .get(prop::NODE_DESCRIPTION)
-                    .map(|s| s.to_owned());
-                let object_path = registry.props.get(prop::OBJECT_PATH).map(|s| s.to_owned());
-
-                if let Some(name) = &name {
-                    self.node_by_name.insert(name.clone(), id);
+                if let Some(name) = registry.props.get(prop::NODE_NAME) {
+                    self.node_by_name.insert(name.to_owned(), id);
                 }
 
                 self.graph_nodes.insert(
                     id,
                     GraphNode {
                         id,
-                        name,
-                        description,
-                        object_path,
+                        props: registry.props.clone(),
                     },
                 );
 
@@ -1282,14 +1273,6 @@ impl Stream {
                     && let Ok(port_id) = str::parse::<PortId>(port_id)
                     && let Ok(direction) = str::parse::<crate::Direction>(direction)
                 {
-                    let name = registry.props.get(prop::PORT_NAME).map(|s| s.to_owned());
-                    let alias = registry.props.get(prop::PORT_ALIAS).map(|s| s.to_owned());
-                    let format_dsp = registry.props.get(prop::FORMAT_DSP).map(|s| s.to_owned());
-                    let audio_channel = registry
-                        .props
-                        .get(prop::AUDIO_CHANNEL)
-                        .map(|s| s.to_owned());
-
                     self.graph_ports.insert(
                         id,
                         GraphPort {
@@ -1297,10 +1280,7 @@ impl Stream {
                             node: node_id,
                             port_index: port_id,
                             direction,
-                            name,
-                            alias,
-                            format_dsp,
-                            audio_channel,
+                            props: registry.props.clone(),
                         },
                     );
 
@@ -1442,7 +1422,7 @@ impl Stream {
 
         // Drop the removed global from the observed graph model.
         if let Some(node) = self.graph_nodes.remove(&id) {
-            if let Some(name) = &node.name
+            if let Some(name) = node.name()
                 && self.node_by_name.get(name) == Some(&id)
             {
                 self.node_by_name.remove(name);

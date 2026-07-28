@@ -32,6 +32,16 @@ cargo build -p livemix --release --features bundle
 The resulting binary serves both the UI and `/ws` on the bind address (default
 `localhost:8140`).
 
+## Documentation
+
+The book lives in [docs/](docs/) and is built with [mdbook]:
+
+```
+mdbook serve docs
+```
+
+[mdbook]: https://rust-lang.github.io/mdBook/
+
 ## Examples
 
 * [capture_sine](crates/livemix/examples/capture_sine.rs) sets up an input port

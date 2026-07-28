@@ -4,15 +4,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use api::{
-    BusId, ChainHost, ConfigKey, DcaId, DcaTarget, GraphLinkId, MeterLevels, PluginId, PortId,
-    SampleTarget, SessionId,
+    BusId, ChainHost, ConfigKey, DcaId, DcaTarget, GlobalId, GraphLinkId, MeterLevels, PluginId,
+    PortId, SampleTarget, SessionId,
 };
 use musli_web::api::{AtomicChannelId, ChannelId};
 use parking_lot::Mutex;
 use system::EventFd;
 use tokio::sync::Notify;
 
-use super::shared::ExternalPort;
 use super::spectra::{SpectraExchange, SpectraFrame};
 use super::{SharedState, shared};
 
@@ -107,10 +106,19 @@ pub enum ClientEvent {
     GraphLinkUpdated(GraphLinkId),
     /// A graph link has been removed.
     GraphLinkRemoved(GraphLinkId),
-    /// An external port was discovered in the graph.
-    ExternalPortDiscovered(ExternalPort),
-    /// An external port disappeared from the graph.
-    ExternalPortRemoved(ExternalPort),
+    /// A node was seen in the graph, or what it says about itself changed.
+    ///
+    /// Carries the node rather than its id, unlike everything that names
+    /// something livemix owns: there is no authoritative copy to look it up in
+    /// afterwards, since by the time this is drained the graph may have moved
+    /// on and the object may be gone.
+    GraphNodeUpdated(api::GraphNode),
+    /// A node left the graph. Every port of it has already been removed.
+    GraphNodeRemoved(GlobalId),
+    /// A port was seen in the graph, or what it says about itself changed.
+    GraphPortUpdated(api::GraphPort),
+    /// A port left the graph.
+    GraphPortRemoved(GlobalId),
     /// The set of live links the backend maintains has changed.
     RuntimeLinksChanged,
     /// A host's plugin chain changed structurally: a plugin added, moved,
@@ -457,8 +465,14 @@ impl SharedClient {
             push(ClientEvent::GraphLinkUpdated(id));
         }
 
-        for port in shared.external_ports().lock().values() {
-            push(ClientEvent::ExternalPortDiscovered(port.clone()));
+        // Nodes before ports, so a client is never handed a port belonging to
+        // something it has not been told about.
+        for node in shared.graph_nodes().lock().values() {
+            push(ClientEvent::GraphNodeUpdated(node.clone()));
+        }
+
+        for port in shared.graph_ports().lock().values() {
+            push(ClientEvent::GraphPortUpdated(port.clone()));
         }
 
         if !shared.runtime_links().lock().is_empty() {

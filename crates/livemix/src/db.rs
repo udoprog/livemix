@@ -975,8 +975,10 @@ impl Db {
                     // The settings go with it through the foreign key's cascade.
                     ops.push(Op::RemovePlugin { host, id });
                 }
-                ClientEvent::ExternalPortDiscovered(_)
-                | ClientEvent::ExternalPortRemoved(_)
+                ClientEvent::GraphNodeUpdated(_)
+                | ClientEvent::GraphNodeRemoved(_)
+                | ClientEvent::GraphPortUpdated(_)
+                | ClientEvent::GraphPortRemoved(_)
                 | ClientEvent::RuntimeLinksChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }

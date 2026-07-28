@@ -1,0 +1,10 @@
+[book]
+title = "livemix"
+description = "A low-latency PipeWire mixer."
+authors = ["John-John Tedro"]
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/udoprog/livemix"
+edit-url-template = "https://github.com/udoprog/livemix/edit/main/docs/{path}"

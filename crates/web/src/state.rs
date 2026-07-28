@@ -9,8 +9,8 @@ use crate::error::{Error, ErrorSink, Message};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
-    DcaId, DcaTarget, Direction, GraphLinkId, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginLevels, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
+    DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
+    PluginKind, PluginLevels, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -732,18 +732,6 @@ pub(crate) struct RuntimeLink {
     pub(crate) active: bool,
 }
 
-/// An external port discovered in the live PipeWire graph.
-#[derive(Debug, Clone)]
-pub(crate) struct ExternalPort {
-    /// The `node.name`; identity used for links and grouping.
-    pub(crate) node_name: String,
-    /// A friendlier display name (`node.description`), if available.
-    pub(crate) node_label: Option<String>,
-    pub(crate) port_name: String,
-    pub(crate) direction: Direction,
-    pub(crate) object_path: Option<String>,
-}
-
 /// One target's latest magnitudes, holding every analyzed channel end to end.
 #[derive(Debug)]
 struct TargetSpectrum {
@@ -1275,7 +1263,12 @@ struct GlobalState {
     clock: RefCell<GlobalClock>,
     autostart: RefCell<GlobalAutostart>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
-    external_ports: RefCell<BTreeMap<(String, String), ExternalPort>>,
+    // What livemix can see of the PipeWire graph, held as it arrived: these
+    // are the server's own observations, so there is nothing for this model to
+    // decide and nothing to restate. Ordered by id, which is the order the
+    // daemon built the graph in.
+    graph_nodes: RefCell<BTreeMap<GlobalId, api::GraphNode>>,
+    graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
     runtime_links: RefCell<Vec<RuntimeLink>>,
     plugins: RefCell<Plugins>,
     /// The socket every request is made over, and with it the channel naming
@@ -1411,7 +1404,8 @@ impl GlobalState {
             clock: RefCell::new(GlobalClock::default()),
             autostart: RefCell::new(GlobalAutostart::default()),
             graph_links: RefCell::new(BTreeMap::new()),
-            external_ports: RefCell::new(BTreeMap::new()),
+            graph_nodes: RefCell::new(BTreeMap::new()),
+            graph_ports: RefCell::new(BTreeMap::new()),
             runtime_links: RefCell::new(Vec::new()),
             plugins: RefCell::new(Plugins::default()),
         }
@@ -3066,8 +3060,13 @@ impl Global {
     }
 
     #[inline]
-    pub(crate) fn external_ports(&self) -> &RefCell<BTreeMap<(String, String), ExternalPort>> {
-        &self.state.external_ports
+    pub(crate) fn graph_nodes(&self) -> &RefCell<BTreeMap<GlobalId, api::GraphNode>> {
+        &self.state.graph_nodes
+    }
+
+    #[inline]
+    pub(crate) fn graph_ports(&self) -> &RefCell<BTreeMap<GlobalId, api::GraphPort>> {
+        &self.state.graph_ports
     }
 
     #[inline]

@@ -178,7 +178,8 @@ impl Component for GraphLinks {
 
         let ports = self.global.ports().borrow();
         let graph_links = self.global.graph_links().borrow();
-        let external_ports = self.global.external_ports().borrow();
+        let graph_nodes = self.global.graph_nodes().borrow();
+        let graph_ports = self.global.graph_ports().borrow();
 
         // (livemix port, external node.name, external port.name) -> link id.
         let mut link_by_key: LinkLookup = HashMap::new();
@@ -222,25 +223,51 @@ impl Component for GraphLinks {
             Direction::Output => Direction::Input,
         };
 
-        let rows = external_ports
-            .values()
-            .filter(|ep| ep.direction == wanted)
-            .map(|ep| {
-                // Prefer the friendlier node.description for display; fall back
-                // to the identity node.name.
-                let display = ep
-                    .node_label
-                    .clone()
-                    .unwrap_or_else(|| ep.node_name.clone());
+        // One row per endpoint a link can *name*, which is a (node.name,
+        // port.name) pair rather than a port: two identical devices share a
+        // node name, a link naming it fans out to both, and drawing them as two
+        // rows would be offering to patch the same link twice.
+        //
+        // Keyed by that pair, so the rows come out grouped by node and in name
+        // order, which is what makes a matrix readable — the model underneath
+        // is in the order the daemon built the graph in.
+        let mut endpoints: BTreeMap<(String, String), ExternalColumn> = BTreeMap::new();
 
-                (
-                    ep.node_name.clone(),
-                    display,
-                    ep.port_name.clone(),
-                    ep.object_path.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
+        for port in graph_ports.values() {
+            if port.direction != wanted {
+                continue;
+            }
+
+            // Every port's node is known: the server sends a node before its
+            // ports and removes it after them.
+            let Some(node) = graph_nodes.get(&port.node) else {
+                continue;
+            };
+
+            // The matrix names its endpoints, so one that has no name cannot
+            // appear in it. It is still in the model, where a rule can match it
+            // on whatever it does carry.
+            let (Some(node_name), Some(port_name)) = (node.name(), port.name()) else {
+                continue;
+            };
+
+            endpoints
+                .entry((node_name.to_owned(), port_name.to_owned()))
+                .or_insert_with(|| {
+                    (
+                        node_name.to_owned(),
+                        // What the node is called, falling back to what it is
+                        // named; identity stays `node.name`.
+                        node.label(),
+                        port_name.to_owned(),
+                        port.object_path()
+                            .or_else(|| node.object_path())
+                            .map(str::to_owned),
+                    )
+                });
+        }
+
+        let rows = endpoints.into_values().collect::<Vec<_>>();
 
         // For outputs the signal leaves livemix towards the external node, so
         // put the external labels on the right; for inputs they stay on the

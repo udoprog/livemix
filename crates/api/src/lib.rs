@@ -35,6 +35,14 @@ pub use self::country::{Country, ParseCountryErr};
 mod locale;
 pub use self::locale::{Locale, ParseLocaleErr};
 
+mod rule;
+pub use self::rule::{
+    InvalidPattern, ParseRuleError, Pattern, Properties, Rule, RuleErrorKind, Span, Union,
+};
+
+mod graph;
+pub use self::graph::{GlobalId, GraphNode, GraphPort, Props};
+
 api::define! {
     pub type UpdateState;
     impl Endpoint for UpdateState {
@@ -3839,19 +3847,15 @@ pub struct RuntimeLinksEvent {
     pub links: Vec<RuntimeLink>,
 }
 
-/// An external PipeWire port has appeared or disappeared in the graph.
+/// An object has left the PipeWire graph.
+///
+/// One shape for nodes and for ports, since the variant that carries it says
+/// which of the two left and there is nothing else to say about a thing that is
+/// no longer there.
 #[derive(Debug, Encode, Decode)]
-pub struct ExternalPortEvent {
-    /// The `node.name` of the external port. Identity used for links.
-    pub node_name: String,
-    /// A friendlier `node.description` for display only, if available.
-    pub node_label: Option<String>,
-    /// The `port.name` of the external port.
-    pub port_name: String,
-    /// The direction of the external port.
-    pub direction: Direction,
-    /// The `object.path` of the external port, if known.
-    pub object_path: Option<String>,
+pub struct GraphObjectRemovedEvent {
+    /// The id the object had.
+    pub id: GlobalId,
 }
 
 /// Message sent when initialy connecting to the server, sending over the state
@@ -3909,10 +3913,20 @@ pub enum StateEvent {
     GraphLinkUpdated(GraphLinkUpdatedEvent),
     /// A graph link has been removed.
     GraphLinkRemoved(GraphLinkRemovedEvent),
-    /// An external port appeared in the PipeWire graph.
-    ExternalPortDiscovered(ExternalPortEvent),
-    /// An external port disappeared from the PipeWire graph.
-    ExternalPortRemoved(ExternalPortEvent),
+    /// A node appeared in the PipeWire graph, or the properties it announced
+    /// have changed. Always precedes the ports that belong to it.
+    #[musli(Text, name = "graph-node-updated")]
+    GraphNodeUpdated(GraphNode),
+    /// A node left the PipeWire graph, after every port of it has.
+    #[musli(Text, name = "graph-node-removed")]
+    GraphNodeRemoved(GraphObjectRemovedEvent),
+    /// A port appeared in the PipeWire graph, or the properties it announced
+    /// have changed. Never arrives before the node that owns it.
+    #[musli(Text, name = "graph-port-updated")]
+    GraphPortUpdated(GraphPort),
+    /// A port left the PipeWire graph.
+    #[musli(Text, name = "graph-port-removed")]
+    GraphPortRemoved(GraphObjectRemovedEvent),
     /// The set of live links the backend maintains has changed.
     RuntimeLinksUpdated(RuntimeLinksEvent),
     /// A plugin has been added or changed.
@@ -3968,8 +3982,10 @@ impl StateEvent {
             StateEvent::TimingsUpdated(_) => "timings-updated",
             StateEvent::GraphLinkUpdated(_) => "graph-link-updated",
             StateEvent::GraphLinkRemoved(_) => "graph-link-removed",
-            StateEvent::ExternalPortDiscovered(_) => "external-port-discovered",
-            StateEvent::ExternalPortRemoved(_) => "external-port-removed",
+            StateEvent::GraphNodeUpdated(_) => "graph-node-updated",
+            StateEvent::GraphNodeRemoved(_) => "graph-node-removed",
+            StateEvent::GraphPortUpdated(_) => "graph-port-updated",
+            StateEvent::GraphPortRemoved(_) => "graph-port-removed",
             StateEvent::RuntimeLinksUpdated(_) => "runtime-links-updated",
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",

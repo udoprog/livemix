@@ -395,26 +395,23 @@ async fn handler(
                         api::GraphLinkRemovedEvent { id },
                     ))?;
                 }
-                ClientEvent::ExternalPortDiscovered(port) => {
-                    server.broadcast(api::StateEvent::ExternalPortDiscovered(
-                        api::ExternalPortEvent {
-                            node_name: port.node_name,
-                            node_label: port.node_label,
-                            port_name: port.port_name,
-                            direction: port.direction,
-                            object_path: port.object_path,
-                        },
+                // The graph is sent on exactly as it was observed: there is no
+                // authoritative copy of it here to look anything up in, and
+                // nothing this layer knows that the browser does not.
+                ClientEvent::GraphNodeUpdated(node) => {
+                    server.broadcast(api::StateEvent::GraphNodeUpdated(node))?;
+                }
+                ClientEvent::GraphNodeRemoved(id) => {
+                    server.broadcast(api::StateEvent::GraphNodeRemoved(
+                        api::GraphObjectRemovedEvent { id },
                     ))?;
                 }
-                ClientEvent::ExternalPortRemoved(port) => {
-                    server.broadcast(api::StateEvent::ExternalPortRemoved(
-                        api::ExternalPortEvent {
-                            node_name: port.node_name,
-                            node_label: port.node_label,
-                            port_name: port.port_name,
-                            direction: port.direction,
-                            object_path: port.object_path,
-                        },
+                ClientEvent::GraphPortUpdated(port) => {
+                    server.broadcast(api::StateEvent::GraphPortUpdated(port))?;
+                }
+                ClientEvent::GraphPortRemoved(id) => {
+                    server.broadcast(api::StateEvent::GraphPortRemoved(
+                        api::GraphObjectRemovedEvent { id },
                     ))?;
                 }
                 ClientEvent::RuntimeLinksChanged => {

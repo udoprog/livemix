@@ -61,7 +61,7 @@ impl Prop {
     }
 
     /// Get the string of the property.
-    pub(crate) const fn as_str(&self) -> &str {
+    pub const fn as_str(&self) -> &str {
         &self.0
     }
 }

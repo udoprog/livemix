@@ -7,8 +7,8 @@ use ::client::GraphSettings;
 use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
-    DcaId, DcaTarget, Direction, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
+    DcaId, DcaTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
+    PluginId, PluginKind, Polarity, PortId, SampleTarget, SessionId, Sidechain, Style,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
@@ -205,7 +205,8 @@ impl Shared {
                         .unwrap_or_default(),
                 ),
                 graph_links: Mutex::new(graph_links),
-                external_ports: Mutex::new(BTreeMap::new()),
+                graph_nodes: Mutex::new(BTreeMap::new()),
+                graph_ports: Mutex::new(BTreeMap::new()),
                 runtime_links: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
@@ -362,10 +363,16 @@ impl<'a> SharedState<'a> {
         &self.inner.graph_links
     }
 
-    /// Get the live set of external ports discovered in the graph.
+    /// Get the nodes livemix has seen in the graph.
     #[inline]
-    pub(crate) fn external_ports(&self) -> &Mutex<BTreeMap<ExternalPortKey, ExternalPort>> {
-        &self.inner.external_ports
+    pub(crate) fn graph_nodes(&self) -> &Mutex<BTreeMap<GlobalId, api::GraphNode>> {
+        &self.inner.graph_nodes
+    }
+
+    /// Get the ports livemix has seen in the graph.
+    #[inline]
+    pub(crate) fn graph_ports(&self) -> &Mutex<BTreeMap<GlobalId, api::GraphPort>> {
+        &self.inner.graph_ports
     }
 
     /// Get the live set of links the backend maintains.
@@ -2175,31 +2182,51 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Record that an external port was discovered in the graph.
-    pub(crate) fn upsert_external_port(&self, port: ExternalPort) {
-        let key = (port.node_name.clone(), port.port_name.clone());
-
+    /// Record a node seen in the graph.
+    ///
+    /// A node is announced before any of its ports, and nothing is said twice:
+    /// the reconcile pass hands over what it saw, and an object whose properties
+    /// have not moved is not re-reported.
+    pub(crate) fn upsert_graph_node(&self, node: api::GraphNode) {
         {
-            let mut external_ports = self.inner.external_ports.lock();
+            let mut graph_nodes = self.inner.graph_nodes.lock();
 
-            if external_ports.get(&key) == Some(&port) {
+            if graph_nodes.get(&node.id) == Some(&node) {
                 return;
             }
 
-            external_ports.insert(key, port.clone());
+            graph_nodes.insert(node.id, node.clone());
         }
 
-        self.notify(ClientEvent::ExternalPortDiscovered(port));
+        self.notify(ClientEvent::GraphNodeUpdated(node));
     }
 
-    /// Record that an external port disappeared from the graph.
-    pub(crate) fn remove_external_port(&self, node_name: &str, port_name: &str) {
-        let key = (node_name.to_owned(), port_name.to_owned());
+    /// Record that a node left the graph. Its ports are removed first.
+    pub(crate) fn remove_graph_node(&self, id: GlobalId) {
+        if self.inner.graph_nodes.lock().remove(&id).is_some() {
+            self.notify(ClientEvent::GraphNodeRemoved(id));
+        }
+    }
 
-        let removed = self.inner.external_ports.lock().remove(&key);
+    /// Record a port seen in the graph. Its node is announced first.
+    pub(crate) fn upsert_graph_port(&self, port: api::GraphPort) {
+        {
+            let mut graph_ports = self.inner.graph_ports.lock();
 
-        if let Some(port) = removed {
-            self.notify(ClientEvent::ExternalPortRemoved(port));
+            if graph_ports.get(&port.id) == Some(&port) {
+                return;
+            }
+
+            graph_ports.insert(port.id, port.clone());
+        }
+
+        self.notify(ClientEvent::GraphPortUpdated(port));
+    }
+
+    /// Record that a port left the graph.
+    pub(crate) fn remove_graph_port(&self, id: GlobalId) {
+        if self.inner.graph_ports.lock().remove(&id).is_some() {
+            self.notify(ClientEvent::GraphPortRemoved(id));
         }
     }
 }
@@ -2248,9 +2275,15 @@ pub(super) struct Inner {
     // Control groups.
     // Persistent links to external PipeWire ports.
     graph_links: Mutex<HashMap<GraphLinkId, GraphLink>>,
-    // Live, non-persisted set of external ports discovered in the graph,
-    // keyed by (node.name, port.name).
-    external_ports: Mutex<BTreeMap<ExternalPortKey, ExternalPort>>,
+    // Live, non-persisted model of the PipeWire graph around us, exactly as it
+    // is sent on: these are observations, so there is nothing for a load-time
+    // form to convert and nothing for this layer to add.
+    //
+    // Ordered by id so a fresh client is told about the graph in the order the
+    // daemon built it, and so two runs of the same reconcile produce the same
+    // sequence of events.
+    graph_nodes: Mutex<BTreeMap<GlobalId, api::GraphNode>>,
+    graph_ports: Mutex<BTreeMap<GlobalId, api::GraphPort>>,
     // Live, non-persisted set of links the backend currently maintains.
     runtime_links: Mutex<Vec<RuntimeLink>>,
     // Plugin chains, keyed by what they are attached to. Each host's chain is
@@ -3474,9 +3507,6 @@ pub(crate) struct GraphLink {
     pub(crate) enabled: bool,
 }
 
-/// The key identifying an external port: (`node.name`, `port.name`).
-pub(crate) type ExternalPortKey = (String, String);
-
 /// A live PipeWire link the backend maintains for a graph link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RuntimeLink {
@@ -3488,22 +3518,6 @@ pub(crate) struct RuntimeLink {
     pub(crate) node_label: Option<String>,
     /// Whether the link is bound and active (vs. pending).
     pub(crate) active: bool,
-}
-
-/// A port belonging to an external node, discovered in the live graph.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExternalPort {
-    /// The `node.name` of the port's node. This is the identity used for links.
-    pub(crate) node_name: String,
-    /// A friendlier `node.description` for display only, if the node has one.
-    /// Never used for matching or link creation.
-    pub(crate) node_label: Option<String>,
-    /// The `port.name` of the port.
-    pub(crate) port_name: String,
-    /// The direction of the port.
-    pub(crate) direction: Direction,
-    /// The `object.path` of the port, if known.
-    pub(crate) object_path: Option<String>,
 }
 
 /// What is known about the graph clock, beyond what the last cycle saw.

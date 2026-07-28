@@ -1,0 +1,252 @@
+# Port matching
+
+A graph link names *what to connect to*, and what it names has to outlive the
+port it was written against. An interface that is unplugged and plugged back in
+is a new node with new identifiers; an application restarted is a new node
+again. The only thing that survives is what an object says about itself — its
+PipeWire properties.
+
+A **rule** is a boolean expression over those properties. It is stored as JSON,
+because it is a tree, and it is *written* in a small language, because a tree of
+JSON is not something anyone wants to type:
+
+```text
+node.name = "Firefox" and port.name ~ "^output_"
+```
+
+A rule is matched against the properties of a port **and** of the node that owns
+it, taken together, so a rule can name the application and the channel in one
+breath.
+
+## Where the properties come from
+
+livemix keeps a model of the graph around it — every node, every port, and the
+whole property set each of them announced itself with — and sends that model on
+to every browser connected to it, node before port, as the graph changes. So the
+surface a rule is written on can answer, on each keystroke, which ports the rule
+currently matches.
+
+Two things are left out of that model, and only two. livemix's own ports, since
+those are the strips being patched rather than something to patch them to; and
+anything that is not audio, since livemix mixes audio and a MIDI port offered in
+a patchbay is one that can be named and then never linked. Everything else is
+carried whole: which keys turn out to be worth naming is the user's business,
+not the server's.
+
+## Comparisons
+
+| Written | Matches when |
+| --- | --- |
+| `key = "value"` | the property is present and is exactly `value` |
+| `key != "value"` | it is not — including when the property is absent |
+| `key ~ "pattern"` | the property is present and the pattern is found in it |
+| `key !~ "pattern"` | it is not — including when the property is absent |
+| `key is set` | the property is present, whatever it says |
+| `key is unset` | the property is absent |
+
+`==` is accepted for `=`, and `is not set` for `is unset`. They are the same
+comparison, and the rule is written back in the first spelling.
+
+## Combining
+
+`and`, `or` and `not`, in the usual precedence: `not` binds tightest, then
+`and`, then `or`. Parentheses group.
+
+```text
+node.name = "Firefox" and (port.name = "output_FL" or port.name = "output_FR")
+```
+
+`&&`, `||` and `!` are accepted as `and`, `or` and `not`, and keywords may be
+written in any case (`AND` is `and`). A property that happens to be spelled like
+a keyword is written in quotes: `"is" = "1"`.
+
+There are two constants. `true` matches everything and `false` matches nothing;
+they are what an empty conjunction and an empty disjunction mean, and they are
+worth having so that a rule can say either without a placeholder comparison.
+
+An empty rule is not one of them: text with no rule in it does not parse, since
+a link with nothing said about it would match the entire graph.
+
+## Absent properties
+
+A property that is not there is not an empty one, and every denial is exactly
+the negation of the thing it denies:
+
+```text
+media.class = ""        # false — there is no media.class to be empty
+media.class != "Audio"  # true  — it is certainly not "Audio"
+media.class is set      # false
+```
+
+That is what makes `not` distribute the way a reader expects, and it is why
+`is set` exists. A rule that means *has a class, and it is not Audio* says so:
+
+```text
+media.class is set and media.class != "Audio"
+```
+
+## Strings
+
+Values are always quoted. Either `"` or `'` opens a string and they mean the
+same thing, so a value holding one kind of quote can be written with the other
+and nothing escaped:
+
+```text
+node.description = 'Bob"s microphone'
+```
+
+The escapes are `\\`, `\"`, `\'`, `\n`, `\r`, `\t`, `\0`, and `\u{7f}` for a
+codepoint. Anything else after a backslash is an error rather than a literal
+backslash, so a Windows-style path or a regular expression full of `\d` is
+written with each backslash doubled.
+
+A rule is always written back with double quotes, and only the characters that
+have to be escaped are.
+
+## Property names
+
+A property is written bare when it reads as one word: a letter or `_` followed
+by letters, digits, `_`, `.`, `-` or `:`. That covers every PipeWire key.
+Anything else — a key with a space in it, or one spelled like a keyword — is
+written in quotes, exactly like a value:
+
+```text
+"weird key" = "1"
+```
+
+## Regular expressions
+
+Patterns are [`regex-lite`] regular expressions, which is the syntax of the
+`regex` crate without its Unicode tables: `\d`, `\w` and `\s` are ASCII, and
+`\p{...}` classes are not available. There are no backreferences and no
+lookaround, as in every finite-automaton engine.
+
+A pattern is **unanchored**, so `port.name ~ "capture"` matches
+`capture_FL`. Use `^` and `$` for a whole-value match.
+
+```text
+port.name ~ "^capture_(FL|FR)$"
+```
+
+A pattern is compiled as the rule is parsed, so one that does not compile is an
+error at the pattern, not a rule that quietly matches nothing.
+
+[`regex-lite`]: https://docs.rs/regex-lite
+
+## The canonical form
+
+A rule read and written back is not the text that was typed but the text for the
+tree it made, and the two differ in exactly the ways that carry no meaning:
+
+| Typed | Written back |
+| --- | --- |
+| `a == "1"` | `a = "1"` |
+| `not a = "1"` | `a != "1"` |
+| `a is not set` | `a is unset` |
+| `a is not unset` | `a is set` |
+| `a = "1" && b = "2"` | `a = "1" and b = "2"` |
+| `(a = "1" and b = "2") and c = "3"` | `a = "1" and b = "2" and c = "3"` |
+| `(a = "1" and b = "2") or c = "3"` | `a = "1" and b = "2" or c = "3"` |
+| `a = 'say "hi"'` | `a = "say \"hi\""` |
+
+Parentheses survive only where they change the reading:
+
+```text
+(a = "1" or b = "2") and c = "3"
+```
+
+Writing a rule out and reading it back is the identity, in both directions. That
+is what makes the language safe to use as an editing surface for something
+stored as a tree.
+
+## The stored form
+
+Rules are stored as JSON, one object per node, tagged by `type`:
+
+| `type` | Fields | Written |
+| --- | --- | --- |
+| `all` | `rules` | `a and b` |
+| `any` | `rules` | `a or b` |
+| `not` | `rule` | `not a` |
+| `eq` | `property`, `value` | `a = "1"` |
+| `match` | `property`, `pattern` | `a ~ "1"` |
+| `set` | `property` | `a is set` |
+
+There are no separate nodes for `!=`, `!~` or `is unset`: each is a `not` around
+the thing it denies, which is what they mean, and the compact spelling is the
+one they are written back in.
+
+`rules` is omitted when it is empty, so `{"type":"all"}` is `true` and
+`{"type":"any"}` is `false`.
+
+```json
+{
+  "type": "all",
+  "rules": [
+    { "type": "eq", "property": "node.name", "value": "Firefox" },
+    {
+      "type": "not",
+      "rule": { "type": "match", "property": "port.name", "pattern": "^monitor_" }
+    }
+  ]
+}
+```
+
+A stored tree is normalized as it is read: a group holding one rule *is* that
+rule, nested groups of the same kind are flattened, and a double negation
+collapses. So there is one tree for one rule however the JSON was written, and
+everything downstream — comparison, and writing the rule out as text — has one
+shape to deal with.
+
+## Errors
+
+A parse failure names the byte range of the text it is about, so a surface
+parsing a rule on each keystroke can underline the part that is wrong rather
+than reporting that the line is:
+
+```text
+node.name ~ "(unclosed"
+            ^^^^^^^^^^^ invalid regular expression: unclosed group
+```
+
+An error at the end of the input — a rule that stops after `and`, an unclosed
+parenthesis — carries an empty range at the place the next thing was expected.
+
+## Useful properties
+
+PipeWire publishes far more than this, and `pw-dump` is how to see what a
+particular object actually carries. The ones worth naming in a rule are usually:
+
+| Property | On | Example |
+| --- | --- | --- |
+| `node.name` | node | `alsa_output.pci-0000_00_1f.3.analog-stereo` |
+| `node.description` | node | `Built-in Audio Analog Stereo` |
+| `node.nick` | node | `Built-in Audio` |
+| `media.class` | node | `Audio/Sink`, `Stream/Output/Audio` |
+| `application.name` | node | `Firefox` |
+| `object.path` | node | `alsa:pcm:0:front:0:playback` |
+| `device.description` | node | `Built-in Audio` |
+| `port.name` | port | `playback_FL`, `capture_1` |
+| `port.alias` | port | `Built-in Audio:playback_FL` |
+| `port.id` | port | `0` |
+| `audio.channel` | port | `FL`, `FR`, `MONO` |
+| `format.dsp` | port | `32 bit float mono audio` |
+
+## Examples
+
+```text
+# One device, both channels of it.
+node.name = "alsa_output.pci-0000_00_1f.3.analog-stereo"
+
+# Every browser stream, whichever process it belongs to this time.
+application.name ~ "^(Firefox|Chromium)$" and media.class = "Stream/Output/Audio"
+
+# The left channel of anything that has one.
+audio.channel = "FL"
+
+# A device whose ports are numbered differently between sessions.
+node.description = "Scarlett 2i2" and port.name ~ "^capture_[0-9]+$"
+
+# Everything from one application except what it monitors.
+application.name = "Ardour" and port.name !~ "^monitor_"
+```

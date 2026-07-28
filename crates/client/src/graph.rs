@@ -1,7 +1,7 @@
 //! Model of the live PipeWire graph as observed through the registry, plus the
 //! identifier for link objects created by this client.
 
-use alloc::string::String;
+use protocol::{Properties, prop};
 
 use crate::{Direction, GlobalId, PortId};
 
@@ -38,23 +38,51 @@ impl core::fmt::Debug for GraphLinkObjectId {
 }
 
 /// An external node observed in the PipeWire graph.
+///
+/// The properties are kept whole rather than being read into the handful of
+/// keys this crate happens to name: what a caller wants to match a node on is
+/// the caller's business, and a model that keeps only what it understood is one
+/// that has to be extended every time somebody asks a new question of it. The
+/// accessors below are the keys *this* crate acts on.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct GraphNode {
     /// The global id of the node.
     pub id: GlobalId,
-    /// The `node.name` property, if present.
-    pub name: Option<String>,
-    /// The `node.description` property, if present.
-    pub description: Option<String>,
+    /// Every property the registry announced this node with.
+    pub props: Properties,
+}
+
+impl GraphNode {
+    /// The `node.name` property, which is what a link names a node by.
+    #[inline]
+    pub fn name(&self) -> Option<&str> {
+        self.props.get(prop::NODE_NAME)
+    }
+
+    /// The `node.description` property, which is what a node is *called* as
+    /// opposed to what it is named.
+    #[inline]
+    pub fn description(&self) -> Option<&str> {
+        self.props.get(prop::NODE_DESCRIPTION)
+    }
+
     /// The `object.path` property, if present.
-    pub object_path: Option<String>,
+    #[inline]
+    pub fn object_path(&self) -> Option<&str> {
+        self.props.get(prop::OBJECT_PATH)
+    }
 }
 
 /// A port observed in the PipeWire graph.
 ///
 /// This covers both external ports and the ports belonging to our own
 /// client-nodes (once the server has echoed them back through the registry).
+///
+/// Its properties are kept whole for the reason [`GraphNode`]'s are. What is
+/// held beside them is what the port is *placed* by — which node owns it, which
+/// way it faces — since those are read back out of the graph rather than asked
+/// about a port in isolation.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct GraphPort {
@@ -66,25 +94,35 @@ pub struct GraphPort {
     pub port_index: PortId,
     /// The direction of the port.
     pub direction: Direction,
-    /// The `port.name` property, if present.
-    pub name: Option<String>,
-    /// The `port.alias` property, if present.
-    pub alias: Option<String>,
-    /// The `format.dsp` property (e.g. `"32 bit float mono audio"`), if present.
-    /// Distinguishes audio ports from MIDI/other media.
-    pub format_dsp: Option<String>,
-    /// The `audio.channel` property (e.g. `"FL"`), if present. Only audio ports
-    /// carry this.
-    pub audio_channel: Option<String>,
+    /// Every property the registry announced this port with.
+    pub props: Properties,
 }
 
 impl GraphPort {
+    /// The `port.name` property, which is what a link names a port by.
+    #[inline]
+    pub fn name(&self) -> Option<&str> {
+        self.props.get(prop::PORT_NAME)
+    }
+
+    /// The `port.alias` property, if present.
+    #[inline]
+    pub fn alias(&self) -> Option<&str> {
+        self.props.get(prop::PORT_ALIAS)
+    }
+
+    /// The `audio.channel` property (e.g. `"FL"`), which only audio ports carry.
+    #[inline]
+    pub fn audio_channel(&self) -> Option<&str> {
+        self.props.get(prop::AUDIO_CHANNEL)
+    }
+
     /// Whether this is an audio port, as opposed to MIDI/video/control.
     #[inline]
     pub fn is_audio(&self) -> bool {
-        self.format_dsp
-            .as_deref()
+        self.props
+            .get(prop::FORMAT_DSP)
             .is_some_and(|f| f.contains("audio"))
-            || self.audio_channel.is_some()
+            || self.audio_channel().is_some()
     }
 }

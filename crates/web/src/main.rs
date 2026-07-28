@@ -131,8 +131,10 @@ impl Changed {
             | api::StateEvent::SessionsPresence(..) => Changed::Sessions,
             api::StateEvent::GraphLinkUpdated(..)
             | api::StateEvent::GraphLinkRemoved(..)
-            | api::StateEvent::ExternalPortDiscovered(..)
-            | api::StateEvent::ExternalPortRemoved(..)
+            | api::StateEvent::GraphNodeUpdated(..)
+            | api::StateEvent::GraphNodeRemoved(..)
+            | api::StateEvent::GraphPortUpdated(..)
+            | api::StateEvent::GraphPortRemoved(..)
             | api::StateEvent::RuntimeLinksUpdated(..) => Changed::Graph,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
@@ -481,7 +483,8 @@ impl Component for App {
                         self.global.ports().borrow_mut().clear();
                         self.global.dcas().borrow_mut().clear();
                         self.global.graph_links().borrow_mut().clear();
-                        self.global.external_ports().borrow_mut().clear();
+                        self.global.graph_nodes().borrow_mut().clear();
+                        self.global.graph_ports().borrow_mut().clear();
                         self.global.runtime_links().borrow_mut().clear();
                         self.global.plugins().borrow_mut().clear();
                         // Hosts are re-announced after a reconnect. Do not
@@ -1068,33 +1071,21 @@ impl Component for App {
                     api::StateEvent::GraphLinkRemoved(api::GraphLinkRemovedEvent { id }) => {
                         self.global.graph_links().borrow_mut().remove(&id);
                     }
-                    api::StateEvent::ExternalPortDiscovered(api::ExternalPortEvent {
-                        node_name,
-                        node_label,
-                        port_name,
-                        direction,
-                        object_path,
-                    }) => {
-                        self.global.external_ports().borrow_mut().insert(
-                            (node_name.clone(), port_name.clone()),
-                            state::ExternalPort {
-                                node_name,
-                                node_label,
-                                port_name,
-                                direction,
-                                object_path,
-                            },
-                        );
+                    // The graph is the server's observation of PipeWire, so it
+                    // is stored exactly as it arrives. A node always precedes
+                    // its ports and outlives them, which is what lets anything
+                    // drawing a port look its node up unconditionally.
+                    api::StateEvent::GraphNodeUpdated(node) => {
+                        self.global.graph_nodes().borrow_mut().insert(node.id, node);
                     }
-                    api::StateEvent::ExternalPortRemoved(api::ExternalPortEvent {
-                        node_name,
-                        port_name,
-                        ..
-                    }) => {
-                        self.global
-                            .external_ports()
-                            .borrow_mut()
-                            .remove(&(node_name, port_name));
+                    api::StateEvent::GraphNodeRemoved(api::GraphObjectRemovedEvent { id }) => {
+                        self.global.graph_nodes().borrow_mut().remove(&id);
+                    }
+                    api::StateEvent::GraphPortUpdated(port) => {
+                        self.global.graph_ports().borrow_mut().insert(port.id, port);
+                    }
+                    api::StateEvent::GraphPortRemoved(api::GraphObjectRemovedEvent { id }) => {
+                        self.global.graph_ports().borrow_mut().remove(&id);
                     }
                     api::StateEvent::RuntimeLinksUpdated(api::RuntimeLinksEvent { links }) => {
                         *self.global.runtime_links().borrow_mut() = links

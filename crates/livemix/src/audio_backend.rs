@@ -33,7 +33,7 @@ use crate::mixer::{
     Scratch, Transport, entry,
 };
 use crate::plugins::{ConfigKey, Inserts};
-use crate::shared::{AtomicState, ClientEvent, ExternalPort, RuntimeLink, Timings};
+use crate::shared::{AtomicState, ClientEvent, RuntimeLink, Timings};
 
 const WANTED_BUFFER_SAMPLES: u32 = 128;
 const WANTED_DEFAULT_RATE: u32 = 48000;
@@ -575,8 +575,10 @@ pub(crate) struct GraphLinkReconciler {
     /// Reverse index from a created link's local handle to (desired link,
     /// external port global) so bind/removal events can be applied.
     by_object: HashMap<GraphLinkObjectId, (GraphLinkId, GlobalId)>,
-    /// Last external-port snapshot pushed to shared state (for the UI browser).
-    external_seen: BTreeMap<(String, String), ExternalPort>,
+    /// Last graph snapshot pushed to shared state, which is what a reconcile
+    /// pass diffs against so an unmoved graph produces no events at all.
+    nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
+    ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     /// Last live-link snapshot pushed to shared state (for the UI detail view).
     runtime_seen: Vec<RuntimeLink>,
     /// Set when the desired set or the graph model changed; drives a coalesced
@@ -1260,8 +1262,10 @@ impl Bridge {
 
                     self.graph.dirty = true;
                 }
-                ClientEvent::ExternalPortDiscovered(_)
-                | ClientEvent::ExternalPortRemoved(_)
+                ClientEvent::GraphNodeUpdated(_)
+                | ClientEvent::GraphNodeRemoved(_)
+                | ClientEvent::GraphPortUpdated(_)
+                | ClientEvent::GraphPortRemoved(_)
                 | ClientEvent::RuntimeLinksChanged => {
                     // Produced by this backend from the graph model; ignore the
                     // echo.
@@ -1407,7 +1411,7 @@ impl Bridge {
         };
 
         self.reconcile_graph_links(node_id, our_node_global, stream)?;
-        self.reconcile_external_ports(client, our_node_global, stream);
+        self.publish_graph(client, our_node_global, stream);
         self.publish_runtime_links(client, stream);
         Ok(())
     }
@@ -1424,7 +1428,10 @@ impl Bridge {
                 let (node_id, node_label) = match stream.graph_port(ext_port_global) {
                     Some(port) => {
                         let node = stream.graph_node(port.node);
-                        (port.node.get(), node.and_then(|n| n.description.clone()))
+                        (
+                            port.node.get(),
+                            node.and_then(|n| n.description().map(str::to_owned)),
+                        )
                     }
                     None => continue,
                 };
@@ -1559,74 +1566,98 @@ impl Bridge {
         Ok(())
     }
 
-    /// Push the current set of external ports into shared state so the web UI
-    /// can browse them. Diffs against the last snapshot to emit minimal deltas.
-    fn reconcile_external_ports(
-        &mut self,
-        client: &SharedClient,
-        our_node_global: GlobalId,
-        stream: &Stream,
-    ) {
-        let mut nodes: HashMap<GlobalId, &client::GraphNode> = HashMap::new();
+    /// Push what livemix can see of the graph into shared state, so that every
+    /// browser has the same model of it. Diffs against the last snapshot so a
+    /// graph that has not moved produces nothing.
+    ///
+    /// Two filters, and they are the only two. Our own node is left out — its
+    /// ports are livemix's own strips, and offering them here would be offering
+    /// to link livemix to itself — and so is anything that is not audio, since
+    /// a MIDI port shown in a patchbay is one that can be named in a rule and
+    /// then never linked. Everything that survives both is reported *whole*:
+    /// which properties matter is the rule's business, not this pass's.
+    fn publish_graph(&mut self, client: &SharedClient, our_node_global: GlobalId, stream: &Stream) {
+        let mut seen: HashMap<GlobalId, &client::GraphNode> = HashMap::new();
 
         for node in stream.graph_nodes() {
-            nodes.insert(node.id, node);
+            seen.insert(node.id, node);
         }
 
-        let mut current: BTreeMap<(String, String), ExternalPort> = BTreeMap::new();
+        let mut nodes: BTreeMap<api::GlobalId, api::GraphNode> = BTreeMap::new();
+        let mut ports: BTreeMap<api::GlobalId, api::GraphPort> = BTreeMap::new();
 
         for port in stream.graph_ports() {
-            if port.node == our_node_global {
-                // Skip our own ports.
+            if port.node == our_node_global || !port.is_audio() {
                 continue;
             }
 
-            // livemix only handles audio; hide MIDI/video/control ports so they
-            // can neither be shown nor (mis)linked.
-            if !port.is_audio() {
-                continue;
-            }
-
-            let Some(node) = nodes.get(&port.node) else {
+            // A port whose node has not been announced yet is one nothing can
+            // be said about: it is named as a channel of a device, and half of
+            // that is missing. The next graph change brings it back.
+            let Some(node) = seen.get(&port.node) else {
                 continue;
             };
 
-            let Some(node_name) = &node.name else {
-                continue;
-            };
+            let node_id = api::GlobalId::new(node.id.get());
 
-            let Some(port_name) = &port.name else {
-                continue;
-            };
+            nodes.entry(node_id).or_insert_with(|| api::GraphNode {
+                id: node_id,
+                props: props(&node.props),
+            });
 
-            let ep = ExternalPort {
-                node_name: node_name.clone(),
-                // Display-only friendlier name; identity stays `node.name`.
-                node_label: node.description.clone(),
-                port_name: port_name.clone(),
-                direction: client_direction(port.direction),
-                object_path: node.object_path.clone(),
-            };
+            let id = api::GlobalId::new(port.id.get());
 
-            current.insert((ep.node_name.clone(), ep.port_name.clone()), ep);
+            ports.insert(
+                id,
+                api::GraphPort {
+                    id,
+                    node: node_id,
+                    direction: client_direction(port.direction),
+                    props: props(&port.props),
+                },
+            );
         }
 
         let shared = client.shared();
 
-        for (key, ep) in &current {
-            if self.graph.external_seen.get(key) != Some(ep) {
-                shared.upsert_external_port(ep.clone());
+        // Nodes arrive before the ports that belong to them, and leave after
+        // them, so nothing downstream ever holds a port whose node it has not
+        // been told about.
+        for (id, node) in &nodes {
+            if self.graph.nodes_seen.get(id) != Some(node) {
+                shared.upsert_graph_node(node.clone());
             }
         }
 
-        for key in self.graph.external_seen.keys() {
-            if !current.contains_key(key) {
-                shared.remove_external_port(&key.0, &key.1);
+        for (id, port) in &ports {
+            if self.graph.ports_seen.get(id) != Some(port) {
+                shared.upsert_graph_port(port.clone());
             }
         }
 
-        self.graph.external_seen = current;
+        for &id in self.graph.ports_seen.keys() {
+            if !ports.contains_key(&id) {
+                shared.remove_graph_port(id);
+            }
+        }
+
+        for &id in self.graph.nodes_seen.keys() {
+            if !nodes.contains_key(&id) {
+                shared.remove_graph_node(id);
+            }
+        }
+
+        self.graph.nodes_seen = nodes;
+        self.graph.ports_seen = ports;
     }
+}
+
+/// Copy what an object announced itself with onto the wire.
+fn props(props: &Properties) -> api::Props {
+    props
+        .iter()
+        .map(|(key, value)| (key.as_str(), value))
+        .collect()
 }
 
 /// Convert a client-library direction into the api direction.
