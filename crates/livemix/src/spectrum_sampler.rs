@@ -118,6 +118,28 @@ impl SpectrumSampler {
             }
         }
 
+        {
+            // A plugin is only ever read by a view that named it — there is no
+            // persistent toggle for one, the way a strip has its own RTA switch
+            // — so the wanted set is the whole of the question. Its entry is
+            // keyed at `Insertion::Unknown`, which is what `SampleTarget::tap`
+            // answers for a plugin: one output, so no point to choose between.
+            let plugins = state.plugins().lock();
+
+            for (&host, chain) in plugins.iter() {
+                for p in chain.iter() {
+                    let target = SampleTarget::Plugin { host, id: p.id };
+
+                    if !requested.contains_key(&target) {
+                        continue;
+                    }
+
+                    self.frame
+                        .push_cell(target, target.tap(Insertion::Unknown), &p.spectrum);
+                }
+            }
+        }
+
         // Nothing is being analyzed; skip the broadcast entirely.
         if self.frame.is_empty() {
             return Ok(());

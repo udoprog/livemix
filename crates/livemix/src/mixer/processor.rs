@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use anyhow::{Result, bail};
-use api::{BusId as ApiBusId, Direction, Insertion, SampleTarget};
+use api::{BusId as ApiBusId, ChainHost, Direction, Insertion, SampleTarget};
 
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
@@ -184,7 +184,9 @@ fn finish_output(
     // The pre-fader chain runs over the finished mix.
     if inserts.pre.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-        inserts.pre.process(&mut blocks, sidechains, ctx, bypass);
+        inserts
+            .pre
+            .process(&mut blocks, sidechains, ctx, bypass, spectrum);
     }
 
     tap(analysis, channels, Insertion::PreFaderEffects);
@@ -214,7 +216,9 @@ fn finish_output(
     // placed here governs what actually leaves.
     if inserts.post.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-        inserts.post.process(&mut blocks, sidechains, ctx, bypass);
+        inserts
+            .post
+            .process(&mut blocks, sidechains, ctx, bypass, spectrum);
     }
 
     tap(analysis, channels, Insertion::PostFaderEffects);
@@ -750,7 +754,9 @@ impl Processor {
                 *dry_ready = true;
 
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.pre.process(&mut blocks, sidechains, &ctx, bypass);
+                inserts
+                    .pre
+                    .process(&mut blocks, sidechains, &ctx, bypass, spectrum);
             }
 
             // The input fader is otherwise never written into a block. It is
@@ -774,7 +780,7 @@ impl Processor {
 
                 inserts
                     .post
-                    .process(&mut post.blocks(), sidechains, &ctx, bypass);
+                    .process(&mut post.blocks(), sidechains, &ctx, bypass, spectrum);
                 *post_ready = true;
             }
 
@@ -1165,19 +1171,30 @@ impl Processor {
             ..
         } = self;
 
+        // Every plugin chain is walked alongside the strip that hosts it: a
+        // plugin's bank runs down to silence for exactly the reasons a strip's
+        // does — a port that lost its format, a chain that was bypassed — and
+        // one left holding its last frame would draw a spectrum of a signal that
+        // stopped.
         for d in inputs.iter_mut() {
             d.analysis.idle(duration, config);
             d.analysis.compute(spectrum);
+            d.inserts.idle(duration, config);
+            d.inserts.compute(spectrum);
         }
 
         for d in outputs.iter_mut() {
             d.analysis.idle(duration, config);
             d.analysis.compute(spectrum);
+            d.inserts.idle(duration, config);
+            d.inserts.compute(spectrum);
         }
 
         for bus in buses.iter_mut() {
             bus.analysis.idle(duration, config);
             bus.analysis.compute(spectrum);
+            bus.inserts.idle(duration, config);
+            bus.inserts.compute(spectrum);
 
             for link in bus.inputs.iter_mut() {
                 link.analysis.idle(duration, config);
@@ -1197,19 +1214,34 @@ impl Processor {
             ..
         } = self;
 
+        // A plugin's own bank is asked for by identity rather than by point:
+        // there is one place to read a plugin, so the only question is whether
+        // anything has it open. See [`SpectrumEngine::wants`].
         for port in inputs {
             port.analysis
                 .set_taps(spectrum.requests(SampleTarget::Port { id: port.id }));
+
+            let host = ChainHost::Port { id: port.id };
+            port.inserts
+                .set_taps(|id| spectrum.wants(SampleTarget::Plugin { host, id }));
         }
 
         for port in outputs {
             port.analysis
                 .set_taps(spectrum.requests(SampleTarget::Port { id: port.id }));
+
+            let host = ChainHost::Port { id: port.id };
+            port.inserts
+                .set_taps(|id| spectrum.wants(SampleTarget::Plugin { host, id }));
         }
 
         for bus in buses {
             bus.analysis
                 .set_taps(spectrum.requests(SampleTarget::Bus { id: bus.id }));
+
+            let host = ChainHost::Bus { id: bus.id };
+            bus.inserts
+                .set_taps(|id| spectrum.wants(SampleTarget::Plugin { host, id }));
 
             for link in bus.inputs.iter_mut() {
                 link.analysis

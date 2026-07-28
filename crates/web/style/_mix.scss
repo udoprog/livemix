@@ -687,7 +687,11 @@ workspace {
         @include block-variant($solo-color, $hover: true);
     }
 
-    block.analyze {
+    // The analyzer, and where it and the meter above it read from. Tinted
+    // alike because they are one question: moving the tap moves both, which is
+    // also why they share a row.
+    block.analyze,
+    block.meter-tap {
         @include block-variant($analyze-color, $hover: true);
     }
 

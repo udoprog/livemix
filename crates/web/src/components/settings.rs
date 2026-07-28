@@ -424,34 +424,35 @@ impl Settings {
     fn meters_page(&self, ctx: &Context<Self>) -> Html {
         let config = ctx.props().meters;
         let link = ctx.link();
+        let fresh = MeterConfig::default();
 
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
 
-                {self.field("meters-attack", "meters-attack-hint", options(
+                {self.setting("meters-attack", "meters-attack-hint", options(
                     &self.l10n,
                     Attack::ALL,
                     config.attack,
                     Attack::label,
                     link.callback(Msg::SetAttack),
-                ))}
+                ), Some(link.callback(move |()| Msg::SetAttack(fresh.attack))))}
 
-                {self.field("meters-release", "meters-release-hint", options(
+                {self.setting("meters-release", "meters-release-hint", options(
                     &self.l10n,
                     Release::ALL,
                     config.release,
                     Release::label,
                     link.callback(Msg::SetRelease),
-                ))}
+                ), Some(link.callback(move |()| Msg::SetRelease(fresh.release))))}
 
-                {self.field("meters-peak", "meters-peak-hint", options(
+                {self.setting("meters-peak", "meters-peak-hint", options(
                     &self.l10n,
                     PeakHold::ALL,
                     config.peak,
                     PeakHold::label,
                     link.callback(Msg::SetPeak),
-                ))}
+                ), Some(link.callback(move |()| Msg::SetPeak(fresh.peak))))}
             </div>
         }
     }
@@ -523,7 +524,19 @@ impl Settings {
 
                 {readings}
 
-                <div class="form-field">
+                // Hand-rolled rather than going through `setting`, because the
+                // hint here is computed from the wanted quantum rather than
+                // being one fixed string. The reset is the same gesture all the
+                // same: back to no opinion, which is what livemix ships asking
+                // of the graph.
+                <div
+                    class="form-field"
+                    title={self.l10n.text("settings-reset-hint")}
+                    ondblclick={link.callback(|event: MouseEvent| {
+                        event.prevent_default();
+                        Msg::SetQuantum(GraphConfig::default().quantum)
+                    })}
+                >
                     <label class="form-label">
                         {self.l10n.text("clock-wanted")}
                         <Help text={self.wanted_hint(wanted, clock.rate)} />
@@ -542,7 +555,7 @@ impl Settings {
                     {sizes}
                 </div>
 
-                {self.field("clock-enforce", "clock-enforce-hint", html! {
+                {self.setting("clock-enforce", "clock-enforce-hint", html! {
                     <div class="form-toggle-group">
                         {self.choice(
                             self.l10n.text("clock-enforce-off"),
@@ -555,7 +568,7 @@ impl Settings {
                             link.callback(|()| Msg::SetEnforce(true)),
                         )}
                     </div>
-                })}
+                }, Some(link.callback(|()| Msg::SetEnforce(GraphConfig::default().enforce))))}
 
                 <div class="form-field">
                     // One action, whose meaning is always "make the graph match
@@ -704,8 +717,14 @@ impl Settings {
         // level it is mixed at — so the control is not there rather than there
         // and doing nothing. A dead control asks to be read and then answers
         // nothing, which is the same complaint a strip's missing buttons answer.
+        // What a double-click on any of these puts back. Read off the one
+        // `Default` the payload itself is decoded against, rather than restated
+        // here, so a default that moves cannot leave the reset pointing at what
+        // it used to be.
+        let fresh = SoloConfig::default();
+
         let level_field = (!solo.mode.resolve(has_monitor).is_in_place()).then(|| {
-            self.field(
+            self.setting(
                 "solo-level",
                 "solo-level-hint",
                 db_range(
@@ -716,6 +735,7 @@ impl Settings {
                     false,
                     link.callback(Msg::SetSoloLevel),
                 ),
+                Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))),
             )
         });
 
@@ -723,18 +743,18 @@ impl Settings {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("solo-hint")}</span>
 
-                {self.field("solo-mode", "solo-mode-hint", html! {
+                {self.setting("solo-mode", "solo-mode-hint", html! {
                     <>
                         <div class="form-toggle-group" data-test="solo-mode">{ for modes }</div>
                         {in_force}
                     </>
-                })}
+                }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
 
-                {self.field("solo-tap", "solo-tap-hint", html! {
+                {self.setting("solo-tap", "solo-tap-hint", html! {
                     <div class="form-toggle-group form-toggle-grid">{ for taps }</div>
-                })}
+                }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
 
-                {self.field("solo-mute", "solo-mute-hint", html! {
+                {self.setting("solo-mute", "solo-mute-hint", html! {
                     <div class="form-toggle-group">
                         {self.choice(
                             self.l10n.text("solo-mute-ignore"),
@@ -747,9 +767,9 @@ impl Settings {
                             link.callback(|()| Msg::SetSoloIgnoresMute(false)),
                         )}
                     </div>
-                })}
+                }, Some(link.callback(move |()| Msg::SetSoloIgnoresMute(fresh.ignores_mute))))}
 
-                {self.field("solo-exclusive", "solo-exclusive-hint", html! {
+                {self.setting("solo-exclusive", "solo-exclusive-hint", html! {
                     <div class="form-toggle-group">
                         {self.choice(
                             self.l10n.text("solo-exclusive-add"),
@@ -762,16 +782,16 @@ impl Settings {
                             link.callback(|()| Msg::SetSoloExclusive(true)),
                         )}
                     </div>
-                })}
+                }, Some(link.callback(move |()| Msg::SetSoloExclusive(fresh.exclusive))))}
 
-                {self.field("solo-dim", "solo-dim-hint", db_range(
+                {self.setting("solo-dim", "solo-dim-hint", db_range(
                     "solo-dim",
                     DIM_FLOOR_DB,
                     0,
                     dim_to_knob(solo.dim_db),
                     true,
                     link.callback(Msg::SetSoloDim),
-                ))}
+                ), Some(link.callback(move |()| Msg::SetSoloDim(dim_to_knob(fresh.dim_db)))))}
 
                 {level_field}
 
@@ -810,10 +830,38 @@ impl Settings {
         *self.global.autostart().borrow()
     }
 
-    /// One named setting, with its explanation beside its name.
+    /// One named setting, with its explanation beside its name, that has no
+    /// default to be put back: a reading, a list of what is set elsewhere, or an
+    /// action.
     fn field(&self, label: &str, hint: &str, control: Html) -> Html {
+        self.setting(label, hint, control, None)
+    }
+
+    /// One named setting, restored to `reset` by a double-click anywhere in it.
+    ///
+    /// The same gesture a rotary knob and a plugin parameter already answer to
+    /// (`components/rotary.rs`, `components/plugins.rs`), which is the whole
+    /// reason it is here: a setting that could not be put back the way every
+    /// other control in the application is put back is the odd one out, not a
+    /// deliberate exception.
+    ///
+    /// It is safe on the toggle groups these pages are mostly made of because
+    /// picking an option is *stating* it rather than cycling: the two clicks on
+    /// the way to the double-click set the same option twice, and the reset then
+    /// lands on top. A control that cycled would be two steps along before the
+    /// reset arrived, which is why the plugin rows that cycle deliberately do
+    /// not have this.
+    fn setting(&self, label: &str, hint: &str, control: Html, reset: Option<Callback<()>>) -> Html {
+        let (title, ondblclick) = match reset {
+            Some(reset) => (
+                Some(self.l10n.text("settings-reset-hint")),
+                Some(reset.reform(|event: MouseEvent| event.prevent_default())),
+            ),
+            None => (None, None),
+        };
+
         html! {
-            <div class="form-field">
+            <div class="form-field" {title} {ondblclick}>
                 <label class="form-label">
                     {self.l10n.text(label)}
                     <Help text={self.l10n.text(hint)} />

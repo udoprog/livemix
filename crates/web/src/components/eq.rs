@@ -8,7 +8,7 @@
 //! gain it is set to, so what there is to edit and where it is doing something
 //! are the same picture.
 
-use api::{PluginKind, SampleTarget};
+use api::{Insertion, PluginKind, SampleTarget};
 use dsp::{ParamDesc, descriptor, eq};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::{Element, HtmlElement};
@@ -211,7 +211,8 @@ pub(crate) struct Props {
     pub(crate) plugin: Plugin,
     /// The graph's sample rate, which the response is designed for.
     pub(crate) rate: f32,
-    /// Whose spectrum the response is laid over.
+    /// Whose spectrum the response is laid over: this equalizer's own output,
+    /// which is the only signal its curve has actually been applied to.
     pub(crate) target: SampleTarget,
     /// The section whose controls the editor is showing.
     pub(crate) selected: Section,
@@ -358,13 +359,11 @@ impl Component for EqPlot {
             <div {class}>
                 <crate::components::rta::Rta
                     target={Some(props.target)}
-                    // Where this equalizer sits, not where the strip's meter
-                    // reads. A pre-fader effect is analysed ahead of the fader,
-                    // so its spectrum is the signal arriving at the chain it is
-                    // in — it does not include the equalizer's own work, and it
-                    // does not go quiet when the strip is muted, because the
-                    // signal it is shaping never did.
-                    insertion={props.plugin.insertion.to_chain()}
+                    // The target is this equalizer itself (see [`Props::target`]),
+                    // and a plugin has one output — so there is no point to
+                    // choose between. `SampleTarget::tap` is what both ends of
+                    // the wire agree that resolves to.
+                    insertion={Insertion::Unknown}
                     equalizers={vec![props.plugin.clone()]}
                     sample_rate={props.rate}
                     // The plot covers the whole of the gain a band can be

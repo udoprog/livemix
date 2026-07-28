@@ -321,7 +321,7 @@ impl BusData {
         if inserts.pre.is_active() {
             inserts
                 .pre
-                .process(&mut scratch.blocks(), sidechains, &ctx, bypass);
+                .process(&mut scratch.blocks(), sidechains, &ctx, bypass, spectrum);
         }
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
@@ -349,7 +349,7 @@ impl BusData {
         if inserts.post.is_active() {
             inserts
                 .post
-                .process(&mut scratch.blocks(), sidechains, &ctx, bypass);
+                .process(&mut scratch.blocks(), sidechains, &ctx, bypass, spectrum);
         }
 
         tap(analysis, scratch, Insertion::PostFaderEffects);

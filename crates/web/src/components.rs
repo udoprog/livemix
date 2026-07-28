@@ -49,7 +49,7 @@ mod modal;
 pub(crate) use self::modal::Modal;
 
 mod config;
-pub(crate) use self::config::{Config, ConfigTarget};
+pub(crate) use self::config::{Config, ConfigTarget, fader_toggle, insertion_toggle};
 
 mod clock;
 pub(crate) use self::clock::ClockStatus;

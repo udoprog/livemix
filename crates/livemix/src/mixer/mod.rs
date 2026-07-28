@@ -57,7 +57,7 @@ pub(crate) use self::port::{ChannelIndex, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;
 pub(crate) use self::sidechain::Sidechains;
 pub(crate) use self::solo::SoloBus;
-pub(crate) use self::strip::{Analysis, Balance, Dynamics, Trim};
+pub(crate) use self::strip::{Analysis, Balance, Dynamics, SpectrumTap, Trim};
 pub(crate) use self::transport::{
     Acquire, Acquired, Clock, Deliveries, Delivery, Format, PortIndex, Transport,
 };

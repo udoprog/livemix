@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use api::{ConfigValue, Insertion, PluginId, PluginKind, Sidechain};
 
-use crate::mixer::Sidechains;
-use crate::shared::AtomicPluginLevels;
+use crate::mixer::{Sidechains, SpectrumTap};
+use crate::shared::{AtomicPluginLevels, AtomicSpectrum};
+use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use crate::gain_smoother::GainSmoother;
 
@@ -38,6 +39,14 @@ struct Slot {
     rate: f32,
     /// Where the operating point is published for the UI.
     levels: Arc<AtomicPluginLevels>,
+    /// Where this slot's own spectrum is published for the UI.
+    spectrum_cell: Arc<AtomicSpectrum>,
+    /// The bank analysing what leaves this plugin, allocated only while
+    /// something is actually watching it.
+    ///
+    /// A bank is stateful and its filters cost something every block, so a
+    /// plugin nobody has open holds none. See [`Chain::set_taps`].
+    spectrum: Option<SpectrumTap>,
 }
 
 impl Slot {
@@ -48,6 +57,7 @@ impl Slot {
         sidechain: Sidechain,
         settings: BTreeMap<ConfigKey, ConfigValue>,
         levels: Arc<AtomicPluginLevels>,
+        spectrum_cell: Arc<AtomicSpectrum>,
     ) -> Self {
         Self {
             id,
@@ -62,6 +72,8 @@ impl Slot {
             configured: false,
             rate: 0.0,
             levels,
+            spectrum_cell,
+            spectrum: None,
         }
     }
 
@@ -118,11 +130,57 @@ impl Chain {
         for slot in &mut self.slots {
             slot.advance(ctx, cycle_nanos, alpha);
             active |= slot.engaged();
+
+            // Cleared here rather than where a bank is fed, for the same reason
+            // a strip's are cleared in `Analysis::decay`: what a bank was given
+            // this cycle has to start empty, and a slot that is skipped outright
+            // never reaches the feed at all.
+            if let Some(tap) = &mut slot.spectrum {
+                tap.begin_cycle();
+            }
         }
 
         // A slot still fading out is still in circuit, so the host has to keep
         // presenting it a signal until the fade has landed.
         self.active = active;
+    }
+
+    /// Establish which plugins in this chain anything is currently watching,
+    /// allocating a bank for each and dropping the rest.
+    ///
+    /// Control plane only: this allocates. A bank that survives keeps its filter
+    /// memory, so opening a second view on the same plugin does not restart the
+    /// analyzer the first one was already running.
+    pub(crate) fn set_taps(&mut self, wanted: impl Fn(PluginId) -> bool) {
+        for slot in &mut self.slots {
+            match (slot.spectrum.is_some(), wanted(slot.id)) {
+                (false, true) => {
+                    slot.spectrum = Some(SpectrumTap::new(Some(slot.spectrum_cell.clone())));
+                }
+                (true, false) => slot.spectrum = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// Advance every bank over a cycle that fed it nothing, so a plugin that
+    /// stops being reached decays away rather than leaving its last frame on
+    /// screen. See [`crate::mixer::Analysis::idle`].
+    pub(crate) fn idle(&mut self, duration: usize, config: &SpectrumConfig) {
+        for slot in &mut self.slots {
+            if let Some(tap) = &mut slot.spectrum {
+                tap.idle(duration, config);
+            }
+        }
+    }
+
+    /// Publish any bank whose filters have advanced by a full hop.
+    pub(crate) fn compute(&mut self, engine: &mut SpectrumEngine) {
+        for slot in &mut self.slots {
+            if let Some(tap) = &mut slot.spectrum {
+                tap.compute(engine);
+            }
+        }
     }
 
     /// Whether this chain would do anything to a block.
@@ -144,12 +202,16 @@ impl Chain {
         sidechains: &Sidechains,
         ctx: &Ctx,
         bypass: &mut Bypass,
+        spectrum: &SpectrumConfig,
     ) {
         for slot in &mut self.slots {
             let (start, end) = (slot.engaged.previous(), slot.engaged.current());
 
             // Fully out of circuit and staying there: the plugin is not run at
-            // all, which is what makes a bypassed slot free.
+            // all, which is what makes a bypassed slot free. Its own analyzer is
+            // fed nothing, and runs down to silence like any other bank that
+            // stopped being given a signal — a bypassed plugin is not shaping
+            // anything, so there is nothing to draw over its curve.
             if start == 0.0 && end == 0.0 {
                 continue;
             }
@@ -184,6 +246,25 @@ impl Chain {
 
             if crossfading {
                 bypass.blend(audio, start, end);
+            }
+
+            // The signal as it leaves *this* plugin, which is the only point its
+            // own analyzer can honestly be drawn over its curve: a spectrum
+            // taken ahead of the chain shows what an equalizer was handed rather
+            // than what it did, and one taken after the chain shows every plugin
+            // downstream of it as well.
+            //
+            // Read after the crossfade rather than before, so a plugin on its way
+            // out is analysed at the level it is actually contributing. Its bank
+            // is fed the finished block in place, so nothing is copied.
+            if let Some(tap) = &mut slot.spectrum {
+                for channel in 0..audio.channels() {
+                    let Some(block) = audio.get(channel) else {
+                        continue;
+                    };
+
+                    tap.feed(channel, block, 1.0, spectrum);
+                }
             }
 
             // A plugin that reports neither leaves its cell alone rather than
@@ -238,6 +319,7 @@ impl Chain {
                     want.sidechain,
                     want.settings.clone(),
                     want.levels.clone(),
+                    want.spectrum.clone(),
                 ),
             };
 
@@ -260,6 +342,17 @@ impl Chain {
             }
             slot.levels = want.levels.clone();
 
+            // A surviving slot re-adopts the cell as well, and hands it to the
+            // bank it already has: a plugin whose host was re-attached would
+            // otherwise go on publishing into a cell nothing reads any more.
+            if !Arc::ptr_eq(&slot.spectrum_cell, &want.spectrum) {
+                slot.spectrum_cell = want.spectrum.clone();
+
+                if let Some(tap) = &mut slot.spectrum {
+                    tap.cell = Some(want.spectrum.clone());
+                }
+            }
+
             self.slots.push(slot);
         }
 
@@ -275,6 +368,7 @@ struct Wanted {
     sidechain: Sidechain,
     settings: BTreeMap<ConfigKey, ConfigValue>,
     levels: Arc<AtomicPluginLevels>,
+    spectrum: Arc<AtomicSpectrum>,
 }
 
 /// The pre-fader and post-fader chains of one host.
@@ -330,12 +424,34 @@ impl Inserts {
                         .map(|(key, value)| (key.clone(), value.clone()))
                         .collect(),
                     levels: p.levels.clone(),
+                    spectrum: p.spectrum.clone(),
                 })
                 .collect::<Vec<_>>()
         };
 
         self.pre.rebuild(&split(Insertion::PreFader));
         self.post.rebuild(&split(Insertion::PostFader));
+    }
+
+    /// Establish which plugins across both chains anything is watching.
+    #[inline]
+    pub(crate) fn set_taps(&mut self, wanted: impl Fn(PluginId) -> bool + Copy) {
+        self.pre.set_taps(wanted);
+        self.post.set_taps(wanted);
+    }
+
+    /// Advance both chains' banks over a cycle that fed them nothing.
+    #[inline]
+    pub(crate) fn idle(&mut self, duration: usize, config: &SpectrumConfig) {
+        self.pre.idle(duration, config);
+        self.post.idle(duration, config);
+    }
+
+    /// Publish any bank in either chain that is due a frame.
+    #[inline]
+    pub(crate) fn compute(&mut self, engine: &mut SpectrumEngine) {
+        self.pre.compute(engine);
+        self.post.compute(engine);
     }
 
     /// Drop every plugin, leaving both chains empty.

@@ -597,6 +597,33 @@ pub enum SampleTarget {
     BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
+    /// The signal as it leaves one plugin, which is the only point a plugin's
+    /// own analyzer can honestly be drawn over its curve.
+    ///
+    /// A target of its own rather than an [`Insertion`] on the host, because
+    /// there are only four of those and they sit around the *whole* chain: a
+    /// plugin in the middle of one has no point among them, and asking for the
+    /// nearest is asking to be shown a different signal. Every other target has
+    /// four taps and this has exactly one, so the [`Insertion`] carried beside
+    /// it is [`Insertion::Unknown`] — not a choice that was left unmade, but a
+    /// question a plugin does not have.
+    #[musli(Text, name = "plugin")]
+    Plugin { host: ChainHost, id: PluginId },
+}
+
+impl SampleTarget {
+    /// The point a spectrum of this target is keyed at.
+    ///
+    /// A plugin has one output and so one tap; everything else is asked which
+    /// of its four points is meant. Both ends of the wire resolve it through
+    /// here, so there is nothing for them to disagree about.
+    #[inline]
+    pub fn tap(self, insertion: Insertion) -> Insertion {
+        match self {
+            SampleTarget::Plugin { .. } => Insertion::Unknown,
+            _ => insertion,
+        }
+    }
 }
 
 /// What a plugin chain is attached to.

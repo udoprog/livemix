@@ -390,6 +390,11 @@ impl Component for Rta {
                     SampleTarget::BusInput { bus, port } => {
                         self.global.set_bus_input_analyze(bus, port, false)
                     }
+                    // A plugin has no persistent analyzer toggle to clear: its
+                    // spectrum exists for exactly as long as its editor is open,
+                    // and this list only ever holds the sources of the combined
+                    // RTA, which a plugin is never one of.
+                    SampleTarget::Plugin { .. } => {}
                 }
 
                 return false;
@@ -471,16 +476,21 @@ impl Component for Rta {
         // Collect the analyzed targets, in a stable order, with a display name
         // and the point each is read at.
         //
-        // A view aimed at one target reads where that view asked to — a plugin's
-        // analyzer reads where the plugin sits. The aggregate analyzer is the
-        // other case: it shows each strip's *own* analyzer, which reads where
-        // that strip's meter does, so the point comes from the strip rather than
-        // from here.
+        // A view aimed at one target reads where that view asked to. The
+        // aggregate analyzer is the other case: it shows each strip's *own*
+        // analyzer, which reads where that strip's meter does, so the point
+        // comes from the strip rather than from here.
+        //
+        // Resolved through `SampleTarget::tap`, exactly as `set_analyzer_setting`
+        // does on the way out. A plugin is one target with one tap, so what it
+        // is *read* at has to be what it was *registered* at — asking for one
+        // and looking up the other is a spectrum that is published and never
+        // found.
         let mut targets: Vec<(SampleTarget, Insertion, String)> = Vec::new();
         if let Some(target) = ctx.props().target {
             targets.push((
                 target,
-                ctx.props().insertion,
+                target.tap(ctx.props().insertion),
                 target_name(global, &self.l10n, target),
             ));
         } else {
@@ -1006,6 +1016,17 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> String {
 
             port.map(|port| format!("{bus} · {port}")).unwrap_or(bus)
         }
+        // Only ever reached if a plugin's spectrum is drawn somewhere that names
+        // its sources. Its editor does not — the plot *is* the plugin, and
+        // saying so beside it would be labelling a window with its own title.
+        SampleTarget::Plugin { host, id } => global
+            .plugins()
+            .borrow()
+            .chain(host)
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.kind.label().to_owned())
+            .unwrap_or_else(|| l10n.text("rta-unnamed-plugin")),
     }
 }
 

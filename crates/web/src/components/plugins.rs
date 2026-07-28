@@ -910,9 +910,14 @@ impl Plugins {
     /// The equalizer's editor: its response with a handle per section, the
     /// sections themselves, and the controls of whichever one is selected.
     fn equalizer(&self, ctx: &Context<Self>, plugin: &Plugin, rate: f32) -> Html {
-        let target = match ctx.props().host {
-            ChainHost::Port { id } => SampleTarget::Port { id },
-            ChainHost::Bus { id } => SampleTarget::Bus { id },
+        // This equalizer's own output, not the strip hosting it. A response
+        // curve laid over the signal *arriving* at the chain is a curve drawn
+        // over something it has not been applied to, which is what the strip's
+        // four tap points could only ever offer: they sit around the whole
+        // chain, so the nearest of them is ahead of every plugin in it.
+        let target = SampleTarget::Plugin {
+            host: ctx.props().host,
+            id: plugin.id,
         };
 
         let id = plugin.id;

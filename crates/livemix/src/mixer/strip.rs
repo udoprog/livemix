@@ -426,8 +426,14 @@ pub(crate) struct SpectrumTap {
 ///
 /// The meter has one tap point and the analyzer has as many as anything asks
 /// for. They were the same point for as long as the only analyzer was the
-/// strip's own; a plugin's has to read where the *plugin* sits, which does not
-/// follow the meter when it moves and does not go quiet when the fader does.
+/// strip's own; a view can now ask for any of the four independently of where
+/// the meter reads.
+///
+/// A *plugin's* analyzer is not among them. It has to read the signal leaving
+/// that plugin, and these four sit around the whole chain — so a plugin in the
+/// middle of one has no point here to be offered. Its bank lives on its own
+/// chain slot instead; see [`crate::plugins::Chain::set_taps`] and
+/// [`api::SampleTarget::Plugin`].
 #[derive(Default, Clone)]
 pub(crate) struct Analysis {
     /// Peak-meter envelope per channel, advanced inline while processing. A mono
@@ -455,10 +461,109 @@ pub(crate) struct Analysis {
 }
 
 impl SpectrumTap {
+    /// A bank publishing to `cell`, with its storage provisioned before the
+    /// process callback can reach it.
+    ///
+    /// Control plane only: this allocates.
+    pub(crate) fn new(cell: Option<Arc<AtomicSpectrum>>) -> Self {
+        let mut tap = Self {
+            cell,
+            ..Self::default()
+        };
+
+        tap.reserve();
+        tap
+    }
+
     /// Provision this bank's storage before the process callback can reach it.
     fn reserve(&mut self) {
         for ring in &mut self.rings {
             ring.reserve();
+        }
+    }
+
+    /// Forget what this bank was fed last cycle, without touching its filters.
+    #[inline]
+    pub(crate) fn begin_cycle(&mut self) {
+        self.channels = 0;
+        self.idling = false;
+    }
+
+    /// Fold one channel of a block into this bank, scaled as it accumulates.
+    ///
+    /// The ring is linear in the signal, so applying the scale here is exact and
+    /// a scaled copy of the block is never materialized.
+    pub(crate) fn feed(
+        &mut self,
+        channel: usize,
+        block: &[f32],
+        scale: f32,
+        config: &SpectrumConfig,
+    ) {
+        let Some(ring) = self.rings.get_mut(channel) else {
+            return;
+        };
+
+        if scale == 1.0 {
+            ring.push(block, config);
+        } else {
+            ring.push_scaled(block, scale, config);
+        }
+
+        self.channels = self.channels.max(channel + 1);
+        self.idle_channels = self.idle_channels.max(channel + 1);
+    }
+
+    /// Advance this bank over a cycle that fed it nothing. See
+    /// [`Analysis::idle`].
+    pub(crate) fn idle(&mut self, duration: usize, config: &SpectrumConfig) {
+        if self.channels != 0 || self.idle_channels == 0 {
+            return;
+        }
+
+        for channel in 0..self.idle_channels.min(MAX_CHANNELS) {
+            let Some(ring) = self.rings.get_mut(channel) else {
+                break;
+            };
+
+            ring.push_silence(duration, config);
+        }
+
+        self.channels = self.idle_channels;
+        self.idling = true;
+    }
+
+    /// Publish every channel that has advanced by a full hop. See
+    /// [`Analysis::compute`].
+    pub(crate) fn compute(&mut self, engine: &mut SpectrumEngine) {
+        let mut ready = 0;
+
+        for channel in 0..self.channels.min(MAX_CHANNELS) {
+            let Some(ring) = self.rings.get_mut(channel) else {
+                break;
+            };
+
+            if !ring.take_ready() {
+                break;
+            }
+
+            engine.analyze(ring, channel);
+            ready = channel + 1;
+        }
+
+        if ready == 0 {
+            return;
+        }
+
+        if let Some(cell) = &self.cell {
+            cell.store(engine.mags(ready), ready, engine.bands());
+        }
+
+        // A bank that has been running down to silence has now published a
+        // frame at the floor. There is nothing below it to decay to, so it
+        // stops being advanced until real audio reaches it again.
+        if self.idling && self.rings.iter().take(ready).all(SpectrumRing::is_silent) {
+            self.idle_channels = 0;
         }
     }
 }
@@ -482,10 +587,8 @@ impl Analysis {
         for (index, (tap, wanted)) in self.taps.iter_mut().zip(wanted).enumerate() {
             match (tap.is_some(), wanted) {
                 (false, true) => {
-                    let mut fresh = SpectrumTap::default();
-                    fresh.reserve();
-                    fresh.cell = self.cells.as_ref().map(|cells| cells[index].clone());
-                    *tap = Some(fresh);
+                    let cell = self.cells.as_ref().map(|cells| cells[index].clone());
+                    *tap = Some(SpectrumTap::new(cell));
                 }
                 (true, false) => *tap = None,
                 _ => {}
@@ -517,8 +620,7 @@ impl Analysis {
     #[inline]
     fn reset_cycle(&mut self) {
         for tap in self.taps.iter_mut().flatten() {
-            tap.channels = 0;
-            tap.idling = false;
+            tap.begin_cycle();
         }
     }
 
@@ -574,18 +676,7 @@ impl Analysis {
             return;
         };
 
-        let Some(ring) = tap.rings.get_mut(channel) else {
-            return;
-        };
-
-        if scale == 1.0 {
-            ring.push(block, config);
-        } else {
-            ring.push_scaled(block, scale, config);
-        }
-
-        tap.channels = tap.channels.max(channel + 1);
-        tap.idle_channels = tap.idle_channels.max(channel + 1);
+        tap.feed(channel, block, scale, config);
     }
 
     /// Advance every bank over a cycle that fed it nothing.
@@ -600,20 +691,7 @@ impl Analysis {
     /// stops it, so an idle target settles back to costing nothing.
     pub(crate) fn idle(&mut self, duration: usize, config: &SpectrumConfig) {
         for tap in self.taps.iter_mut().flatten() {
-            if tap.channels != 0 || tap.idle_channels == 0 {
-                continue;
-            }
-
-            for channel in 0..tap.idle_channels.min(MAX_CHANNELS) {
-                let Some(ring) = tap.rings.get_mut(channel) else {
-                    break;
-                };
-
-                ring.push_silence(duration, config);
-            }
-
-            tap.channels = tap.idle_channels;
-            tap.idling = true;
+            tap.idle(duration, config);
         }
     }
 
@@ -651,35 +729,7 @@ impl Analysis {
     /// rather than publishing a window that is not full yet.
     pub(crate) fn compute(&mut self, engine: &mut SpectrumEngine) {
         for tap in self.taps.iter_mut().flatten() {
-            let mut ready = 0;
-
-            for channel in 0..tap.channels.min(MAX_CHANNELS) {
-                let Some(ring) = tap.rings.get_mut(channel) else {
-                    break;
-                };
-
-                if !ring.take_ready() {
-                    break;
-                }
-
-                engine.analyze(ring, channel);
-                ready = channel + 1;
-            }
-
-            if ready == 0 {
-                continue;
-            }
-
-            if let Some(cell) = &tap.cell {
-                cell.store(engine.mags(ready), ready, engine.bands());
-            }
-
-            // A bank that has been running down to silence has now published a
-            // frame at the floor. There is nothing below it to decay to, so it
-            // stops being advanced until real audio reaches it again.
-            if tap.idling && tap.rings.iter().take(ready).all(SpectrumRing::is_silent) {
-                tap.idle_channels = 0;
-            }
+            tap.compute(engine);
         }
     }
 

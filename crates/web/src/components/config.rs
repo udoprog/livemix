@@ -264,29 +264,28 @@ impl Component for Config {
         let trim_field = trim.map(|trim| {
             let on_trim = ctx.link().callback(Msg::SetTrim);
 
-            html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-trim")}
-                        <Help text={self.l10n.text("config-trim-hint")} />
-                    </label>
-                    {trim_control(&self.l10n, trim, on_trim)}
-                </div>
-            }
+            self.setting(
+                "config-trim",
+                self.l10n.text("config-trim-hint"),
+                trim_control(&self.l10n, trim, on_trim),
+                // Unity, which is what the readout's own click already resets
+                // to; `0` is the knob's centre rather than a gain.
+                ctx.link().callback(|()| Msg::SetTrim(0)),
+            )
         });
 
         let insertion_field = insertion.map(|insertion| {
             let on_insertion = ctx.link().callback(Msg::SetInsertion);
 
-            html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-insertion")}
-                        <Help text={self.l10n.text("config-insertion-hint")} />
-                    </label>
-                    {insertion_toggle(insertion, on_insertion)}
-                </div>
-            }
+            self.setting(
+                "config-insertion",
+                self.l10n.text("config-insertion-hint"),
+                insertion_toggle(insertion, on_insertion),
+                // What routing a channel somewhere ordinarily means: the source
+                // as it finally leaves the strip. See `BusInput::default`.
+                ctx.link()
+                    .callback(|()| Msg::SetInsertion(Insertion::PostFaderEffects)),
+            )
         });
 
         // A route has no chain of its own for a tap to sit after, so its meter
@@ -305,15 +304,15 @@ impl Component for Config {
                 )
             };
 
-            html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-meter")}
-                        <Help text={hint} />
-                    </label>
-                    {toggle}
-                </div>
-            }
+            self.setting(
+                "config-meter",
+                hint,
+                toggle,
+                // Where every insertion in livemix defaults to: the finished
+                // signal as it leaves the strip.
+                ctx.link()
+                    .callback(|()| Msg::SetMeter(Insertion::PostFaderEffects)),
+            )
         });
 
         // A port is the only target this dialog can define rather than merely
@@ -406,12 +405,10 @@ impl Component for Config {
                         .link()
                         .callback(move |_: MouseEvent| Msg::SetMonitor(!monitor));
 
-                    html! {
-                        <div class="form-field">
-                            <label class="form-label">
-                                {self.l10n.text("config-monitor")}
-                                <Help text={self.l10n.text("config-monitor-hint")} />
-                            </label>
+                    self.setting(
+                        "config-monitor",
+                        self.l10n.text("config-monitor-hint"),
+                        html! {
                             <button
                                 type="button"
                                 class={classes!("form-toggle", monitor.then_some("active"))}
@@ -422,8 +419,9 @@ impl Component for Config {
                                 <span class={classes!("icon", if monitor { "speaker-wave" } else { "speaker-x-mark" })} />
                                 <span>{self.l10n.text(if monitor { "config-monitor-on" } else { "config-monitor-off" })}</span>
                             </button>
-                        </div>
-                    }
+                        },
+                        ctx.link().callback(|()| Msg::SetMonitor(false)),
+                    )
                 });
 
             // Both a port and a bus are drawn in colours of their own: one the
@@ -492,12 +490,10 @@ impl Component for Config {
                 .link()
                 .callback(move |_: MouseEvent| Msg::SetSoloSafe(!solo_safe));
 
-            html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-solo-safe")}
-                        <Help text={self.l10n.text("config-solo-safe-hint")} />
-                    </label>
+            self.setting(
+                "config-solo-safe",
+                self.l10n.text("config-solo-safe-hint"),
+                html! {
                     <button
                         type="button"
                         class={classes!("form-toggle", solo_safe.then_some("active"))}
@@ -508,8 +504,9 @@ impl Component for Config {
                         <span class={classes!("icon", if solo_safe { "lock-closed" } else { "lock-open" })} />
                         <span>{self.l10n.text(if solo_safe { "config-solo-safe-on" } else { "config-solo-safe-off" })}</span>
                     </button>
-                </div>
-            }
+                },
+                ctx.link().callback(|()| Msg::SetSoloSafe(false)),
+            )
         });
 
         // Which DCAs ride this strip, set beside the groups it is in for the
@@ -644,6 +641,27 @@ impl Config {
                 })
             }
             ConfigTarget::BusInput(..) => None,
+        }
+    }
+
+    /// One named field, put back to its default by a double-click anywhere in
+    /// it.
+    ///
+    /// The same gesture a rotary knob, a plugin parameter and every page of the
+    /// settings window answer to. A field with no default worth naming — the
+    /// name, the channel, the colours, the layout — is built inline instead and
+    /// simply does not respond, which is honest: there is nothing to go back to.
+    fn setting(&self, label: &str, hint: String, control: Html, reset: Callback<()>) -> Html {
+        let ondblclick = reset.reform(|event: MouseEvent| event.prevent_default());
+
+        html! {
+            <div class="form-field" title={self.l10n.text("settings-reset-hint")} {ondblclick}>
+                <label class="form-label">
+                    {self.l10n.text(label)}
+                    <Help text={hint} />
+                </label>
+                {control}
+            </div>
         }
     }
 
@@ -842,7 +860,7 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
 /// the right.
 ///
 /// `Unknown` renders as post-fader, matching its runtime behavior.
-fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
+pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
     let button = |insertion: Insertion| {
         // Both halves have to agree for a point to be the one selected, and
         // `Unknown` answers the same as `PostFader` does to both.
@@ -868,7 +886,7 @@ fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html 
 /// A pre/post-fader two-button toggle, for a target with no chains for a tap to
 /// sit either side of. `Unknown` renders as post-fader, matching its runtime
 /// behavior.
-fn fader_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
+pub(crate) fn fader_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
     let button = |insertion: Insertion| {
         let active = current.is_post_fader() == insertion.is_post_fader();
         let onclick = on_change.reform(move |_: MouseEvent| insertion);

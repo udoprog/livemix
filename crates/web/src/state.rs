@@ -2688,6 +2688,13 @@ impl Global {
         key: &'static str,
         value: ConfigValue,
     ) {
+        // Resolved through `SampleTarget::tap` on the way out, so a view asking
+        // about a plugin registers at the one point a plugin has whatever it
+        // happened to pass. The sampler keys the frame the same way, which is
+        // what stops the two from ever naming different points for the same
+        // spectrum.
+        let insertion = target.map_or(insertion, |target| target.tap(insertion));
+
         self.send(
             Message::UpdatingConfig,
             api::SetAnalyzerSettingRequest {

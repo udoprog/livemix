@@ -5,7 +5,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{Meter, Readout, Rotary, SampleSource};
+use crate::components::{Meter, Readout, Rotary, SampleSource, fader_toggle, insertion_toggle};
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -34,6 +34,8 @@ pub(crate) enum Msg {
     ArmRemove(bool),
     /// Remove this strip, having been asked twice.
     ConfirmRemove,
+    /// Open or dismiss the menu of points this strip's meter can read at.
+    OpenMeter(bool),
 }
 
 /// One effect of a strip's chain, as the strip itself shows it.
@@ -127,6 +129,25 @@ pub(crate) struct Props {
     /// Fired when the analysis toggle is clicked, with the desired state.
     #[prop_or_default]
     pub(crate) onanalyze: Callback<bool>,
+    /// Where this strip's meter and analyzer tap its signal, when it has one to
+    /// place. `None` for a strip with nothing passing through it to be read at
+    /// any point — a DCA — where the button is removed rather than drawn inert.
+    ///
+    /// It is set here as well as in the strip's own edit window, because it is
+    /// read here: the point a meter taps is the difference between a fader that
+    /// looks right and one that looks wrong, so being able to move it without
+    /// leaving the surface is being able to answer that question where it is
+    /// asked.
+    #[prop_or_default]
+    pub(crate) meter: Option<Insertion>,
+    /// Whether this strip has chains for a tap to sit either side of, and so
+    /// whether it offers four points or the two fader-relative ones. A send has
+    /// no chain of its own; see [`crate::components::insertion_toggle`].
+    #[prop_or_default]
+    pub(crate) meter_effects: bool,
+    /// Fired when a point is picked from the meter menu.
+    #[prop_or_default]
+    pub(crate) onmeter: Callback<Insertion>,
     /// Fired when the configuration ("CFG") button is clicked.
     #[prop_or_default]
     pub(crate) onconfig: Callback<()>,
@@ -267,6 +288,11 @@ struct Look<'a> {
         &'a Rc<Vec<ChainSlot>>,
         &'a usize,
     ),
+    /// Where the meter reads, and how many points it may be moved to. A group
+    /// of its own rather than a thirteenth member of `more`: the standard
+    /// library stops implementing `PartialEq` for tuples at twelve, so the one
+    /// above is full.
+    tap: (&'a Option<Insertion>, &'a bool),
     control_target: &'a Option<ControlTarget>,
 }
 
@@ -297,9 +323,12 @@ impl<'a> Look<'a> {
             plugins_open,
             chain,
             enabled_plugins,
+            meter,
+            meter_effects,
             control_target,
             // Rebuilt every render, so never equal, so never a reason to redraw.
             ongain: _,
+            onmeter: _,
             ontrim: _,
             onbalance: _,
             onmute: _,
@@ -352,6 +381,7 @@ impl<'a> Look<'a> {
                 chain,
                 enabled_plugins,
             ),
+            tap: (meter, meter_effects),
             control_target,
         }
     }
@@ -531,6 +561,11 @@ pub(crate) struct Strip {
     /// know where to put itself.
     confirm_remove: bool,
     remove_anchor: NodeRef,
+    /// Whether the meter's tap-point menu is up, and the button it hangs off.
+    /// Local for the same reason the removal prompt is: it belongs to *this*
+    /// strip's own button, and nothing outside the strip can say where that is.
+    meter_open: bool,
+    meter_anchor: NodeRef,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
 }
@@ -552,6 +587,8 @@ impl Component for Strip {
             chain_over: None,
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
+            meter_open: false,
+            meter_anchor: NodeRef::default(),
             l10n,
             _l10n_handle,
         }
@@ -642,6 +679,10 @@ impl Component for Strip {
                     onremove.emit(());
                 }
 
+                true
+            }
+            Msg::OpenMeter(open) => {
+                self.meter_open = open;
                 true
             }
         }
@@ -877,6 +918,32 @@ impl Component for Strip {
                 block
             }
         };
+
+        // Where the meter and the analyzer beside it read. A strip with nothing
+        // passing through it has no point to place, so the button is absent
+        // rather than there and inert — the same rule every other control on a
+        // strip follows.
+        //
+        // It says which point is current in its tooltip rather than in its
+        // glyph: four states drawn as four pictures is four things to learn,
+        // and the answer is only wanted at the moment it is being changed.
+        let meter = ctx.props().meter.map(|meter| {
+            Block::new(
+                "meter-tap",
+                "meter-tap",
+                self.l10n.msg(
+                    "strip-meter-tap",
+                    &args([("point", meter.label().to_owned())]),
+                ),
+            )
+            .icon("map-pin")
+            .active(self.meter_open)
+            .anchor(self.meter_anchor.clone())
+            .onclick(link.callback({
+                let open = self.meter_open;
+                move |_: MouseEvent| Msg::OpenMeter(!open)
+            }))
+        });
 
         // What a strip's signal runs through, in the order it runs through it.
         // Always on show: an effect nobody can see is one nobody remembers is
@@ -1296,6 +1363,35 @@ impl Component for Strip {
             }
         });
 
+        // The points this strip's meter can be moved to, drawn with the same
+        // toggles the edit window uses rather than a second set that could come
+        // to disagree with them about which point is which.
+        let meter_menu = ctx.props().meter.filter(|_| self.meter_open).map(|meter| {
+            let on_change = ctx.props().onmeter.clone();
+
+            html! {
+                <ContextMenu
+                    icon="map-pin"
+                    label={self.l10n.text("strip-meter-tap-title")}
+                    anchor={self.meter_anchor.clone()}
+                    on_close={link.callback(|()| Msg::OpenMeter(false))}
+                >
+                    <p class="form-hint">
+                        {self.l10n.text(if ctx.props().meter_effects {
+                            "config-meter-hint-effects"
+                        } else {
+                            "config-meter-hint"
+                        })}
+                    </p>
+                    if ctx.props().meter_effects {
+                        {insertion_toggle(meter, on_change)}
+                    } else {
+                        {fader_toggle(meter, on_change)}
+                    }
+                </ContextMenu>
+            }
+        });
+
         html! {
             <>
             <strip data-test="strip" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
@@ -1345,10 +1441,14 @@ impl Component for Strip {
                     }
                 </controls>
 
-                {row([analyze])}
+                // The bottom row: what is analyzed, and where both it and the
+                // meter above read from. They share a row because they share the
+                // point — moving the tap moves both.
+                {row([analyze].into_iter().chain(meter))}
             </strip>
 
             {confirm}
+            {meter_menu}
             </>
         }
     }

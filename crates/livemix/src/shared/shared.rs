@@ -2556,6 +2556,14 @@ pub struct Plugin {
     pub(crate) sidechain: Sidechain,
     /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
+    /// Latest spectrum magnitudes of the signal *leaving* this plugin.
+    ///
+    /// One cell, not the four a strip carries: a plugin has a single output, so
+    /// where its analyzer reads is not a question. It is allocated with the
+    /// plugin rather than when something starts watching, for the same reason a
+    /// strip's are — a bank allocated later still has to have somewhere to
+    /// publish.
+    pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
 impl Plugin {
@@ -2615,6 +2623,7 @@ impl Plugin {
             // input until it does.
             sidechain,
             levels: AtomicPluginLevels::shared(),
+            spectrum: AtomicSpectrum::shared(),
         }
     }
 

@@ -1085,6 +1085,17 @@ impl SpectrumEngine {
         wanted
     }
 
+    /// Whether anything currently wants this target analysed at all.
+    ///
+    /// The whole question for a target with one tap point, which is what a
+    /// plugin is: there is nowhere else on it to read, so *where* never comes
+    /// up. Asked instead of [`SpectrumEngine::requests`] rather than beside it,
+    /// so a plugin never touches the four-slot array a strip is keyed by.
+    #[inline]
+    pub(crate) fn wants(&self, target: SampleTarget) -> bool {
+        self.views.values().any(|view| view.target == Some(target))
+    }
+
     pub(crate) fn analyze(&mut self, ring: &SpectrumRing, channel: usize) {
         let Some(out) = self
             .mags

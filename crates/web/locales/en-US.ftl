@@ -124,6 +124,8 @@ strip-mute-label = M
 strip-solo = Solo
 strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
+strip-meter-tap = Metered { $point } — click to read somewhere else
+strip-meter-tap-title = Meter & analyzer
 strip-gain-unity = Click to return the fader to unity
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
 strip-show-hint = Show this strip in this mixer again
@@ -278,6 +280,7 @@ rta-empty = No sources. Turn on a strip's analyzer to add one.
 rta-stop = Stop analyzing { $name }
 rta-unnamed-port = Channel
 rta-unnamed-bus = Bus
+rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
 
 ## Strip settings dialog (config_modal.rs)
@@ -414,6 +417,7 @@ toggle-disconnected = Click to connect
 
 toolbar-error = Error
 dismiss = Dismiss
+settings-reset-hint = Double-click to restore the default
 
 ## Errors (error.rs Message)
 

@@ -96,6 +96,11 @@ pub(crate) enum Msg {
     SetPortAnalyze(PortId, bool),
     SetBusAnalyze(BusId, bool),
     SetBusInputAnalyze(BusId, PortId, bool),
+    /// Move where a strip's meter and analyzer read, from the strip itself
+    /// rather than from its edit window.
+    SetPortMeter(PortId, Insertion),
+    SetBusMeter(BusId, Insertion),
+    SetBusInputMeter(BusId, PortId, Insertion),
     OpenConfig(ConfigTarget),
     /// Show where a strip is wired: a port's own patchbay, a bus's routes.
     OpenRoutes(WindowId),
@@ -382,6 +387,18 @@ impl Component for Mix {
                     .set_bus_input_analyze(bus_id, from_port, analyze);
                 false
             }
+            Msg::SetPortMeter(port_id, meter) => {
+                self.global.set_port_meter(port_id, meter);
+                false
+            }
+            Msg::SetBusMeter(bus_id, meter) => {
+                self.global.set_bus_meter(bus_id, meter);
+                false
+            }
+            Msg::SetBusInputMeter(bus_id, from_port, meter) => {
+                self.global.set_bus_input_meter(bus_id, from_port, meter);
+                false
+            }
             Msg::OpenConfig(target) => {
                 // The editor is a window of the surface now, not a dialog this
                 // component puts up over itself: one of them, aimed at whatever
@@ -603,6 +620,9 @@ impl Component for Mix {
                     let onanalyze = ctx
                         .link()
                         .callback(move |analyze| Msg::SetBusInputAnalyze(bus_id, port, analyze));
+                    let onmeter = ctx
+                        .link()
+                        .callback(move |meter| Msg::SetBusInputMeter(bus_id, port, meter));
                     let onconfig = ctx
                         .link()
                         .callback(move |_| Msg::OpenConfig(ConfigTarget::BusInput(bus_id, port)));
@@ -656,6 +676,12 @@ impl Component for Mix {
                             solo={state.fader.solo}
                             {onanalyze}
                             analyze={state.analyze}
+                            // A send has no chain of its own for a tap to sit
+                            // either side of, so it offers the two fader-relative
+                            // points rather than four.
+                            meter={Some(state.meter)}
+                            meter_effects={false}
+                            {onmeter}
                             {onconfig}
                             routes_icon={Some(routes.icon())}
                             {onroutes}
@@ -882,6 +908,7 @@ impl Component for Mix {
                             let ontrim = ctx.link().callback(move |trim| Msg::SetPortTrim(port_id, trim));
                             let onbalance = ctx.link().callback(move |balance| Msg::SetPortBalance(port_id, balance));
                             let onanalyze = ctx.link().callback(move |analyze| Msg::SetPortAnalyze(port_id, analyze));
+                            let onmeter = ctx.link().callback(move |meter| Msg::SetPortMeter(port_id, meter));
                             let onconfig = ctx.link().callback(move |_| Msg::OpenConfig(ConfigTarget::Port(port_id)));
 
                             let strip = StripKey::Port(direction, port_id);
@@ -942,6 +969,9 @@ impl Component for Mix {
                                     solo={p.fader.solo}
                                     {onanalyze}
                                     analyze={p.analyze}
+                                    meter={Some(p.meter)}
+                                    meter_effects={true}
+                                    {onmeter}
                                     {onconfig}
                                     routes_icon={Some(routes.icon())}
                                     {onroutes}
@@ -1020,6 +1050,9 @@ impl Component for Mix {
                 let onanalyze = ctx
                     .link()
                     .callback(move |analyze| Msg::SetBusAnalyze(bus_id, analyze));
+                let onmeter = ctx
+                    .link()
+                    .callback(move |meter| Msg::SetBusMeter(bus_id, meter));
                 let onbalance = ctx
                     .link()
                     .callback(move |balance| Msg::SetBusBalance(bus_id, balance));
@@ -1104,6 +1137,9 @@ impl Component for Mix {
                         solo={bus.fader.solo}
                         {onanalyze}
                         analyze={bus.analyze}
+                        meter={Some(bus.meter)}
+                        meter_effects={true}
+                        {onmeter}
                         {onconfig}
                         routes_icon={Some(routes.icon())}
                         {onroutes}
