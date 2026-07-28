@@ -22,9 +22,16 @@ const ISO639_GENERATED: &str = "crates/iso639/src/generated.rs";
 const ISO3166_GENERATED: &str = "crates/iso3166/src/generated.rs";
 const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
 
+// livemix's own glyphs, as opposed to the two vendored sets above: one per
+// point a meter can tap a strip at. Not heroicons, and not going to be — they
+// draw livemix's own signal flow — so they are a directory of their own with a
+// class of their own rather than something dropped into the icon set.
+const TAPS_DIR: &str = "crates/web/taps";
+
 // Generated, committed Sass name lists.
 const FLAGS_SCSS: &str = "crates/web/style/_flags_generated.scss";
 const ICONS_SCSS: &str = "crates/web/style/_icons_generated.scss";
+const TAPS_SCSS: &str = "crates/web/style/_taps_generated.scss";
 
 // The three renderings of livemix's icon: markup for the frontend's favicon,
 // PNG for the tray, embedded into the binary by the module beside it, and the
@@ -133,6 +140,13 @@ fn ensure_submodule(root: &Path, probe: &str) -> Result<PathBuf> {
 fn generate_scss(root: &Path) -> Result<()> {
     let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
     let icons_dir = ensure_submodule(root, HEROICONS_DIR)?;
+    // Ours rather than a submodule, so a missing directory is a mistake in this
+    // checkout rather than a submodule nobody initialized, and says so.
+    let taps_dir = root.join(TAPS_DIR);
+
+    if !taps_dir.is_dir() {
+        bail!("Tap glyph directory is missing: {}", taps_dir.display());
+    }
 
     write_file(
         &root.join(FLAGS_SCSS),
@@ -142,6 +156,11 @@ fn generate_scss(root: &Path) -> Result<()> {
     write_file(
         &root.join(ICONS_SCSS),
         &generate::svg_names_scss(&icons_dir, false)?,
+    )?;
+
+    write_file(
+        &root.join(TAPS_SCSS),
+        &generate::svg_names_scss(&taps_dir, false)?,
     )?;
 
     Ok(())

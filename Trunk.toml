@@ -8,6 +8,7 @@ dist = "crates/web/dist"
 ignore = [
     "crates/web/style/_flags_generated.scss",
     "crates/web/style/_icons_generated.scss",
+    "crates/web/style/_taps_generated.scss",
 ]
 
 # Regenerate the flag/icon Sass name lists from the bundled SVGs before compiling

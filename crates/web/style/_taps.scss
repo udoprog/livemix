@@ -1,0 +1,35 @@
+// Where a meter and the analyzer beside it read a strip: one glyph per point,
+// drawn as livemix's own signal flow rather than borrowed from a general icon
+// set. A fader, a star for the effects on that side, and a caret marking the
+// point — see `crates/web/taps`.
+//
+// Mechanically an `.icon`, and deliberately a class of its own rather than four
+// more names in the icon set: these are the only glyphs in the application that
+// draw livemix itself, and they are served from their own directory.
+@use 'taps_generated' as taps;
+@use 'variables' as *;
+
+@mixin tap($name) {
+    &.#{$name} {
+        mask-image: url('/static/taps/#{$name}.svg');
+        background-color: var(--icon-color);
+    }
+}
+
+.tap {
+    display: inline-block;
+    vertical-align: middle;
+
+    height: 100%;
+    aspect-ratio: 1;
+
+    --icon-color: #{$text-color};
+
+    mask-size: contain;
+    mask-repeat: no-repeat;
+    mask-position: center;
+
+    @each $name in taps.$names {
+        @include tap($name);
+    }
+}

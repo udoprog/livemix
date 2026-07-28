@@ -211,7 +211,7 @@ input {
 
 .form-toggle-group {
     display: flex;
-    flex-direction: row;
+    flex-direction: column;
     gap: 0;
 
     & > :first-child {
@@ -222,53 +222,6 @@ input {
     & > :last-child {
         border-top-right-radius: $border-radius;
         border-bottom-right-radius: $border-radius;
-    }
-}
-
-// Four insertion points laid out two by two: pre-fader on the top row and
-// post-fader on the bottom, plain on the left and after that side's effects on
-// the right. A single row of four would not fit the dialog's minimum width
-// without truncating the labels.
-.form-toggle-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-
-    // Every selector below names `.form-toggle` so it outranks the
-    // single-row rules on the button itself, which assume a horizontal strip
-    // and would otherwise strip the wrong borders and round the wrong corners.
-    & > .form-toggle {
-        border-radius: 0;
-
-        // Only the seam between the two columns and the one between the two
-        // rows are collapsed; the outer edge keeps its border all the way
-        // round.
-        &:nth-child(odd) {
-            border-right-width: 0;
-        }
-
-        &:nth-child(even) {
-            border-right-width: 1px;
-        }
-
-        &:nth-child(-n + 2) {
-            border-bottom-width: 0;
-        }
-
-        &:nth-child(1) {
-            border-top-left-radius: $border-radius;
-        }
-
-        &:nth-child(2) {
-            border-top-right-radius: $border-radius;
-        }
-
-        &:nth-child(3) {
-            border-bottom-left-radius: $border-radius;
-        }
-
-        &:nth-child(4) {
-            border-bottom-right-radius: $border-radius;
-        }
     }
 }
 
@@ -293,5 +246,25 @@ input {
     &.active {
         background: $primary-color;
         color: $dark-text-color;
+    }
+}
+
+// A toggle that names a tap point: the glyph for it above its label, so the
+// four of them read as four pictures of the same strip with the caret in four
+// places. The label stays because a picture is quicker to compare than to learn.
+.form-toggle-tap {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: start;
+    gap: 0.25em;
+    padding: 0.5em;
+
+    // The glyph sizes off its own height rather than the button's, which is
+    // what `.tap` would otherwise take: a `height: 100%` inside a column flex
+    // resolves against the whole button and pushes the label out of it.
+    .tap {
+        height: 1.5em;
+        --icon-color: currentColor;
     }
 }

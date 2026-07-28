@@ -5,7 +5,9 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-use crate::components::{Meter, Readout, Rotary, SampleSource, fader_toggle, insertion_toggle};
+use crate::components::{
+    Meter, Readout, Rotary, SampleSource, fader_toggle, insertion_toggle, tap_glyph,
+};
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -924,9 +926,11 @@ impl Component for Strip {
         // rather than there and inert — the same rule every other control on a
         // strip follows.
         //
-        // It says which point is current in its tooltip rather than in its
-        // glyph: four states drawn as four pictures is four things to learn,
-        // and the answer is only wanted at the moment it is being changed.
+        // The glyph *is* the answer: each of the four draws the same strip —
+        // fader, a star for that side's effects — and differs only in where the
+        // caret marking the tap sits. So the button says where it currently
+        // reads without being pressed, and the menu it opens is the same four
+        // pictures with one of them lit.
         let meter = ctx.props().meter.map(|meter| {
             Block::new(
                 "meter-tap",
@@ -936,7 +940,7 @@ impl Component for Strip {
                     &args([("point", meter.label().to_owned())]),
                 ),
             )
-            .icon("map-pin")
+            .body(tap_glyph(meter))
             .active(self.meter_open)
             .anchor(self.meter_anchor.clone())
             .onclick(link.callback({

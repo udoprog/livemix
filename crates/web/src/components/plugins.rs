@@ -1148,7 +1148,7 @@ impl Plugins {
                     <div class="context-menu-header">
                         {self.l10n.text("fx-sidechain-tap")}
                     </div>
-                    <div class="form-toggle-group form-toggle-grid">
+                    <div class="form-toggle-group">
                         { for Insertion::ALL.iter().copied().map(button) }
                     </div>
                 </>

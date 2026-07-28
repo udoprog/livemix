@@ -228,8 +228,19 @@ strip block {
     // A block whose whole label is a glyph: inset it so it reads as a symbol on
     // a button rather than as a filled tile, and paint it in the colour the
     // block's own tint already sets on its text.
+    //
+    // A tap glyph is one of these: it is livemix's own drawing rather than a
+    // borrowed icon, but it is a glyph on a block like any other. It is given a
+    // little more of the block's height because it is a *diagram* — a fader, a
+    // star and a caret — where the rest are single symbols, and at 60% the
+    // caret that carries the whole meaning is the first thing to close up.
     > .icon {
         height: 60%;
+        --icon-color: currentColor;
+    }
+
+    > .tap {
+        height: 78%;
         --icon-color: currentColor;
     }
 }

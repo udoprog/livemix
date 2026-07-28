@@ -860,6 +860,21 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
 /// the right.
 ///
 /// `Unknown` renders as post-fader, matching its runtime behavior.
+/// The glyph for one tap point: the strip drawn as a fader with a star for that
+/// side's effects, and a caret marking where the meter reads.
+///
+/// Named by [`Insertion::short`], but only after [`Insertion::from_tap_index`]
+/// has collapsed `Unknown` onto the point it actually behaves as. There are
+/// four glyphs because there are four points; the decoding sentinel is not a
+/// fifth, and asking for `unknown.svg` would draw nothing at all.
+pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
+    let name = Insertion::from_tap_index(insertion.tap_index()).short();
+
+    html! {
+        <span class={classes!("tap", name)} />
+    }
+}
+
 pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
     let button = |insertion: Insertion| {
         // Both halves have to agree for a point to be the one selected, and
@@ -870,14 +885,15 @@ pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion
         let onclick = on_change.reform(move |_: MouseEvent| insertion);
 
         html! {
-            <button class={classes!("form-toggle", active.then_some("active"))} {onclick}>
-                {insertion.label()}
+            <button class={classes!("form-toggle", "form-toggle-tap", active.then_some("active"))} {onclick}>
+                {tap_glyph(insertion)}
+                <span>{insertion.label()}</span>
             </button>
         }
     };
 
     html! {
-        <div class="form-toggle-group form-toggle-grid">
+        <div class="form-toggle-group">
             { for Insertion::ALL.iter().copied().map(button) }
         </div>
     }
@@ -892,8 +908,9 @@ pub(crate) fn fader_toggle(current: Insertion, on_change: Callback<Insertion>) -
         let onclick = on_change.reform(move |_: MouseEvent| insertion);
 
         html! {
-            <button class={classes!("form-toggle", active.then_some("active"))} {onclick}>
-                {insertion.label()}
+            <button class={classes!("form-toggle", "form-toggle-tap", active.then_some("active"))} {onclick}>
+                {tap_glyph(insertion)}
+                <span>{insertion.label()}</span>
             </button>
         }
     };

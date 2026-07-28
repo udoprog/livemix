@@ -751,7 +751,7 @@ impl Settings {
                 }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
 
                 {self.setting("solo-tap", "solo-tap-hint", html! {
-                    <div class="form-toggle-group form-toggle-grid">{ for taps }</div>
+                    <div class="form-toggle-group">{ for taps }</div>
                 }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
 
                 {self.setting("solo-mute", "solo-mute-hint", html! {
