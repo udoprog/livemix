@@ -38,12 +38,14 @@ pub(crate) const PAGE_ALL: usize = 0;
 /// mixers are two windows and the layout remembers each.
 pub(crate) type MixViewId = u32;
 
-/// The mixer that is always there.
+/// The id the first mixer gets, and the one a stored window falls back to when
+/// its number will not parse.
 ///
-/// It cannot be closed, for the same reason the surface could not be closed when
-/// there was only one of it: closing the last mixer would leave the workspace
-/// with nothing in the middle of it and no obvious way back.
-pub(crate) const DEFAULT_VIEW: MixViewId = 1;
+/// It is not special in any other way. Every mixer can be closed, including this
+/// one — the status bar is where another is opened from, so there is always a
+/// way back even from an empty workspace, and a first mixer that could not be
+/// closed was a tab you had to keep whether or not it was the one you wanted.
+pub(crate) const FIRST_VIEW: MixViewId = 1;
 
 /// One strip, named in a way that survives being written to the database and
 /// read back by another browser.
@@ -248,7 +250,7 @@ impl Default for MixConfigs {
     #[inline]
     fn default() -> Self {
         Self {
-            views: BTreeMap::from([(DEFAULT_VIEW, MixConfig::default())]),
+            views: BTreeMap::from([(FIRST_VIEW, MixConfig::default())]),
         }
     }
 }
@@ -282,7 +284,7 @@ impl MixConfigs {
             .keys()
             .copied()
             .max()
-            .map_or(DEFAULT_VIEW, |id| id.saturating_add(1))
+            .map_or(FIRST_VIEW, |id| id.saturating_add(1))
     }
 
     pub(crate) fn with(&self, id: MixViewId, config: MixConfig) -> Self {
@@ -291,14 +293,11 @@ impl MixConfigs {
         next
     }
 
-    /// The same set without one view. The default view is never removed.
+    /// The same set without one view. Any of them, including the first: the
+    /// arrangement goes with the window that held it.
     pub(crate) fn without(&self, id: MixViewId) -> Self {
         let mut next = self.clone();
-
-        if id != DEFAULT_VIEW {
-            next.views.remove(&id);
-        }
-
+        next.views.remove(&id);
         next
     }
 
@@ -311,7 +310,7 @@ impl MixConfigs {
         // were tabs comes back as the tab it always was.
         if stored.version == 1 {
             return Some(Self {
-                views: BTreeMap::from([(DEFAULT_VIEW, MixConfig::from_stored(stored.legacy))]),
+                views: BTreeMap::from([(FIRST_VIEW, MixConfig::from_stored(stored.legacy))]),
             });
         }
 
@@ -319,15 +318,14 @@ impl MixConfigs {
             return None;
         }
 
-        let mut views = stored
+        let views = stored
             .views
             .into_iter()
             .map(|(id, view)| (id, MixConfig::from_stored(view)))
             .collect::<BTreeMap<_, _>>();
 
-        // The one that cannot be closed cannot be missing either.
-        views.entry(DEFAULT_VIEW).or_default();
-
+        // No view is inserted to stand in for a missing one: a session that was
+        // left with every mixer closed comes back with every mixer closed.
         Some(Self { views })
     }
 
@@ -423,9 +421,7 @@ impl MixView {
     /// Forget a mixer's arrangement. The window is closed by whoever owns the
     /// layout; this is only the settings going with it.
     pub(crate) fn remove_view(&self, id: MixViewId) {
-        if id != DEFAULT_VIEW {
-            self.set_configs.emit(self.configs.without(id));
-        }
+        self.set_configs.emit(self.configs.without(id));
     }
 
     #[inline]
@@ -442,7 +438,7 @@ mod tests {
 
     use api::{Direction, PortId};
 
-    use super::{DEFAULT_VIEW, MixConfig, MixConfigs, PAGE_ALL, StripKey};
+    use super::{FIRST_VIEW, MixConfig, MixConfigs, PAGE_ALL, StripKey};
 
     #[test]
     fn everything_is_one_page_until_a_size_is_chosen() {
@@ -479,7 +475,7 @@ mod tests {
 
         let configs = MixConfigs::default()
             .with(
-                DEFAULT_VIEW,
+                FIRST_VIEW,
                 MixConfig {
                     name: "Tracking".to_owned(),
                     show_inputs: false,
@@ -500,8 +496,8 @@ mod tests {
         let read = MixConfigs::decode(&payload).expect("decodes");
 
         assert_eq!(read, configs);
-        assert_eq!(read.get(DEFAULT_VIEW).hidden, hidden);
-        assert_eq!(read.ids(), vec![DEFAULT_VIEW, 4]);
+        assert_eq!(read.get(FIRST_VIEW).hidden, hidden);
+        assert_eq!(read.ids(), vec![FIRST_VIEW, 4]);
         assert_eq!(MixConfigs::decode("{\"version\":999}"), None);
     }
 
@@ -512,9 +508,9 @@ mod tests {
         let payload = r#"{"version":1,"show_inputs":false,"show_buses":true,"page_size":4}"#;
         let read = MixConfigs::decode(payload).expect("decodes");
 
-        assert_eq!(read.ids(), vec![DEFAULT_VIEW]);
+        assert_eq!(read.ids(), vec![FIRST_VIEW]);
         assert_eq!(
-            read.get(DEFAULT_VIEW),
+            read.get(FIRST_VIEW),
             MixConfig {
                 show_inputs: false,
                 show_outputs: true,
@@ -526,18 +522,20 @@ mod tests {
         );
     }
 
-    /// The default view is what the surface falls back to, so it is there even
-    /// if a payload names only others.
+    /// No mixer is special. The first can be closed like any other, and a
+    /// session left with none comes back with none — the status bar is where
+    /// another is opened from.
     #[test]
-    fn the_default_view_cannot_be_removed_or_missing() {
+    fn every_view_can_be_removed_including_the_first() {
         let configs = MixConfigs::default().with(2, MixConfig::default());
 
-        assert_eq!(configs.without(DEFAULT_VIEW).ids(), vec![DEFAULT_VIEW, 2]);
-        assert_eq!(configs.without(2).ids(), vec![DEFAULT_VIEW]);
+        assert_eq!(configs.without(FIRST_VIEW).ids(), vec![2]);
+        assert_eq!(configs.without(2).ids(), vec![FIRST_VIEW]);
+        assert!(configs.without(FIRST_VIEW).without(2).ids().is_empty());
 
         let payload = r#"{"version":2,"views":{"5":{}}}"#;
         let read = MixConfigs::decode(payload).expect("decodes");
-        assert_eq!(read.ids(), vec![DEFAULT_VIEW, 5]);
+        assert_eq!(read.ids(), vec![5]);
     }
 
     /// A strip hidden in one view is untouched in every other: hiding is how one

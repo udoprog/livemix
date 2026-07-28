@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::rc::Rc;
 
 use api::{ChainHost, Channel, ControlTarget, Insertion, PluginId, PluginKind, Style};

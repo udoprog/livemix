@@ -279,3 +279,119 @@ async fn a_send_strip_keeps_the_controls_an_input_strip_has() -> Result<()> {
 
     Ok(())
 }
+
+/// No mixer is special: another is opened from the status bar, which is the
+/// only thing that can work once the workspace is empty, and two of them share
+/// the centre as tabs.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_status_bar_opens_another_mixer() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // One mixer, so the centre has nothing to tab between.
+        driver.wait_count(".window-tabs .tab", 0).await?;
+
+        driver
+            .find_one_by("[data-test='status-add-mix']")
+            .await?
+            .click()
+            .await?;
+
+        // Two now, taking turns in the centre.
+        driver.wait_count(".window-tabs .tab", 2).await?;
+
+        // And the surface can be closed like any other window, first one
+        // included: back to a single tabless mixer.
+        driver
+            .find_one_by(".window-tabs .tab.active")
+            .await?
+            .click()
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// A fader's travel is the whole point of a mixer, so a strip takes the height
+/// of the window it is in rather than the height of its own controls.
+///
+/// This is worth a test because it breaks *silently*: the strips still render,
+/// still work, and simply end up stubs in a window with room to spare. It broke
+/// when the workspace stopped being a grid whose one row was `1fr` and became a
+/// flex column, where filling has to be asked for.
+#[tokio::test]
+#[tracing::instrument]
+async fn strips_fill_the_height_of_the_window_they_are_in() -> Result<()> {
+    e2e::run(async |driver, _| {
+        // Taller than the strips need, so that "sized by content" and "sized by
+        // the window" are two different answers.
+        driver.set_window_size(1280, 1400).await?;
+        driver.wait_page("page-mix").await?;
+
+        let inner = driver
+            .find_one_by("workspace")
+            .await?
+            .prop("clientHeight")
+            .await?
+            .parse::<f64>()?;
+
+        let groups = driver
+            .find_one_by("groups")
+            .await?
+            .prop("offsetHeight")
+            .await?
+            .parse::<f64>()?;
+
+        ensure!(inner > 0.0, "the surface has no height at all");
+
+        // The strips take everything the workspace has but its own padding.
+        ensure!(
+            groups / inner > 0.9,
+            "the strips come to {groups}px in a {inner}px surface, so they are \
+             sized by their own controls rather than by the window"
+        );
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Every mixer closes, the last one included. It was unconditionally present
+/// for a while, so the close button took it out of the open set and the render
+/// put it straight back — a button that did nothing.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_last_mixer_can_be_closed() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        driver.wait_count("workspace", 1).await?;
+
+        driver
+            .find_one_by(".window .window-btn[title='Close']")
+            .await?
+            .click()
+            .await?;
+
+        // Gone, and the workspace with it.
+        driver.wait_count("workspace", 0).await?;
+
+        // And the status bar brings one back, which is the only way left.
+        driver
+            .find_one_by("[data-test='status-add-mix']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count("workspace", 1).await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}

@@ -348,6 +348,19 @@ pub struct TestDriver {
 }
 
 impl TestDriver {
+    /// Resize the browser window.
+    ///
+    /// Layout bugs of the "does not fill the space" kind only show when there
+    /// *is* space, so a test for one has to make some: at the default size the
+    /// mixer's own controls happen to come to about the height of the window,
+    /// and a surface that is sized by its content looks identical to one that
+    /// is sized by its window.
+    pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
+        tracing::info!(width, height, "Sizing the window");
+        self.inner.set_window_rect(0, 0, width, height).await?;
+        Ok(())
+    }
+
     /// Wait for `page` to have rendered everything it has.
     ///
     /// Read straight off the document body, which the page writes itself into

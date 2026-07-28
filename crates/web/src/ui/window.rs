@@ -41,7 +41,7 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, DEFAULT_VIEW, GraphLinks, MeterConfig, Mix, MixView, MixViewId,
+    Attack, Config, ConfigTarget, FIRST_VIEW, GraphLinks, MeterConfig, Mix, MixView, MixViewId,
     Plugins, Release, Routing, Rta, Settings, SettingsTab,
 };
 use crate::error::{Error, ErrorSink, Message};
@@ -257,7 +257,11 @@ const LAYOUT_SCOPE: api::ConfigScope = api::ConfigScope::Session;
 /// other two and the mixer moved into it: a layout from before it puts the
 /// surface in a twenty-percent side dock, which is not a slightly different
 /// arrangement of the same thing.
-const LAYOUT_VERSION: u32 = 3;
+/// Version 4 is mixers becoming ordinary windows. Before it, the mixer was
+/// always on screen and so was never recorded as open; a layout from then lists
+/// no mixer at all, and read as-is it would come back with an empty workspace
+/// rather than with the surface it was left showing.
+const LAYOUT_VERSION: u32 = 4;
 
 /// What a press is asking of a window.
 ///
@@ -610,13 +614,16 @@ impl WindowId {
         }
     }
 
-    /// Whether the window offers a close button. The mixer does not: it is the
-    /// surface everything else is arranged around, and closing it would leave
-    /// nothing to arrange.
+    /// Whether the window offers a close button. All of them do.
+    ///
+    /// The mixer used to be the exception, on the grounds that it is the surface
+    /// everything else is arranged around. That stopped being a reason once
+    /// there was more than one of them: it made the *first* mixer a tab you
+    /// could not get rid of, whether or not it was the one you wanted, and
+    /// opening another is a press on the status bar rather than something you
+    /// need an existing mixer to reach.
     fn closable(self) -> bool {
-        // Every mixer but the first: closing the last one would leave nothing in
-        // the middle of the workspace and no obvious way back to it.
-        !matches!(self, WindowId::Mix(DEFAULT_VIEW))
+        true
     }
 
     /// The title shown in the window's titlebar.
@@ -997,7 +1004,7 @@ impl StoredWindow {
                 self.id
                     .as_deref()
                     .and_then(|id| id.parse().ok())
-                    .unwrap_or(DEFAULT_VIEW),
+                    .unwrap_or(FIRST_VIEW),
             ),
             StoredWindowKind::Rta => WindowId::Rta,
             StoredWindowKind::Settings => WindowId::Settings,
@@ -1079,7 +1086,10 @@ impl Default for DecodedLayout {
     fn default() -> Self {
         Self {
             windows: HashMap::new(),
-            open: BTreeSet::new(),
+            // One mixer, which is what a surface nobody has arranged yet should
+            // be. It is opened rather than assumed, because it can be closed
+            // like any other window; the status bar is where another comes from.
+            open: BTreeSet::from([WindowId::Mix(FIRST_VIEW)]),
             rta_attack: Attack::default(),
             rta_release: Release::default(),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
@@ -1436,8 +1446,13 @@ fn encode_layout(
 /// Whether a window is on screen because something else says so, rather than
 /// because it was opened. Such a window's presence is never stored: the layout
 /// would be answering a question that is not its to answer.
+///
+/// Only the analyzer, which follows whether anything is being analyzed. The
+/// mixer used to be here too, back when there was exactly one of it and it was
+/// simply always on screen. Now that there are several and any of them can be
+/// closed, which mixers are up is precisely what the layout is for.
 fn derived_presence(id: WindowId) -> bool {
-    matches!(id, WindowId::Rta | WindowId::Mix(_))
+    matches!(id, WindowId::Rta)
 }
 
 /// Put `id` after every known window and compact existing z values so repeated
@@ -1635,8 +1650,6 @@ pub(crate) enum Msg {
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowId),
-    /// Open another mixer, with everything on show.
-    AddMix,
     WebSocketError(ws::Error),
 }
 
@@ -1827,11 +1840,15 @@ impl WindowManager {
     /// order. Floating windows retain that order for when they are docked
     /// again.
     fn present_windows(&self) -> Vec<(WindowId, WinUi)> {
-        // The mixer is always here. Everything else is either derived, like the
-        // analyzer, or was opened by a press.
-        let present = [WindowId::Mix(DEFAULT_VIEW)]
+        // Nothing is here unconditionally. The mixer used to be, and while it
+        // was, closing the last one did nothing whatsoever: the close button
+        // took it out of the open set and this put it straight back. A mixer is
+        // opened by a press like everything else — from the status bar — and the
+        // analyzer is derived from whether anything is being analyzed.
+        let present = self
+            .rta_open
+            .then_some(WindowId::Rta)
             .into_iter()
-            .chain(self.rta_open.then_some(WindowId::Rta))
             .chain(self.open_windows.iter());
 
         let mut present = present.map(|id| (id, self.ui(id))).collect::<Vec<_>>();
@@ -2534,18 +2551,7 @@ impl WindowManager {
                 >
                     <span class="icon pencil-square" />
                 </span>
-                // Another mixer, showing everything, for a tab to be narrowed
-                // down into. Here rather than on the status bar because a mixer
-                // is made from a mixer: what it starts as is what this one would
-                // be with nothing hidden.
-                <span
-                    class="window-btn"
-                    title={self.l10n.text("mix-add-view-hint")}
-                    data-test="mix-add-view"
-                    onclick={link.callback(|_: MouseEvent| Msg::AddMix)}
-                >
-                    <span class="icon plus" />
-                </span>
+
             </>
         }
     }
@@ -2758,7 +2764,13 @@ impl Component for WindowManager {
         // is therefore what puts the surface back to what it ships as, and
         // whatever layout that session does have lands on top of it a moment
         // later.
-        if ctx.props().session != old.session {
+        // Becoming ready counts as well as changing session. A first connect
+        // joins the session it already thought it was in, so nothing *changes*
+        // and this would never run — which was invisible only for as long as the
+        // mixer was on screen unconditionally. Now that it is an ordinary
+        // window, a surface nobody has arranged has to be given the one it ships
+        // with, or it comes up empty.
+        if ctx.props().session != old.session || !old.ready {
             self.apply_layout(DecodedLayout::default());
             self.layout_payload = None;
         }
@@ -3309,11 +3321,6 @@ impl Component for WindowManager {
                 }
                 was.is_some()
             }
-            Msg::AddMix => {
-                let view = self.view.add_view();
-                self.open_windows.press(WindowId::Mix(view), Press::Show);
-                true
-            }
             Msg::Close(id) => {
                 match id {
                     // Closing the analyzer also stops the analysis: leaving the
@@ -3672,7 +3679,7 @@ mod tests {
     use api::{BusId, ChainHost, Direction, PluginId, PortId};
 
     use super::{
-        Attack, ConfigTarget, DEFAULT_VIEW, DecodedLayout, DockSide, GraphFilter, Release,
+        Attack, ConfigTarget, DecodedLayout, DockSide, FIRST_VIEW, GraphFilter, Release,
         ResizeEdges, RoutingFilter, SettingsTab, WinUi, WindowId, bring_to_front, centered,
         contained, decode_layout, dock_insertion_index, dock_window_at, docked_height,
         encode_layout, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
@@ -3784,7 +3791,7 @@ mod tests {
     #[test]
     fn layout_roundtrips_dock_side_docked_height_and_a_hand_set_size() {
         let windows = HashMap::from([(
-            WindowId::Mix(DEFAULT_VIEW),
+            WindowId::Mix(FIRST_VIEW),
             WinUi {
                 floating: false,
                 dock: DockSide::Left,
@@ -3836,14 +3843,18 @@ mod tests {
         assert_eq!(decoded.open, open);
     }
 
-    /// The mixer is simply always on screen, so a layout recording it as open
-    /// would be answering a question nobody asks.
+    /// A mixer is an ordinary window now: it can be closed, so which ones are
+    /// up is exactly what the layout has to remember. Only the analyzer is
+    /// derived, following whether anything is being analyzed.
     #[test]
-    fn the_mixer_is_never_recorded_as_open() {
-        let open = BTreeSet::from([WindowId::Mix(DEFAULT_VIEW)]);
+    fn a_mixer_is_recorded_as_open_and_the_analyzer_is_not() {
+        let open = BTreeSet::from([WindowId::Mix(FIRST_VIEW), WindowId::Rta]);
 
         let payload = encode_layout(
-            &HashMap::from([(WindowId::Mix(DEFAULT_VIEW), window())]),
+            &HashMap::from([
+                (WindowId::Mix(FIRST_VIEW), window()),
+                (WindowId::Rta, window()),
+            ]),
             &open,
             Attack::default(),
             Release::default(),
@@ -3853,7 +3864,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(decode_layout(&payload).unwrap().open.is_empty());
+        assert_eq!(
+            decode_layout(&payload).unwrap().open,
+            BTreeSet::from([WindowId::Mix(FIRST_VIEW)])
+        );
     }
 
     /// Which part of the graph a routing window shows is its identity, so it has
@@ -3889,7 +3903,7 @@ mod tests {
     #[test]
     fn every_window_opens_docked() {
         for id in [
-            WindowId::Mix(DEFAULT_VIEW),
+            WindowId::Mix(FIRST_VIEW),
             WindowId::Rta,
             WindowId::Settings,
             WindowId::Routing(RoutingFilter::default()),
@@ -3906,7 +3920,7 @@ mod tests {
     #[test]
     fn the_centre_takes_the_surface_and_the_matrices() {
         for id in [
-            WindowId::Mix(DEFAULT_VIEW),
+            WindowId::Mix(FIRST_VIEW),
             WindowId::Routing(RoutingFilter::default()),
             WindowId::Graph(GraphFilter::side(Direction::Input)),
             WindowId::Graph(GraphFilter::side(Direction::Output)),
@@ -3914,7 +3928,7 @@ mod tests {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        assert_eq!(WindowId::Mix(DEFAULT_VIEW).default_ui().dock_height, None);
+        assert_eq!(WindowId::Mix(FIRST_VIEW).default_ui().dock_height, None);
 
         for id in [WindowId::Rta, WindowId::Settings] {
             assert_eq!(id.default_ui().dock, DockSide::Right);
@@ -3952,13 +3966,21 @@ mod tests {
     /// moves the surface beside it.
     #[test]
     fn layouts_without_the_extras_use_the_defaults_for_everything_they_omit() {
-        let decoded = decode_layout(r#"{"version":3,"windows":[]}"#).unwrap();
+        let decoded = decode_layout(r#"{"version":4,"windows":[]}"#).unwrap();
 
         assert_eq!(decoded.rta_attack, Attack::Fast);
         assert_eq!(decoded.rta_release, Release::Slow);
         assert_eq!(decoded.dock_widths, [super::DEFAULT_DOCK_PERCENT; 2]);
         assert_eq!(decoded.settings_tab, SettingsTab::Meters);
-        assert_eq!(decoded, DecodedLayout::default());
+
+        // A *stored* layout with no windows in it is a workspace somebody
+        // emptied, which is not the same as never having arranged one. The
+        // default is what the latter gets, and it holds a mixer.
+        assert!(decoded.open.is_empty());
+        assert_eq!(
+            DecodedLayout::default().open,
+            BTreeSet::from([WindowId::Mix(FIRST_VIEW)])
+        );
     }
 
     /// A dock width stored in pixels would read as a percentage, and a `600`
@@ -3969,6 +3991,9 @@ mod tests {
     fn a_layout_this_build_would_read_wrongly_is_not_read_at_all() {
         assert!(decode_layout(r#"{"version":1,"windows":[],"dock_width":600.0}"#).is_none());
         assert!(decode_layout(r#"{"version":2,"windows":[]}"#).is_none());
+        // Version 3 never recorded a mixer as open, so read as a version 4 it
+        // is a workspace with no surface in it at all.
+        assert!(decode_layout(r#"{"version":3,"windows":[]}"#).is_none());
     }
 
     /// Each side dock has its own handle on the edge it shares with the centre,

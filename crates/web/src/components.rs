@@ -8,9 +8,7 @@ mod mix;
 pub(crate) use self::mix::Mix;
 
 mod mix_view;
-pub(crate) use self::mix_view::{
-    DEFAULT_VIEW, MixConfig, MixConfigs, MixView, MixViewId, StripKey,
-};
+pub(crate) use self::mix_view::{FIRST_VIEW, MixConfig, MixConfigs, MixView, MixViewId, StripKey};
 
 mod routing;
 pub(crate) use self::routing::Routing;

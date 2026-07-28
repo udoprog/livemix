@@ -28,7 +28,7 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, DspModal, Load, MeterConfig, MixConfigs, MixView,
+    Band, ClockStatus, ConfigTarget, DspModal, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -1386,6 +1386,23 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // labelled buttons is a menu bar.
     let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
 
+    // Another mixer, showing everything, for a tab to be narrowed down into.
+    //
+    // Here rather than in a mixer's own titlebar because no mixer is special
+    // and every one of them can be closed: a button that lived on a mixer would
+    // be unreachable from the one state that most needs it, which is a
+    // workspace with no mixer left in it.
+    let mix_view = use_context::<MixView>().expect("Expected mix view in context");
+
+    let on_add_mix = {
+        let windows = windows.clone();
+        let mix_view = mix_view.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            windows.show(WindowId::Mix(mix_view.add_view()));
+        })
+    };
+
     // The icon is the window's own, not this button's: the thing you press and
     // the thing that appears wear the same picture because there is only one
     // answer to what that picture is.
@@ -1541,6 +1558,15 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // what is being analyzed; these four have nowhere else to be asked
             // for.
             <span class="status-windows">
+                <span
+                    class="item-inline clickable"
+                    title={l10n.text("status-add-mix")}
+                    data-test="status-add-mix"
+                    onclick={on_add_mix}
+                >
+                    <span class={classes!("icon", WindowId::Mix(FIRST_VIEW).icon())} />
+                </span>
+
                 {window_button(WindowId::Settings, "status-settings")}
                 {window_button(
                     WindowId::Graph(GraphFilter::side(Direction::Input)),

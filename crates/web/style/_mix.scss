@@ -279,6 +279,13 @@ groups {
     // length wherever it is, which is the only way two strips can be read
     // against each other at a glance.
     align-items: stretch;
+
+    // Takes the whole of what the workspace has left after the edit bar, which
+    // is what makes the line above true. The workspace used to be a grid whose
+    // one row was `1fr`, and that did this job; a flex column will not, and
+    // without it the strips are only as tall as their own controls and the
+    // faders end up stubs in a window with room to spare.
+    flex: 1 1 auto;
     min-height: 0;
 }
 
