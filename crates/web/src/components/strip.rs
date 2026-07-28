@@ -1652,13 +1652,13 @@ impl Component for Strip {
             <>
             <strip data-test="strip" data-target-type={data_target_type} class={classes} {ondragover} {ondrop}>
                 {ports}
+                {row(polarity)}
                 {row(link_row)}
                 {row(visibility.into_iter().chain(remove))}
                 {row([config].into_iter().chain(routes))}
                 {row(sources)}
                 {row(plugins)}
                 {chain}
-                {row(polarity)}
                 {knobs}
                 {row([mute, solo])}
 

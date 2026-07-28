@@ -1323,21 +1323,23 @@ impl Component for Mix {
         if config.show_dcas {
             let (dca_page, shown_dcas) = self.page_of(ctx, Group::Dcas, &all_dcas);
 
-            inner.push(html! {
-                <group>
-                    <h4 class="group-title">
-                        <span class={classes!("icon", Group::Dcas.icon())} aria-hidden="true" />
-                        <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
-                    </h4>
-                    <strips>
-                        {self.page_column(ctx, Group::Dcas, dca_page, all_dcas.len())}
-                        {for shown_dcas.iter().map(dca_strip)}
-                        if editing {
-                            {self.add_strip(ctx, Add::Dca)}
-                        }
-                    </strips>
-                </group>
-            });
+            if !shown_dcas.is_empty() || editing {
+                inner.push(html! {
+                    <group>
+                        <h4 class="group-title">
+                            <span class={classes!("icon", Group::Dcas.icon())} aria-hidden="true" />
+                            <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
+                        </h4>
+                        <strips>
+                            {self.page_column(ctx, Group::Dcas, dca_page, all_dcas.len())}
+                            {for shown_dcas.iter().map(dca_strip)}
+                            if editing {
+                                {self.add_strip(ctx, Add::Dca)}
+                            }
+                        </strips>
+                    </group>
+                });
+            }
         }
 
         // Nothing but strips while the surface is locked. Which groups are on
