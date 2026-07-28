@@ -19,7 +19,7 @@
 //!
 //! Everything else is already decided for it: `Tray::open` opens the web UI,
 //! `Tray::quit` asks the application to stop, `Status` renders itself to a
-//! `Level` and two lines of text, and `Tray::pixmaps` hands back the [`Pixmap`]s
+//! `Level` and three lines of text, and `Tray::pixmaps` hands back the [`Pixmap`]s
 //! the caller configured for that level, already in ARGB32. A backend which
 //! reaches past those is deciding something twice.
 //!

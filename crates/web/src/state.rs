@@ -602,6 +602,26 @@ impl Plugins {
         api::place_plugin(chain, id, insertion, position)
     }
 
+    /// Make room in a host's chain for a plugin the server has yet to name.
+    ///
+    /// By `api::open_chain_gap`, the same numbering the server will state.
+    /// Reports whether there was a chain to renumber at all — an add to a host
+    /// with nothing in it moves nothing, and announcing it would redraw a rail
+    /// that is still empty.
+    pub(crate) fn open_gap(
+        &mut self,
+        host: ChainHost,
+        insertion: Insertion,
+        position: u32,
+    ) -> bool {
+        let Some(chain) = self.chains.get_mut(&host) else {
+            return false;
+        };
+
+        api::open_chain_gap(chain, insertion, position);
+        !chain.is_empty()
+    }
+
     /// Drop everything a host had.
     pub(crate) fn remove_host(&mut self, host: ChainHost) {
         self.chains.remove(&host);
@@ -1158,9 +1178,13 @@ pub(crate) type GlobalClock = api::GraphClockEvent;
 /// desktop's own startup settings as readily as one made here.
 pub(crate) type GlobalAutostart = api::AutostartEvent;
 
-/// DSP health counters, mirrored from the backend as monotonic cumulative
-/// totals. "Reset" in the UI is a baseline subtraction (see [`Self::since`]),
-/// so the backend never has to be told to zero them.
+/// DSP health counters, mirrored from the backend as counts *since they were
+/// last cleared*.
+///
+/// The clear is the server's, not this browser's (see [`Global::clear_health`]):
+/// the system tray reports the same count and is watching exactly when no
+/// browser is, so a count dismissed here and nowhere else would leave the tray
+/// warning about faults that have been read.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GlobalHealth {
     pub(crate) input_xruns: u64,
@@ -1172,25 +1196,6 @@ pub(crate) struct GlobalHealth {
 }
 
 impl GlobalHealth {
-    /// This snapshot relative to an earlier `baseline`, per counter, saturating
-    /// at zero. Used to show "events since the last reset".
-    pub(crate) fn since(&self, baseline: &GlobalHealth) -> GlobalHealth {
-        GlobalHealth {
-            input_xruns: self.input_xruns.saturating_sub(baseline.input_xruns),
-            output_xruns: self.output_xruns.saturating_sub(baseline.output_xruns),
-            input_size_mismatch: self
-                .input_size_mismatch
-                .saturating_sub(baseline.input_size_mismatch),
-            output_size_mismatch: self
-                .output_size_mismatch
-                .saturating_sub(baseline.output_size_mismatch),
-            output_stalled: self.output_stalled.saturating_sub(baseline.output_stalled),
-            output_inactive: self
-                .output_inactive
-                .saturating_sub(baseline.output_inactive),
-        }
-    }
-
     /// Total glitch events; zero means clean.
     pub(crate) fn total(&self) -> u64 {
         self.input_xruns
@@ -1755,20 +1760,46 @@ impl Global {
         );
     }
 
-    /// Put an effect into a host's chain, on one side of its fader.
+    /// Put an effect into one of the visible gaps in a host's chain.
     ///
-    /// The one chain edit not applied here as it goes: the server names the
-    /// plugin, so there is nothing to put in the model until it says what it
-    /// called it. That report is the one it does send back to whoever asked
-    /// (`ClientEvent::PluginAdded`), precisely because of this.
-    #[inline]
-    pub(crate) fn add_plugin(&self, host: ChainHost, kind: PluginKind, insertion: Insertion) {
+    /// The one chain edit whose *subject* cannot be applied here as it goes:
+    /// the server names the plugin, so there is nothing to put in the model
+    /// until it says what it called it. That report is the one it does send
+    /// back to whoever asked (`ClientEvent::PluginAdded`), precisely because of
+    /// this.
+    ///
+    /// The arrangement around it is still applied, though, and has to be: the
+    /// chain is restated to everyone *except* whoever asked, so this copy is
+    /// the only one that will ever open the gap the new plugin is about to
+    /// arrive in. Left closed, the new plugin lands holding a number one of its
+    /// neighbours also holds, and the two sort by identifier — the effect
+    /// appearing on the wrong side of its neighbour on the one screen that
+    /// asked for it.
+    pub(crate) fn add_plugin(
+        &self,
+        host: ChainHost,
+        kind: PluginKind,
+        insertion: Insertion,
+        position: u32,
+    ) {
+        // Normalized to one of the two chains for the reason `reorder_plugin`
+        // does it: a gap opened against `PreFaderEffects` and a plugin restated
+        // against `PreFader` are the same side counted twice.
+        if self
+            .plugins()
+            .borrow_mut()
+            .open_gap(host, insertion.to_chain(), position)
+        {
+            self.plugins_changed(Change::One(host));
+        }
+
         self.send(
             Message::UpdatingPlugins,
             api::AddPluginRequest {
                 host,
                 kind,
                 insertion,
+                position,
             },
         );
     }
@@ -2811,6 +2842,19 @@ impl Global {
             Message::UpdatingConfig,
             api::SetAutostartRequest { enabled },
         );
+    }
+
+    /// Clear the DSP health counters, here and on the server.
+    ///
+    /// The server owns the count, so that the tray reports what the browsers do
+    /// — it is the only thing watching when none of them are. The local write is
+    /// still made rather than waited for: the counters ride the timings tick, so
+    /// leaving it to the report would mean up to a second of a button that had
+    /// visibly done nothing.
+    pub(crate) fn clear_health(&self) {
+        self.timings().borrow_mut().health = GlobalHealth::default();
+        self.timings_changed();
+        self.send(Message::ClearingHealth, api::ClearHealthRequest);
     }
 
     /// Store one of an effect's parameters, applying it here as it goes.

@@ -6,7 +6,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{
-    Meter, Readout, Rotary, SampleSource, fader_toggle, insertion_toggle, tap_glyph,
+    Meter, PluginPicker, Readout, Rotary, SampleSource, fader_toggle, insertion_toggle, tap_glyph,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -32,6 +32,12 @@ pub(crate) enum Msg {
     ChainHoverDrop(Insertion, u32),
     ChainLeaveDrop(Insertion, u32),
     ChainDrop(Insertion, u32),
+    /// Ask which effect goes in one of the rail's gaps, or drop the question.
+    /// The gap is the answer to *where* — asked and answered by the same press,
+    /// which is what a `+` sitting in the gap means.
+    OpenAdd(Option<(Insertion, u32)>),
+    /// Put the picked effect wherever [`Msg::OpenAdd`] was aimed.
+    Add(PluginKind),
     /// Open or dismiss this strip's removal prompt.
     ArmRemove(bool),
     /// Remove this strip, having been asked twice.
@@ -237,6 +243,10 @@ pub(crate) struct Props {
     /// side of the fader it landed on and its position within that side.
     #[prop_or_default]
     pub(crate) onpluginreorder: Callback<(PluginId, Insertion, u32)>,
+    /// Fired when an effect is to be added to one of the rail's gaps, named the
+    /// same way a drop names one.
+    #[prop_or_default]
+    pub(crate) onpluginadd: Callback<(PluginKind, Insertion, u32)>,
     /// Number of effects currently engaged (not bypassed) on the chain host.
     #[prop_or_default]
     pub(crate) enabled_plugins: usize,
@@ -347,6 +357,7 @@ impl<'a> Look<'a> {
             ondrop: _,
             onpluginenabled: _,
             onpluginreorder: _,
+            onpluginadd: _,
             onplugins: _,
         } = props;
 
@@ -557,6 +568,12 @@ pub(crate) struct Strip {
     /// this strip has any use for it until it is dropped.
     chain_drag: Option<PluginId>,
     chain_over: Option<(Insertion, u32)>,
+    /// The gap an effect is being picked for, and the element the menu hangs
+    /// off — one anchor, because one gap is ever being added to and the ref is
+    /// on that gap for as long as that holds. Local for the same reason the
+    /// removal prompt is: the menu belongs to *this* strip's own rail.
+    chain_add: Option<(Insertion, u32)>,
+    add_anchor: NodeRef,
     /// Whether this strip is asking whether to remove it. Local, and the prompt
     /// is drawn here too, because it hangs off *this* strip's own button — a
     /// menu owned by the surface would need a handle on every button on it to
@@ -587,6 +604,8 @@ impl Component for Strip {
             gain: Knob::new(gain::from_gain(ctx.props().gain, &gain::FADER_STEPS)),
             chain_drag: None,
             chain_over: None,
+            chain_add: None,
+            add_anchor: NodeRef::default(),
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             meter_open: false,
@@ -628,6 +647,24 @@ impl Component for Strip {
             Msg::ChainDragStart(plugin_id) => {
                 self.chain_drag = Some(plugin_id);
                 self.chain_over = None;
+                true
+            }
+            Msg::OpenAdd(gap) => {
+                let gap = gap.map(|(insertion, position)| (insertion.to_chain(), position));
+
+                if self.chain_add == gap {
+                    return false;
+                }
+
+                self.chain_add = gap;
+                true
+            }
+            Msg::Add(kind) => {
+                let Some((insertion, position)) = self.chain_add.take() else {
+                    return false;
+                };
+
+                ctx.props().onpluginadd.emit((kind, insertion, position));
                 true
             }
             Msg::ChainDragEnd => {
@@ -1028,6 +1065,13 @@ impl Component for Strip {
             // One addressable gap in the rail. Closed to a hairline until
             // something is being carried, then opening under the pointer, the
             // same gesture the editor's chain uses, in the width a strip has.
+            //
+            // It is also where an effect is *added*, which is the same fact
+            // about the chain said twice and so the same element: a `+` ghosts
+            // in when the rail is pointed at, and pressing it asks which effect
+            // goes exactly there. There is no separate add control on a strip,
+            // and there is no room for one — this is a column a few characters
+            // wide with a fader under it.
             let zone = |insertion: Insertion, position: u32| {
                 let link = link;
 
@@ -1054,17 +1098,33 @@ impl Component for Strip {
                     Msg::ChainDrop(insertion, position)
                 });
 
+                let adding = self.chain_add == Some((insertion.to_chain(), position));
+
+                let onclick = link.callback(move |event: MouseEvent| {
+                    // The strip beneath would otherwise read the press as one
+                    // on itself, the way it reads a hover as an offer to
+                    // reorder.
+                    event.stop_propagation();
+                    Msg::OpenAdd(Some((insertion, position)))
+                });
+
                 html! {
                     <chain-drop
                         class={classes!(
                             if insertion.is_post_fader() { "post-fader" } else { "pre-fader" },
                             (self.chain_over == Some((insertion.to_chain(), position)))
                                 .then_some("target"),
+                            adding.then_some("adding"),
                         )}
+                        ref={adding.then(|| self.add_anchor.clone()).unwrap_or_default()}
+                        title={self.l10n.text("fx-add-here")}
                         {ondragover}
                         {ondragleave}
                         {ondrop}
-                    />
+                        {onclick}
+                    >
+                        <span class="icon plus chain-add" aria-hidden="true" />
+                    </chain-drop>
                 }
             };
 
@@ -1109,10 +1169,31 @@ impl Component for Strip {
                 rail.push(zone(insertion, position));
             }
 
+            // Anchored to the gap that was pressed, which is why the strip holds
+            // the anchor rather than the surface: the surface would need a
+            // handle on every gap of every rail on it to know where to put this.
+            let picker = self.chain_add.map(|(insertion, _)| {
+                html! {
+                    <PluginPicker
+                        anchor={self.add_anchor.clone()}
+                        l10n={self.l10n.clone()}
+                        {insertion}
+                        on_close={link.callback(|()| Msg::OpenAdd(None))}
+                        on_pick={link.callback(Msg::Add)}
+                    />
+                }
+            });
+
             html! {
-                <chain class={classes!(self.chain_drag.is_some().then_some("dragging"))}>
-                    { for rail }
-                </chain>
+                <>
+                    <chain class={classes!(
+                        self.chain_drag.is_some().then_some("dragging"),
+                        self.chain_add.is_some().then_some("adding"),
+                    )}>
+                        { for rail }
+                    </chain>
+                    {picker}
+                </>
             }
         };
 

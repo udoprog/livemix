@@ -37,6 +37,9 @@ pub(crate) use self::rta::Rta;
 
 mod plugin_curve;
 
+mod plugin_picker;
+pub(crate) use self::plugin_picker::{PluginPicker, plugin_icon};
+
 mod eq;
 
 mod plugins;

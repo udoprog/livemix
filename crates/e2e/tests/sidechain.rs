@@ -21,9 +21,12 @@ const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 /// The window a strip's FX button opens.
 const EDITOR: &str = "[data-test='plugin-editor']";
 
-/// The press that adds one builtin, and the slot it becomes.
-const ADD_COMPRESSOR: &str = "[data-test='plugin-add'][data-kind='builtin:compressor']";
-const ADD_EQ: &str = "[data-test='plugin-add'][data-kind='builtin:eq']";
+/// Adding a builtin is two presses: the window's Add button, then the kind in
+/// the menu it opens. The kinds are behind that press rather than listed beside
+/// the chain, so there is nothing to click until the menu is up.
+const ADD: &str = "[data-test='plugin-add']";
+const PICK_COMPRESSOR: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
+const PICK_EQ: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
 const COMPRESSOR_SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 
 /// The press that opens the link, the sources it offers, and the points on a
@@ -69,10 +72,21 @@ async fn press_effects(driver: &mut TestDriver) -> Result<()> {
 /// Put a compressor on `input1` and open the link it offers.
 async fn open_link(driver: &mut TestDriver) -> Result<()> {
     press_effects(driver).await?;
-    driver.find_one_by(ADD_COMPRESSOR).await?.click().await?;
+    add_plugin(driver, PICK_COMPRESSOR).await?;
     driver.wait_count(SIDECHAIN, 1).await?;
     driver.find_one_by(SIDECHAIN).await?.click().await?;
     driver.wait_count(SOURCE, 2).await?;
+    Ok(())
+}
+
+/// Press Add, then pick a kind out of the menu it opens.
+///
+/// The menu is waited for rather than assumed: it is placed after it has been
+/// measured, so there is a frame between the press and anything to click.
+async fn add_plugin(driver: &mut TestDriver, pick: &str) -> Result<()> {
+    driver.find_one_by(ADD).await?.click().await?;
+    driver.wait_count(pick, 1).await?;
+    driver.find_one_by(pick).await?.click().await?;
     Ok(())
 }
 
@@ -101,14 +115,14 @@ async fn only_a_detector_is_offered_a_sidechain() -> Result<()> {
         press_effects(driver).await?;
 
         // An equalizer has no detector, so there is nothing to key.
-        driver.find_one_by(ADD_EQ).await?.click().await?;
+        add_plugin(driver, PICK_EQ).await?;
         driver.wait_count(EDITOR, 1).await?;
         driver.wait_count(SIDECHAIN, 0).await?;
 
         // A compressor does. Adding it does not select it — the editor stays on
         // whatever is first in the chain — so the slot is pressed the way a hand
         // would press it.
-        driver.find_one_by(ADD_COMPRESSOR).await?.click().await?;
+        add_plugin(driver, PICK_COMPRESSOR).await?;
         driver.find_one_by(COMPRESSOR_SLOT).await?.click().await?;
 
         driver.wait_count(SIDECHAIN, 1).await?;
@@ -265,7 +279,7 @@ async fn the_matrix_makes_and_breaks_a_link() -> Result<()> {
         // A detector to key, made from the strip that owns it.
         add_inputs(driver, 2).await?;
         press_effects(driver).await?;
-        driver.find_one_by(ADD_COMPRESSOR).await?.click().await?;
+        add_plugin(driver, PICK_COMPRESSOR).await?;
         driver.wait_count(SIDECHAIN, 1).await?;
 
         driver

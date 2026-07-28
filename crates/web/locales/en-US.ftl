@@ -57,6 +57,7 @@ dsp-avg = Average cycle
 dsp-max = Slowest cycle
 dsp-health = Health
 dsp-reset = Reset counters
+dsp-reset-hint = Clears the counters everywhere, including the system tray and any other browser looking at this mixer. There is one set of them, because a glitch is something the machine did rather than something a browser saw.
 dsp-health-input-xruns = Input xruns
 dsp-health-input-xruns-hint = A connected source had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind.
 dsp-health-output-xruns = Output xruns
@@ -338,7 +339,10 @@ cancel = Cancel
 
 ## Plugin chains and the equalizer (plugins.rs, eq.rs)
 
-fx-add = Add { $effect } ahead of the fader
+fx-add = Add
+fx-add-hint = Add an effect at the end of the pre-fader chain
+fx-add-here = Add an effect here
+fx-add-title = Add an effect — { $side }
 fx-fader = Fader
 fx-empty = No plugins on this channel yet.
 fx-drop-pre = Drop pre-fader
@@ -437,3 +441,4 @@ err-updating-graph-links = Updating graph links
 err-saving-layout = Saving mixer layout
 err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum
+err-clearing-health = Clearing DSP counters

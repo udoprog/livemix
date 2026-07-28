@@ -47,6 +47,125 @@ pub(crate) fn setting(
         .unwrap_or(param.default)
 }
 
+/// How long a continuous parameter takes to arrive where it has been put, in
+/// milliseconds.
+const GLIDE_MS: f32 = 30.0;
+
+/// The most of the distance still to go that any one block may cover.
+///
+/// A block is however long the graph's quantum is, so a plain time constant at
+/// a large one would be a single step — the very thing being smoothed away.
+/// Capping it spends settling time, which nobody can hear, on keeping every
+/// block's movement small, which everybody can.
+const MAX_GLIDE_ALPHA: f32 = 0.25;
+
+/// How close to a target counts as arrived.
+///
+/// A glide that only ever approaches never lands, which leaves a denormal
+/// trickling through the audio thread for as long as the plugin exists.
+const GLIDE_EPSILON: f32 = 1e-6;
+
+/// Move `value` an `alpha` share of the way toward `target`.
+#[inline]
+pub(crate) fn approach(value: &mut f32, target: f32, alpha: f32) {
+    let distance = target - *value;
+
+    if distance.abs() <= GLIDE_EPSILON {
+        *value = target;
+        return;
+    }
+
+    *value += distance * alpha;
+}
+
+/// How a plugin's continuous parameters move toward where they have been put.
+///
+/// **Every parameter is either this or structural, and there is no third
+/// thing.** A parameter that scales, mixes or filters the signal is continuous
+/// and is interpolated; a parameter that changes *where* a delay line reads
+/// cannot be interpolated at all and is crossfaded by the line itself (see
+/// [`delay_line::Delay::retarget`]). Setting either one outright, between one
+/// block and the next, is a step discontinuity in the signal — which is a click
+/// at best, and inside a feedback network is a click that is then recirculated.
+pub(crate) trait Glide {
+    /// Move every field an `alpha` share of the way toward `target`.
+    ///
+    /// Write this as an exhaustive destructure with no `..`, so that a field
+    /// added later fails to compile until it has been given a way to move.
+    /// A list of the parameters worth smoothing cannot be kept correct, and the
+    /// one left off it is indistinguishable from this never having been done.
+    fn glide(&mut self, target: &Self, alpha: f32);
+}
+
+/// A plugin's continuous parameters: where they have been put, and where they
+/// have so far got to.
+///
+/// [`Plugin::reconfigure`] decides the first and only the first, which is what
+/// lets it stay the place expensive derivations live; [`Self::advance`], once
+/// per block, is the only thing that moves the second.
+#[derive(Default)]
+pub(crate) struct Smoothed<T> {
+    target: T,
+    applied: T,
+    /// Whether anything has been asked for yet.
+    configured: bool,
+}
+
+impl<T> Smoothed<T>
+where
+    T: Glide + Copy,
+{
+    /// Put the parameters where a reconfigure has decided they belong.
+    pub(crate) fn set(&mut self, target: T) {
+        self.target = target;
+
+        if !self.configured {
+            // A plugin that has processed nothing has no signal for its
+            // parameters to be continuous with, so the first ask is taken
+            // rather than glided to. Gliding from whatever `Default` left
+            // behind would put a fade on the front of the first block.
+            self.applied = target;
+            self.configured = true;
+        }
+    }
+
+    /// Move one block's worth toward the target, answering where the parameters
+    /// were *before* it moved.
+    ///
+    /// That earlier value is what anything scaling the signal has to ramp
+    /// **from**: read at its new value alone, a gain steps at the block's edge
+    /// by however far this just moved it. Handing it back from here rather than
+    /// leaving each caller to remember to save it first is what makes forgetting
+    /// difficult.
+    pub(crate) fn advance(&mut self, ctx: &Ctx) -> T {
+        let was = self.applied;
+        self.applied.glide(&self.target, glide_alpha(ctx));
+        was
+    }
+
+    /// The parameters as they now stand, which is what a block is processed
+    /// with.
+    #[inline]
+    pub(crate) fn applied(&self) -> T {
+        self.applied
+    }
+}
+
+/// How far toward its target one block of `ctx` moves a continuous parameter.
+fn glide_alpha(ctx: &Ctx) -> f32 {
+    if ctx.rate <= 0.0 || ctx.frames == 0 {
+        return 1.0;
+    }
+
+    let alpha = ctx.frames as f32 / (GLIDE_MS * 0.001 * ctx.rate);
+
+    if !alpha.is_finite() {
+        return 1.0;
+    }
+
+    alpha.clamp(0.0, MAX_GLIDE_ALPHA)
+}
+
 /// Everything a plugin needs to know about the block it has been handed.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ctx {

@@ -19,28 +19,54 @@ use dsp::descriptor::delay as param;
 use crate::audio_math as math;
 
 use super::delay_line::{Delay, delay_samples, memory_for, pole};
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
+};
 
 /// Everything the per-sample loop needs, derived once per parameter change.
+///
+/// Every field is continuous. The time is not here: it is a read offset, which
+/// no interpolation can express, and the line it belongs to crossfades it.
 #[derive(Debug, Clone, Copy, Default)]
 struct Config {
-    time: usize,
     feedback: f32,
     damping: f32,
     low_cut: f32,
     mix: f32,
 }
 
+impl Glide for Config {
+    fn glide(&mut self, target: &Config, alpha: f32) {
+        // Exhaustive, with no `..`: a parameter added here has to be given a way
+        // to move, or be an offset the line crossfades, before this compiles.
+        let Config {
+            feedback,
+            damping,
+            low_cut,
+            mix,
+        } = self;
+
+        let Config {
+            feedback: to_feedback,
+            damping: to_damping,
+            low_cut: to_low_cut,
+            mix: to_mix,
+        } = target;
+
+        approach(feedback, *to_feedback, alpha);
+        approach(damping, *to_damping, alpha);
+        approach(low_cut, *to_low_cut, alpha);
+        approach(mix, *to_mix, alpha);
+    }
+}
+
 pub(super) struct Echo {
-    config: Config,
+    config: Smoothed<Config>,
     lines: [Delay; MAX_CHANNELS],
     /// The damping filter's memory, one per channel, living in the loop.
     damped: [f32; MAX_CHANNELS],
     /// The low-cut filter's memory, one per channel, likewise.
     cut: [f32; MAX_CHANNELS],
-    /// The balance the previous block ended on, so a moved control crossfades
-    /// across a block rather than stepping at its edge.
-    applied_mix: f32,
     /// The signal as it arrived. The main output is a mix *of* it and processing
     /// is in place, so by the time the mix happens the block no longer holds
     /// what went into it.
@@ -52,11 +78,10 @@ pub(super) struct Echo {
 impl Default for Echo {
     fn default() -> Self {
         Self {
-            config: Config::default(),
+            config: Smoothed::default(),
             lines: std::array::from_fn(|_| Delay::new(memory_for(param::MAX_TIME_MS))),
             damped: [0.0; MAX_CHANNELS],
             cut: [0.0; MAX_CHANNELS],
-            applied_mix: 0.0,
             // A graph quantum cannot exceed this size. Reserving here keeps a
             // first block, and every later block-size change within the graph's
             // contract, from asking the allocator for memory on the audio
@@ -69,10 +94,12 @@ impl Default for Echo {
 
 impl Echo {
     /// One sample through one channel's loop, returning the repeat.
+    ///
+    /// `config` is handed in rather than read off `self` because it is one
+    /// block's worth of glided parameters, held still for the whole of it.
     #[inline]
-    fn step(&mut self, channel: usize, input: f32) -> f32 {
-        let config = self.config;
-        let delayed = self.lines[channel].peek(config.time);
+    fn step(&mut self, config: &Config, channel: usize, input: f32) -> f32 {
+        let delayed = self.lines[channel].peek();
 
         // Damping is a one-pole low pass and the low cut is the same filter
         // subtracted from what it was given, so both are one multiply-add and
@@ -97,16 +124,21 @@ impl Plugin for Echo {
 
         let rate = ctx.rate;
 
-        self.config = Config {
-            // A time of nothing would put the write and the read on the same
-            // sample, which is a loop with no delay in it at all. One sample is
-            // the shortest an echo can be.
-            time: delay_samples(get(param::TIME), rate, self.lines[0].longest()).max(1),
+        // A time of nothing would put the write and the read on the same sample,
+        // which is a loop with no delay in it at all. One sample is the shortest
+        // an echo can be.
+        for line in &mut self.lines {
+            let samples = delay_samples(get(param::TIME), rate, line.longest()).max(1);
+
+            line.retarget(samples, rate);
+        }
+
+        self.config.set(Config {
             feedback: get(param::FEEDBACK) * 0.01,
             damping: pole(get(param::DAMPING), rate),
             low_cut: pole(get(param::LOW_CUT), rate),
             mix: get(param::MIX) * 0.01,
-        };
+        });
     }
 
     fn process(
@@ -144,10 +176,17 @@ impl Plugin for Echo {
             }
         }
 
+        // One block's worth of movement toward wherever the controls have been
+        // put, taken once and then held still: the loop is recursive, so a
+        // coefficient that moved under it part way through a block would be a
+        // different loop either side of the move.
+        let was = self.config.advance(ctx);
+        let config = self.config.applied();
+
         for channel in 0..channels {
             for frame in 0..frames {
                 let input = self.dry[channel][frame];
-                let repeat = self.step(channel, input);
+                let repeat = self.step(&config, channel, input);
 
                 self.wet[channel][frame] = repeat;
             }
@@ -155,8 +194,8 @@ impl Plugin for Echo {
 
         // Both halves ramp to where the control now is, so moving it during a
         // block is a crossfade rather than a step at the block's edge.
-        let start = self.applied_mix;
-        let end = self.config.mix;
+        let start = was.mix;
+        let end = config.mix;
         let mut output_peak = 0.0f32;
 
         for channel in 0..channels {
@@ -171,8 +210,6 @@ impl Plugin for Echo {
                 output_peak = output_peak.max(sample.abs());
             }
         }
-
-        self.applied_mix = end;
 
         if let Some(tap) = outs.get_mut(dsp::OUTPUT_DRY) {
             tap_into(&self.dry, channels, tap);

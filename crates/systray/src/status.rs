@@ -1,17 +1,26 @@
 //! What the tray displays.
 //!
 //! This is the whole of the domain the backends are exposed to: they are handed
-//! a [`Level`] to tint an icon by and two lines of text to render, and know
+//! a [`Level`] to tint an icon by and three lines of text to render, and know
 //! nothing about quanta, cycles or glitch counters.
 
 /// What the DSP is doing, as the tray reports it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Status {
+    /// What the graph is running, once it has said. Reported on its own line
+    /// rather than only through the load, because a buffer size is the one
+    /// thing a user changes in response to everything else here, and it is
+    /// known whether or not a cycle has been timed yet.
+    pub graph: Option<Graph>,
     /// The cycle load, once there is one to report.
     pub load: Option<Load>,
-    /// How many glitches have been counted since the mixer started. The tray
-    /// only says whether there have been any and how many; which of them, and
-    /// what each means, is what opening the web UI is for.
+    /// How many glitches have been counted since they were last cleared. The
+    /// tray only says whether there have been any and how many; which of them,
+    /// and what each means, is what opening the web UI is for.
+    ///
+    /// Cleared for everyone at once, so a count dismissed in the web UI is
+    /// gone from here too — a tray still warning about glitches the user has
+    /// read and cleared is a tray that has to be ignored to be used.
     pub glitches: u64,
 }
 
@@ -33,6 +42,14 @@ impl Status {
         }
     }
 
+    /// One line saying what the graph is handing it.
+    pub fn graph_text(&self) -> String {
+        match self.graph {
+            Some(graph) => graph.text(),
+            None => String::from("Buffer not known yet"),
+        }
+    }
+
     /// One line saying what it has already dropped.
     pub fn glitches_text(&self) -> String {
         match self.glitches {
@@ -40,6 +57,48 @@ impl Status {
             1 => String::from("1 glitch"),
             n => format!("{n} glitches"),
         }
+    }
+}
+
+/// What the graph is running: the buffer size every cycle is handed, and the
+/// rate that makes it an amount of time rather than a count of frames.
+///
+/// The two are kept together because neither says much alone, and because this
+/// is the one place "the graph has reported itself" is decided — a [`Load`] is
+/// worked out from one of these, so it cannot be built from half a timebase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Graph {
+    /// Frames the graph hands the DSP per cycle.
+    quantum: u32,
+    /// The rate those frames are played at, in Hz.
+    rate: u32,
+}
+
+impl Graph {
+    /// `None` until the graph has reported both: a quantum is a number of
+    /// frames and not an amount of time without a rate, and zero on either
+    /// side is the audio backend saying no cycle has run rather than a graph
+    /// running at nothing.
+    pub fn new(quantum: u32, rate: u32) -> Option<Self> {
+        if quantum == 0 || rate == 0 {
+            return None;
+        }
+
+        Some(Self { quantum, rate })
+    }
+
+    /// Nanoseconds one cycle of this graph amounts to, which is the deadline
+    /// every cycle is measured against.
+    fn budget(self) -> f64 {
+        f64::from(self.quantum) * 1e9 / f64::from(self.rate)
+    }
+
+    /// The buffer size, and the rate that gives it a meaning. Deliberately not
+    /// also the latency it works out to: the load line already reports that as
+    /// the time a cycle has, and one number stated twice in a two-inch menu
+    /// reads as two different numbers.
+    fn text(self) -> String {
+        format!("Buffer {} frames at {} Hz", self.quantum, self.rate)
     }
 }
 
@@ -52,27 +111,23 @@ impl Status {
 /// cycle which runs long is not slowness, it is a gap.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Load {
-    /// Nanoseconds one graph cycle amounts to.
-    budget: f64,
+    /// The graph the deadline comes from.
+    graph: Graph,
     /// Nanoseconds the slowest cycle of the last window took.
     worst: u64,
 }
 
 impl Load {
-    /// `None` until every side of the comparison exists: the graph has to have
-    /// reported a quantum *and* a rate, since a quantum is a number of frames
-    /// and not an amount of time without one, and the DSP has to have measured
-    /// at least one cycle, since before the first window every timing is zero,
-    /// which would otherwise read as a machine with nothing to do.
-    pub fn new(quantum: u32, rate: u32, cycles: u64, worst: u64) -> Option<Self> {
-        if cycles == 0 || quantum == 0 || rate == 0 {
+    /// `None` until the DSP has measured at least one cycle: before the first
+    /// window every timing is zero, which would otherwise read as a machine
+    /// with nothing to do. The other side of the comparison is already
+    /// guaranteed, since a [`Graph`] only exists once one has been reported.
+    pub fn new(graph: Graph, cycles: u64, worst: u64) -> Option<Self> {
+        if cycles == 0 {
             return None;
         }
 
-        Some(Self {
-            budget: f64::from(quantum) * 1e9 / f64::from(rate),
-            worst,
-        })
+        Some(Self { graph, worst })
     }
 
     /// The share of a cycle the worst one took.
@@ -80,7 +135,7 @@ impl Load {
     /// Deliberately not clamped: past 1.0 is the case worth knowing about, and
     /// by how much is exactly the thing being reported.
     fn share(self) -> f64 {
-        self.worst as f64 / self.budget
+        self.worst as f64 / self.graph.budget()
     }
 
     fn level(self) -> Level {
@@ -96,7 +151,7 @@ impl Load {
     /// The time one cycle has, in whichever unit keeps it to four significant
     /// digits: cycle times span microseconds to milliseconds across machines.
     fn budget(self) -> String {
-        let nanos = self.budget as u64;
+        let nanos = self.graph.budget() as u64;
 
         if nanos < 1_000 {
             format!("{nanos}ns")
@@ -162,21 +217,25 @@ impl Level {
 
 #[cfg(test)]
 mod tests {
-    use super::{Level, Load, Status};
+    use super::{Graph, Level, Load, Status};
+
+    fn graph() -> Graph {
+        Graph::new(256, 48000).expect("a graph")
+    }
 
     /// A quantum of 256 at 48kHz is 5.333ms, and the bands are read off the
     /// worst cycle rather than off the average.
     #[test]
     fn load_is_the_worst_cycle_against_the_deadline() {
-        let load = Load::new(256, 48000, 100, 2_100_000).unwrap();
+        let load = Load::new(graph(), 100, 2_100_000).unwrap();
         assert_eq!(load.level(), Level::Clear);
         assert_eq!(load.percent(), "39");
         assert_eq!(load.budget(), "5.333ms");
 
-        let tight = Load::new(256, 48000, 100, 4_500_000).unwrap();
+        let tight = Load::new(graph(), 100, 4_500_000).unwrap();
         assert_eq!(tight.level(), Level::Tight);
 
-        let over = Load::new(256, 48000, 100, 6_000_000).unwrap();
+        let over = Load::new(graph(), 100, 6_000_000).unwrap();
         assert_eq!(over.level(), Level::Over);
     }
 
@@ -184,12 +243,27 @@ mod tests {
     /// both have to read as unknown rather than as idle.
     #[test]
     fn load_needs_both_sides_of_the_comparison() {
-        assert!(Load::new(0, 48000, 100, 1).is_none());
-        assert!(Load::new(256, 0, 100, 1).is_none());
-        assert!(Load::new(256, 48000, 0, 0).is_none());
+        assert!(Graph::new(0, 48000).is_none());
+        assert!(Graph::new(256, 0).is_none());
+        assert!(Load::new(graph(), 0, 0).is_none());
 
         assert_eq!(Status::default().level(), Level::Unknown);
         assert_eq!(Status::default().summary(), "DSP idle");
+    }
+
+    /// The buffer line does not wait on a timed cycle the way the load does: it
+    /// is the graph's own reading, and it is what a user acts on.
+    #[test]
+    fn the_buffer_is_reported_before_a_cycle_is_timed() {
+        let status = Status {
+            graph: Graph::new(256, 48000),
+            load: None,
+            glitches: 0,
+        };
+
+        assert_eq!(status.graph_text(), "Buffer 256 frames at 48000 Hz");
+        assert_eq!(status.summary(), "DSP idle");
+        assert_eq!(Status::default().graph_text(), "Buffer not known yet");
     }
 
     /// `ALL` is what a renderer walks and `index` is what an icon set is keyed

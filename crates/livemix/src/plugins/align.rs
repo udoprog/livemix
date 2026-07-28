@@ -19,15 +19,12 @@ use super::delay_line::{Delay, delay_samples, memory_for};
 use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 
 pub(super) struct Align {
-    /// How far back to read, in samples.
-    delay: usize,
     lines: [Delay; MAX_CHANNELS],
 }
 
 impl Default for Align {
     fn default() -> Self {
         Self {
-            delay: 0,
             lines: std::array::from_fn(|_| Delay::new(memory_for(param::MAX_DELAY_MS))),
         }
     }
@@ -37,7 +34,17 @@ impl Plugin for Align {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
         let ms = setting(PluginKind::Align, settings, param::DELAY);
 
-        self.delay = delay_samples(ms, ctx.rate, self.lines[0].longest());
+        // An offset is the whole of this plugin, so `Delay` holding it is the
+        // whole of its parameter handling too: a correction that is moved while
+        // signal is flowing crossfades to where it has been put rather than
+        // splicing the signal at the block boundary. It is *taken* the first
+        // time, so an alignment is exactly the measurement it says from the
+        // first sample.
+        for line in &mut self.lines {
+            let samples = delay_samples(ms, ctx.rate, line.longest());
+
+            line.retarget(samples, ctx.rate);
+        }
     }
 
     fn process(
@@ -49,7 +56,6 @@ impl Plugin for Align {
         _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
-        let delay = self.delay;
 
         for channel in 0..channels {
             let Some(block) = audio.get_mut(channel) else {
@@ -59,7 +65,7 @@ impl Plugin for Align {
             let line = &mut self.lines[channel];
 
             for sample in block.iter_mut() {
-                *sample = line.step(*sample, delay);
+                *sample = line.step(*sample);
             }
         }
     }
@@ -82,7 +88,7 @@ mod tests {
 
     const RATE: f32 = 48_000.0;
 
-    fn configured(ms: f32) -> Align {
+    fn set_delay(align: &mut Align, ms: f32) {
         let descriptor = dsp::descriptor(PluginKind::Align);
         let mut settings: BTreeMap<ConfigKey, ConfigValue> = BTreeMap::new();
 
@@ -91,7 +97,6 @@ mod tests {
             descriptor.params[param::DELAY].encode(ms),
         );
 
-        let mut align = Align::default();
         align.reconfigure(
             &settings,
             &Ctx {
@@ -99,6 +104,11 @@ mod tests {
                 frames: 0,
             },
         );
+    }
+
+    fn configured(ms: f32) -> Align {
+        let mut align = Align::default();
+        set_delay(&mut align, ms);
         align
     }
 
@@ -148,6 +158,50 @@ mod tests {
                 assert_eq!(*sample, 0.0, "stray energy at {index}");
             }
         }
+    }
+
+    #[test]
+    fn a_moved_alignment_crossfades_rather_than_splicing() {
+        // There is no mix here and no feedback, so a moved offset has nowhere to
+        // hide: spliced, the step lands in the middle of the signal itself.
+        let mut align = configured(1.0);
+
+        // Slow enough that the signal's own step from one sample to the next is
+        // tiny, which is what makes a read jumping to a different part of it
+        // unmistakable.
+        let wave = |phase: usize, frames: usize| -> Vec<f32> {
+            (0..frames)
+                .map(|frame| (((phase + frame) as f32) * 0.01).sin() * 0.5)
+                .collect()
+        };
+
+        let mut worst = 0.0f32;
+        let mut previous = 0.0f32;
+        let mut phase = 0;
+
+        for block in 0..8 {
+            // Two milliseconds further back, part way through: about a radian of
+            // phase, so a splice would step by something like a fifth of full
+            // scale.
+            if block == 2 {
+                set_delay(&mut align, 3.0);
+            }
+
+            let out = run(&mut align, &wave(phase, 1024));
+            phase += 1024;
+
+            for sample in &out {
+                if block > 0 {
+                    worst = worst.max((sample - previous).abs());
+                }
+
+                previous = *sample;
+            }
+        }
+
+        // The signal climbs by 0.005 a sample of its own accord, and spreading
+        // the move over the crossfade adds a small fraction of that.
+        assert!(worst < 0.01, "the alignment stepped by {worst}");
     }
 
     #[test]

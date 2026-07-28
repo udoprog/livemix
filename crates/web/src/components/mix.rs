@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, ChannelMap, ControlTarget, DcaId, Direction, Insertion, Kind, PluginId,
-    PortId,
+    PluginKind, PortId,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -73,6 +73,8 @@ pub(crate) enum Msg {
     SetPluginEnabled(ChainHost, PluginId, bool),
     /// Move one effect within its chain, from the strip it sits on.
     ReorderPlugin(ChainHost, PluginId, Insertion, u32),
+    /// Put an effect into one of a strip's own chain gaps, picked from the rail.
+    AddPlugin(ChainHost, PluginKind, Insertion, u32),
     /// Show or hide the sources feeding one bus.
     ToggleBusInputs(BusId),
     /// Show or hide the strips one DCA is riding.
@@ -298,6 +300,10 @@ impl Component for Mix {
             Msg::ReorderPlugin(host, plugin_id, insertion, position) => {
                 self.global
                     .reorder_plugin(host, plugin_id, insertion, position);
+                false
+            }
+            Msg::AddPlugin(host, kind, insertion, position) => {
+                self.global.add_plugin(host, kind, insertion, position);
                 false
             }
             Msg::SetConfig(config) => {
@@ -934,6 +940,7 @@ impl Component for Mix {
                             let onplugins = ctx.link().callback(move |focus| Msg::TogglePlugins(host, focus));
                             let onpluginenabled = ctx.link().callback(move |(plugin_id, enabled)| Msg::SetPluginEnabled(host, plugin_id, enabled));
                             let onpluginreorder = ctx.link().callback(move |(plugin_id, insertion, position)| Msg::ReorderPlugin(host, plugin_id, insertion, position));
+                            let onpluginadd = ctx.link().callback(move |(kind, insertion, position)| Msg::AddPlugin(host, kind, insertion, position));
                             let enabled_plugins =
                                 self.global.plugins().borrow().enabled_count(host);
 
@@ -984,6 +991,7 @@ impl Component for Mix {
                                     {onplugins}
                                     {onpluginenabled}
                                     {onpluginreorder}
+                                    {onpluginadd}
                                     chain={self.chain_of(host)}
                                     reorder={self.reorder_of(strip)}
                                     {ondragstart}
@@ -1080,6 +1088,9 @@ impl Component for Mix {
                         .callback(move |(plugin_id, insertion, position)| {
                             Msg::ReorderPlugin(host, plugin_id, insertion, position)
                         });
+                let onpluginadd = ctx.link().callback(move |(kind, insertion, position)| {
+                    Msg::AddPlugin(host, kind, insertion, position)
+                });
                 let onsources = ctx.link().callback(move |()| Msg::ToggleBusInputs(bus_id));
 
                 // While a DCA's assignments are on show, every bus says whether
@@ -1156,6 +1167,7 @@ impl Component for Mix {
                         {onplugins}
                         {onpluginenabled}
                         {onpluginreorder}
+                        {onpluginadd}
                         chain={self.chain_of(host)}
                         reorder={self.reorder_of(strip)}
                         {ondragstart}
@@ -1406,7 +1418,7 @@ impl Mix {
                     title={self.l10n.text("mix-name-hint")}
                     {oninput} />
 
-                <span class="form-toggle-group">
+                <span class="form-toggle-group row">
                     {group("mix-group-inputs", config.show_inputs, MixConfig {
                         show_inputs: !config.show_inputs,
                         ..config.clone()
@@ -1425,7 +1437,7 @@ impl Mix {
                     })}
                 </span>
 
-                <span class="form-toggle-group" title={self.l10n.text("mixer-page-size-hint")}>
+                <span class="form-toggle-group row" title={self.l10n.text("mixer-page-size-hint")}>
                     { for sizes }
                 </span>
             </mix-edit-bar>

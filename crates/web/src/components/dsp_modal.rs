@@ -14,7 +14,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::Modal;
 use crate::l10n::{L10n, args};
-use crate::state::{GlobalClock, GlobalHealth, GlobalTimings, use_changes};
+use crate::state::{GlobalClock, GlobalTimings, use_changes};
 use crate::ui::Help;
 
 /// Where a cycle time falls against the time a cycle has. The status bar colours
@@ -124,10 +124,6 @@ impl Load {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The cumulative counters as of the last reset. Held by the status bar
-    /// rather than here, so that dismissing the dialog does not silently undo a
-    /// reset and start the count over.
-    pub(crate) baseline: GlobalHealth,
     pub(crate) on_reset: Callback<()>,
     pub(crate) on_close: Callback<()>,
 }
@@ -146,8 +142,9 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
 
     let load = Load::new(&timings, &clock);
 
-    // Events since the last reset (baseline subtraction).
-    let health = timings.health.since(&props.baseline);
+    // Already the count since the last clear: the server keeps it, so that this
+    // and the tray never report a different number of the same faults.
+    let health = timings.health;
 
     // Each counter gets its value (danger-highlighted when non-zero) and, behind
     // the mark beside its name, what having moved at all would mean. A counter
@@ -298,7 +295,14 @@ pub(crate) fn dsp_modal(props: &Props) -> Html {
                     {row("dsp-health-output-inactive", "dsp-health-output-inactive-hint", health.output_inactive)}
                 </div>
 
-                <button class="btn" onclick={props.on_reset.reform(|_: MouseEvent| ())}>
+                // Titled rather than left to be guessed at: there is one set of
+                // counters for the whole machine, so this is not a dismissal of
+                // what *this* browser has seen.
+                <button
+                    class="btn"
+                    title={l10n.text("dsp-reset-hint")}
+                    onclick={props.on_reset.reform(|_: MouseEvent| ())}
+                >
                     {l10n.text("dsp-reset")}
                 </button>
             </div>

@@ -154,6 +154,7 @@ impl Shared {
                     max: 0,
                     health: Health::default(),
                 }),
+                health_baseline: Mutex::new(Health::default()),
                 graph_rate: AtomicU32::new(0),
                 graph_quantum: AtomicU32::new(0),
                 graph_config: Mutex::new(
@@ -568,10 +569,32 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Try to get timings.
+    /// Try to get timings, with the health counters as they read *since they
+    /// were last cleared*.
+    ///
+    /// The baseline is subtracted here rather than by each reader, because the
+    /// tray and the browsers disagreeing about how many glitches there have
+    /// been is the whole of what clearing them is meant to fix, and there is
+    /// nowhere else both of them pass through.
     #[inline]
     pub(crate) fn get_timings(&self) -> Timings {
-        *self.inner.timings.lock()
+        let mut timings = *self.inner.timings.lock();
+        let baseline = *self.inner.health_baseline.lock();
+        timings.health = timings.health.since(&baseline);
+        timings
+    }
+
+    /// Clear the health counters, for every client and the tray at once.
+    ///
+    /// What moves is the point they are read from, not the counters: those are
+    /// monotonic and belong to the audio thread, which is never told about this
+    /// and never has to be. A window folded in between the read and the write
+    /// is therefore counted rather than swallowed, which is the right way
+    /// round: a glitch that happened must not be able to read as one that never
+    /// did.
+    pub(crate) fn clear_health(&self) {
+        let health = self.inner.timings.lock().health;
+        *self.inner.health_baseline.lock() = health;
     }
 
     /// Publish the graph's negotiated sample rate (Hz). Called by the audio
@@ -1637,25 +1660,61 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Instantiate a plugin at the end of one of a host's chains.
-    pub(crate) fn add_plugin(&self, host: ChainHost, kind: PluginKind, insertion: Insertion) {
+    /// Instantiate a plugin in one of the visible gaps of a host's chain.
+    ///
+    /// `position` addresses that gap exactly as a drop does, so an add and a
+    /// move name a place the same way; past the end of the side being aimed at
+    /// it appends, which is what a request with no particular gap in mind sends.
+    pub(crate) fn add_plugin(
+        &self,
+        host: ChainHost,
+        kind: PluginKind,
+        insertion: Insertion,
+        position: u32,
+    ) {
         if !self.host_exists(host) {
             return;
         }
 
         let plugin_id = PluginId::random();
 
-        {
+        let renumbered = {
             let mut plugins = self.inner.plugins.lock();
             let chain = plugins.entry(host).or_default();
-            let order = chain.len() as u32;
-            chain.push(Plugin::new(plugin_id, kind, insertion, order));
-        }
 
-        // An append moves nothing else in the chain, so the one new plugin is
-        // the whole of the change. See `ClientEvent::PluginAdded` for why it is
-        // reported back to whoever asked, unlike everything else here.
+            // Inserted where the gap is rather than appended and then moved:
+            // the chain is one run holding both sides of the fader, so an
+            // append puts a pre-fader effect after every post-fader one and
+            // leaves the run out of signal order. `api::chain_destination` is
+            // the same function the requesting client resolved the same gap
+            // with, which is what makes the number this plugin comes back
+            // holding the number that client left free for it.
+            let destination = api::chain_destination(
+                chain,
+                insertion,
+                usize::try_from(position).unwrap_or(usize::MAX),
+            );
+
+            chain.insert(
+                destination,
+                Plugin::new(plugin_id, kind, insertion, destination as u32),
+            );
+            api::renumber_chain(chain);
+
+            destination + 1 < chain.len()
+        };
+
+        // The one new plugin is the whole of the change to whoever asked; see
+        // `ClientEvent::PluginAdded` for why they hear about it at all.
         self.notify_created(ClientEvent::PluginAdded(host, plugin_id));
+
+        // Anything after it has been renumbered, which an append at the very
+        // end does not do — so the rest of the chain is restated to everyone
+        // else. Whoever asked opened the gap in their own copy as they sent it,
+        // which is that same renumbering, and is why they may drop this.
+        if renumbered {
+            self.notify(ClientEvent::PluginsChanged(host));
+        }
     }
 
     /// Remove a plugin, and with it everything stored for it.
@@ -2011,6 +2070,13 @@ impl<'a> SharedState<'a> {
 
 pub(super) struct Inner {
     timings: Mutex<Timings>,
+    // The health counters as they stood when they were last cleared, subtracted
+    // by `get_timings` so that every reader sees the same count. Its own cell
+    // rather than a field of `Timings`, because the audio thread replaces that
+    // whole struct and would take a clear back with it.
+    //
+    // Written from the control plane only, and never read by a cycle.
+    health_baseline: Mutex<Health>,
     // The graph's negotiated sample rate in Hz, published by the audio backend
     // each cycle. Zero until the graph has started. Read by the web layer so the
     // UI can label spectrum frequencies.
@@ -3256,6 +3322,10 @@ pub(crate) struct Timings {
     pub(crate) max: u64,
     /// Cumulative health counters, published alongside the processing timings
     /// so the UI can show DSP health, not just latency.
+    ///
+    /// Monotonic as stored here, and as the audio thread writes them.
+    /// [`SharedState::get_timings`] is what hands them out relative to the last
+    /// clear, so nothing outside this module ever sees the running total.
     pub(crate) health: Health,
 }
 
@@ -3293,6 +3363,38 @@ pub(crate) struct Health {
 }
 
 impl Health {
+    /// These counters relative to an earlier `baseline`, per counter, saturating
+    /// at zero. This is what "cleared" means: the totals themselves only ever
+    /// go up.
+    pub(crate) fn since(&self, baseline: &Health) -> Health {
+        Health {
+            input_xruns: self.input_xruns.saturating_sub(baseline.input_xruns),
+            output_xruns: self.output_xruns.saturating_sub(baseline.output_xruns),
+            input_size_mismatch: self
+                .input_size_mismatch
+                .saturating_sub(baseline.input_size_mismatch),
+            output_size_mismatch: self
+                .output_size_mismatch
+                .saturating_sub(baseline.output_size_mismatch),
+            output_stalled: self.output_stalled.saturating_sub(baseline.output_stalled),
+            output_inactive: self
+                .output_inactive
+                .saturating_sub(baseline.output_inactive),
+        }
+    }
+
+    /// Every counter added up, which is what anything reporting *whether*
+    /// something has gone wrong wants. Stated here so that a counter added to
+    /// this struct is added to the tray's reading by the same edit.
+    pub(crate) fn total(&self) -> u64 {
+        self.input_xruns
+            + self.output_xruns
+            + self.input_size_mismatch
+            + self.output_size_mismatch
+            + self.output_stalled
+            + self.output_inactive
+    }
+
     /// Fold a window's counters into these cumulative totals.
     pub(crate) fn accumulate(&mut self, other: &Health) {
         self.input_xruns += other.input_xruns;

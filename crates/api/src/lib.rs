@@ -336,6 +336,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type ClearHealth;
+    impl Endpoint for ClearHealth {
+        impl Request for ClearHealthRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -1219,6 +1225,79 @@ where
     }
 }
 
+/// Where in a whole chain the `position`-th gap of one side lands.
+///
+/// A chain is one run holding both sides of the fader, so a gap addressed
+/// against a side has to be resolved against the run before anything can be put
+/// in it — including the empty cases, where the side being aimed at has no
+/// member to count from and the answer is the fader's own place in the run.
+///
+/// Shared because it is asked twice for what has to be one answer: by
+/// [`place_plugin`], moving something already in the chain, and by
+/// [`open_chain_gap`], making room for something the server has yet to name.
+/// The two disagreeing is a plugin that lands in a different slot on the screen
+/// that asked for it than on every other.
+pub fn chain_destination<P>(chain: &[P], insertion: Insertion, position: usize) -> usize
+where
+    P: ChainPlugin,
+{
+    chain
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| plugin.insertion().to_chain() == insertion)
+        .nth(position)
+        .map(|(index, _)| index)
+        .or_else(|| {
+            chain
+                .iter()
+                .rposition(|plugin| plugin.insertion().to_chain() == insertion)
+                .map(|index| index + 1)
+        })
+        .unwrap_or_else(|| {
+            if insertion.is_post_fader() {
+                chain.len()
+            } else {
+                chain
+                    .iter()
+                    .position(|plugin| plugin.insertion().is_post_fader())
+                    .unwrap_or(chain.len())
+            }
+        })
+}
+
+/// Renumber a chain around a gap left free for a plugin about to arrive.
+///
+/// The one chain edit a client cannot apply as it sends it: the server names a
+/// plugin, so there is nothing to insert until it says what it called it — but
+/// the *numbering* is the client's to keep straight, and leaving it alone means
+/// the new plugin arrives holding a number one of its new neighbours also
+/// holds, and the two sort by whichever identifier the server happened to
+/// generate. Every existing member is therefore numbered as though it were
+/// already there, which is the arrangement the server will state.
+///
+/// Answers the number the gap has, which is the one the new plugin will carry.
+pub fn open_chain_gap<P>(chain: &mut [P], insertion: Insertion, position: u32) -> u32
+where
+    P: ChainPlugin,
+{
+    let destination = chain_destination(
+        chain,
+        insertion,
+        usize::try_from(position).unwrap_or(usize::MAX),
+    );
+
+    for (index, plugin) in chain.iter_mut().enumerate() {
+        let order = if index < destination {
+            index
+        } else {
+            index + 1
+        };
+        plugin.set_order(order as u32);
+    }
+
+    u32::try_from(destination).unwrap_or(u32::MAX)
+}
+
 /// Put a plugin in one of the visible gaps around the fader.
 ///
 /// `position` addresses a gap in the chain before the dragged plugin is
@@ -1261,28 +1340,7 @@ where
     let mut plugin = chain.remove(source);
     plugin.set_insertion(insertion);
 
-    let destination = chain
-        .iter()
-        .enumerate()
-        .filter(|(_, plugin)| plugin.insertion().to_chain() == insertion)
-        .nth(target_position)
-        .map(|(index, _)| index)
-        .or_else(|| {
-            chain
-                .iter()
-                .rposition(|plugin| plugin.insertion().to_chain() == insertion)
-                .map(|index| index + 1)
-        })
-        .unwrap_or_else(|| {
-            if insertion.is_post_fader() {
-                chain.len()
-            } else {
-                chain
-                    .iter()
-                    .position(|plugin| plugin.insertion().is_post_fader())
-                    .unwrap_or(chain.len())
-            }
-        });
+    let destination = chain_destination(chain, insertion, target_position);
 
     chain.insert(destination, plugin);
     renumber_chain(chain);
@@ -2626,12 +2684,18 @@ pub struct TimingsEvent {
     pub min: u64,
     /// The maximum timing.
     pub max: u64,
-    /// DSP health counters over the last ~1s window. Any non-zero value is an
-    /// audible glitch; see the individual fields.
+    /// DSP health counters. Any non-zero value is an audible glitch; see the
+    /// individual fields.
     pub health: HealthEvent,
 }
 
-/// Cumulative DSP health counters, surfaced alongside the timings.
+/// DSP health counters since they were last cleared, surfaced alongside the
+/// timings.
+///
+/// Counted by the server rather than by each client, because the tray is
+/// watching precisely when no browser is, and a count only one of them has
+/// dismissed is a warning that has to be ignored to be read. See
+/// [`ClearHealthRequest`].
 #[derive(Debug, Default, Encode, Decode)]
 pub struct HealthEvent {
     /// A connected input mix had no data ready when the cycle ran, so it
@@ -3095,8 +3159,14 @@ pub struct AddPluginRequest {
     pub host: ChainHost,
     /// Which builtin plugin to instantiate.
     pub kind: PluginKind,
-    /// Which of the host's two chains to append to.
+    /// Which of the host's two chains to put it in.
     pub insertion: Insertion,
+    /// The gap within that side's chain to put it in, addressed exactly as
+    /// [`ReorderPluginRequest::position`] is — an add is made from the same
+    /// gaps a drop is, so the two name a place the same way. A position past
+    /// the end of that side appends, which is what a request that has no
+    /// opinion sends.
+    pub position: u32,
 }
 
 /// Remove a plugin and everything it had configured.
@@ -3287,6 +3357,20 @@ pub struct SetAutostartRequest {
     /// Whether livemix should start with the desktop session.
     pub enabled: bool,
 }
+
+/// Clear the DSP health counters, for everything watching them at once.
+///
+/// Carries nothing: there is one set of counters and they are cleared whole. A
+/// glitch is a fault of the machine rather than of a browser, so which counters
+/// have been read is the server's to know — the tray reports the same numbers,
+/// and it is watching exactly when nothing else is.
+///
+/// Nothing is broadcast in reply. The counters go out on the timings tick like
+/// any other reading, so every client is told within the second by the same door
+/// they arrived through in the first place. The client that asked applies it
+/// locally, as it does for anything else it changes.
+#[derive(Debug, Encode, Decode)]
+pub struct ClearHealthRequest;
 
 /// Whether livemix starts with the desktop session, as the platform currently
 /// has it.
@@ -3833,6 +3917,115 @@ mod tests {
         }
 
         assert_eq!(Insertion::Unknown.to_chain(), Insertion::PostFader);
+    }
+
+    /// A chain member, as the placement rules see one. `char` stands for the
+    /// plugin so a chain reads as what it is: a run of names either side of the
+    /// fader, in order.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Slot {
+        name: char,
+        insertion: Insertion,
+        order: u32,
+    }
+
+    impl super::ChainPlugin for Slot {
+        fn plugin_id(&self) -> super::PluginId {
+            unimplemented!("nothing here moves an existing member")
+        }
+
+        fn insertion(&self) -> Insertion {
+            self.insertion
+        }
+
+        fn set_insertion(&mut self, insertion: Insertion) {
+            self.insertion = insertion;
+        }
+
+        fn set_order(&mut self, order: u32) {
+            self.order = order;
+        }
+    }
+
+    fn chain(spec: &[(char, Insertion)]) -> Vec<Slot> {
+        spec.iter()
+            .enumerate()
+            .map(|(order, &(name, insertion))| Slot {
+                name,
+                insertion,
+                order: order as u32,
+            })
+            .collect()
+    }
+
+    /// The gap a client opens and the slot the server fills have to be the same
+    /// slot, since the client is never told the chain was renumbered around the
+    /// plugin it asked for — its own copy is the only record.
+    #[test]
+    fn both_ends_agree_where_an_added_plugin_lands() {
+        const PRE: Insertion = Insertion::PreFader;
+        const POST: Insertion = Insertion::PostFader;
+
+        const EMPTY: &[(char, Insertion)] = &[];
+        const ONE_PRE: &[(char, Insertion)] = &[('a', PRE)];
+        const BOTH: &[(char, Insertion)] = &[('a', PRE), ('b', POST)];
+        const TWO_PRE: &[(char, Insertion)] = &[('a', PRE), ('b', PRE), ('c', POST)];
+
+        for (spec, insertion, position) in [
+            (EMPTY, PRE, 0),
+            (EMPTY, POST, 0),
+            (ONE_PRE, PRE, 0),
+            (ONE_PRE, PRE, 1),
+            (ONE_PRE, POST, 0),
+            (BOTH, PRE, 0),
+            (BOTH, PRE, 1),
+            (BOTH, POST, 0),
+            (BOTH, POST, 1),
+            (TWO_PRE, PRE, 1),
+            // Past the end of the side being aimed at, which is what an add
+            // with no particular gap in mind sends.
+            (BOTH, PRE, 9),
+            (BOTH, POST, 9),
+        ] {
+            // What the server does: insert at the gap, then renumber the run.
+            let mut server = chain(spec);
+            let destination = super::chain_destination(
+                &server,
+                insertion,
+                usize::try_from(position).unwrap_or(usize::MAX),
+            );
+            server.insert(
+                destination,
+                Slot {
+                    name: '+',
+                    insertion,
+                    order: destination as u32,
+                },
+            );
+            super::renumber_chain(&mut server);
+
+            // What the client does: renumber around a gap it leaves empty.
+            let mut client = chain(spec);
+            let gap = super::open_chain_gap(&mut client, insertion, position);
+
+            assert_eq!(
+                gap, server[destination].order,
+                "the gap opened is not the slot filled, in {spec:?} at {insertion:?}/{position}"
+            );
+
+            for slot in &client {
+                let same = server
+                    .iter()
+                    .find(|s| s.name == slot.name)
+                    .expect("every member survives an insert");
+
+                assert_eq!(
+                    slot, same,
+                    "{:?} is numbered differently by each end, in {spec:?}",
+                    slot.name
+                );
+            }
+        }
     }
 
     #[test]

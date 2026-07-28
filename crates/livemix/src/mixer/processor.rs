@@ -113,7 +113,9 @@ pub(crate) struct Processor {
     // intermittent glitches are not missed.
     pub(crate) window: Health,
     // Monotonic cumulative health counters, published to shared state alongside
-    // the timings so the UI can show them regardless of the tracing log level.
+    // the timings so the UI and the tray can show them regardless of the
+    // tracing log level. Clearing them is a baseline on the control plane, not
+    // a write here.
     pub(crate) health: Health,
 }
 
@@ -1337,10 +1339,11 @@ impl Processor {
         time_it!(compute_spectra, self.compute_spectra(&spectrum_config));
 
         // Roughly once per second, fold the window's health into the monotonic
-        // cumulative counters published to the web UI (via the timings channel)
-        // independently of whether debug logging is enabled. The UI subtracts a
-        // baseline to implement "reset", so the backend never needs to be told
-        // to zero these.
+        // cumulative counters published to shared state (via the timings
+        // channel) independently of whether debug logging is enabled. These
+        // only ever go up: "reset" moves a baseline that `get_timings`
+        // subtracts, so nothing here is ever told to zero them, and a clear
+        // cannot race a cycle.
         if self.report_diag {
             self.report_accum_nanos = 0;
             self.report_diag = false;

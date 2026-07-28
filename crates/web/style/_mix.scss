@@ -534,6 +534,7 @@ chain {
 // `.plugin-drop-zone`), in the width a strip has.
 chain-drop {
     display: block;
+    position: relative;
     // Its resting size is the rail's spacing, which is why the rail has no gap
     // of its own.
     flex: 0 0 4px;
@@ -541,6 +542,53 @@ chain-drop {
     transition:
         flex-basis 100ms ease,
         background 100ms ease;
+}
+
+// A gap is also where an effect is added, so it holds a `+`. A ghost, and only
+// while the rail is being pointed at: a strip is a few characters wide with a
+// fader under it, and a column of solid buttons down it would outweigh the
+// slots saying what the strip actually runs through. It is the only add control
+// a strip has, and it needs no room of its own — the gaps are already there.
+.chain-add {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    // With `aspect-ratio: 1` from `.icon`, a height is the whole of its size.
+    height: 0.7rem;
+    opacity: 0;
+    // The gap itself takes the press. A glyph that took it would be a target
+    // the size of the glyph rather than the size of the gap.
+    pointer-events: none;
+    transition: opacity 100ms ease;
+}
+
+// Not while something is being carried: a drag is already aiming at these gaps,
+// and a `+` under the pointer would offer a second thing to do with the one
+// gesture.
+chain:not(.dragging):hover chain-drop,
+chain:not(.dragging) chain-drop.adding {
+    flex-basis: 0.9rem;
+    cursor: pointer;
+
+    > .chain-add {
+        opacity: 0.35;
+    }
+
+    &:hover,
+    &.adding {
+        > .chain-add {
+            opacity: 1;
+        }
+
+        &.pre-fader {
+            background: color.change($danger-color, $alpha: 0.35);
+        }
+
+        &.post-fader {
+            background: color.change($success-color, $alpha: 0.35);
+        }
+    }
 }
 
 chain.dragging chain-drop {

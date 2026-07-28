@@ -36,8 +36,11 @@
 //!     .with_icons(icons)
 //!     .spawn();
 //!
+//! let graph = systray::Graph::new(256, 48000);
+//!
 //! systray.set_status(systray::Status {
-//!     load: systray::Load::new(256, 48000, 1000, 2_000_000),
+//!     load: graph.and_then(|graph| systray::Load::new(graph, 1000, 2_000_000)),
+//!     graph,
 //!     glitches: 0,
 //! });
 //!
@@ -52,7 +55,7 @@ use std::sync::Arc;
 use tokio::sync::{Notify, watch};
 
 #[doc(inline)]
-pub use self::status::{Level, Load, Status};
+pub use self::status::{Graph, Level, Load, Status};
 mod status;
 
 #[doc(inline)]

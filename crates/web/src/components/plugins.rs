@@ -14,8 +14,8 @@ use web_sys::{Document, Element, EventTarget, HtmlElement, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Section};
-use crate::components::plugin_curve;
-use crate::l10n::{L10n, args};
+use crate::components::{PluginPicker, plugin_curve, plugin_icon};
+use crate::l10n::L10n;
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, WidthWatch, WindowId};
@@ -33,20 +33,6 @@ const NOTCH: Notch = Notch::new(5);
 
 /// One notch on a count, which counts whole things and so steps by one of them.
 const COUNT_NOTCH: Notch = Notch::new(1);
-
-/// Existing application icon which best describes each built-in effect.
-fn plugin_icon(kind: PluginKind) -> &'static str {
-    match kind {
-        PluginKind::Eq => "adjustments-horizontal",
-        PluginKind::Compressor => "arrows-pointing-in",
-        PluginKind::Expander => "arrows-pointing-out",
-        PluginKind::Reverb => "cube-transparent",
-        PluginKind::Generator => "signal",
-        PluginKind::Limiter => "shield-check",
-        PluginKind::Align => "arrows-right-left",
-        PluginKind::Delay => "arrow-uturn-left",
-    }
-}
 
 fn selected_band_for_delete(key: &str, section: Section) -> Option<usize> {
     (key == "Delete")
@@ -97,7 +83,13 @@ pub(crate) enum Msg {
     SetNarrow(bool),
     SetSamples(GlobalSamples),
     Select(PluginId),
-    Add(PluginKind, Insertion),
+    /// Ask which effect to put in one of the chain's gaps. Every add names a
+    /// gap, the window's own Add button included — it names the last one ahead
+    /// of the fader, rather than carrying a sentinel meaning "wherever".
+    OpenAdd(Add),
+    CloseAdd,
+    /// Put the picked effect wherever [`Msg::OpenAdd`] was aimed.
+    Add(PluginKind),
     Remove(PluginId),
     BeginDrag(PluginId),
     EndDrag,
@@ -130,6 +122,38 @@ pub(crate) enum Msg {
     PressedAnywhere(Option<Element>),
     /// A key was pressed somewhere in the document.
     KeyAnywhere(KeyboardEvent),
+}
+
+/// An add waiting on an answer: where the effect will land, and which press
+/// asked for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Add {
+    /// Which side of the fader, always as one of the two chains.
+    insertion: Insertion,
+    /// Which of that side's gaps, addressed exactly as a drop is.
+    position: u32,
+    /// Whether the window's own button asked, rather than a gap in the chain.
+    /// The two can name the same gap, and a menu has to hang off the thing that
+    /// was actually pressed or it opens somewhere nothing was pointed at.
+    from_button: bool,
+}
+
+impl Add {
+    fn gap(insertion: Insertion, position: u32) -> Self {
+        Self {
+            insertion: insertion.to_chain(),
+            position,
+            from_button: false,
+        }
+    }
+
+    fn button(position: u32) -> Self {
+        Self {
+            insertion: Insertion::PreFader,
+            position,
+            from_button: true,
+        }
+    }
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -166,6 +190,12 @@ pub(crate) struct Plugins {
     dragging: Option<PluginId>,
     /// The exact gap currently offered as the drop destination.
     drop_target: Option<(Insertion, u32)>,
+    /// The add waiting on an answer, and the two things a menu can hang off.
+    /// One gap anchor rather than one per gap: only one gap is ever being added
+    /// to, and it is the one the ref is attached to for as long as that holds.
+    adding: Option<Add>,
+    add_anchor: NodeRef,
+    add_button: NodeRef,
     /// Which section of an equalizer they are the controls of.
     section: Section,
     /// Whether the ports a detector can be keyed off are on show, and the press
@@ -220,6 +250,9 @@ impl Component for Plugins {
             selected: ctx.props().focus,
             dragging: None,
             drop_target: None,
+            adding: None,
+            add_anchor: NodeRef::default(),
+            add_button: NodeRef::default(),
             section: Section::HighPass,
             sidechain_open: false,
             sidechain_anchor: NodeRef::default(),
@@ -351,8 +384,18 @@ impl Component for Plugins {
                 ctx.props().onselect.emit(self.selected);
                 true
             }
-            Msg::Add(kind, insertion) => {
-                self.global.add_plugin(host, kind, insertion);
+            Msg::OpenAdd(add) => {
+                self.adding = Some(add);
+                true
+            }
+            Msg::CloseAdd => self.adding.take().is_some(),
+            Msg::Add(kind) => {
+                let Some(add) = self.adding.take() else {
+                    return false;
+                };
+
+                self.global
+                    .add_plugin(host, kind, add.insertion, add.position);
                 true
             }
             Msg::Remove(plugin_id) => {
@@ -557,27 +600,53 @@ impl Component for Plugins {
             nodes
         };
 
-        // New effects land ahead of the fader: that is where processing that
-        // shapes a signal belongs, so the fader is riding what the chain has
-        // already made of it rather than the chain reacting to fader moves.
-        let add = |kind: PluginKind| {
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::Add(kind, Insertion::PreFader));
+        // The window's own way in, for when the answer is "somewhere sensible"
+        // rather than a particular gap: it names the last gap ahead of the
+        // fader, which is where processing that shapes a signal belongs — the
+        // fader then rides what the chain has already made of it, rather than
+        // the chain reacting to fader moves.
+        //
+        // It replaces a row holding every kind there is, drawn beside the chain
+        // whether or not anything was being added. That row was a permanent
+        // list of what is *not* on the channel, printed next to the one list
+        // that says what is, and it grew a column every time a plugin was
+        // written.
+        let end_of_pre = plugins.at(host, Insertion::PreFader).count() as u32;
+
+        let add = html! {
+            <button
+                class="btn plugin-add"
+                data-test="plugin-add"
+                ref={self.add_button.clone()}
+                onclick={ctx.link().callback(move |_: MouseEvent| {
+                    Msg::OpenAdd(Add::button(end_of_pre))
+                })}
+                title={self.l10n.text("fx-add-hint")}
+            >
+                <span class="icon plus" aria-hidden="true" />
+                <span>{self.l10n.text("fx-add")}</span>
+            </button>
+        };
+
+        // Anchored against whichever was pressed — a gap in the chain, or the
+        // button above. One menu, because one add is being made.
+        let picker = self.adding.map(|add| {
+            let anchor = if add.from_button {
+                self.add_button.clone()
+            } else {
+                self.add_anchor.clone()
+            };
 
             html! {
-                <button
-                    class="btn plugin-add"
-                    data-test="plugin-add"
-                    data-kind={kind.short()}
-                    {onclick}
-                    title={self.l10n.msg("fx-add", &args([("effect", kind.label())]))}
-                >
-                    <span class={classes!("icon", plugin_icon(kind))} aria-hidden="true" />
-                    <span>{kind.label()}</span>
-                </button>
+                <PluginPicker
+                    {anchor}
+                    l10n={self.l10n.clone()}
+                    insertion={add.insertion}
+                    on_close={ctx.link().callback(|()| Msg::CloseAdd)}
+                    on_pick={ctx.link().callback(Msg::Add)}
+                />
             }
-        };
+        });
 
         html! {
             <div
@@ -597,9 +666,8 @@ impl Component for Plugins {
                         </li>
                         { for side(Insertion::PostFader) }
                     </ol>
-                    <div class="plugin-adds">
-                        { for PluginKind::ALL.iter().copied().map(add) }
-                    </div>
+                    <div class="plugin-adds">{add}</div>
+                    {picker}
                 </div>
                 { match selected.as_ref() {
                     Some(plugin) => self.editor(ctx, plugin),
@@ -717,6 +785,16 @@ impl Plugins {
             Msg::Drop(insertion, position)
         });
 
+        // A gap is where an effect is dropped and where one is added, which is
+        // the same fact about the chain said twice — so it is the same element.
+        // The `+` is a ghost until the gap is pointed at; drawn solid it would
+        // be a column of buttons down a chain, competing with the slots that
+        // say what is actually in it.
+        let adding = self.adding == Some(Add::gap(insertion, position));
+        let onclick = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::OpenAdd(Add::gap(insertion, position)));
+
         html! {
             <li
                 class={classes!(
@@ -724,17 +802,23 @@ impl Plugins {
                     insertion.is_post_fader().then_some("post-fader"),
                     (!insertion.is_post_fader()).then_some("pre-fader"),
                     (self.drop_target == Some(target)).then_some("target"),
+                    adding.then_some("adding"),
                 )}
+                ref={adding.then(|| self.add_anchor.clone()).unwrap_or_default()}
                 {ondragover}
                 {ondragleave}
                 {ondrop}
+                {onclick}
                 data-drop-label={self.l10n.text(if insertion.is_post_fader() {
                     "fx-drop-post"
                 } else {
                     "fx-drop-pre"
                 })}
                 data-test="plugin-drop-zone"
-            />
+                title={self.l10n.text("fx-add-here")}
+            >
+                <span class="icon plus plugin-drop-add" aria-hidden="true" />
+            </li>
         }
     }
 

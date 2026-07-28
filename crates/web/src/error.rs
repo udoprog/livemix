@@ -109,6 +109,8 @@ pub(crate) enum Message {
     UpdatingSession,
     #[display("Setting the graph quantum")]
     ForcingQuantum,
+    #[display("Clearing DSP counters")]
+    ClearingHealth,
 }
 
 impl Message {
@@ -133,6 +135,7 @@ impl Message {
             Message::SavingLayout => "err-saving-layout",
             Message::UpdatingSession => "err-updating-session",
             Message::ForcingQuantum => "err-forcing-quantum",
+            Message::ClearingHealth => "err-clearing-health",
         }
     }
 }

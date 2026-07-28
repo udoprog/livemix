@@ -183,9 +183,20 @@ impl Plugin for Limiter {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, ConfigValue>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Limiter, settings, index);
 
+        let lookahead = delay_samples(get(param::LOOKAHEAD), ctx.rate, self.lines[0].longest());
+
+        // The lines crossfade to a new lookahead rather than splicing the audio
+        // they are holding. The detector's window moves at once, so for the
+        // length of that fade the gain is computed a little ahead of where the
+        // audio actually is — which is a limiter that is briefly early, against
+        // a step in the middle of the programme. It is not close.
+        for line in &mut self.lines {
+            line.retarget(lookahead, ctx.rate);
+        }
+
         self.config = Config {
             ceiling: dsp::from_db(get(param::CEILING)),
-            lookahead: delay_samples(get(param::LOOKAHEAD), ctx.rate, self.lines[0].longest()),
+            lookahead,
             release: dsp::dynamics::time_coeff(get(param::RELEASE), ctx.rate),
             linked: get(param::STEREO_LINK) >= 0.5,
         };
@@ -294,7 +305,7 @@ impl Plugin for Limiter {
             };
 
             for frame in 0..frames {
-                let held = line.step(dry[frame], config.lookahead);
+                let held = line.step(dry[frame]);
                 let out = held * gain[frame];
 
                 block[frame] = out;

@@ -1287,7 +1287,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_plugin(request.host, request.kind, request.insertion.to_chain());
+                shared.add_plugin(
+                    request.host,
+                    request.kind,
+                    request.insertion.to_chain(),
+                    request.position,
+                );
 
                 outgoing.write(api::Empty);
             }
@@ -1487,6 +1492,22 @@ impl ws::Handler for MyHandler {
                     }
                 }
 
+                outgoing.write(api::Empty);
+            }
+            api::Request::ClearHealth => {
+                // Read for its side effect of validating the body: there is one
+                // set of counters and they are cleared whole, so there is no
+                // field to bind.
+                if incoming.read::<api::ClearHealthRequest>().is_none() {
+                    return Ok(());
+                }
+
+                // Nothing is broadcast here. The counters ride the timings tick
+                // in `run`, which restates them to every socket a second at a
+                // time — including this one — so a clear reaches the other
+                // browsers and the tray by the door every other reading about
+                // the DSP comes through.
+                shared.clear_health();
                 outgoing.write(api::Empty);
             }
             api::Request::AddGraphLink => {

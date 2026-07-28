@@ -90,6 +90,72 @@
     }
 }
 
+// A gap is also where an effect is added, so it holds a `+` — a ghost, and only
+// while the chain is being pointed at. Drawn solid it would be a column of
+// buttons running down the chain, weighing the same as the slots that say what
+// is actually in it, and the list would no longer read as the signal path.
+.plugin-drop-add {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    // With `aspect-ratio: 1` from `.icon`, a height is the whole of its size.
+    height: 0.85rem;
+    opacity: 0;
+    // The gap itself takes the press; a glyph that took it would be a target
+    // the size of the glyph rather than the size of the gap.
+    pointer-events: none;
+    transition: opacity 100ms ease;
+}
+
+// Not while something is being carried: a drag is already aiming at these gaps,
+// and a `+` under the pointer would be offering a second thing to do with the
+// one gesture.
+.plugin-chains:not(.dragging) .plugin-slots:hover .plugin-drop-zone {
+    flex-basis: 1.1rem;
+    cursor: pointer;
+
+    .plugin-drop-add {
+        opacity: 0.35;
+    }
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.08);
+
+        .plugin-drop-add {
+            opacity: 1;
+        }
+
+        &.pre-fader {
+            border-color: $danger-color;
+        }
+
+        &.post-fader {
+            border-color: $success-color;
+        }
+    }
+}
+
+// The gap the open menu is asking about, which stays marked once the pointer
+// has left the chain to reach that menu — otherwise the question is on screen
+// with nothing left saying what it is about.
+.plugin-chains:not(.dragging) .plugin-drop-zone.adding {
+    flex-basis: 1.1rem;
+    background: rgba(255, 255, 255, 0.08);
+
+    .plugin-drop-add {
+        opacity: 1;
+    }
+
+    &.pre-fader {
+        border-color: $danger-color;
+    }
+
+    &.post-fader {
+        border-color: $success-color;
+    }
+}
+
 .plugin-chains.dragging .plugin-drop-zone {
     flex-basis: 0.8rem;
 
@@ -270,16 +336,19 @@
     --icon-color: #ff8585;
 }
 
+// One button, where there used to be a row holding every kind of effect there
+// is. It still spans the chain it belongs to: it is the window's answer to
+// "add something", and a small button floating under a full-width list would
+// read as belonging to whichever slot it happened to sit under.
 .plugin-adds {
     display: flex;
-    flex-wrap: wrap;
     gap: 0.25rem;
 }
 
-.plugin-add {
+.plugin-add,
+.plugin-pick {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     gap: 0.3rem;
     flex: 1 1 auto;
     height: 1.8rem;
@@ -287,8 +356,25 @@
     font-size: 0.75em;
 
     .icon {
+        flex: 0 0 auto;
         height: 1rem;
     }
+}
+
+.plugin-add {
+    justify-content: center;
+}
+
+// The menu of kinds. A column, and every row starting at the same place: this
+// is a list read down to find one name, which a centred row of eight makes
+// slower than it needs to be.
+.plugin-picker {
+    min-width: 11rem;
+    gap: 0.2rem;
+}
+
+.plugin-pick {
+    justify-content: flex-start;
 }
 
 // The one thing here that scrolls.
@@ -593,6 +679,17 @@
     max-width: 15rem;
     background: color.scale($input-background, $lightness: -40%);
     border-radius: $border-radius;
+
+    // The curve is drawn past the edges on purpose — see
+    // `plugin_curve::bounded` — so the square is what cuts it off. This is the
+    // browser default for an outermost `svg`, restated because the drawing now
+    // depends on it rather than merely tolerating it.
+    overflow: hidden;
+
+    // Not stretched with the rest of the row: it is what *sets* the row's
+    // height, from its own width and aspect. Stretching it would give it a
+    // definite height as well, and a box with both is no longer square.
+    align-self: start;
 }
 
 .plugin-curve,
@@ -633,30 +730,54 @@
     opacity: 0.45;
 }
 
+// Three columns: the plot, the gain reduction it is read with, and the levels
+// passing through. No `gap`, because the two gutters are not the same gutter —
+// the reduction is deliberately close enough to the plot to be read as part of
+// it, and the levels are deliberately far enough away to be read as a group of
+// their own. Stretched rather than bottom-aligned so every meter stands the full
+// height of the plot: a meter is read by how far up it the bar is, and one two
+// thirds the height of its neighbour is a different scale, not a shorter one.
 .transfer {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    gap: 0.6rem;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: stretch;
 }
 
 .transfer-readout {
     display: flex;
     align-items: stretch;
     gap: 0.65rem;
+    margin-left: 1rem;
     font-size: 0.78em;
     font-variant-numeric: tabular-nums;
 }
 
 // A meter is either readable or it is nothing, so the row of them holds its
 // width and the plot beside it gives way instead — it is the one thing here that
-// can be read at any size.
+// can be read at any size. The floor is what keeps them readable when the plot
+// has been squeezed to nothing; above it they simply take the plot's height.
 .transfer-level-group {
     display: grid;
     flex: 0 0 auto;
     grid-template-rows: auto minmax(5rem, 1fr) auto;
     justify-items: center;
     gap: 0.25rem;
+}
+
+// Outside the readout row, so it restates that row's type — and it is up
+// against the plot, which is the whole point of it being its own column.
+.transfer-gain {
+    margin-left: 0.35rem;
+    font-size: 0.78em;
+    font-variant-numeric: tabular-nums;
+}
+
+// Wide enough to be read from where a mixer is actually sat, which the 4px the
+// channel meters use is not — those are read as a wall, this one is read on its
+// own.
+.transfer-level-prominent {
+    width: 0.85rem;
+    border-radius: 2px;
 }
 
 .transfer-readout-label {
@@ -666,6 +787,13 @@
 .transfer-readout-value {
     min-width: 4.3rem;
     text-align: center;
+}
+
+// The gain column is as wide as its widest line, and that line is what holds
+// the bar away from the plot — so it is the unitless one, and it reserves only
+// the room a reduction needs rather than the room every level shares.
+.transfer-gain .transfer-readout-value {
+    min-width: 2.4rem;
 }
 
 .transfer-unity {
@@ -691,7 +819,21 @@
         grid-template-columns: 1fr;
     }
 
+    // Too narrow for the plot to keep a column to itself, so it takes the whole
+    // width and the meters fall in underneath it — still in the same order, and
+    // still with the reduction leading them.
     .transfer {
-        grid-template-columns: 1fr;
+        grid-template-columns: auto minmax(0, 1fr);
+        row-gap: 0.6rem;
+    }
+
+    .transfer-plot {
+        grid-column: 1 / -1;
+        justify-self: center;
+        align-self: center;
+    }
+
+    .transfer-gain {
+        margin-left: 0;
     }
 }

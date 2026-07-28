@@ -27,6 +27,35 @@ const EQ_CURVE_POINTS: usize = 640;
 /// and its curve is nearly straight, so it needs far fewer points.
 const TRANSFER_POINTS: usize = 160;
 
+/// How far past an edge a curve is still plotted, as a multiple of the plot's
+/// own size.
+///
+/// A curve leaves the picture rather than flattening against it (see
+/// [`Viewport::curve_y_of`]), but it cannot be left unbounded: a notch
+/// evaluates to negative infinity and a bypassed cascade can be evaluated at a
+/// frequency where the magnitude is not a number at all, and either one written
+/// into a `points` attribute takes the whole polyline with it. One plot-size of
+/// overshoot is far more than enough for the segment crossing the edge to have
+/// the slope it actually has, which is the only part still on screen.
+const CURVE_OVERSHOOT: f64 = 1.0;
+
+/// A value that has left the plot, held to something that can be written into a
+/// path.
+///
+/// The clamp is not a range the curve is being fitted into — that is exactly
+/// what this exists to stop — it is a guard on the arithmetic. `NaN` is read as
+/// the far side of the bottom, since a magnitude that is not a number is not a
+/// level that is being heard.
+fn bounded(value: f64, size: f64) -> f64 {
+    let overshoot = size * CURVE_OVERSHOOT;
+
+    if value.is_nan() {
+        return size + overshoot;
+    }
+
+    value.clamp(-overshoot, size + overshoot)
+}
+
 /// How a curve maps frequency and level onto a plot.
 ///
 /// Shared with the analyzer so an overlaid response lands exactly on the
@@ -94,14 +123,32 @@ impl Viewport {
     }
 
     /// A level as a y in viewBox units, linear in decibels.
+    ///
+    /// Clamped to the plot, because this places things that only mean anything
+    /// while they can be seen: a grid line, the label naming it, the handle a
+    /// band is dragged by. A curve is the exception and uses
+    /// [`Self::curve_y_of`].
     pub(crate) fn y_of(&self, db: f64) -> f64 {
+        self.curve_y_of(db).clamp(0.0, self.height)
+    }
+
+    /// A level as a y in viewBox units, allowed to leave the plot.
+    ///
+    /// A curve is the one thing here that still means something outside the
+    /// picture. A band boosted past the top of the plot is at the top *and
+    /// still climbing*, and a clamp draws it as a shelf that levels off at
+    /// whatever value the axis happens to stop at — a shape the equalizer does
+    /// not have, at a frequency it is not flat at. So the sample is left where
+    /// it lands and the SVG viewport clips it, which is what a response running
+    /// off the top of a plot looks like.
+    pub(crate) fn curve_y_of(&self, db: f64) -> f64 {
         let span = self.ceiling_db + self.floor_db;
 
         if span <= 0.0 {
             return 0.0;
         }
 
-        (((self.ceiling_db - db) / span).clamp(0.0, 1.0)) * self.height
+        bounded((self.ceiling_db - db) / span * self.height, self.height)
     }
 
     /// The level at a fraction down the plot. The inverse of [`Self::y_of`],
@@ -211,7 +258,7 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
                 .sum::<f64>()
                 + output_gain;
 
-            (view.x_of(freq), view.y_of(db))
+            (view.x_of(freq), view.curve_y_of(db))
         })
         .collect()
 }
@@ -495,8 +542,15 @@ pub(crate) struct TransferProps {
 pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
     let plugin = &props.plugin;
 
-    let x_of = |db: f64| ((db - SQ_MIN_DB) / (SQ_MAX_DB - SQ_MIN_DB)).clamp(0.0, 1.0) * SQ;
-    let y_of = |db: f64| (1.0 - ((db - SQ_MIN_DB) / (SQ_MAX_DB - SQ_MIN_DB)).clamp(0.0, 1.0)) * SQ;
+    // Unclamped, for the reason `Viewport::curve_y_of` is: makeup lifts the top
+    // of the curve past 0 dBFS and a threshold can be set below the bottom of
+    // the square, and pinning either one to an edge draws a processor that
+    // stops applying makeup at exactly full scale, or a threshold sitting on
+    // the left edge that is not where it was set. The line leaves the square
+    // and the SVG viewport clips it.
+    let fraction = |db: f64| (db - SQ_MIN_DB) / (SQ_MAX_DB - SQ_MIN_DB);
+    let x_of = |db: f64| bounded(fraction(db) * SQ, SQ);
+    let y_of = |db: f64| bounded((1.0 - fraction(db)) * SQ, SQ);
 
     // The same gain computers the audio thread evaluates per sample, so the
     // curve is the processor rather than a picture of one.
@@ -590,18 +644,44 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 <polyline class="transfer-curve" points={points} />
                 { point }
             </svg>
+
+            // Gain reduction is the one reading here that says what the plugin
+            // is *doing* rather than what is passing through it, so it is put
+            // against the plot's own right edge and drawn wide: it is read
+            // together with the curve, as how far down that curve the signal is
+            // being taken, rather than filed with the levels. Its own column,
+            // outside the readout row, is what lets it sit that close.
+            <DynamicsLevel
+                label="gain"
+                value_db={props.reduction_db}
+                fraction={reduction_fraction(props.reduction_db)}
+                reverse=true
+                active={live}
+                prominent=true
+            />
+
             <div class="transfer-readout">
+                // What the detector is hearing, and only while that is
+                // something other than the audio. Unkeyed it would be a second
+                // copy of `in` sitting beside it, and a meter that only ever
+                // agrees with its neighbour teaches you to stop reading both.
+                //
+                // First of the levels, and so nearest the reduction it explains:
+                // when a key is routed, the key is what the reduction is
+                // answering to, and `in` is a signal that had no say in it.
+                if plugin.sidechain.is_keyed() {
+                    <DynamicsLevel
+                        label="key"
+                        value_db={props.detector_db}
+                        fraction={level_fraction(props.detector_db)}
+                        active={live}
+                    />
+                }
+
                 <DynamicsLevel
                     label="in"
                     value_db={props.input_db}
                     fraction={level_fraction(props.input_db)}
-                />
-                <DynamicsLevel
-                    label="gain"
-                    value_db={props.reduction_db}
-                    fraction={reduction_fraction(props.reduction_db)}
-                    reverse=true
-                    active={live}
                 />
                 // The audio measured on its way out, makeup and all. Derived
                 // from the curve it would be a figure about the detector, which
@@ -612,19 +692,6 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     fraction={level_fraction(props.output_db)}
                     active={live}
                 />
-
-                // What the detector is hearing, and only while that is
-                // something other than the audio. Unkeyed it would be a second
-                // copy of `in` sitting beside it, and a meter that only ever
-                // agrees with its neighbour teaches you to stop reading both.
-                if plugin.sidechain.is_keyed() {
-                    <DynamicsLevel
-                        label="key"
-                        value_db={props.detector_db}
-                        fraction={level_fraction(props.detector_db)}
-                        active={live}
-                    />
-                }
             </div>
         </div>
     }
@@ -646,6 +713,10 @@ struct DynamicsLevelProps {
     reverse: bool,
     #[prop_or(true)]
     active: bool,
+    /// The one reading the plugin exists to produce, drawn wide and up against
+    /// the plot. Only gain reduction is ever this.
+    #[prop_or_default]
+    prominent: bool,
 }
 
 /// A dynamics readout using the same segmented indicator as the channel meters.
@@ -658,21 +729,35 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let class = classes!(
         "meter",
         "transfer-level",
-        props.reverse.then_some("reverse")
+        props.reverse.then_some("reverse"),
+        props.prominent.then_some("transfer-level-prominent"),
+    );
+    let group = classes!(
+        "transfer-level-group",
+        props.prominent.then_some("transfer-gain"),
     );
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
+    // The prominent one drops the unit, and only for want of the width: its
+    // column is as narrow as its widest line, and a bar held out to the plot by
+    // half of the word `dB` is not the coupling this is for. Nothing is lost —
+    // it is labelled, it stands beside three readings that do carry the unit,
+    // and a gain reduction is not quoted in anything else.
+    let value = match (props.active, props.prominent) {
+        (false, _) => "—".to_owned(),
+        (true, false) => fmt_db(props.value_db),
+        (true, true) => fmt_level(props.value_db),
+    };
+
     html! {
-        <div class="transfer-level-group">
+        <div class={group}>
             <span class="transfer-readout-label">{props.label}</span>
 
             <section {class}>
                 <section class="meter-cover" style={format!("height: {cover}%")} />
             </section>
 
-            <span class="transfer-readout-value">
-                { if props.active { fmt_db(props.value_db) } else { "—".to_owned() } }
-            </span>
+            <span class="transfer-readout-value">{value}</span>
         </div>
     }
 }
@@ -694,6 +779,16 @@ fn fmt_db(db: f32) -> String {
     }
 
     format!("{db:.1} dB")
+}
+
+/// The same level without its unit; see [`dynamics_level`] for why one readout
+/// goes without.
+fn fmt_level(db: f32) -> String {
+    if !db.is_finite() || db <= dsp::SILENCE_DB {
+        return "—".to_owned();
+    }
+
+    format!("{db:.1}")
 }
 
 /// The visualization a dynamics plugin has, beyond its own controls: a level
@@ -736,6 +831,31 @@ mod tests {
             let fraction = view.x_of(frequency) / view.width;
             let round_trip = view.freq_at(fraction);
             assert!((round_trip - frequency).abs() < 1e-8 * frequency.max(1.0));
+        }
+    }
+
+    #[test]
+    fn a_curve_leaves_the_plot_but_stays_writable() {
+        let view = Viewport {
+            width: 1000.0,
+            height: 100.0,
+            f_min: 0.0,
+            f_max: 20_000.0,
+            zero_fraction: 0.05,
+            floor_db: 18.0,
+            ceiling_db: 18.0,
+        };
+
+        // A boost past the ceiling is above the plot, a cut past the floor is
+        // below it, and neither is pinned to an edge the way `y_of` pins them.
+        assert!(view.curve_y_of(36.0) < 0.0);
+        assert!(view.curve_y_of(-36.0) > view.height);
+        assert_eq!(view.y_of(36.0), 0.0);
+        assert_eq!(view.y_of(-36.0), view.height);
+
+        // Whatever the level, the result can be written into a path.
+        for db in [f64::NEG_INFINITY, f64::INFINITY, f64::NAN, -1e12, 1e12] {
+            assert!(view.curve_y_of(db).is_finite());
         }
     }
 

@@ -1420,13 +1420,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         })
     };
 
-    // The DSP dialog's open state, and a baseline snapshot: "reset" records the
-    // current cumulative totals as the baseline so the displayed counters are
-    // events *since* the reset. The baseline is kept out here rather than in the
-    // dialog because closing the dialog must not undo a reset, and because the
-    // count beside the indicator is drawn from it too.
     let dsp_open = use_state(|| false);
-    let health_baseline = use_state(GlobalHealth::default);
 
     let on_dsp_toggle = {
         let dsp_open = dsp_open.clone();
@@ -1438,12 +1432,12 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         Callback::from(move |()| dsp_open.set(false))
     };
 
+    // Cleared on the server, not here: the tray reports the same count and is
+    // watching exactly when this browser is not, so a count only this one had
+    // dismissed would leave it warning about faults that had been read.
     let on_health_reset = {
-        let health_baseline = health_baseline.clone();
         let global = global.clone();
-        Callback::from(move |_| {
-            health_baseline.set(global.timings().borrow().health);
-        })
+        Callback::from(move |_| global.clear_health())
     };
 
     // Everything livemix shows is a window, so everything it shows is opened
@@ -1509,8 +1503,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     let dsp = props.ready.then(|| {
         let t = global.timings().borrow();
 
-        // Glitches since the last reset (baseline subtraction).
-        let total = t.health.since(&health_baseline).total();
+        // Already the count since the last clear; the server keeps it.
+        let total = t.health.total();
 
         // Whether the slowest recent cycle is anywhere near the time a cycle has.
         // `None` until both the graph and the DSP have reported: no reading is not
@@ -1522,7 +1516,6 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         let modal = (*dsp_open).then(|| {
             html! {
                 <DspModal
-                    baseline={*health_baseline}
                     on_reset={on_health_reset.clone()}
                     on_close={on_dsp_close.clone()}
                 />

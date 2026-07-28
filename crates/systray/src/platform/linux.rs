@@ -43,8 +43,9 @@ const WATCHER_PATH: &ObjectPath = ObjectPath::new_const(b"/StatusNotifierWatcher
 const ROOT: i32 = 0;
 const OPEN: i32 = 1;
 const LOAD: i32 = 3;
-const GLITCHES: i32 = 4;
-const QUIT: i32 = 6;
+const BUFFER: i32 = 4;
+const GLITCHES: i32 = 5;
+const QUIT: i32 = 7;
 
 pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> AnyResult<()> {
     let mut conn = Connection::session_bus().await?;
@@ -217,12 +218,16 @@ impl<'a> Item<'a> {
             updated.push(LOAD);
         }
 
+        if previous.graph_text() != self.status.graph_text() {
+            updated.push(BUFFER);
+        }
+
         if previous.glitches_text() != self.status.glitches_text() {
             updated.push(GLITCHES);
         }
 
-        // The tooltip is those same two lines, so it is out of date for exactly
-        // as long as one of them is.
+        // The tooltip is those same lines, so it is out of date for exactly as
+        // long as one of them is.
         if !updated.is_empty() {
             self.pending.push(Emit::NewToolTip);
             self.pending.push(Emit::Updated(updated));
@@ -275,7 +280,7 @@ impl<'a> Item<'a> {
     }
 
     /// The menu, rebuilt from the status rather than kept as a tree and patched.
-    /// It is one level deep and six lines long, and two of those lines are
+    /// It is one level deep and seven lines long, and three of those lines are
     /// nothing but a rendering of the status, so a tree would be a copy of the
     /// status that could disagree with it.
     fn entries(&self) -> Vec<Entry> {
@@ -283,8 +288,12 @@ impl<'a> Item<'a> {
             Entry::new(OPEN, format!("Open {}", self.tray.config.title)),
             Entry::separator(2),
             Entry::readout(LOAD, self.status.summary()),
+            // Under the load rather than above it: the load is what is being
+            // reported and the buffer is the setting it was measured against,
+            // which is also the order in which one is acted on after the other.
+            Entry::readout(BUFFER, self.status.graph_text()),
             Entry::readout(GLITCHES, self.status.glitches_text()),
-            Entry::separator(5),
+            Entry::separator(6),
             Entry::new(QUIT, String::from("Quit")),
         ]
     }
@@ -387,7 +396,12 @@ impl StatusNotifierItemServer for Item<'_> {
             String::new(),
             Vec::new(),
             self.tray.config.title.clone(),
-            format!("{}\n{}", self.status.summary(), self.status.glitches_text()),
+            format!(
+                "{}\n{}\n{}",
+                self.status.summary(),
+                self.status.graph_text(),
+                self.status.glitches_text()
+            ),
         ))
     }
 

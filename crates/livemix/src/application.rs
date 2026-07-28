@@ -269,25 +269,25 @@ where
 /// What the tray is told, read from the same cells the web UI's DSP dialog is
 /// served from, so that the two never disagree about how a load should be read.
 ///
-/// The glitch counters are summed rather than listed: a tray answers whether
-/// anything has gone wrong, and opening it answers what.
+/// That extends to the glitch counters: `get_timings` hands them out relative to
+/// the last clear, so pressing "reset counters" in a browser empties the tray's
+/// count too. A tray still warning about faults the user has already read and
+/// dismissed is one that has to be ignored in order to be used.
+///
+/// They are summed rather than listed, though: a tray answers whether anything
+/// has gone wrong, and opening it answers what.
 fn systray_status(client: &SharedClient) -> systray::Status {
     let shared = client.shared();
     let timings = shared.get_timings();
-    let health = &timings.health;
+
+    // The buffer size the graph is running is worth reporting whether or not a
+    // cycle has been timed against it yet, so it is built first and the load
+    // from it — a load is a reading *about* this graph and cannot outlive one.
+    let graph = systray::Graph::new(shared.graph_quantum(), shared.graph_rate());
 
     systray::Status {
-        load: systray::Load::new(
-            shared.graph_quantum(),
-            shared.graph_rate(),
-            timings.count,
-            timings.max,
-        ),
-        glitches: health.input_xruns
-            + health.output_xruns
-            + health.input_size_mismatch
-            + health.output_size_mismatch
-            + health.output_stalled
-            + health.output_inactive,
+        load: graph.and_then(|graph| systray::Load::new(graph, timings.count, timings.max)),
+        graph,
+        glitches: timings.health.total(),
     }
 }
