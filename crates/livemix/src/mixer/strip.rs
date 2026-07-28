@@ -47,10 +47,27 @@ pub(crate) struct Dynamics {
     /// no gain left to recover. It is smoothed for the same reason the other one
     /// is — a cue that stepped when the strip was unmuted would click.
     pub(crate) cue: GainSmoother,
+    /// Where this fader is heading, folded from its own state and every DCA
+    /// riding it, but ahead of anything an in-place solo does to it.
+    ///
+    /// Held rather than handed straight to the smoother because polling and
+    /// advancing are two passes: what an in-place solo does to *this* strip
+    /// depends on whether any *other* one is soloed, which is not known until
+    /// every strip has been polled. See [`Dynamics::poll`].
+    pending_gain: f32,
+    /// The same for the cue, which no dim ever reaches.
+    pending_cue: f32,
     /// Whether this strip is muted, by its own switch or by any DCA riding it.
     pub(crate) mute: bool,
     /// Whether this strip is soloed, by its own switch or by any DCA riding it.
     pub(crate) solo: bool,
+    /// Whether this strip is exempt from an in-place solo, by its own switch or
+    /// by any DCA riding it.
+    ///
+    /// A reverb return or a talkback that vanished the moment anything else was
+    /// soloed in place would take the thing being auditioned with it, which is
+    /// the one case solo in place gets wrong without this.
+    pub(crate) solo_safe: bool,
     pub(crate) control: Option<Arc<AtomicState>>,
     /// The DCAs riding this strip.
     ///
@@ -58,6 +75,20 @@ pub(crate) struct Dynamics {
     /// costs one relaxed load per DCA and never touches the allocator. Almost
     /// always empty, and a strip under one DCA is the common case beyond that.
     pub(crate) dcas: Vec<Arc<AtomicState>>,
+}
+
+/// One strip's state and every DCA riding it, resolved into the single set of
+/// values the rest of the cycle reads.
+///
+/// A struct rather than the tuple this used to be, because it grew a fifth
+/// member and a five-tuple of `(f32, f32, bool, bool, bool)` is three booleans
+/// nothing stops being swapped for each other.
+struct Folded {
+    gain: f32,
+    cue: f32,
+    mute: bool,
+    solo: bool,
+    solo_safe: bool,
 }
 
 impl Dynamics {
@@ -75,43 +106,92 @@ impl Dynamics {
     }
 
     /// This strip's own state, folded together with every DCA riding it: the
-    /// gain to head for, and whether it counts as muted and as soloed.
+    /// gain to head for, and whether it counts as muted, as soloed, and as solo
+    /// safe.
     ///
     /// A DCA's gain multiplies, so several riding one strip compose the way
-    /// stacked faders do. Its mute and solo are `or`ed rather than multiplied,
-    /// because both are statements about the strip rather than levels: a DCA
-    /// mute silences what is under it whatever those strips say, and soloing a
-    /// DCA is soloing each of them.
+    /// stacked faders do. Its mute, solo and solo safe are `or`ed rather than
+    /// multiplied, because all three are statements about the strip rather than
+    /// levels: a DCA mute silences what is under it whatever those strips say,
+    /// soloing a DCA is soloing each of them, and making one safe is exempting
+    /// each of them — which is what puts a whole group of returns out of the way
+    /// of an in-place solo in one press.
     #[inline]
-    fn fold(&self, state: State) -> (f32, f32, bool, bool) {
-        let mut gain = Self::target(state.gain, state.mute);
-        // The cue takes every fader in the stack at its position and none of
-        // their mutes, so a strip silenced by a DCA is still findable.
-        let mut cue = state.gain;
-        let mut mute = state.mute;
-        let mut solo = state.solo;
+    fn fold(&self, state: State) -> Folded {
+        let mut folded = Folded {
+            gain: Self::target(state.gain, state.mute),
+            // The cue takes every fader in the stack at its position and none of
+            // their mutes, so a strip silenced by a DCA is still findable.
+            cue: state.gain,
+            mute: state.mute,
+            solo: state.solo,
+            solo_safe: state.solo_safe,
+        };
 
         for dca in &self.dcas {
             let d = dca.load();
-            gain *= Self::target(d.gain, d.mute);
-            cue *= d.gain;
-            mute |= d.mute;
-            solo |= d.solo;
+            folded.gain *= Self::target(d.gain, d.mute);
+            folded.cue *= d.gain;
+            folded.mute |= d.mute;
+            folded.solo |= d.solo;
+            folded.solo_safe |= d.solo_safe;
         }
 
-        (gain, cue, mute, solo)
+        folded
     }
 
-    /// Pull the latest control state and advance the smoother by the wall-clock
-    /// time of a single process cycle.
+    /// Pull the latest control state, without touching a smoother.
+    ///
+    /// The first of the two passes [`super::Processor::advance_dynamics`] makes
+    /// over every strip. It exists because an in-place solo pulls down every
+    /// strip that is neither soloed nor safe, and *whether anything is soloed at
+    /// all* is only known once every strip has been read — so a single pass
+    /// would have to set this strip's target before it could know what that
+    /// target should be, and would be answering with the previous cycle's solo.
     #[inline]
-    pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
-        if let Some(control) = &self.control {
-            let (gain, cue, mute, solo) = self.fold(control.load());
-            self.gain.set_target(gain);
-            self.cue.set_target(cue);
-            self.mute = mute;
-            self.solo = solo;
+    pub(crate) fn poll(&mut self) {
+        let Some(control) = &self.control else {
+            return;
+        };
+
+        let folded = self.fold(control.load());
+
+        self.pending_gain = folded.gain;
+        self.pending_cue = folded.cue;
+        self.mute = folded.mute;
+        self.solo = folded.solo;
+        self.solo_safe = folded.solo_safe;
+    }
+
+    /// Whether this strip feeds the solo cue.
+    ///
+    /// Solo safe is not only an exemption from an in-place solo: a reverb return
+    /// or a talkback wants to be *in* the cue as well, since a channel auditioned
+    /// without its return is not what it sounds like.
+    #[inline]
+    pub(crate) fn cued(&self) -> bool {
+        self.solo || self.solo_safe
+    }
+
+    /// Advance the smoothers by the wall-clock time of a single process cycle,
+    /// towards the targets [`Dynamics::poll`] established.
+    ///
+    /// `dim` is what an in-place solo does to this strip, and is unity for all
+    /// but the strips it silences. Which those are is not this type's to decide:
+    /// it depends on what the strip is routed through, so it is settled in
+    /// [`super::Processor::advance_dynamics`], which can see the graph.
+    #[inline]
+    pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32, dim: f32) {
+        if self.control.is_some() {
+            // Folded into the fader's own target rather than applied at each
+            // point the strip is delivered to, so that everything downstream —
+            // routes, meters, chains — sees it without knowing solo exists, and
+            // so that it *ramps* rather than stepping at a block edge.
+            self.gain.set_target(self.pending_gain * dim);
+            // Deliberately not dimmed: a strip that is dimmed is one that was
+            // not soloed, so it never reaches the cue to begin with, and dimming
+            // the cue would be wrong in the case where it somehow did.
+            self.cue.set_target(self.pending_cue);
         }
 
         self.gain
@@ -166,6 +246,12 @@ impl Dynamics {
     /// exists to avoid. Neither does a fader merely resting at zero, which is a
     /// level rather than a mute and leaves a pre-fader tap reading as it
     /// should.
+    ///
+    /// Nor does a strip pulled all the way down by an in-place solo, for exactly
+    /// that reason: the dim is a level, and the strip goes on being mixed and
+    /// metered at it. Skipping one would leave its pre-fader taps reading
+    /// nothing, which is the wrong answer for a strip that is merely not the one
+    /// being listened to.
     #[inline]
     pub(crate) fn is_muted(&self) -> bool {
         self.mute && self.gain.previous() == 0.0 && self.gain.current() == 0.0
@@ -181,19 +267,26 @@ impl Dynamics {
         // A target seen for the first time is already muted or not; there is no
         // previous signal for a fade to be continuous with, so it starts where
         // it belongs.
-        let (target, cue, mute, solo) = self.fold(state);
+        let folded = self.fold(state);
 
+        // A strip attached mid-solo snaps to where its own fader belongs rather
+        // than to where an in-place solo would leave it, and the next cycle
+        // ramps it down. Snapping into a dim would be a strip appearing already
+        // pulled away, with nothing to say why.
         if snap {
-            self.gain.reset(target);
-            self.cue.reset(cue);
+            self.gain.reset(folded.gain);
+            self.cue.reset(folded.cue);
         } else {
-            self.gain.set_target(target);
-            self.cue.set_target(cue);
+            self.gain.set_target(folded.gain);
+            self.cue.set_target(folded.cue);
         }
 
         self.control = Some(control.clone());
-        self.mute = mute;
-        self.solo = solo;
+        self.pending_gain = folded.gain;
+        self.pending_cue = folded.cue;
+        self.mute = folded.mute;
+        self.solo = folded.solo;
+        self.solo_safe = folded.solo_safe;
     }
 }
 

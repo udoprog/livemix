@@ -399,8 +399,7 @@ impl Rig {
         let c = self.controls(target);
         c.state.store(State {
             gain,
-            mute: false,
-            solo: false,
+            ..State::default()
         });
     }
 
@@ -418,7 +417,7 @@ impl Rig {
         c.state.store(State {
             gain,
             mute,
-            solo: false,
+            ..State::default()
         });
     }
 
@@ -426,14 +425,38 @@ impl Rig {
         let c = self.controls(target);
         c.state.store(State {
             gain,
-            mute: false,
             solo,
+            ..State::default()
+        });
+    }
+
+    /// Exempt a strip from an in-place solo, and put it in the cue whenever
+    /// anything is soloed.
+    pub fn set_solo_safe(&mut self, target: Target, gain: f32, solo_safe: bool) {
+        let c = self.controls(target);
+        c.state.store(State {
+            gain,
+            solo_safe,
+            ..State::default()
         });
     }
 
     /// Solo one source feeding a bus, which has no [`Target`] of its own: it is
     /// addressed by the bus it feeds and the slot it arrives on.
     pub fn set_send_solo(&mut self, bus: usize, input: usize, gain: f32, solo: bool) {
+        self.set_send_state(
+            bus,
+            input,
+            State {
+                gain,
+                solo,
+                ..State::default()
+            },
+        );
+    }
+
+    /// Store a send's whole control state at once. See [`Rig::set_state`].
+    pub fn set_send_state(&mut self, bus: usize, input: usize, state: State) {
         let slot = self.inputs[input].slot;
 
         if let Some(link) = self
@@ -443,11 +466,7 @@ impl Rig {
             .and_then(|b| b.inputs.get_mut(slot))
             && let Some(control) = &link.dynamics.control
         {
-            control.store(State {
-                gain,
-                mute: false,
-                solo,
-            });
+            control.store(state);
         }
     }
 
@@ -472,18 +491,36 @@ impl Rig {
         self.mixer.solo.ignores_mute = ignores_mute;
     }
 
+    /// What a solo does: hand the cue to the monitors, or move the mix.
+    ///
+    /// Already resolved, exactly as the audio thread finds it — the backend
+    /// settles [`api::SoloMode::Auto`] against whether anything is a monitor
+    /// before the process path ever sees it, so there is nothing here for a
+    /// test to resolve either.
+    pub fn set_solo_routing(&mut self, routing: api::SoloRouting) {
+        self.mixer.solo.routing = routing;
+    }
+
+    /// How far the material that was not soloed drops, as a linear gain. Zero,
+    /// which is what a bare solo has always done, is the default.
+    pub fn set_solo_dim(&mut self, dim: f32) {
+        self.mixer.solo.dim = dim;
+    }
+
+    /// The linear gain the cue is handed to a monitor at.
+    pub fn set_solo_level(&mut self, level: f32) {
+        self.mixer.solo.level = level;
+    }
+
     /// Put a strip under a DCA, returning the cell that moves it.
     ///
     /// The backend rebuilds a strip's whole list on any membership change, so
     /// this does the same: it hands over the list rather than appending to it.
-    pub fn attach_dca(
-        &mut self,
-        targets: &[Target],
-        gain: f32,
-        mute: bool,
-        solo: bool,
-    ) -> Arc<AtomicState> {
-        let dca = AtomicState::shared(State { gain, mute, solo });
+    /// Takes the whole [`State`] rather than a parameter per switch: a DCA now
+    /// carries four of them, and four positional booleans is three ways to pass
+    /// the wrong one.
+    pub fn attach_dca(&mut self, targets: &[Target], state: State) -> Arc<AtomicState> {
+        let dca = AtomicState::shared(state);
 
         for &target in targets {
             let dynamics = match target {
@@ -907,11 +944,7 @@ type Cells = (
 
 fn cells() -> Cells {
     (
-        AtomicState::shared(State {
-            gain: 1.0,
-            mute: false,
-            solo: false,
-        }),
+        AtomicState::shared(State::default()),
         AtomicValue::shared(1.0),
         AtomicValue::shared(0.0),
         AtomicMeter::shared(MeterLevels::default()),
@@ -938,15 +971,7 @@ fn attach_input(
         d.channels.push(c);
     }
 
-    d.dynamics.attach(
-        &state,
-        State {
-            gain: 1.0,
-            mute: false,
-            solo: false,
-        },
-        true,
-    );
+    d.dynamics.attach(&state, State::default(), true);
     d.trim.attach(&trim, 1.0, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
@@ -984,15 +1009,7 @@ fn attach_output(
         d.channels.push(c);
     }
 
-    d.dynamics.attach(
-        &state,
-        State {
-            gain: 1.0,
-            mute: false,
-            solo: false,
-        },
-        true,
-    );
+    d.dynamics.attach(&state, State::default(), true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
@@ -1030,15 +1047,7 @@ fn attach_bus(mixer: &mut Processor, index: usize, id: ApiBusId, kind: Kind) -> 
     let bus = &mut mixer.buses[index];
     bus.id = id;
     bus.kind = kind;
-    bus.dynamics.attach(
-        &state,
-        State {
-            gain: 1.0,
-            mute: false,
-            solo: false,
-        },
-        true,
-    );
+    bus.dynamics.attach(&state, State::default(), true);
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
@@ -1072,15 +1081,7 @@ fn attach_route(
     link.enabled = true;
     link.insertion = insertion;
     link.channels = channels;
-    link.dynamics.attach(
-        &state,
-        State {
-            gain: 1.0,
-            mute: false,
-            solo: false,
-        },
-        true,
-    );
+    link.dynamics.attach(&state, State::default(), true);
     link.balance.attach(&balance, 0.0, true);
     link.analysis.attach(&meter, &spectra, insertion, false);
 }

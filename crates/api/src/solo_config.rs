@@ -1,4 +1,5 @@
-//! Where a soloed strip's signal is taken from.
+//! How soloing listens: where a soloed strip is tapped, where the result is
+//! heard, and what happens to everything that was not soloed.
 //!
 //! Defined here rather than in the web crate for the same reason [`crate::GraphConfig`]
 //! is: the server acts on it. The audio backend reads this out of the `solo`
@@ -8,7 +9,10 @@
 //! One setting for the whole machine rather than one per strip. Solo is a way of
 //! listening to the mixer, and a cue that meant pre-fader on one strip and
 //! post-fader on the next would be answering a different question each time it
-//! was pressed.
+//! was pressed. The one part of solo that *is* per-strip is solo safe, which is
+//! a statement about a particular channel rather than about how solo works.
+
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,12 +22,112 @@ use crate::{ConfigScope, Insertion};
 /// back to the default tap rather than to a half-read setting.
 const VERSION: u32 = 1;
 
+/// Where the result of a solo is heard.
+///
+/// Two answers to one question — "where do I hear it" — and deliberately not
+/// both at once: a cue that also silenced the mix would leave nowhere to hear
+/// the mix from, and a mixer that did both would be answering a question nobody
+/// asked twice over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SoloMode {
+    /// Cue where there is somewhere to hear a cue, in place otherwise.
+    ///
+    /// The default, because it is the only one that works on either setup
+    /// without being told. It has one surprise — flagging an output as a monitor
+    /// changes what solo does — so anything offering this should say which of
+    /// the two is actually in force.
+    #[default]
+    Auto,
+    /// The cue bus: soloed strips are summed and every monitor carries that
+    /// instead of its own mix. The mix itself is untouched, which is what makes
+    /// solo safe to press on a running mixer — and what makes it silent when
+    /// there is no monitor to carry it.
+    Cue,
+    /// Solo in place: everything that was not soloed drops away, in the mix
+    /// itself. The answer for a desk with one pair of speakers and nowhere to
+    /// put a monitor, at the cost of being heard by everyone the mix reaches.
+    InPlace,
+}
+
+impl SoloMode {
+    /// Every mode, in the order a picker offers them.
+    pub const ALL: [SoloMode; 3] = [SoloMode::Auto, SoloMode::Cue, SoloMode::InPlace];
+
+    /// The stable string this mode is stored as.
+    #[inline]
+    pub fn short(self) -> &'static str {
+        match self {
+            SoloMode::Auto => "auto",
+            SoloMode::Cue => "cue",
+            SoloMode::InPlace => "in-place",
+        }
+    }
+
+    /// Which of the two things this mode actually does, given whether there is
+    /// anywhere to hear a cue.
+    ///
+    /// Only [`SoloMode::Auto`] consults the argument. Answering with a
+    /// [`SoloRouting`] rather than with another [`SoloMode`] is what stops
+    /// anything downstream having to wonder whether `Auto` has been resolved
+    /// yet — the audio thread is handed a decision, not a question.
+    #[inline]
+    pub fn resolve(self, has_monitor: bool) -> SoloRouting {
+        match self {
+            SoloMode::Auto if has_monitor => SoloRouting::Cue,
+            SoloMode::Auto => SoloRouting::InPlace,
+            SoloMode::Cue => SoloRouting::Cue,
+            SoloMode::InPlace => SoloRouting::InPlace,
+        }
+    }
+}
+
+impl FromStr for SoloMode {
+    type Err = ();
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "auto" => Ok(SoloMode::Auto),
+            "cue" => Ok(SoloMode::Cue),
+            "in-place" => Ok(SoloMode::InPlace),
+            _ => Err(()),
+        }
+    }
+}
+
+/// What a solo does, once [`SoloMode::Auto`] has been settled against the
+/// machine it is running on.
+///
+/// A type of its own rather than a `SoloMode` that promises not to be `Auto`:
+/// the promise would have to be restated at every point that reads it, and the
+/// one place it mattered would be the one that forgot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SoloRouting {
+    /// Monitors carry the cue; the mix is untouched.
+    #[default]
+    Cue,
+    /// Un-soloed strips drop away in the mix itself.
+    InPlace,
+}
+
+impl SoloRouting {
+    /// Whether this is solo in place.
+    #[inline]
+    pub fn is_in_place(self) -> bool {
+        matches!(self, SoloRouting::InPlace)
+    }
+}
+
 /// JSON envelope for [`SoloConfig`].
 ///
-/// The insertion point is stored as the same short string it is written as
-/// everywhere else (`pre`, `pre-fx`, `post`, `post-fx`) rather than as the
-/// integer the columns use: a config payload is read by people, and a `4` in it
-/// says nothing.
+/// The insertion point and the mode are stored as the same short strings they
+/// are written as everywhere else (`pre`, `pre-fx`, `post`, `post-fx`; `auto`,
+/// `cue`, `in-place`) rather than as integers: a config payload is read by
+/// people, and a `4` in it says nothing.
+///
+/// Every optional field is absent from a payload written before it existed, and
+/// reads back as the behaviour livemix already had rather than as `false` or
+/// `0.0` — see the tests at the bottom of this file, one per field.
 #[derive(Debug, Serialize, Deserialize)]
 struct Stored {
     version: u32,
@@ -34,10 +138,18 @@ struct Stored {
     /// livemix had when nothing could say otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ignores_mute: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dim_db: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exclusive: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level_db: Option<f32>,
 }
 
 /// How soloing listens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoloConfig {
     /// Which of the four points on a soloed strip the monitor hears.
     ///
@@ -46,6 +158,8 @@ pub struct SoloConfig {
     /// solo a way of finding a signal. Post-fader is AFL: the strip is heard as
     /// it is being mixed.
     pub insertion: Insertion,
+    /// Where the result of a solo is heard: on a monitor, or in the mix itself.
+    pub mode: SoloMode,
     /// Whether the cue is heard even when the strip it comes from is muted.
     ///
     /// On by default, because muting a channel and then soloing it to hear what
@@ -60,6 +174,29 @@ pub struct SoloConfig {
     /// Only a post-fader tap is affected either way. Mute rides in the fader, so
     /// a pre-fader cue never followed one to begin with.
     pub ignores_mute: bool,
+    /// How far the material that was *not* soloed drops, in decibels.
+    ///
+    /// One setting serving both modes, because it is one question: how far down
+    /// does everything you did not solo go. In cue mode that is the monitor's
+    /// own mix, dropping under the cue it has been handed; in place it is every
+    /// strip that is neither soloed nor safe. [`SoloConfig::MIN_DIM_DB`] is all
+    /// the way, and is the default because that is what both did before there
+    /// was a setting.
+    pub dim_db: f32,
+    /// Whether pressing solo on one strip clears it everywhere else.
+    ///
+    /// Off by default: additive is what livemix has always done, and it is the
+    /// reading that lets two channels be compared against each other. Turning
+    /// this on is asking for the one-at-a-time behaviour, which is quicker for
+    /// walking a desk looking for something.
+    pub exclusive: bool,
+    /// Cue trim, in decibels: how loud the cue is handed to a monitor.
+    ///
+    /// Nothing to do with [`SoloConfig::dim_db`], which is about everything
+    /// else. A cue summed from several soloed strips can sit well above one
+    /// summed from a single quiet one, and this is the knob for that; it does
+    /// not exist in place, where a strip is heard at the level it is mixed at.
+    pub level_db: f32,
 }
 
 impl Default for SoloConfig {
@@ -70,7 +207,14 @@ impl Default for SoloConfig {
             // insertion default in livemix: a solo answers "what does this sound
             // like in the mix" until it is asked to answer something else.
             insertion: Insertion::PostFaderEffects,
+            mode: SoloMode::Auto,
             ignores_mute: true,
+            // Full silence: what a monitor did to its own mix, and what an
+            // un-soloed strip did to itself, before either could be told
+            // otherwise.
+            dim_db: Self::MIN_DIM_DB,
+            exclusive: false,
+            level_db: 0.0,
         }
     }
 }
@@ -84,6 +228,27 @@ impl SoloConfig {
     /// own answer for it.
     pub const SCOPE: ConfigScope = ConfigScope::Global;
 
+    /// The quietest the un-soloed material can be dimmed to: all the way down,
+    /// which is what a bare solo has always done.
+    ///
+    /// The same floor `dsp::from_db` yields exactly zero at, restated here
+    /// because `dsp` is built on top of this crate and cannot be named from it.
+    /// `dsp` asserts the two agree at compile time, so this cannot drift into a
+    /// dim that leaves an inaudible trickle behind instead of silence.
+    pub const MIN_DIM_DB: f32 = -120.0;
+
+    /// The loudest the un-soloed material can be left at, which is not dimming
+    /// it at all — a solo that only adds the cue on top.
+    pub const MAX_DIM_DB: f32 = 0.0;
+
+    /// How far down the cue can be trimmed.
+    pub const MIN_LEVEL_DB: f32 = -24.0;
+
+    /// How far up the cue can be trimmed. Symmetric around unity, like a trim
+    /// and unlike a fader: this corrects a cue that sits wrong beside the mix,
+    /// it is not a second monitor fader.
+    pub const MAX_LEVEL_DB: f32 = 24.0;
+
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub fn decode(payload: &str) -> Option<Self> {
@@ -93,18 +258,37 @@ impl SoloConfig {
             return None;
         }
 
+        let defaults = Self::default();
+
         // A point this build does not recognize is not a reason to refuse the
         // whole setting: solo still has to work, so it falls back to the
-        // default tap exactly as an unwritten value does.
+        // default tap exactly as an unwritten value does. The mode is read the
+        // same way, and for the same reason.
         let insertion = stored
             .insertion
             .as_deref()
             .and_then(|s| s.parse::<Insertion>().ok())
             .unwrap_or_default();
 
+        let mode = stored
+            .mode
+            .as_deref()
+            .and_then(|s| s.parse::<SoloMode>().ok())
+            .unwrap_or(defaults.mode);
+
         Some(Self {
             insertion,
-            ignores_mute: stored.ignores_mute.unwrap_or(true),
+            mode,
+            ignores_mute: stored.ignores_mute.unwrap_or(defaults.ignores_mute),
+            dim_db: stored
+                .dim_db
+                .unwrap_or(defaults.dim_db)
+                .clamp(Self::MIN_DIM_DB, Self::MAX_DIM_DB),
+            exclusive: stored.exclusive.unwrap_or(defaults.exclusive),
+            level_db: stored
+                .level_db
+                .unwrap_or(defaults.level_db)
+                .clamp(Self::MIN_LEVEL_DB, Self::MAX_LEVEL_DB),
         })
     }
 
@@ -113,13 +297,17 @@ impl SoloConfig {
             version: VERSION,
             insertion: Some(self.insertion.short().to_owned()),
             ignores_mute: Some(self.ignores_mute),
+            mode: Some(self.mode.short().to_owned()),
+            dim_db: Some(self.dim_db),
+            exclusive: Some(self.exclusive),
+            level_db: Some(self.level_db),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SoloConfig, VERSION};
+    use super::{SoloConfig, SoloMode, SoloRouting, VERSION};
     use crate::Insertion;
 
     #[test]
@@ -129,6 +317,24 @@ mod tests {
                 let config = SoloConfig {
                     insertion,
                     ignores_mute,
+                    ..SoloConfig::default()
+                };
+                let payload = config.encode().unwrap();
+                assert_eq!(SoloConfig::decode(&payload), Some(config));
+            }
+        }
+    }
+
+    #[test]
+    fn every_setting_survives_the_round_trip() {
+        for mode in SoloMode::ALL {
+            for exclusive in [true, false] {
+                let config = SoloConfig {
+                    mode,
+                    exclusive,
+                    dim_db: -20.0,
+                    level_db: -6.0,
+                    ..SoloConfig::default()
                 };
                 let payload = config.encode().unwrap();
                 assert_eq!(SoloConfig::decode(&payload), Some(config));
@@ -146,9 +352,29 @@ mod tests {
             SoloConfig::decode(&older),
             Some(SoloConfig {
                 insertion: Insertion::PostFader,
-                ignores_mute: true,
+                ..SoloConfig::default()
             })
         );
+    }
+
+    /// The same, one test per field added since: a payload that says nothing
+    /// about a setting is a payload from before it existed, and reads as what
+    /// livemix did then.
+    #[test]
+    fn a_payload_without_the_new_settings_reads_as_the_old_behaviour() {
+        let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
+        let read = SoloConfig::decode(&older).unwrap();
+
+        // Solo worked out of the box or not at all, depending on whether
+        // anything was a monitor; `Auto` is that, decided rather than suffered.
+        assert_eq!(read.mode, SoloMode::Auto);
+        // A monitor replaced its mix outright, so the un-soloed material was
+        // all the way down.
+        assert_eq!(read.dim_db, SoloConfig::MIN_DIM_DB);
+        // Solos summed.
+        assert!(!read.exclusive);
+        // The cue was handed over untrimmed.
+        assert_eq!(read.level_db, 0.0);
     }
 
     #[test]
@@ -162,7 +388,37 @@ mod tests {
         let unknown = format!(r#"{{"version":{VERSION},"insertion":"sidechain"}}"#);
         assert_eq!(SoloConfig::decode(&unknown), Some(SoloConfig::default()));
 
+        // And the same for a mode: a build that gains one has to be readable by
+        // a build that has not, or a downgrade silences solo outright.
+        let unknown = format!(r#"{{"version":{VERSION},"insertion":"post-fx","mode":"afl"}}"#);
+        assert_eq!(SoloConfig::decode(&unknown), Some(SoloConfig::default()));
+
         let missing = format!(r#"{{"version":{VERSION}}}"#);
         assert_eq!(SoloConfig::decode(&missing), Some(SoloConfig::default()));
+    }
+
+    /// A dim written by a build with a wider range is brought back inside this
+    /// one's rather than handing the audio path a gain above unity, which would
+    /// make the un-soloed material *louder* for being un-soloed.
+    #[test]
+    fn a_setting_outside_the_range_is_clamped() {
+        let wild =
+            format!(r#"{{"version":{VERSION},"dim_db":36.0,"level_db":-400.0,"mode":"cue"}}"#);
+        let read = SoloConfig::decode(&wild).unwrap();
+
+        assert_eq!(read.dim_db, SoloConfig::MAX_DIM_DB);
+        assert_eq!(read.level_db, SoloConfig::MIN_LEVEL_DB);
+    }
+
+    /// `Auto` is the only mode that asks about the machine it is running on.
+    #[test]
+    fn auto_follows_whether_anything_is_a_monitor() {
+        assert_eq!(SoloMode::Auto.resolve(true), SoloRouting::Cue);
+        assert_eq!(SoloMode::Auto.resolve(false), SoloRouting::InPlace);
+
+        for has_monitor in [true, false] {
+            assert_eq!(SoloMode::Cue.resolve(has_monitor), SoloRouting::Cue);
+            assert_eq!(SoloMode::InPlace.resolve(has_monitor), SoloRouting::InPlace);
+        }
     }
 }

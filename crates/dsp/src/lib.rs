@@ -49,6 +49,16 @@ pub const MAX_OUTPUTS: usize = 3;
 /// keeps a curve drawable at its left edge.
 pub const SILENCE_DB: f32 = -120.0;
 
+// The solo dim reaches "all the way down" by naming this floor, and has to name
+// it as a literal: `api` is what this crate is built on, so it cannot name
+// anything here. Asserted rather than commented, so moving the floor is a
+// compile error rather than a dim that leaves an inaudible trickle where it
+// promised silence.
+const _: () = assert!(
+    api::SoloConfig::MIN_DIM_DB == SILENCE_DB,
+    "api::SoloConfig::MIN_DIM_DB must be the level from_db yields exactly zero at"
+);
+
 /// The level below which a gain is no longer being adjusted but switched off.
 ///
 /// A gain parameter that reaches all the way down to [`SILENCE_DB`] spends most

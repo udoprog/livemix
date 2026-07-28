@@ -21,9 +21,10 @@
 
 use std::mem;
 
-use api::{Direction, GraphConfig, Insertion, SoloConfig};
+use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::UnwrapThrowExt;
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
@@ -116,6 +117,15 @@ pub(crate) enum Msg {
     SetSolo(Insertion),
     /// Whether the cue is heard through a mute.
     SetSoloIgnoresMute(bool),
+    /// Where the result of a solo is heard: on a monitor, or in the mix.
+    SetSoloMode(SoloMode),
+    /// How far the material that was not soloed drops, in whole decibels off
+    /// the slider. See [`DIM_FLOOR_DB`].
+    SetSoloDim(i32),
+    /// Whether a new solo cancels the others.
+    SetSoloExclusive(bool),
+    /// Cue trim, in whole decibels off the slider.
+    SetSoloLevel(i32),
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
@@ -259,44 +269,42 @@ impl Component for Settings {
                 props.ontab.emit(tab);
                 false
             }
-            Msg::SetSolo(insertion) => {
-                let next = SoloConfig {
+            Msg::SetSolo(insertion) => self.store_solo(
+                ctx,
+                SoloConfig {
                     insertion,
                     ..props.solo
-                };
-
-                if next == props.solo {
-                    return false;
-                }
-
-                let Ok(payload) = next.encode() else {
-                    return false;
-                };
-
-                self.global
-                    .set_config(SoloConfig::KEY, payload, SoloConfig::SCOPE);
-
-                false
-            }
-            Msg::SetSoloIgnoresMute(ignores_mute) => {
-                let next = SoloConfig {
+                },
+            ),
+            Msg::SetSoloIgnoresMute(ignores_mute) => self.store_solo(
+                ctx,
+                SoloConfig {
                     ignores_mute,
                     ..props.solo
-                };
-
-                if next == props.solo {
-                    return false;
-                }
-
-                let Ok(payload) = next.encode() else {
-                    return false;
-                };
-
-                self.global
-                    .set_config(SoloConfig::KEY, payload, SoloConfig::SCOPE);
-
-                false
-            }
+                },
+            ),
+            Msg::SetSoloMode(mode) => self.store_solo(ctx, SoloConfig { mode, ..props.solo }),
+            Msg::SetSoloDim(db) => self.store_solo(
+                ctx,
+                SoloConfig {
+                    dim_db: dim_from_knob(db),
+                    ..props.solo
+                },
+            ),
+            Msg::SetSoloExclusive(exclusive) => self.store_solo(
+                ctx,
+                SoloConfig {
+                    exclusive,
+                    ..props.solo
+                },
+            ),
+            Msg::SetSoloLevel(db) => self.store_solo(
+                ctx,
+                SoloConfig {
+                    level_db: (db as f32).clamp(SoloConfig::MIN_LEVEL_DB, SoloConfig::MAX_LEVEL_DB),
+                    ..props.solo
+                },
+            ),
             Msg::SetAttack(attack) => self.store_meters(
                 ctx,
                 MeterConfig {
@@ -613,13 +621,14 @@ impl Settings {
     /// One setting for the whole machine, because the monitor is a physical
     /// output somebody is wearing: a cue that meant pre-fader through one
     /// session and post-fader through another would be answering a different
-    /// question depending on who pressed it.
+    /// question depending on who pressed it. Solo safe is the exception, and is
+    /// per-strip, so it is set on the strip.
     ///
-    /// Which outputs it is heard on is *not* set here — a monitor is a property
-    /// of the port, set on the port, like everything else a port is. What this
-    /// page does is say which ports currently are ones, because a solo with no
-    /// monitor anywhere is silent and there would otherwise be nowhere that
-    /// says so.
+    /// Which outputs the cue is heard on is *not* set here — a monitor is a
+    /// property of the port, set on the port, like everything else a port is.
+    /// What this page does is say which ports currently are ones, because that
+    /// is what `Auto` reads to decide between a cue and an in-place solo, and
+    /// there would otherwise be nowhere that says so.
     fn solo_page(&self, ctx: &Context<Self>) -> Html {
         let solo = ctx.props().solo;
         let link = ctx.link();
@@ -651,6 +660,10 @@ impl Settings {
             })
             .collect::<Vec<_>>();
 
+        // The same question `SoloMode::Auto` asks, off the same list, so the
+        // page cannot say one thing while the audio backend does another.
+        let has_monitor = !monitors.is_empty();
+
         let monitors = if monitors.is_empty() {
             html! {
                 <span class="form-hint" data-test="solo-no-monitors">
@@ -663,9 +676,59 @@ impl Settings {
             }
         };
 
+        let modes = SoloMode::ALL.iter().copied().map(|mode| {
+            self.choice(
+                self.l10n.text(mode_label(mode)),
+                solo.mode == mode,
+                link.callback(move |()| Msg::SetSoloMode(mode)),
+            )
+        });
+
+        // `Auto` is the one mode whose meaning depends on the machine, and the
+        // surprise in it is that flagging an output as a monitor silently
+        // changes what solo does. Saying which of the two is actually in force
+        // is what turns that from a surprise into a setting.
+        let in_force = matches!(solo.mode, SoloMode::Auto).then(|| {
+            let routing = solo.mode.resolve(has_monitor);
+
+            html! {
+                <span class="form-hint" data-test="solo-mode-in-force">
+                    {self.l10n.msg("solo-mode-in-force", &args([
+                        ("mode", self.l10n.text(routing_label(routing))),
+                    ]))}
+                </span>
+            }
+        });
+
+        // In place there is no cue to trim — a soloed strip is heard at the
+        // level it is mixed at — so the control is not there rather than there
+        // and doing nothing. A dead control asks to be read and then answers
+        // nothing, which is the same complaint a strip's missing buttons answer.
+        let level_field = (!solo.mode.resolve(has_monitor).is_in_place()).then(|| {
+            self.field(
+                "solo-level",
+                "solo-level-hint",
+                db_range(
+                    "solo-level",
+                    SoloConfig::MIN_LEVEL_DB as i32,
+                    SoloConfig::MAX_LEVEL_DB as i32,
+                    solo.level_db.round() as i32,
+                    false,
+                    link.callback(Msg::SetSoloLevel),
+                ),
+            )
+        });
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("solo-hint")}</span>
+
+                {self.field("solo-mode", "solo-mode-hint", html! {
+                    <>
+                        <div class="form-toggle-group" data-test="solo-mode">{ for modes }</div>
+                        {in_force}
+                    </>
+                })}
 
                 {self.field("solo-tap", "solo-tap-hint", html! {
                     <div class="form-toggle-group form-toggle-grid">{ for taps }</div>
@@ -685,6 +748,32 @@ impl Settings {
                         )}
                     </div>
                 })}
+
+                {self.field("solo-exclusive", "solo-exclusive-hint", html! {
+                    <div class="form-toggle-group">
+                        {self.choice(
+                            self.l10n.text("solo-exclusive-add"),
+                            !solo.exclusive,
+                            link.callback(|()| Msg::SetSoloExclusive(false)),
+                        )}
+                        {self.choice(
+                            self.l10n.text("solo-exclusive-one"),
+                            solo.exclusive,
+                            link.callback(|()| Msg::SetSoloExclusive(true)),
+                        )}
+                    </div>
+                })}
+
+                {self.field("solo-dim", "solo-dim-hint", db_range(
+                    "solo-dim",
+                    DIM_FLOOR_DB,
+                    0,
+                    dim_to_knob(solo.dim_db),
+                    true,
+                    link.callback(Msg::SetSoloDim),
+                ))}
+
+                {level_field}
 
                 {self.field("solo-monitors", "solo-monitors-hint", monitors)}
             </div>
@@ -798,6 +887,22 @@ impl Settings {
         false
     }
 
+    /// Store how soloing listens. See [`Settings::store_meters`].
+    fn store_solo(&mut self, ctx: &Context<Self>, next: SoloConfig) -> bool {
+        if next == ctx.props().solo {
+            return false;
+        }
+
+        let Ok(payload) = next.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(SoloConfig::KEY, payload, SoloConfig::SCOPE);
+
+        false
+    }
+
     /// Store what livemix wants of the clock. Storing is not applying: what
     /// reaches the graph is the force below, or enforcement.
     fn store_graph(&mut self, ctx: &Context<Self>, next: GraphConfig) -> bool {
@@ -813,6 +918,92 @@ impl Settings {
             .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
 
         false
+    }
+}
+
+/// The bottom of the dim slider, and the point at which it means silence rather
+/// than a level.
+///
+/// [`SoloConfig::MIN_DIM_DB`] is where the stored setting bottoms out, and it is
+/// far below anything anybody dials in by ear: giving a slider the whole of that
+/// range would spend most of its travel on cuts that all sound identical. So the
+/// last step stands for "all the way down" and the rest is the range that can
+/// actually be heard.
+const DIM_FLOOR_DB: i32 = -60;
+
+/// The stored dim as a position on the slider.
+fn dim_to_knob(db: f32) -> i32 {
+    if db <= DIM_FLOOR_DB as f32 {
+        return DIM_FLOOR_DB;
+    }
+
+    (db.round() as i32).clamp(DIM_FLOOR_DB, SoloConfig::MAX_DIM_DB as i32)
+}
+
+/// A position on the slider as the dim to store. The bottom of the travel is
+/// silence, which is [`SoloConfig::MIN_DIM_DB`] rather than the -60 dB it is
+/// drawn at — see [`DIM_FLOOR_DB`].
+fn dim_from_knob(knob: i32) -> f32 {
+    if knob <= DIM_FLOOR_DB {
+        return SoloConfig::MIN_DIM_DB;
+    }
+
+    (knob as f32).clamp(SoloConfig::MIN_DIM_DB, SoloConfig::MAX_DIM_DB)
+}
+
+/// A slider in whole decibels, reading out what it is set to.
+///
+/// `floor_is_silence` marks the sliders whose bottom step is not a level at all
+/// but "all the way down", which is written as the -∞ every other decibel
+/// readout in the application uses for it.
+fn db_range(
+    test: &'static str,
+    min: i32,
+    max: i32,
+    value: i32,
+    floor_is_silence: bool,
+    on_change: Callback<i32>,
+) -> Html {
+    let oninput = on_change.reform(move |e: InputEvent| {
+        let input: HtmlInputElement = e.target_unchecked_into();
+        str::parse::<i32>(&input.value()).unwrap_or(0)
+    });
+
+    let label = if floor_is_silence && value <= min {
+        "-∞ dB".to_owned()
+    } else {
+        format!("{value} dB")
+    };
+
+    html! {
+        <div class="form-range">
+            <input
+                class="form-range-input"
+                type="range"
+                data-test={test}
+                min={min.to_string()}
+                max={max.to_string()}
+                value={value.to_string()}
+                {oninput} />
+            <span class="form-range-value">{label}</span>
+        </div>
+    }
+}
+
+/// What a mode is called on the page.
+fn mode_label(mode: SoloMode) -> &'static str {
+    match mode {
+        SoloMode::Auto => "solo-mode-auto",
+        SoloMode::Cue => "solo-mode-cue",
+        SoloMode::InPlace => "solo-mode-in-place",
+    }
+}
+
+/// What a resolved mode is called, for saying which one `Auto` settled on.
+fn routing_label(routing: SoloRouting) -> &'static str {
+    match routing {
+        SoloRouting::Cue => "solo-mode-cue",
+        SoloRouting::InPlace => "solo-mode-in-place",
     }
 }
 

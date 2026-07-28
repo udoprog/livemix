@@ -1,6 +1,6 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ConfigValue, DcaId, DcaTarget, Direction, Insertion, Kind,
-    PortId, Style,
+    BusId, Channel, Color, ConfigField, ConfigValue, ControlTarget, DcaId, DcaTarget, Direction,
+    Insertion, Kind, PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -40,6 +40,21 @@ impl ConfigTarget {
             ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => None,
         }
     }
+
+    /// The same target, as the thing that carries a fader.
+    ///
+    /// Every one of these is one, which is the whole difference from
+    /// [`ConfigTarget::dca_target`]: a send has no fader for a DCA to ride but
+    /// has one of its own, and a DCA is a fader with nothing under it.
+    #[inline]
+    fn control_target(self) -> ControlTarget {
+        match self {
+            ConfigTarget::Port(id) => ControlTarget::Port { id },
+            ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
+            ConfigTarget::Bus(id) => ControlTarget::Bus { id },
+            ConfigTarget::Dca(id) => ControlTarget::Dca { id },
+        }
+    }
 }
 
 pub(crate) enum Msg {
@@ -61,6 +76,8 @@ pub(crate) enum Msg {
     /// Make this output port somewhere the solo cue is heard, or stop it being
     /// one.
     SetMonitor(bool),
+    /// Exempt this strip from an in-place solo, or stop exempting it.
+    SetSoloSafe(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -223,6 +240,11 @@ impl Component for Config {
                     self.global.set_port_monitor(port_id, monitor);
                 }
 
+                false
+            }
+            Msg::SetSoloSafe(solo_safe) => {
+                self.global
+                    .set_solo_safe(ctx.props().target.control_target(), solo_safe);
                 false
             }
         }
@@ -460,6 +482,36 @@ impl Component for Config {
             }
         });
 
+        // Solo safe is what a strip *is* rather than something mixed on, which
+        // is why it is here and not a button on the surface: it is set once,
+        // when a return or a talkback is patched, and then left alone. Every
+        // strip can be one, sends included, so unlike the monitor field above
+        // this is never absent.
+        let solo_safe_field = self.solo_safe(ctx).map(|solo_safe| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetSoloSafe(!solo_safe));
+
+            html! {
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-solo-safe")}
+                        <Help text={self.l10n.text("config-solo-safe-hint")} />
+                    </label>
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", solo_safe.then_some("active"))}
+                        data-test="config-solo-safe"
+                        aria-pressed={solo_safe.to_string()}
+                        {onclick}
+                    >
+                        <span class={classes!("icon", if solo_safe { "lock-closed" } else { "lock-open" })} />
+                        <span>{self.l10n.text(if solo_safe { "config-solo-safe-on" } else { "config-solo-safe-off" })}</span>
+                    </button>
+                </div>
+            }
+        });
+
         // Which DCAs ride this strip, set beside the groups it is in for the
         // same reason and read as the other half of the same question: a group
         // moves this fader, a DCA scales what passes it.
@@ -504,6 +556,7 @@ impl Component for Config {
                     {meter_field}
                     {trim_field}
                     {insertion_field}
+                    {solo_safe_field}
                     {rides_field}
                     {dcas_field}
                 </div>
@@ -591,6 +644,30 @@ impl Config {
                 })
             }
             ConfigTarget::BusInput(..) => None,
+        }
+    }
+
+    /// Whether this strip is currently exempt from an in-place solo.
+    ///
+    /// Read straight off the model on every render, like everything else here,
+    /// so a change made from another browser and one made from this one arrive
+    /// by the same door. Answers for a send as well as for the three things
+    /// [`Config::identity`] knows about: a send carries a solo switch, so it
+    /// carries this.
+    fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.solo_safe),
+            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.solo_safe),
+            ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.solo_safe),
+            ConfigTarget::BusInput(bus, port) => Some(
+                self.global
+                    .buses()
+                    .borrow()
+                    .get(&bus)?
+                    .inputs
+                    .get(&port)?
+                    .solo_safe,
+            ),
         }
     }
 

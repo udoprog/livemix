@@ -19,6 +19,14 @@ pub(crate) struct InputPort {
     /// Whether any channel is usable this cycle. An inactive port (no matching
     /// format on any channel) stays silent and routes nothing.
     pub(crate) active: bool,
+    /// Whether an in-place solo leaves this port standing: something on one of
+    /// the paths through it is soloed or solo safe.
+    ///
+    /// Recomputed every cycle in [`super::Processor::advance_dynamics`], because
+    /// it is a fact about the *graph* rather than about this port: a send out of
+    /// it being soloed is what keeps it up, and so is the bus that send feeds.
+    /// Meaningless unless an in-place solo is engaged.
+    pub(crate) solo_open: bool,
     pub(crate) dynamics: Dynamics,
     /// The head of the channel strip: applied to the block as it is read, so
     /// everything downstream sees the trimmed signal.
@@ -138,6 +146,7 @@ impl InputPort {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
         self.active = false;
+        self.solo_open = false;
         self.dynamics = Dynamics::default();
         self.trim = Trim::default();
         self.balance = Balance::default();

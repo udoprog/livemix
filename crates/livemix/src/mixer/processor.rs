@@ -166,7 +166,7 @@ fn finish_output(
 
     // A monitor never feeds the cue, whatever its solo switch says: it is
     // already carrying it, so what it would be contributing is itself.
-    let soloed = dynamics.solo && !*monitor;
+    let soloed = dynamics.cued() && !*monitor;
 
     let cue = |solo: &mut SoloBus, channels: &[PortChannel], at| {
         if !soloed || !solo.taps(at) {
@@ -372,37 +372,128 @@ impl Processor {
 
         let meter_decay = self.meter_decay;
         let smoothing_alpha = self.smoothing_alpha;
+        let duration = self.duration;
 
+        // Destructured because the pass below reads the input ports while
+        // walking the buses: whether an in-place solo leaves a send standing
+        // depends on the port it takes its signal from.
+        let Processor {
+            inputs,
+            outputs,
+            buses,
+            solo,
+            ..
+        } = self;
+
+        // Pass one: read every fader's control cell without setting a target.
+        //
         // Every strip that carries a solo switch contributes to this, which is
         // every strip the surface draws one on: both sides of the graph, every
-        // bus, and every send into a bus.
+        // bus, and every send into a bus. It is a pass of its own because an
+        // in-place solo pulls down every strip that is not part of the solo, so
+        // no strip's target can be settled until all of them have been read.
+        // Nothing is recomputed later — `poll` leaves what it folded behind.
         let mut soloed = false;
 
-        for d in self.inputs.iter_mut() {
-            d.dynamics.advance(cycle_nanos, smoothing_alpha);
-            d.trim.advance(cycle_nanos, smoothing_alpha);
-            d.balance.advance(cycle_nanos, smoothing_alpha);
-            d.analysis.decay(meter_decay);
-            d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+        for d in inputs.iter_mut() {
+            d.dynamics.poll();
             soloed |= d.dynamics.solo;
         }
 
-        for d in self.outputs.iter_mut() {
-            d.dynamics.advance(cycle_nanos, smoothing_alpha);
-            d.balance.advance(cycle_nanos, smoothing_alpha);
-            d.analysis.decay(meter_decay);
-            d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+        for d in outputs.iter_mut() {
+            d.dynamics.poll();
             // A monitor soloed into itself is a feedback path rather than a
             // cue, so it does not count as something being soloed either.
             soloed |= d.dynamics.solo && !d.monitor;
         }
 
-        for bus in self.buses.iter_mut() {
-            bus.dynamics.advance(cycle_nanos, smoothing_alpha);
+        for bus in buses.iter_mut() {
+            bus.dynamics.poll();
+            soloed |= bus.dynamics.solo;
+
+            for &input_id in bus.input_slots.iter() {
+                let Some(link) = bus.inputs.get_mut(input_id) else {
+                    continue;
+                };
+
+                link.dynamics.poll();
+                soloed |= link.dynamics.solo;
+            }
+        }
+
+        solo.active = soloed;
+        solo.begin(duration);
+
+        // Settled for the whole cycle, so every strip below is dimmed by the
+        // same amount and a strip soloed part-way through cannot leave half the
+        // mixer pulled down and half of it not. Unity unless an in-place solo is
+        // actually engaged, which is what makes the whole of the pass below free
+        // on a mixer that is not soloing.
+        let dim = solo.in_place_dim();
+
+        // Pass two: which strips an in-place solo leaves standing.
+        //
+        // Not simply "the ones that are soloed". Soloing an input has to be
+        // *heard*, and the only way it reaches a speaker is through a send, a
+        // bus and an output — pulling those down because they were not the thing
+        // soloed would silence the very strip that was. So a strip is open when
+        // anything on its path is soloed or solo safe, which propagates both
+        // ways: a soloed send opens the source feeding it, and a soloed bus
+        // opens every send into it.
+        //
+        // Where the dim is then *applied* is once per path, at its source. A
+        // send whose input has already been pulled down is left alone, because
+        // dimming it again would take the dim twice and a partial dim would come
+        // out twice as deep as it was set to. For the same reason buses and
+        // output ports are never dimmed at all: everything reaching a bus that
+        // is not part of the solo has already been dimmed on the way in.
+        //
+        // One consequence worth naming: soloing an *output* port does nothing in
+        // place. An output is where the mix leaves rather than a source in it,
+        // and there is nothing upstream of it that soloing it identifies. It
+        // still feeds the cue, which is where an output solo means something.
+        for d in inputs.iter_mut() {
+            d.solo_open = d.dynamics.cued();
+        }
+
+        for bus in buses.iter_mut() {
+            let bus_open = bus.dynamics.cued();
+
+            for &input_id in bus.input_slots.iter() {
+                let (Some(link), Some(input)) =
+                    (bus.inputs.get_mut(input_id), inputs.get_mut(input_id))
+                else {
+                    continue;
+                };
+
+                link.solo_open = bus_open || link.dynamics.cued() || input.dynamics.cued();
+                input.solo_open |= link.solo_open;
+            }
+        }
+
+        // Pass three: the rest of what a cycle owes every target.
+        for d in inputs.iter_mut() {
+            let dim = if d.solo_open { 1.0 } else { dim };
+
+            d.dynamics.advance(cycle_nanos, smoothing_alpha, dim);
+            d.trim.advance(cycle_nanos, smoothing_alpha);
+            d.balance.advance(cycle_nanos, smoothing_alpha);
+            d.analysis.decay(meter_decay);
+            d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+        }
+
+        for d in outputs.iter_mut() {
+            d.dynamics.advance(cycle_nanos, smoothing_alpha, 1.0);
+            d.balance.advance(cycle_nanos, smoothing_alpha);
+            d.analysis.decay(meter_decay);
+            d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
+        }
+
+        for bus in buses.iter_mut() {
+            bus.dynamics.advance(cycle_nanos, smoothing_alpha, 1.0);
             bus.balance.advance(cycle_nanos, smoothing_alpha);
             bus.analysis.decay(meter_decay);
             bus.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
-            soloed |= bus.dynamics.solo;
 
             // A disabled route needs only let any visible meter settle. Poll
             // controls exclusively for the sparse enabled ones.
@@ -411,18 +502,27 @@ impl Processor {
             }
 
             for &input_id in bus.input_slots.iter() {
-                let Some(link) = bus.inputs.get_mut(input_id) else {
+                let (Some(link), Some(input)) =
+                    (bus.inputs.get_mut(input_id), inputs.get(input_id))
+                else {
                     continue;
                 };
 
-                link.dynamics.advance(cycle_nanos, smoothing_alpha);
+                // The send is the second place a path can be cut, and the only
+                // one that matters when its source is staying up: an input open
+                // because it is soloed into *one* bus still has to be pulled out
+                // of every other bus it feeds. An input that is already dimmed
+                // needs no second cut.
+                let dim = if link.solo_open || !input.solo_open {
+                    1.0
+                } else {
+                    dim
+                };
+
+                link.dynamics.advance(cycle_nanos, smoothing_alpha, dim);
                 link.balance.advance(cycle_nanos, smoothing_alpha);
-                soloed |= link.dynamics.solo;
             }
         }
-
-        self.solo.active = soloed;
-        self.solo.begin(self.duration);
     }
 
     /// Phase 1: give every input port exactly one `duration`-long block of
@@ -742,10 +842,10 @@ impl Processor {
         // A pass of its own because the walk above holds every field of a port
         // borrowed apart, and `source_block` is the whole port answering where
         // one of its four points ended up.
-        if solo.active {
+        if solo.cues() {
             let insertion = solo.insertion;
 
-            for d in inputs.iter().filter(|d| d.active && d.dynamics.solo) {
+            for d in inputs.iter().filter(|d| d.active && d.dynamics.cued()) {
                 let count = d.channels.len();
 
                 for channel in 0..count {
@@ -983,12 +1083,12 @@ impl Processor {
         }
 
         for d in outputs.iter_mut().filter(|d| d.monitor) {
-            // The cue replaces whatever was mixed into this port rather than
-            // being added to it: while something is soloed, a monitor is not
-            // carrying the mix. A cue that nothing actually fed is still the
-            // cue, and the monitor carries that silence, because solo is
+            // The cue goes over whatever was mixed into this port, which by
+            // default replaces it outright: while something is soloed, a monitor
+            // is not carrying the mix. A cue that nothing actually fed is still
+            // the cue, and the monitor carries that silence, because solo is
             // engaged and silence is what it sounds like.
-            if d.ready && solo.active {
+            if d.ready && solo.cues() {
                 solo.deliver(&mut d.channels);
             }
 

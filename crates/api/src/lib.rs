@@ -24,7 +24,7 @@ mod graph_config;
 pub use self::graph_config::GraphConfig;
 
 mod solo_config;
-pub use self::solo_config::SoloConfig;
+pub use self::solo_config::{SoloConfig, SoloMode, SoloRouting};
 
 mod language;
 pub use self::language::{Language, ParseLanguageErr};
@@ -135,6 +135,12 @@ api::define! {
     pub type SetPortMonitor;
     impl Endpoint for SetPortMonitor {
         impl Request for SetPortMonitorRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetSoloSafe;
+    impl Endpoint for SetSoloSafe {
+        impl Request for SetSoloSafeRequest;
         type Response<'de> = Empty;
     }
 
@@ -2461,6 +2467,9 @@ pub struct PortUpdatedEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+    /// Whether the port is exempt from an in-place solo, and present in the cue
+    /// whenever anything is soloed. See [`SetSoloSafeRequest`].
+    pub solo_safe: bool,
     /// Whether frequency-domain (spectrum) analysis is enabled for the port.
     pub analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
@@ -2488,6 +2497,9 @@ pub struct BusInputUpdatedEvent {
     pub mute: bool,
     /// Whether the port is soloed.
     pub solo: bool,
+    /// Whether the send is exempt from an in-place solo, and present in the cue
+    /// whenever anything is soloed. See [`SetSoloSafeRequest`].
+    pub solo_safe: bool,
     /// Whether frequency-domain (spectrum) analysis is enabled for this link.
     pub analyze: bool,
     /// Where the link's meter (and analyzer) taps its signal.
@@ -2543,6 +2555,10 @@ pub struct BusUpdatedEvent {
     pub mute: bool,
     /// Whether the bus is soloed.
     pub solo: bool,
+    /// Whether the bus is exempt from an in-place solo, and present in the cue
+    /// whenever anything is soloed. A reverb return is a bus, and is the case
+    /// this exists for. See [`SetSoloSafeRequest`].
+    pub solo_safe: bool,
     /// Where the bus's meter (and analyzer) taps its signal.
     pub meter: Insertion,
     /// Whether frequency-domain (spectrum) analysis is enabled for the bus.
@@ -2777,6 +2793,27 @@ pub struct SetPortMonitorRequest {
     pub monitor: bool,
 }
 
+/// Exempt a strip from an in-place solo, or stop exempting it.
+///
+/// A solo-safe strip is not silenced when something else is soloed in place, and
+/// is present in the cue whenever anything is soloed. Reverb returns and
+/// talkback are what it is for: a channel auditioned without its return is not
+/// what that channel sounds like, and a talkback that went away the moment
+/// anything was soloed would go away exactly when it was needed.
+///
+/// One request for all four kinds of strip, keyed by [`ControlTarget`], because
+/// that names exactly the things that carry a solo switch. It is deliberately
+/// *not* folded into [`UpdateStateRequest`]: that one carries a fader and is
+/// coalesced at knob rate, so putting a setting in it would give a stale drag
+/// something more to put back.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSoloSafeRequest {
+    /// The strip to update.
+    pub target: ControlTarget,
+    /// Whether the strip is solo safe.
+    pub solo_safe: bool,
+}
+
 /// A DCA, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
 pub struct DcaUpdatedEvent {
@@ -2791,6 +2828,10 @@ pub struct DcaUpdatedEvent {
     /// Whether the DCA is soloed, which is the same as soloing every strip
     /// under it.
     pub solo: bool,
+    /// Whether the DCA is solo safe, which exempts every strip under it — one
+    /// press to put a whole group of returns out of the way of an in-place solo.
+    /// See [`SetSoloSafeRequest`].
+    pub solo_safe: bool,
 }
 
 /// One of a DCA's configuration values, as the server now holds it.

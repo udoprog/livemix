@@ -19,6 +19,10 @@ pub(crate) struct BusInputMix {
     pub(crate) port: ApiPortId,
     /// Whether this source is routed into the bus at all.
     pub(crate) enabled: bool,
+    /// Whether an in-place solo leaves this send standing: it is soloed or solo
+    /// safe itself, or the port it reads or the bus it feeds is. See
+    /// [`InputPort::solo_open`].
+    pub(crate) solo_open: bool,
     /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
     /// Which source channels feed which bus channels. Unset means the natural
@@ -176,7 +180,7 @@ impl BusData {
             // A soloed send is heard as the send, not as the source: the signal
             // where this route reads it, carrying the source fader, and this
             // route's own fader when the cue is taken after one.
-            if link.dynamics.solo && solo.active {
+            if link.dynamics.cued() && solo.cues() {
                 let (link_start, link_end) = if solo.ignores_mute {
                     link.dynamics.cue_ramp()
                 } else {
@@ -295,7 +299,7 @@ impl BusData {
         // chain, is not a special case for a bus the way it is for an input:
         // the fader is applied to the summed signal in place rather than folded
         // into each route, so every point is a block by the time it is offered.
-        let soloed = dynamics.solo && solo.active;
+        let soloed = dynamics.cued() && solo.cues();
 
         let cue = |solo: &mut SoloBus, scratch: &Scratch, at| {
             if !soloed || !solo.taps(at) {

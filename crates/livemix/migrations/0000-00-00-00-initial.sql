@@ -63,6 +63,10 @@ CREATE TABLE ports (
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
     solo INTEGER NOT NULL DEFAULT 0,
+    -- Whether an in-place solo leaves this strip standing, and whether it is in
+    -- the cue whenever anything is soloed. A column on every table that has a
+    -- `solo`, because it is the same set of strips.
+    solo_safe INTEGER NOT NULL DEFAULT 0,
     balance REAL NOT NULL DEFAULT 0.0,
     analyze INTEGER NOT NULL DEFAULT 0,
     meter INTEGER NOT NULL DEFAULT 0,
@@ -80,6 +84,7 @@ CREATE TABLE buses (
     analyze INTEGER NOT NULL DEFAULT 0,
     mute INTEGER NOT NULL DEFAULT 0,
     solo INTEGER NOT NULL DEFAULT 0,
+    solo_safe INTEGER NOT NULL DEFAULT 0,
     meter INTEGER NOT NULL DEFAULT 0,
     kind INTEGER NOT NULL DEFAULT 0
 ) STRICT;
@@ -110,6 +115,7 @@ CREATE TABLE bus_input_links (
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
     solo INTEGER NOT NULL DEFAULT 0,
+    solo_safe INTEGER NOT NULL DEFAULT 0,
     balance REAL NOT NULL DEFAULT 0.0,
     analyze INTEGER NOT NULL DEFAULT 0,
     meter INTEGER NOT NULL DEFAULT 0,
@@ -126,14 +132,15 @@ CREATE TABLE bus_output_links (
 ) STRICT;
 
 -- A fader that carries no signal, only the strips assigned to it. Its gain
--- multiplies theirs and its mute and solo are theirs; it has no channel layout
--- because there is nothing passing through it to have one.
+-- multiplies theirs and its mute, solo and solo safe are theirs; it has no
+-- channel layout because there is nothing passing through it to have one.
 CREATE TABLE dcas (
     id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL DEFAULT 0,
     gain REAL NOT NULL DEFAULT 1.0,
     mute INTEGER NOT NULL DEFAULT 0,
-    solo INTEGER NOT NULL DEFAULT 0
+    solo INTEGER NOT NULL DEFAULT 0,
+    solo_safe INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 -- What a DCA *is*: its name and colours. Keyed exactly as a port's or a bus's

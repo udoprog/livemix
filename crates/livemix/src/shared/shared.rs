@@ -109,6 +109,7 @@ impl Shared {
                     gain: b.gain,
                     mute: b.mute,
                     solo: b.solo,
+                    solo_safe: b.solo_safe,
                 },
                 b.balance,
                 b.meter,
@@ -636,6 +637,11 @@ impl<'a> SharedState<'a> {
     pub(crate) fn update_state(&self, target: ControlTarget, mut f: impl FnMut(&mut State)) {
         let mut changed = false;
 
+        // Whether pressing solo here clears it everywhere else. Read before the
+        // state locks are taken, because it lives behind a lock of its own and
+        // holding four at once is how a deadlock is invented.
+        let exclusive = self.solo_config().exclusive;
+
         {
             let mut ports = self.inner.ports.lock();
             let mut buses = self.inner.buses.lock();
@@ -646,6 +652,11 @@ impl<'a> SharedState<'a> {
             // better: a group moved each member's own fader, so a strip could
             // not be read on its own afterwards, while a DCA leaves every fader
             // where its hand left it.
+            // Whether this update engaged solo, which is the only thing an
+            // exclusive solo acts on: clearing one, or moving a fader, leaves
+            // every other strip exactly where it is.
+            let mut engaged = false;
+
             match target {
                 ControlTarget::Port { id } => {
                     if let Some(port) = ports.get_mut(&id) {
@@ -653,6 +664,7 @@ impl<'a> SharedState<'a> {
                         // Mirror into the lock-free cell the audio backend
                         // polls each cycle. No event is queued for it.
                         port.control.store(port.state);
+                        engaged = port.state.solo;
                         changed = true;
                     }
                 }
@@ -662,6 +674,7 @@ impl<'a> SharedState<'a> {
                     {
                         f(&mut input.state);
                         input.control.store(input.state);
+                        engaged = input.state.solo;
                         changed = true;
                     }
                 }
@@ -669,6 +682,7 @@ impl<'a> SharedState<'a> {
                     if let Some(bus) = buses.get_mut(&id) {
                         f(&mut bus.state);
                         bus.control.store(bus.state);
+                        engaged = bus.state.solo;
                         changed = true;
                     }
                 }
@@ -680,7 +694,60 @@ impl<'a> SharedState<'a> {
                     if let Some(dca) = dcas.get_mut(&id) {
                         f(&mut dca.state);
                         dca.control.store(dca.state);
+                        engaged = dca.state.solo;
                         changed = true;
+                    }
+                }
+            }
+
+            // An exclusive solo is one at a time, so engaging one here clears
+            // the switch on every other strip that carries one.
+            //
+            // The *switch*, and not the folded result: a strip that reads as
+            // soloed only because a DCA riding it is has nothing of its own to
+            // clear, and clearing the DCA on its behalf would take every other
+            // strip under that DCA out too. Clearing the DCA's own switch is
+            // what stands for that, and it is in this same walk.
+            //
+            // Every one of these writes its lock-free mirror, exactly as the
+            // strip that was pressed did. The single dirty flag below is what
+            // tells the observers, so this stays one broadcast however many
+            // strips it touched.
+            if exclusive && engaged {
+                for port in ports.values_mut() {
+                    let this = ControlTarget::Port { id: port.id };
+
+                    if port.state.solo && this != target {
+                        port.state.solo = false;
+                        port.control.store(port.state);
+                    }
+                }
+
+                for bus in buses.values_mut() {
+                    let bus_id = bus.id;
+                    let this = ControlTarget::Bus { id: bus_id };
+
+                    if bus.state.solo && this != target {
+                        bus.state.solo = false;
+                        bus.control.store(bus.state);
+                    }
+
+                    for (&port, input) in bus.inputs.iter_mut() {
+                        let this = ControlTarget::BusInput { bus: bus_id, port };
+
+                        if input.state.solo && this != target {
+                            input.state.solo = false;
+                            input.control.store(input.state);
+                        }
+                    }
+                }
+
+                for dca in dcas.values_mut() {
+                    let this = ControlTarget::Dca { id: dca.id };
+
+                    if dca.state.solo && this != target {
+                        dca.state.solo = false;
+                        dca.control.store(dca.state);
                     }
                 }
             }
@@ -1379,6 +1446,64 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Exempt a strip from an in-place solo, or stop exempting it.
+    ///
+    /// One mutator for all four kinds of strip, because [`ControlTarget`] names
+    /// exactly the things that carry a solo switch. Unlike the fader beside it,
+    /// this is *not* knob-rate: it reuses each entity's own `…Updated` event so
+    /// the change reaches persistence and every observer the way `monitor` and
+    /// `analyze` do, rather than riding the coalesced state flag.
+    ///
+    /// The lock-free mirror still has to be written, because that is where the
+    /// audio thread reads it from — see [`State::solo_safe`].
+    pub(crate) fn set_solo_safe(&self, target: ControlTarget, solo_safe: bool) {
+        /// Write the switch and the mirror it is read through, answering
+        /// whether anything actually moved: restating a strip's existing
+        /// setting must broadcast nothing and write nothing.
+        fn apply(state: &mut State, control: &AtomicState, solo_safe: bool) -> bool {
+            if state.solo_safe == solo_safe {
+                return false;
+            }
+
+            state.solo_safe = solo_safe;
+            control.store(*state);
+            true
+        }
+
+        {
+            let mut ports = self.inner.ports.lock();
+            let mut buses = self.inner.buses.lock();
+            let mut dcas = self.inner.dcas.lock();
+
+            let changed = match target {
+                ControlTarget::Port { id } => ports
+                    .get_mut(&id)
+                    .is_some_and(|p| apply(&mut p.state, &p.control, solo_safe)),
+                ControlTarget::BusInput { bus: id, port } => buses
+                    .get_mut(&id)
+                    .and_then(|b| b.inputs.get_mut(&port))
+                    .is_some_and(|i| apply(&mut i.state, &i.control, solo_safe)),
+                ControlTarget::Bus { id } => buses
+                    .get_mut(&id)
+                    .is_some_and(|b| apply(&mut b.state, &b.control, solo_safe)),
+                ControlTarget::Dca { id } => dcas
+                    .get_mut(&id)
+                    .is_some_and(|d| apply(&mut d.state, &d.control, solo_safe)),
+            };
+
+            if !changed {
+                return;
+            }
+        }
+
+        self.notify(match target {
+            ControlTarget::Port { id } => ClientEvent::PortUpdated(id),
+            ControlTarget::BusInput { bus, port } => ClientEvent::BusInputUpdated(bus, port),
+            ControlTarget::Bus { id } => ClientEvent::BusUpdated(id),
+            ControlTarget::Dca { id } => ClientEvent::DcaUpdated(id),
+        });
     }
 
     /// Edit one source feeding a bus, creating it if this is the first thing
@@ -2103,11 +2228,7 @@ impl Default for BusInput {
     fn default() -> Self {
         Self::new(
             false,
-            State {
-                gain: 1.0,
-                mute: false,
-                solo: false,
-            },
+            State::default(),
             0.0,
             false,
             Insertion::PostFaderEffects,
@@ -2237,11 +2358,7 @@ impl Bus {
             name,
             kind,
             Style::default(),
-            State {
-                gain: 1.0,
-                mute: false,
-                solo: false,
-            },
+            State::default(),
             0.0,
             Insertion::PostFaderEffects,
             false,
@@ -2354,11 +2471,7 @@ impl Dca {
             order,
             name,
             Style::default(),
-            State {
-                gain: 1.0,
-                mute: false,
-                solo: false,
-            },
+            State::default(),
             BTreeSet::new(),
         )
     }
@@ -2552,10 +2665,43 @@ pub struct State {
     pub(crate) mute: bool,
     /// If the target is soloed.
     pub(crate) solo: bool,
+    /// Whether the target is exempt from being silenced by an in-place solo,
+    /// and always present in the cue.
+    ///
+    /// Carried here rather than beside `monitor` and `analyze` on each of the
+    /// four things that can be soloed, because a DCA's has to reach the strips
+    /// under it: [`crate::mixer::Dynamics::fold`] `or`s a DCA's solo into every
+    /// strip it rides, and the only handle it has on a DCA is this cell. Living
+    /// in the same packed word as `solo` is also what makes it free — the audio
+    /// thread already reads this once a cycle for every strip.
+    ///
+    /// It is *not* part of [`api::UpdateStateRequest`] for the usual reason: it
+    /// is a statement about what a strip is, not a knob, and folding it into the
+    /// request that carries a fader drag would be one more thing a stale drag
+    /// could put back. See [`api::SetSoloSafeRequest`].
+    pub(crate) solo_safe: bool,
+}
+
+impl Default for State {
+    /// A strip that has just come into existence: unity, and every switch off.
+    ///
+    /// Spelled out here rather than at each of the four places a fresh port,
+    /// bus, send or DCA is built, so that a switch added later cannot be missed
+    /// at three of them.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            mute: false,
+            solo: false,
+            solo_safe: false,
+        }
+    }
 }
 
 const MUTE_BIT: u64 = 1 << 32;
 const SOLO_BIT: u64 = 1 << 33;
+const SOLO_SAFE_BIT: u64 = 1 << 34;
 
 /// A lock-free mirror of a [`State`].
 ///
@@ -2584,6 +2730,10 @@ impl AtomicState {
             bits |= SOLO_BIT;
         }
 
+        if state.solo_safe {
+            bits |= SOLO_SAFE_BIT;
+        }
+
         bits
     }
 
@@ -2610,6 +2760,7 @@ impl AtomicState {
             gain: f32::from_bits(bits as u32),
             mute: bits & MUTE_BIT != 0,
             solo: bits & SOLO_BIT != 0,
+            solo_safe: bits & SOLO_SAFE_BIT != 0,
         }
     }
 }
@@ -2925,11 +3076,7 @@ impl Port {
             channel,
             kind,
             style,
-            State {
-                gain: 1.0,
-                mute: false,
-                solo: false,
-            },
+            State::default(),
             1.0,
             0.0,
             false,
@@ -3235,29 +3382,30 @@ mod tests {
         assert_eq!(got.gain.to_bits(), state.gain.to_bits());
         assert_eq!(got.mute, state.mute);
         assert_eq!(got.solo, state.solo);
+        assert_eq!(got.solo_safe, state.solo_safe);
 
         // Also exercise the store path with a fresh cell.
-        let cell = AtomicState::shared(State {
-            gain: 1.0,
-            mute: false,
-            solo: false,
-        });
+        let cell = AtomicState::shared(State::default());
         cell.store(state);
         let got = cell.load();
         assert_eq!(got.gain.to_bits(), state.gain.to_bits());
         assert_eq!(got.mute, state.mute);
         assert_eq!(got.solo, state.solo);
+        assert_eq!(got.solo_safe, state.solo_safe);
     }
 
     #[test]
     fn atomic_state_round_trips_all_flag_combinations() {
         for mute in [false, true] {
             for solo in [false, true] {
-                assert_round_trip(State {
-                    gain: 0.5,
-                    mute,
-                    solo,
-                });
+                for solo_safe in [false, true] {
+                    assert_round_trip(State {
+                        gain: 0.5,
+                        mute,
+                        solo,
+                        solo_safe,
+                    });
+                }
             }
         }
     }
@@ -3268,7 +3416,7 @@ mod tests {
             assert_round_trip(State {
                 gain,
                 mute: true,
-                solo: false,
+                ..State::default()
             });
         }
     }
@@ -3279,14 +3427,14 @@ mod tests {
         // alter the recovered gain.
         let base = State {
             gain: 0.75,
-            mute: false,
-            solo: false,
+            ..State::default()
         };
 
         let both = State {
             gain: 0.75,
             mute: true,
             solo: true,
+            solo_safe: true,
         };
 
         assert_eq!(

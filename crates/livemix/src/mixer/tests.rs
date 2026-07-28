@@ -8,7 +8,9 @@
 //! the right block. That composition is exactly what optimization work
 //! disturbs.
 
-use api::{ChannelMap, Insertion, Kind};
+use api::{ChannelMap, Insertion, Kind, SoloRouting};
+
+use crate::shared::State;
 
 use super::testing::{Availability, Rig, Target};
 
@@ -877,17 +879,19 @@ fn a_dca_scales_the_fader_it_rides() {
 
     rig.feed(0, &vec![1.0f32; 64]);
     rig.set_gain(Target::Bus(0), 0.5);
-    let dca = rig.attach_dca(&[Target::Bus(0)], 0.5, false, false);
+    let dca = rig.attach_dca(
+        &[Target::Bus(0)],
+        State {
+            gain: 0.5,
+            ..State::default()
+        },
+    );
     settle(&mut rig);
 
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 
     // The bus fader has not moved; the DCA has.
-    dca.store(crate::shared::State {
-        gain: 1.0,
-        mute: false,
-        solo: false,
-    });
+    dca.store(State::default());
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
 }
@@ -905,8 +909,13 @@ fn two_dcas_on_one_strip_multiply() {
         .build();
 
     rig.feed(0, &vec![1.0f32; 64]);
-    rig.attach_dca(&[Target::Bus(0)], 0.5, false, false);
-    rig.attach_dca(&[Target::Bus(0)], 0.5, false, false);
+    let half = State {
+        gain: 0.5,
+        ..State::default()
+    };
+
+    rig.attach_dca(&[Target::Bus(0)], half);
+    rig.attach_dca(&[Target::Bus(0)], half);
     settle(&mut rig);
 
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
@@ -926,7 +935,13 @@ fn a_muted_dca_silences_what_it_rides() {
         .build();
 
     rig.feed(0, &vec![1.0f32; 64]);
-    rig.attach_dca(&[Target::Bus(0)], 1.0, true, false);
+    rig.attach_dca(
+        &[Target::Bus(0)],
+        State {
+            mute: true,
+            ..State::default()
+        },
+    );
     settle(&mut rig);
 
     assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
@@ -956,7 +971,13 @@ fn soloing_a_dca_solos_what_it_rides() {
     rig.feed(1, &vec![0.5f32; 64]);
 
     // The DCA rides the first input only, and is soloed rather than moved.
-    rig.attach_dca(&[Target::Input(0)], 1.0, false, true);
+    rig.attach_dca(
+        &[Target::Input(0)],
+        State {
+            solo: true,
+            ..State::default()
+        },
+    );
     settle(&mut rig);
 
     // The mix still holds both; the cue holds only what the DCA rides.
@@ -1297,8 +1318,6 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
 /// ahead of.
 #[test]
 fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
-    use crate::shared::State;
-
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1319,9 +1338,9 @@ fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
     rig.set_state(
         Target::Input(0),
         State {
-            gain: 1.0,
             mute: true,
             solo: true,
+            ..State::default()
         },
     );
 
@@ -1347,8 +1366,6 @@ fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
 /// inaudible everywhere, including on the monitor.
 #[test]
 fn a_cue_told_to_follow_the_mute_does() {
-    use crate::shared::State;
-
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1367,9 +1384,9 @@ fn a_cue_told_to_follow_the_mute_does() {
     rig.set_state(
         Target::Input(0),
         State {
-            gain: 1.0,
             mute: true,
             solo: true,
+            ..State::default()
         },
     );
 
@@ -1384,4 +1401,300 @@ fn a_cue_told_to_follow_the_mute_does() {
         cue < 1e-4,
         "the cue was heard through a mute it was told to follow: {cue}"
     );
+}
+
+/// Solo in place, with no monitor anywhere: the soloed strip is heard in the
+/// mix and the one beside it is not.
+///
+/// The case the mode exists for. A desktop user with one pair of speakers and
+/// nothing flagged a monitor pressed solo and heard nothing at all, because the
+/// cue was delivered only to monitors and there were none.
+#[test]
+fn in_place_silences_what_was_not_soloed() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_solo_routing(SoloRouting::InPlace);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    // Both are in the mix while nothing is soloed at all.
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    // Only the soloed one survives — and it is still audible, which is the half
+    // of this a dim folded into every stage would have got wrong: the bus and
+    // the output carrying it were not soloed either.
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+}
+
+/// A solo-safe strip is left standing by an in-place solo it had nothing to do
+/// with. Reverb returns and talkback are what it is for.
+#[test]
+fn a_solo_safe_strip_survives_an_in_place_solo() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .route(2, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_solo_routing(SoloRouting::InPlace);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+    rig.feed(2, &vec![0.125f32; 64]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.set_solo_safe(Target::Input(2), 1.0, true);
+    settle(&mut rig);
+
+    // The soloed strip and the exempt one; the third is gone.
+    assert_eq!(rig.published(0, 0), &vec![0.375f32; 64][..]);
+}
+
+/// The dim is a level rather than a switch: told to drop the rest by half, an
+/// in-place solo leaves it audible underneath.
+///
+/// It is also applied exactly once along a path. Folding it into every strip a
+/// signal passes would take it at the input, at the send and at the bus, and a
+/// dim set to a half would come out an eighth.
+#[test]
+fn the_dim_attenuates_rather_than_silencing() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_solo_routing(SoloRouting::InPlace);
+    rig.set_solo_dim(0.5);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// In place does not also hijack the monitors. Mode decides one thing or the
+/// other; doing both at once is not a coherent answer to "where do I hear it".
+#[test]
+fn in_place_leaves_a_monitor_carrying_its_own_mix() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_monitor(1, true);
+    rig.set_solo_routing(SoloRouting::InPlace);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    // Both outputs carry the same thing: the mix, with the solo already in it.
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
+}
+
+/// The cue trim scales what a monitor is handed, and nothing else.
+#[test]
+fn the_cue_level_trims_what_a_monitor_hears() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_monitor(1, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+    rig.set_solo_level(0.5);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    // The mix is untouched; the cue arrives at half.
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
+}
+
+/// A dim above silence leaves the monitor's own mix under the cue rather than
+/// replacing it outright — the other way a console offers to listen.
+#[test]
+fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+    rig.set_solo_dim(0.5);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    // Half of the 0.75 mix, plus the whole of the 0.25 cue.
+    assert_eq!(rig.published(0, 0), &vec![0.625f32; 64][..]);
+}
+
+/// A solo-safe strip is in the cue as well as exempt from the dim: a channel
+/// auditioned without its reverb return is not what that channel sounds like.
+#[test]
+fn a_solo_safe_strip_is_in_the_cue() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .route(2, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_monitor(1, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+    rig.feed(2, &vec![0.125f32; 64]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.set_solo_safe(Target::Input(2), 1.0, true);
+    settle(&mut rig);
+
+    // The mix still holds all three; the cue holds the soloed one and the safe
+    // one, and not the third.
+    assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.375f32; 64][..]);
+}
+
+/// Soloing a bus in place opens what feeds it, rather than silencing the lot.
+///
+/// The upstream half of the path rule: nothing feeding the bus carries a solo
+/// switch of its own, so a dim decided strip by strip would pull every source
+/// down and leave the soloed bus with nothing in it.
+#[test]
+fn soloing_a_bus_in_place_keeps_what_feeds_it() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 1)
+        .send(0, 0)
+        .send(1, 0)
+        .build();
+
+    rig.set_solo_routing(SoloRouting::InPlace);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+
+    rig.set_solo(Target::Bus(0), 1.0, true);
+    settle(&mut rig);
+
+    // The first bus and the input feeding it; the second bus's source is gone.
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+}
+
+/// One input feeding two buses, soloed into one of them: it stays up, and is
+/// cut out of the bus it was not soloed into.
+///
+/// The downstream half of the same rule, and the case that decides *where* the
+/// dim is applied. Cutting at the input would take the soloed send with it;
+/// cutting at both would take the dim twice.
+#[test]
+fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(0, 1)
+        .send(0, 0)
+        .send(1, 1)
+        .build();
+
+    rig.set_solo_routing(SoloRouting::InPlace);
+    rig.set_solo_dim(0.5);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+
+    rig.set_send_state(
+        0,
+        0,
+        State {
+            solo: true,
+            ..State::default()
+        },
+    );
+    settle(&mut rig);
+
+    // Through the bus it was soloed into, untouched; through the other, dimmed
+    // exactly once.
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }

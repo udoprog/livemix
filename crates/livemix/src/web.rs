@@ -559,6 +559,7 @@ async fn handler(
             balance: p.balance,
             mute: p.state.mute,
             solo: p.state.solo,
+            solo_safe: p.state.solo_safe,
             analyze: p.analyze,
             meter: p.meter_insertion,
             monitor: p.monitor,
@@ -574,6 +575,7 @@ async fn handler(
             gain: d.state.gain,
             mute: d.state.mute,
             solo: d.state.solo,
+            solo_safe: d.state.solo_safe,
         })
     }
 
@@ -686,6 +688,7 @@ async fn handler(
             balance: bus.balance,
             mute: bus.state.mute,
             solo: bus.state.solo,
+            solo_safe: bus.state.solo_safe,
             meter: bus.meter_insertion,
             analyze: bus.analyze,
         })
@@ -705,6 +708,7 @@ async fn handler(
             balance: bi.balance,
             mute: bi.state.mute,
             solo: bi.state.solo,
+            solo_safe: bi.state.solo_safe,
             analyze: bi.analyze,
             meter: bi.meter_insertion,
             insertion: bi.insertion,
@@ -1127,6 +1131,14 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_port_monitor(request.port_id, request.monitor);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetSoloSafe => {
+                let Some(request) = incoming.read::<api::SetSoloSafeRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_solo_safe(request.target, request.solo_safe);
                 outgoing.write(api::Empty);
             }
             api::Request::UpdateState => {

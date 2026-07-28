@@ -76,6 +76,7 @@ impl Config {
                 balance: 0.0,
                 mute: false,
                 solo: false,
+                solo_safe: false,
                 meter: Insertion::PostFaderEffects,
                 analyze: false,
                 inputs: BTreeMap::new(),
@@ -168,6 +169,9 @@ pub(crate) struct Port {
     pub(crate) mute: bool,
     /// If the port is soloed.
     pub(crate) solo: bool,
+    /// Whether the port is exempt from an in-place solo, and in the cue whenever
+    /// anything is soloed.
+    pub(crate) solo_safe: bool,
     /// Whether frequency-domain analysis is enabled for the port.
     pub(crate) analyze: bool,
     /// Where the port's meter (and analyzer) taps its signal.
@@ -219,6 +223,7 @@ impl Port {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
+                solo_safe: self.solo_safe,
             },
             self.trim,
             self.balance,
@@ -239,6 +244,8 @@ pub(crate) struct Dca {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
+    /// Whether the DCA is solo safe, which exempts every strip under it.
+    pub(crate) solo_safe: bool,
     /// The strips under it. A set rather than a list: a strip is either under a
     /// DCA or it is not, and being under it twice would double its gain.
     pub(crate) targets: BTreeSet<DcaTarget>,
@@ -275,6 +282,7 @@ impl Dca {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
+                solo_safe: self.solo_safe,
             },
             self.targets.clone(),
         )
@@ -296,6 +304,9 @@ pub(crate) struct BusInput {
     pub(crate) mute: bool,
     /// If the port is soloed.
     pub(crate) solo: bool,
+    /// Whether the send is exempt from an in-place solo, and in the cue whenever
+    /// anything is soloed.
+    pub(crate) solo_safe: bool,
     /// Whether frequency-domain analysis is enabled for this link.
     pub(crate) analyze: bool,
     /// Where the link's meter (and analyzer) taps its signal.
@@ -315,6 +326,7 @@ impl BusInput {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
+                solo_safe: self.solo_safe,
             },
             self.balance,
             self.analyze,
@@ -368,6 +380,9 @@ pub(crate) struct Bus {
     pub(crate) mute: bool,
     /// If the bus is soloed.
     pub(crate) solo: bool,
+    /// Whether the bus is exempt from an in-place solo, and in the cue whenever
+    /// anything is soloed. A reverb return is a bus.
+    pub(crate) solo_safe: bool,
     /// Where the bus's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
     /// Whether frequency-domain analysis is enabled for the bus's links.

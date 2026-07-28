@@ -878,7 +878,10 @@ impl Bridge {
                             // Only an output port can be a monitor, and this is
                             // the one flag that changes what a *different*
                             // strip's routing does: while anything is soloed
-                            // this port carries the cue instead of its mix.
+                            // this port carries the cue instead of its mix. It
+                            // also decides what `SoloMode::Auto` resolves to, so
+                            // gaining or losing one changes what solo does
+                            // everywhere; see the end of this method.
                             data.monitor = p.monitor;
                             (
                                 &mut data.channels,
@@ -1189,13 +1192,13 @@ impl Bridge {
                 ClientEvent::ConfigChanged(key) if key.as_str() == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
                 }
-                // Where a soloed strip is tapped. Read here rather than every
-                // cycle so the process path finds it already decided, exactly
-                // as it finds every fader already polled.
+                // Where a soloed strip is tapped, what happens to everything
+                // else, and how loud the cue is. Read on the control plane so
+                // the process path finds it already decided, exactly as it finds
+                // every fader already polled.
                 ClientEvent::ConfigChanged(key) if key.as_str() == api::SoloConfig::KEY => {
-                    let solo = client.shared().solo_config();
-                    mixer.solo.insertion = solo.insertion;
-                    mixer.solo.ignores_mute = solo.ignores_mute;
+                    // Acted on after the loop, with everything else this pass
+                    // brought in; see the end of this method.
                 }
                 ClientEvent::ConfigChanged(_) => { /* not interested */ }
                 ClientEvent::ForceQuantum(quantum) => {
@@ -1293,6 +1296,31 @@ impl Bridge {
                 shared.dcas_riding(api::DcaTarget::Bus { id: bus.id }, &mut self.dcas);
                 bus.dynamics.set_dcas(&self.dcas);
             }
+        }
+
+        // How soloing listens, restated once per pass rather than tracked by a
+        // dirty flag. Two entirely separate things move it — the `solo` config
+        // row and whether any output is flagged a monitor — and a flag would
+        // have to be set at every point either of them can change, including
+        // the port that quietly stopped being a monitor by being removed. It
+        // costs one lock on a path that already takes several.
+        {
+            let config = client.shared().solo_config();
+
+            mixer.solo.insertion = config.insertion;
+            mixer.solo.ignores_mute = config.ignores_mute;
+            // Decibels are the setting; the audio path only ever wants the
+            // linear gain, so the conversion happens here rather than per
+            // cycle. `from_db` is exactly zero at the bottom of the range,
+            // which is what makes the default a memset rather than a multiply
+            // by something very small.
+            mixer.solo.dim = dsp::from_db(config.dim_db);
+            mixer.solo.level = dsp::from_db(config.level_db);
+            // Resolved here and not in the cycle: whether anything is a monitor
+            // is a question about the control plane's own list, and a process
+            // callback that had to walk it before it knew what a fader meant
+            // would be asking it at the worst possible moment.
+            mixer.solo.routing = config.mode.resolve(mixer.outputs.iter().any(|d| d.monitor));
         }
 
         if !attach.is_empty() {

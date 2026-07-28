@@ -64,7 +64,7 @@ struct Read {
     select_sessions_config: TypedStatement<(), (SessionId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT session_id, key, payload FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, String, String)>,
-    #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter, monitor FROM ports"]
+    #[sql = "SELECT id, direction, ord, kind, gain, trim, balance, mute, solo, solo_safe, analyze, meter, monitor FROM ports"]
     select_ports: TypedStatement<
         (),
         (
@@ -78,17 +78,18 @@ struct Read {
             i64,
             i64,
             i64,
+            i64,
             Insertion,
             i64,
         ),
     >,
     #[sql = "SELECT port_id, key, value FROM ports_config"]
     select_ports_config: TypedStatement<(), (PortId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT id, ord, kind, gain, balance, mute, solo, meter, analyze FROM buses"]
-    select_buses: TypedStatement<(), (BusId, i64, Kind, f64, f64, i64, i64, Insertion, i64)>,
+    #[sql = "SELECT id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze FROM buses"]
+    select_buses: TypedStatement<(), (BusId, i64, Kind, f64, f64, i64, i64, i64, Insertion, i64)>,
     #[sql = "SELECT bus_id, key, value FROM buses_config"]
     select_buses_config: TypedStatement<(), (BusId, ConfigKey, ConfigValue)>,
-    #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, analyze, meter, insertion, channels FROM bus_input_links"]
+    #[sql = "SELECT bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels FROM bus_input_links"]
     select_bus_input_links: TypedStatement<
         (),
         (
@@ -100,6 +101,7 @@ struct Read {
             i64,
             i64,
             i64,
+            i64,
             Insertion,
             Insertion,
             ChannelMap,
@@ -107,8 +109,8 @@ struct Read {
     >,
     #[sql = "SELECT bus_id, to_port, channels FROM bus_output_links"]
     select_bus_output_links: TypedStatement<(), (BusId, PortId, ChannelMap)>,
-    #[sql = "SELECT id, ord, gain, mute, solo FROM dcas"]
-    select_dcas: TypedStatement<(), (DcaId, i64, f64, i64, i64)>,
+    #[sql = "SELECT id, ord, gain, mute, solo, solo_safe FROM dcas"]
+    select_dcas: TypedStatement<(), (DcaId, i64, f64, i64, i64, i64)>,
     #[sql = "SELECT dca_id, key, value FROM dcas_config"]
     select_dcas_config: TypedStatement<(), (DcaId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
@@ -266,13 +268,14 @@ struct Write {
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET payload = excluded.payload"]
     upsert_session_setting: TypedStatement<(SessionId, String, String), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter, monitor)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, balance, mute, solo, solo_safe, analyze, meter, monitor)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET"]
     #[sql = "direction = excluded.direction, ord = excluded.ord,"]
     #[sql = "kind = excluded.kind,"]
     #[sql = "gain = excluded.gain, trim = excluded.trim, balance = excluded.balance,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo, solo_safe = excluded.solo_safe,"]
+    #[sql = "analyze = excluded.analyze,"]
     #[sql = "meter = excluded.meter, monitor = excluded.monitor"]
     upsert_port: TypedStatement<
         (
@@ -283,6 +286,7 @@ struct Write {
             f64,
             f64,
             f64,
+            bool,
             bool,
             bool,
             bool,
@@ -300,13 +304,28 @@ struct Write {
     #[sql = "ON CONFLICT(port_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_config: TypedStatement<(PortId, ConfigKey, ConfigValue), ()>,
 
-    #[sql = "INSERT INTO buses (id, ord, kind, gain, balance, mute, solo, meter, analyze)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO buses (id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord,"]
     #[sql = "kind = excluded.kind, gain = excluded.gain, balance = excluded.balance,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, meter = excluded.meter,"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo,"]
+    #[sql = "solo_safe = excluded.solo_safe, meter = excluded.meter,"]
     #[sql = "analyze = excluded.analyze"]
-    upsert_bus: TypedStatement<(BusId, i64, Kind, f64, f64, bool, bool, Insertion, bool), ()>,
+    upsert_bus: TypedStatement<
+        (
+            BusId,
+            i64,
+            Kind,
+            f64,
+            f64,
+            bool,
+            bool,
+            bool,
+            Insertion,
+            bool,
+        ),
+        (),
+    >,
 
     #[sql = "INSERT INTO buses_config (bus_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
@@ -320,11 +339,12 @@ struct Write {
     #[sql = "UPDATE buses SET ord = ? WHERE id = ?"]
     update_bus_order: TypedStatement<(i64, BusId), ()>,
 
-    #[sql = "INSERT INTO bus_input_links (bus_id, from_port, enabled, gain, balance, mute, solo, analyze, meter, insertion, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO bus_input_links (bus_id, from_port, enabled, gain, balance, mute, solo, solo_safe, analyze, meter, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, from_port) DO UPDATE SET"]
     #[sql = "enabled = excluded.enabled, gain = excluded.gain, balance = excluded.balance,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo, analyze = excluded.analyze,"]
+    #[sql = "mute = excluded.mute, solo = excluded.solo,"]
+    #[sql = "solo_safe = excluded.solo_safe, analyze = excluded.analyze,"]
     #[sql = "meter = excluded.meter, insertion = excluded.insertion,"]
     #[sql = "channels = excluded.channels"]
     upsert_bus_input_link: TypedStatement<
@@ -334,6 +354,7 @@ struct Write {
             bool,
             f64,
             f64,
+            bool,
             bool,
             bool,
             bool,
@@ -350,10 +371,10 @@ struct Write {
 
     // A DCA carries no signal, so its row is nothing but a fader: no kind, no
     // meter, no analyzer.
-    #[sql = "INSERT INTO dcas (id, ord, gain, mute, solo) VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO dcas (id, ord, gain, mute, solo, solo_safe) VALUES (?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, gain = excluded.gain,"]
-    #[sql = "mute = excluded.mute, solo = excluded.solo"]
-    upsert_dca: TypedStatement<(DcaId, i64, f64, bool, bool), ()>,
+    #[sql = "mute = excluded.mute, solo = excluded.solo, solo_safe = excluded.solo_safe"]
+    upsert_dca: TypedStatement<(DcaId, i64, f64, bool, bool, bool), ()>,
     #[sql = "INSERT INTO dcas_config (dca_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(dca_id, key) DO UPDATE SET value = excluded.value"]
     upsert_dca_config: TypedStatement<(DcaId, ConfigKey, ConfigValue), ()>,
@@ -472,6 +493,7 @@ enum Op {
         balance: f64,
         mute: bool,
         solo: bool,
+        solo_safe: bool,
         analyze: bool,
         meter: Insertion,
         monitor: bool,
@@ -493,6 +515,7 @@ enum Op {
         balance: f64,
         mute: bool,
         solo: bool,
+        solo_safe: bool,
         meter: Insertion,
         analyze: bool,
     },
@@ -509,6 +532,7 @@ enum Op {
         gain: f64,
         mute: bool,
         solo: bool,
+        solo_safe: bool,
     },
     UpsertDcaConfig {
         id: DcaId,
@@ -532,6 +556,7 @@ enum Op {
         balance: f64,
         mute: bool,
         solo: bool,
+        solo_safe: bool,
         analyze: bool,
         meter: Insertion,
         insertion: Insertion,
@@ -694,6 +719,7 @@ impl Db {
                 balance: b.balance as f64,
                 mute: b.mute,
                 solo: b.solo,
+                solo_safe: b.solo_safe,
                 meter: b.meter,
                 analyze: b.analyze,
             };
@@ -714,6 +740,7 @@ impl Db {
                 balance: p.balance as f64,
                 mute: p.mute,
                 solo: p.solo,
+                solo_safe: p.solo_safe,
                 analyze: p.analyze,
                 meter: p.meter,
                 monitor: p.monitor,
@@ -731,6 +758,7 @@ impl Db {
                 gain: d.gain as f64,
                 mute: d.mute,
                 solo: d.solo,
+                solo_safe: d.solo_safe,
             };
 
             std::iter::once(dca)
@@ -760,20 +788,7 @@ impl Db {
                     let ports = state.shared_ports();
 
                     if let Some(p) = ports.get(id) {
-                        ops.push(Op::UpsertPort {
-                            id,
-                            direction: p.direction,
-                            ord: p.order as i64,
-                            kind: p.kind,
-                            gain: p.state.gain as f64,
-                            trim: p.trim as f64,
-                            balance: p.balance as f64,
-                            mute: p.state.mute,
-                            solo: p.state.solo,
-                            analyze: p.analyze,
-                            meter: p.meter_insertion,
-                            monitor: p.monitor,
-                        });
+                        ops.push(port_op(p));
                     }
                 }
                 ClientEvent::PortConfigChanged(id, key) => {
@@ -979,20 +994,7 @@ impl Db {
             let ports = state.ports().lock();
 
             for p in ports.values() {
-                ops.push(Op::UpsertPort {
-                    id: p.id,
-                    direction: p.direction,
-                    ord: p.order as i64,
-                    kind: p.kind,
-                    gain: p.state.gain as f64,
-                    trim: p.trim as f64,
-                    balance: p.balance as f64,
-                    mute: p.state.mute,
-                    solo: p.state.solo,
-                    analyze: p.analyze,
-                    meter: p.meter_insertion,
-                    monitor: p.monitor,
-                });
+                ops.push(port_op(p));
             }
 
             drop(ports);
@@ -1215,13 +1217,14 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 balance,
                 mute,
                 solo,
+                solo_safe,
                 analyze,
                 meter,
                 monitor,
             } => {
                 w.upsert_port.execute((
-                    id, direction, ord, kind, gain, trim, balance, mute, solo, analyze, meter,
-                    monitor,
+                    id, direction, ord, kind, gain, trim, balance, mute, solo, solo_safe, analyze,
+                    meter, monitor,
                 ))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
@@ -1246,11 +1249,13 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 balance,
                 mute,
                 solo,
+                solo_safe,
                 meter,
                 analyze,
             } => {
-                w.upsert_bus
-                    .execute((id, ord, kind, gain, balance, mute, solo, meter, analyze))?;
+                w.upsert_bus.execute((
+                    id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze,
+                ))?;
             }
             Op::RemoveBus(id) => {
                 w.delete_bus.execute((id,))?;
@@ -1266,8 +1271,10 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 gain,
                 mute,
                 solo,
+                solo_safe,
             } => {
-                w.upsert_dca.execute((id, ord, gain, mute, solo))?;
+                w.upsert_dca
+                    .execute((id, ord, gain, mute, solo, solo_safe))?;
             }
             Op::UpsertDcaConfig { id, key, value } => {
                 w.upsert_dca_config.execute((id, key, value))?;
@@ -1322,14 +1329,15 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 balance,
                 mute,
                 solo,
+                solo_safe,
                 analyze,
                 meter,
                 insertion,
                 channels,
             } => {
                 w.upsert_bus_input_link.execute((
-                    bus_id, from, enabled, gain, balance, mute, solo, analyze, meter, insertion,
-                    channels,
+                    bus_id, from, enabled, gain, balance, mute, solo, solo_safe, analyze, meter,
+                    insertion, channels,
                 ))?;
             }
             Op::UpsertBusOutput {
@@ -1431,6 +1439,25 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     Ok(())
 }
 
+/// The row for a port, as both the event path and the bulk re-sync write it.
+fn port_op(p: &crate::shared::Port) -> Op {
+    Op::UpsertPort {
+        id: p.id,
+        direction: p.direction,
+        ord: p.order as i64,
+        kind: p.kind,
+        gain: p.state.gain as f64,
+        trim: p.trim as f64,
+        balance: p.balance as f64,
+        mute: p.state.mute,
+        solo: p.state.solo,
+        solo_safe: p.state.solo_safe,
+        analyze: p.analyze,
+        meter: p.meter_insertion,
+        monitor: p.monitor,
+    }
+}
+
 /// The row for a bus, as both the event path and the bulk re-sync write it.
 fn bus_op(b: &crate::shared::Bus) -> Op {
     Op::UpsertBus {
@@ -1441,6 +1468,7 @@ fn bus_op(b: &crate::shared::Bus) -> Op {
         balance: b.balance as f64,
         mute: b.state.mute,
         solo: b.state.solo,
+        solo_safe: b.state.solo_safe,
         meter: b.meter_insertion,
         analyze: b.analyze,
     }
@@ -1454,6 +1482,7 @@ fn dca_op(d: &crate::shared::Dca) -> Op {
         gain: d.state.gain as f64,
         mute: d.state.mute,
         solo: d.state.solo,
+        solo_safe: d.state.solo_safe,
     }
 }
 
@@ -1468,6 +1497,7 @@ fn bus_input_op(bus_id: BusId, from: PortId, bi: &crate::shared::BusInput) -> Op
         balance: bi.balance as f64,
         mute: bi.state.mute,
         solo: bi.state.solo,
+        solo_safe: bi.state.solo_safe,
         analyze: bi.analyze,
         meter: bi.meter_insertion,
         insertion: bi.insertion,
@@ -1556,6 +1586,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         balance,
         mute,
         solo,
+        solo_safe,
         analyze,
         meter,
         monitor,
@@ -1576,6 +1607,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             balance: api::clamp_balance(balance as f32),
             mute: mute != 0,
             solo: solo != 0,
+            solo_safe: solo_safe != 0,
             analyze: analyze != 0,
             meter,
             // A monitor is somewhere a signal leaves for, so the flag means
@@ -1601,7 +1633,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut buses = BTreeMap::new();
     let mut q = r.select_buses.query()?;
 
-    while let Some((id, ord, kind, gain, balance, mute, solo, meter, analyze)) = q.next()? {
+    while let Some((id, ord, kind, gain, balance, mute, solo, solo_safe, meter, analyze)) =
+        q.next()?
+    {
         buses.insert(
             id,
             Bus {
@@ -1614,6 +1648,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 balance: api::clamp_balance(balance as f32),
                 mute: mute != 0,
                 solo: solo != 0,
+                solo_safe: solo_safe != 0,
                 meter,
                 analyze: analyze != 0,
                 inputs: BTreeMap::new(),
@@ -1642,6 +1677,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         balance,
         mute,
         solo,
+        solo_safe,
         analyze,
         meter,
         insertion,
@@ -1657,6 +1693,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                     balance: api::clamp_balance(balance as f32),
                     mute: mute != 0,
                     solo: solo != 0,
+                    solo_safe: solo_safe != 0,
                     analyze: analyze != 0,
                     meter,
                     insertion,
@@ -1677,7 +1714,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut dcas = BTreeMap::new();
     let mut q = r.select_dcas.query()?;
 
-    while let Some((id, ord, gain, mute, solo)) = q.next()? {
+    while let Some((id, ord, gain, mute, solo, solo_safe)) = q.next()? {
         dcas.insert(
             id,
             Dca {
@@ -1688,6 +1725,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 gain: gain as f32,
                 mute: mute != 0,
                 solo: solo != 0,
+                solo_safe: solo_safe != 0,
                 targets: BTreeSet::new(),
             },
         );
@@ -1958,6 +1996,21 @@ mod tests {
             "the base schema declares monitor"
         );
 
+        // Solo safe is on all four tables that carry a solo, so a base schema
+        // that grew it on only some of them would still open — and then fail
+        // the first time one of the others was written.
+        for table in ["ports", "buses", "bus_input_links", "dcas"] {
+            let mut q = c.prepare(&format!(
+                "SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?"
+            ))?;
+            q.bind("solo_safe")?;
+            assert_eq!(
+                q.next::<i64>()?,
+                Some(1),
+                "the base schema declares {table}.solo_safe"
+            );
+        }
+
         let mut q =
             c.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")?;
         q.bind("dcas")?;
@@ -2066,6 +2119,7 @@ mod tests {
                         balance: -0.5,
                         mute: true,
                         solo: false,
+                        solo_safe: true,
                         analyze: true,
                         meter: Insertion::PreFader,
                         monitor: false,
@@ -2106,6 +2160,7 @@ mod tests {
         assert_eq!(p.order, 3);
         assert!(p.mute);
         assert!(!p.solo);
+        assert!(p.solo_safe);
         assert!(p.analyze);
         assert_eq!(p.meter, Insertion::PreFader);
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
@@ -2126,6 +2181,7 @@ mod tests {
             balance: 0.0,
             mute: false,
             solo: false,
+            solo_safe: false,
             analyze: false,
             meter: Insertion::PostFader,
             monitor: false,
@@ -2141,6 +2197,7 @@ mod tests {
             balance: 0.0,
             mute: false,
             solo: false,
+            solo_safe: false,
             meter: Insertion::PostFader,
             analyze: false,
         }
@@ -2360,6 +2417,7 @@ mod tests {
                     balance: 0.0,
                     mute: true,
                     solo: false,
+                    solo_safe: true,
                     meter: Insertion::PreFader,
                     analyze: true,
                 }],
@@ -2372,6 +2430,7 @@ mod tests {
         assert!((bus.gain - 0.25).abs() < f32::EPSILON);
         assert!(bus.mute);
         assert!(!bus.solo);
+        assert!(bus.solo_safe);
         assert_eq!(bus.meter, Insertion::PreFader);
         assert!(bus.analyze);
         Ok(())
@@ -2392,6 +2451,7 @@ mod tests {
             balance: 0.0,
             mute: false,
             solo: false,
+            solo_safe: false,
             analyze: false,
             meter: Insertion::PostFader,
             monitor: false,
@@ -2410,6 +2470,7 @@ mod tests {
                         balance: 0.0,
                         mute: false,
                         solo: false,
+                        solo_safe: false,
                         meter: Insertion::PostFader,
                         analyze: false,
                     },
@@ -2423,6 +2484,7 @@ mod tests {
                         balance: 0.0,
                         mute: false,
                         solo: false,
+                        solo_safe: false,
                         analyze: false,
                         meter: Insertion::PostFader,
                         insertion: Insertion::PostFader,
@@ -2439,6 +2501,7 @@ mod tests {
                         gain: 1.0,
                         mute: false,
                         solo: false,
+                        solo_safe: false,
                     },
                     Op::AssignDcaTarget {
                         dca_id: DcaId::new(5),

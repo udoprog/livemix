@@ -211,6 +211,14 @@ pub(crate) struct Bus {
     pub(crate) balance: f32,
     /// The bus fader, carrying the same state as any other fader.
     pub(crate) fader: Fader,
+    /// Whether the bus is exempt from an in-place solo, and in the cue whenever
+    /// anything is soloed.
+    ///
+    /// Beside the fader rather than in it, on purpose. [`Global::update_state`]
+    /// replaces the whole [`Fader`] as a knob moves, so a setting carried in
+    /// there would be wiped by the next drag — the same trap as
+    /// [`api::UpdateStateRequest`] not carrying it either.
+    pub(crate) solo_safe: bool,
     /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
     /// The destinations the mix is delivered to, keyed by output port.
@@ -293,6 +301,9 @@ pub(crate) struct Dca {
     pub(crate) targets: BTreeSet<DcaTarget>,
     /// The DCA fader, carrying the same state as any other fader.
     pub(crate) fader: Fader,
+    /// Whether the DCA is solo safe, which exempts every strip under it. See
+    /// [`Bus::solo_safe`] for why it is not in the fader.
+    pub(crate) solo_safe: bool,
 }
 
 impl Dca {
@@ -339,6 +350,10 @@ pub(crate) struct Port {
     /// Whether this port is somewhere the solo cue is heard. Only an output port
     /// can be one.
     pub(crate) monitor: bool,
+    /// Whether the port is exempt from an in-place solo, and in the cue whenever
+    /// anything is soloed. See [`Bus::solo_safe`] for why it is not in the
+    /// fader.
+    pub(crate) solo_safe: bool,
     /// The knob associated with the port.
     pub(crate) fader: Fader,
 }
@@ -392,6 +407,10 @@ pub(crate) struct BusInput {
     pub(crate) enabled: bool,
     /// The link's own fader, ahead of the bus fader.
     pub(crate) fader: Fader,
+    /// Whether the send is exempt from an in-place solo, and in the cue whenever
+    /// anything is soloed. See [`Bus::solo_safe`] for why it is not in the
+    /// fader.
+    pub(crate) solo_safe: bool,
     /// How the source sits between the bus channels it is delivered into, from
     /// -1 (fully left) through 0 (centred) to +1 (fully right).
     pub(crate) balance: f32,
@@ -1930,6 +1949,17 @@ impl Global {
             }
         }
 
+        // An exclusive solo clears every other one, and the server does that
+        // too — but its answer comes back on the coalesced re-broadcast, which
+        // is attributed to whoever asked and dropped by them. So the strip that
+        // was pressed would light up here and the ones it cancelled would stay
+        // lit, on this screen only, until something else made the server speak
+        // unattributed. Applying it locally is the whole of the fix, and it is
+        // the same rule every other mutator on `Global` follows.
+        if solo && self.solo_config().exclusive {
+            self.clear_other_solos(target);
+        }
+
         self.send(
             Message::UpdatingMix,
             api::UpdateStateRequest {
@@ -1939,6 +1969,84 @@ impl Global {
                 solo,
             },
         );
+    }
+
+    /// How soloing listens, as the model currently holds it.
+    ///
+    /// Decoded on demand rather than kept beside the model: this is read once
+    /// per solo press, and a copy would be one more thing to keep in step with
+    /// the payload every observer already has.
+    #[inline]
+    pub(crate) fn solo_config(&self) -> api::SoloConfig {
+        self.configs()
+            .borrow()
+            .get(api::SoloConfig::KEY)
+            .and_then(|payload| api::SoloConfig::decode(payload))
+            .unwrap_or_default()
+    }
+
+    /// Clear the solo switch on every strip but `keep`.
+    ///
+    /// The *switch*, not the folded result: a strip that reads as soloed only
+    /// because a DCA riding it is has nothing of its own to clear, and clearing
+    /// that DCA on its behalf would take every other strip under it out too.
+    /// The DCA's own switch stands for that, and is cleared in the same walk.
+    fn clear_other_solos(&self, keep: ControlTarget) {
+        let mut ports = Vec::new();
+        let mut buses = Vec::new();
+        let mut dcas = Vec::new();
+
+        for port in self.ports().borrow_mut().values_mut() {
+            if port.fader.solo && (ControlTarget::Port { id: port.id }) != keep {
+                port.fader.solo = false;
+                ports.push(port.id);
+            }
+        }
+
+        for bus in self.buses().borrow_mut().values_mut() {
+            let bus_id = bus.id;
+            let mut touched = false;
+
+            if bus.fader.solo && (ControlTarget::Bus { id: bus_id }) != keep {
+                bus.fader.solo = false;
+                touched = true;
+            }
+
+            for (&port, input) in bus.inputs.iter_mut() {
+                let this = ControlTarget::BusInput { bus: bus_id, port };
+
+                if input.fader.solo && this != keep {
+                    input.fader.solo = false;
+                    touched = true;
+                }
+            }
+
+            if touched {
+                buses.push(bus_id);
+            }
+        }
+
+        for dca in self.dcas().borrow_mut().values_mut() {
+            if dca.fader.solo && (ControlTarget::Dca { id: dca.id }) != keep {
+                dca.fader.solo = false;
+                dcas.push(dca.id);
+            }
+        }
+
+        // Emitted after the borrows are given back: a topic runs its listeners
+        // synchronously, and one of them reading the model it was just told
+        // about would find it still borrowed.
+        for id in ports {
+            self.port_changed(Change::One(id));
+        }
+
+        for id in buses {
+            self.bus_changed(Change::One(id));
+        }
+
+        for id in dcas {
+            self.dca_changed(Change::One(id));
+        }
     }
 
     /// Set an input port's trim.
@@ -2212,6 +2320,66 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::SetPortMonitorRequest { port_id, monitor },
+        );
+    }
+
+    /// Exempt a strip from an in-place solo, or stop exempting it.
+    ///
+    /// One mutator for every kind of strip, because [`ControlTarget`] names
+    /// exactly the four things that carry a solo switch. Applied here as it
+    /// goes; see `set_port_analyze`.
+    pub(crate) fn set_solo_safe(&self, target: ControlTarget, solo_safe: bool) {
+        match target {
+            ControlTarget::Port { id } => {
+                let changed = self
+                    .ports()
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .is_some_and(|port| set(&mut port.solo_safe, Some(solo_safe)));
+
+                if changed {
+                    self.port_changed(Change::One(id));
+                }
+            }
+            ControlTarget::Bus { id } => {
+                let changed = self
+                    .buses()
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .is_some_and(|bus| set(&mut bus.solo_safe, Some(solo_safe)));
+
+                if changed {
+                    self.bus_changed(Change::One(id));
+                }
+            }
+            ControlTarget::BusInput { bus, port } => {
+                let changed = self
+                    .buses()
+                    .borrow_mut()
+                    .get_mut(&bus)
+                    .and_then(|bus| bus.inputs.get_mut(&port))
+                    .is_some_and(|input| set(&mut input.solo_safe, Some(solo_safe)));
+
+                if changed {
+                    self.bus_changed(Change::One(bus));
+                }
+            }
+            ControlTarget::Dca { id } => {
+                let changed = self
+                    .dcas()
+                    .borrow_mut()
+                    .get_mut(&id)
+                    .is_some_and(|dca| set(&mut dca.solo_safe, Some(solo_safe)));
+
+                if changed {
+                    self.dca_changed(Change::One(id));
+                }
+            }
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetSoloSafeRequest { target, solo_safe },
         );
     }
 

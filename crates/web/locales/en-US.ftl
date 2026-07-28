@@ -238,7 +238,21 @@ mixer-page-all = All
 ## Solo (settings.rs)
 
 solo-title = Solo
-solo-hint = Solo is a cue, not a change to the mix. A soloed strip goes on feeding everything it normally feeds; a copy of it is heard on every output marked as a monitor, for as long as anything is soloed. Nothing else moves, which is what makes solo safe to press on a running mixer.
+solo-hint = Solo answers one question — where do I hear it — in one of two ways. As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
+solo-mode = Heard on
+solo-mode-hint = Where the result of a solo comes out. Automatic uses the cue when some output is a monitor and works in place otherwise, so solo does something whichever way the machine is set up. Never both at once: a cue that also silenced the mix would leave nowhere to hear the mix from.
+solo-mode-auto = Automatic
+solo-mode-cue = Monitors
+solo-mode-in-place = In place
+solo-mode-in-force = Automatic is currently working { $mode }.
+solo-exclusive = Pressing solo
+solo-exclusive-hint = Whether a new solo joins the ones already up or cancels them. Adding lets two channels be held against each other; one at a time is quicker for walking a desk looking for something.
+solo-exclusive-add = Adds to the rest
+solo-exclusive-one = Cancels the rest
+solo-dim = Everything else
+solo-dim-hint = How far the material you did not solo drops. One setting for both ways of listening, because it is one question: on a monitor it is how far that monitor's own mix falls under the cue, in place it is how far every strip that is neither soloed nor solo safe falls. All the way down is what both did before this could be set.
+solo-level = Cue level
+solo-level-hint = How loud the cue is handed to a monitor. A cue summed from several soloed strips sits well above one summed from a single quiet channel, and this is the trim for that. Nothing to do with the setting above, which is about everything you did not solo.
 solo-tap = Heard from
 solo-tap-hint = Which point on a soloed strip the monitor hears. Pre-fader is the classic PFL: the strip as it arrived, wherever its fader happens to be sitting, which is what makes solo a way of finding a signal. Post-fader is AFL: the strip as it is being mixed.
 solo-mute = A muted strip
@@ -247,7 +261,7 @@ solo-mute-ignore = Is still heard
 solo-mute-follow = Stays silent
 solo-monitors = Monitors
 solo-monitors-hint = The output ports the cue is heard on. Set on the port itself, from its own strip: press the cog and turn on Monitor.
-solo-no-monitors = No output port is a monitor, so soloing is silent. Press the cog on an output strip and turn on Monitor.
+solo-no-monitors = No output port is a monitor. Press the cog on an output strip and turn on Monitor, or leave solo working in place.
 
 ## Layout (settings.rs)
 
@@ -299,6 +313,10 @@ config-monitor = Monitor
 config-monitor-hint = Whether the solo cue is heard on this port. While anything is soloed, a monitor carries the cue instead of whatever is normally routed into it; the rest of the mix is untouched. Any number of outputs can be monitors.
 config-monitor-on = Carries the solo cue
 config-monitor-off = Not a monitor
+config-solo-safe = Solo safe
+config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and whether it is in the cue whenever anything is soloed. A reverb return or a talkback wants both: a channel auditioned without its return is not what that channel sounds like, and a talkback that went away the moment anything was soloed would go away exactly when it was wanted. On a DCA this exempts every strip under it.
+config-solo-safe-on = Survives a solo
+config-solo-safe-off = Drops with the rest
 config-dcas = DCAs
 config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's.
 config-dca-rides = Riding

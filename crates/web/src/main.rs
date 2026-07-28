@@ -531,6 +531,7 @@ impl Component for App {
                         balance,
                         mute,
                         solo,
+                        solo_safe,
                         analyze,
                         meter,
                         monitor,
@@ -554,6 +555,7 @@ impl Component for App {
                                     && port.trim == trim
                                     && port.balance == balance
                                     && port.monitor == monitor
+                                    && port.solo_safe == solo_safe
                                     && port.fader == (Fader { gain, mute, solo })
                                 {
                                     return false;
@@ -569,6 +571,7 @@ impl Component for App {
                                 port.trim = trim;
                                 port.balance = balance;
                                 port.monitor = monitor;
+                                port.solo_safe = solo_safe;
                                 port.fader = Fader { gain, mute, solo };
                                 moved
                             }
@@ -588,6 +591,7 @@ impl Component for App {
                                     trim,
                                     balance,
                                     monitor,
+                                    solo_safe,
                                     fader: Fader { gain, mute, solo },
                                 });
 
@@ -612,6 +616,7 @@ impl Component for App {
                         balance,
                         mute,
                         solo,
+                        solo_safe,
                         meter,
                         analyze,
                     }) => {
@@ -627,6 +632,7 @@ impl Component for App {
                                     && b.balance == balance
                                     && b.meter == meter
                                     && b.analyze == analyze
+                                    && b.solo_safe == solo_safe
                                 {
                                     return false;
                                 }
@@ -638,6 +644,7 @@ impl Component for App {
                                 b.balance = balance;
                                 b.meter = meter;
                                 b.analyze = analyze;
+                                b.solo_safe = solo_safe;
                                 b.fader = Fader { gain, mute, solo };
                                 moved
                             }
@@ -652,6 +659,7 @@ impl Component for App {
                                     meter,
                                     analyze,
                                     balance,
+                                    solo_safe,
                                     fader: Fader { gain, mute, solo },
                                     inputs: HashMap::new(),
                                     outputs: HashMap::new(),
@@ -714,6 +722,7 @@ impl Component for App {
                         gain,
                         mute,
                         solo,
+                        solo_safe,
                     }) => {
                         let mut dcas = self.global.dcas().borrow_mut();
 
@@ -724,13 +733,17 @@ impl Component for App {
                                 // Re-stated in bulk on every knob change
                                 // anywhere, exactly as a port and a bus are; see
                                 // `PortUpdated`.
-                                if d.order == order && d.fader == (Fader { gain, mute, solo }) {
+                                if d.order == order
+                                    && d.solo_safe == solo_safe
+                                    && d.fader == (Fader { gain, mute, solo })
+                                {
                                     return false;
                                 }
 
                                 let moved = d.order != order;
 
                                 d.order = order;
+                                d.solo_safe = solo_safe;
                                 d.fader = Fader { gain, mute, solo };
                                 moved
                             }
@@ -743,6 +756,7 @@ impl Component for App {
                                     name: String::new(),
                                     style: api::Style::default(),
                                     targets: BTreeSet::new(),
+                                    solo_safe,
                                     fader: Fader { gain, mute, solo },
                                 });
 
@@ -915,6 +929,7 @@ impl Component for App {
                         balance,
                         mute,
                         solo,
+                        solo_safe,
                         analyze,
                         meter,
                         insertion,
@@ -929,6 +944,7 @@ impl Component for App {
                         let input = state::BusInput {
                             enabled,
                             fader: Fader { gain, mute, solo },
+                            solo_safe,
                             balance,
                             analyze,
                             meter,
