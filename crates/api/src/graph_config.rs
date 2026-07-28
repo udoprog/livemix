@@ -17,7 +17,12 @@ use crate::ConfigScope;
 const VERSION: u32 = 1;
 
 /// JSON envelope for [`GraphConfig`].
+///
+/// Kebab-case like every other key livemix stores. Nothing here is spelled with
+/// two words, and saying it on the type is what keeps the first one that is from
+/// being a decision.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct Stored {
     version: u32,
     #[serde(default)]

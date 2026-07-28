@@ -452,10 +452,17 @@ impl<'a> SharedState<'a> {
             );
         }
 
-        self.notify(ClientEvent::SessionUpdated(session_id));
+        // Reported to whoever asked as well; see `notify_created`. Livemix picks
+        // both the identifier and the name, so the client that asked has nothing
+        // it could have put in its own model and nothing newer for this to land
+        // on top of. Attributed, this was the one creation in livemix its
+        // requester never heard about: the picker went on offering the sessions
+        // it already knew, and the window that opens to name the new one had no
+        // session to draw and came up blank.
+        self.notify_created(ClientEvent::SessionUpdated(session_id));
 
         for field in ConfigField::SESSION {
-            self.notify(ClientEvent::SessionConfigChanged(session_id, field.key()));
+            self.notify_created(ClientEvent::SessionConfigChanged(session_id, field.key()));
         }
 
         session_id

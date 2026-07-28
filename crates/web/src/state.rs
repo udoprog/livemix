@@ -2911,6 +2911,15 @@ impl Global {
     /// Remove a session. Whoever was in it is moved to the default one.
     #[inline]
     pub(crate) fn remove_session(&self, session_id: SessionId) {
+        // Applied here as it goes, exactly as `remove_port` is: the server's
+        // report is attributed to whoever asked and dropped by them, so without
+        // this the picker the button was pressed in goes on offering a session
+        // that is gone — on that one screen and nowhere else.
+        if self.sessions().borrow_mut().remove(&session_id).is_some() {
+            self.session_presence().borrow_mut().remove(&session_id);
+            self.sessions_changed();
+        }
+
         self.send(
             Message::UpdatingSession,
             api::RemoveSessionRequest { session_id },
@@ -2925,6 +2934,20 @@ impl Global {
         key: ConfigKey,
         value: ConfigValue,
     ) {
+        // See `remove_session`, and `set_port_config` for the same three steps
+        // on a strip. A name reaching every other browser and not the one that
+        // typed it is the third of the three bugs in "Changing something from
+        // the browser": it works everywhere except here.
+        let changed = self
+            .sessions()
+            .borrow_mut()
+            .get_mut(&session_id)
+            .is_some_and(|session| session.set_config(key, &value));
+
+        if changed {
+            self.sessions_changed();
+        }
+
         self.send(
             Message::UpdatingSession,
             api::SetSessionConfigRequest {
@@ -3024,8 +3047,20 @@ impl Global {
         key: &'static str,
         value: ConfigValue,
     ) {
-        if let Some(plugin) = self.plugins().borrow_mut().get_mut(host, plugin_id) {
-            plugin.settings.insert(key.to_owned(), value.clone());
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .map(|plugin| plugin.settings.insert(key.to_owned(), value.clone()))
+            .is_some_and(|previous| previous.as_ref() != Some(&value));
+
+        // The write above is not an announcement. Today the only thing reading a
+        // parameter back is the editor that moved it, which redraws on its own
+        // message — but that is a fact about who happens to be looking, not
+        // about the model, and a second surface drawing the same value would be
+        // the "button does nothing" bug with nothing here to have caused it.
+        if changed {
+            self.plugins_changed(Change::One(host));
         }
 
         self.send(

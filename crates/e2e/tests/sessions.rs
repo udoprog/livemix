@@ -32,6 +32,18 @@ const SESSION_WINDOW: &str = "[data-window='session']";
 /// The one mixer a session that has never been arranged comes up with.
 const MIX_WINDOW: &str = "[data-window='mix:1']";
 
+/// The name field in the session window, and the picker's own reading of the
+/// session being looked through.
+const SESSION_NAME: &str = "[data-test='session-name']";
+const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
+
+/// Removing a session: the press that arms it and the one that means it.
+const SESSION_REMOVE: &str = "[data-test='session-remove']";
+const SESSION_REMOVE_CONFIRM: &str = "[data-test='session-remove-confirm']";
+
+/// Every session on offer in the picker.
+const SESSION_OPTIONS: &str = ".session-option";
+
 #[tokio::test]
 #[tracing::instrument]
 async fn joining_a_session_puts_the_surface_back() -> Result<()> {
@@ -57,6 +69,87 @@ async fn joining_a_session_puts_the_surface_back() -> Result<()> {
         // from before the switch whatever happened to the surface.
         driver.wait_count(SETTINGS_WINDOW, 0).await?;
         driver.wait_count(MIX_WINDOW, 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Livemix names a session, so the browser that asks for one has nothing to put
+/// in its model until it is told — which is the one case a report of a change
+/// comes back to whoever caused it (`SharedState::notify_created`).
+///
+/// Sessions were the one creation still reported attributed, so the requester
+/// dropped it like any other change of its own: the picker went on offering the
+/// sessions it already knew, and the window that opens to name the new one had
+/// no session to draw and came up blank.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_new_session_can_be_named_by_whoever_made_it() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 1).await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+
+        // The window opens aimed at the new session, and can only draw a form
+        // for a session this browser has been told about.
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        let name = driver.find_one_by(SESSION_NAME).await?;
+
+        ensure!(
+            !name.value().await?.is_empty(),
+            "the session window is showing no session at all"
+        );
+
+        // Renaming is an ordinary edit, so its report *is* attributed and is
+        // dropped here — the name reaching every other browser and not this one
+        // is the whole of the third bug in "Changing something from the
+        // browser". The picker is where it shows, being drawn from the model
+        // rather than from the field it was typed into.
+        name.clear().await?;
+        name.send_keys("Broadcast\u{e007}").await?;
+
+        driver
+            .wait_texts(SESSION_SELECT_NAME, ["Broadcast"])
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// A session that has been removed is gone from the picker it was removed in,
+/// not only from everybody else's.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_removed_session_leaves_the_picker_that_removed_it() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 1).await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+
+        // Asking for a session joins it and opens it to be named, so the window
+        // that removes it again is already up.
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        driver.find_one_by(SESSION_REMOVE).await?.click().await?;
+        driver
+            .find_one_by(SESSION_REMOVE_CONFIRM)
+            .await?
+            .click()
+            .await?;
+
+        // Back to the default session, which is where the server puts whoever
+        // was in the one that has gone — and the picker offers it alone.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 1).await?;
 
         Ok(())
     })

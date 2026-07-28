@@ -26,11 +26,12 @@ use crate::l10n::{L10n, args};
 
 /// Stored under the database's `mix` config key.
 ///
-/// Version 2 is the move from one mixer to several. A version 1 payload
-/// described a single surface, which is exactly what one view is, so it is read
-/// as the default view rather than discarded — the arrangement someone had is
-/// the arrangement they get back, now as the first tab.
-const MIX_VERSION: u32 = 2;
+/// Version 2 was the move from one mixer to several; version 3 is every key in
+/// the payload becoming kebab-case, which renames every multi-word field and
+/// takes the version 1 shape with it — a single flat view read out of the same
+/// names. Neither can be read now, and read as-is either would come back as a
+/// mixer showing everything, claiming to be the arrangement that was stored.
+const MIX_VERSION: u32 = 3;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
 /// because a surface small enough not to need paging is the normal case.
@@ -109,6 +110,31 @@ impl Group {
 pub(crate) enum Feeding {
     Bus(BusId),
     Dca(DcaId),
+}
+
+impl Feeding {
+    /// The same tokens a [`StripKey`] uses for the same two strips, because
+    /// this names one of them: the section is showing what feeds *that* bus or
+    /// rides *that* DCA, and a second spelling of a bus id in one payload is a
+    /// second thing to keep in step.
+    fn to_token(self) -> String {
+        match self {
+            Feeding::Bus(id) => StripKey::Bus(id).to_token(),
+            Feeding::Dca(id) => StripKey::Dca(id).to_token(),
+        }
+    }
+
+    /// Anything else answers `None` and the section simply shows the inputs,
+    /// which is what an unrecognized token has to read as: a mixer that refused
+    /// its whole arrangement over one of these would be losing the hidden strips
+    /// to a setting nobody would miss.
+    fn from_token(token: &str) -> Option<Self> {
+        match StripKey::from_token(token)? {
+            StripKey::Bus(id) => Some(Feeding::Bus(id)),
+            StripKey::Dca(id) => Some(Feeding::Dca(id)),
+            StripKey::Port(..) => None,
+        }
+    }
 }
 
 /// Where a dragged strip would land, and so what a release would mean.
@@ -271,7 +297,12 @@ fn shown() -> bool {
 }
 
 /// JSON envelope for one view.
+///
+/// Kebab-case, like the layout beside it and every other key livemix stores.
+/// Declared on the type so a field added later is spelled the same as the ones
+/// around it without anybody having to remember.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct StoredView {
     #[serde(default)]
     name: String,
@@ -287,20 +318,20 @@ struct StoredView {
     page_size: usize,
     #[serde(default)]
     hidden: Vec<String>,
+    /// Which strip this view's inputs section has been given over to, as the
+    /// token in [`Feeding::to_token`]. Absent is the section showing its inputs,
+    /// which is also what a build that has never written this reads.
+    #[serde(default)]
+    feeding: Option<String>,
 }
 
 /// JSON envelope for the whole set.
-///
-/// The version 1 fields sit alongside `views` so that one payload can be read
-/// either way: a stored version 1 is a single view and is read out of the flat
-/// fields, and anything written since is read out of `views`.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct StoredMix {
     version: u32,
     #[serde(default)]
     views: BTreeMap<MixViewId, StoredView>,
-    #[serde(flatten)]
-    legacy: StoredView,
 }
 
 /// Which groups of strips one mixer is showing, which of them it hides, and how
@@ -327,6 +358,16 @@ pub(crate) struct MixConfig {
     /// unlocked they are all drawn anyway, marked, because a strip you cannot
     /// see is one you cannot un-hide.
     pub(crate) hidden: BTreeSet<StripKey>,
+    /// What this view's inputs section has been given over to, when it has been.
+    ///
+    /// Stored with the rest of what the view shows rather than kept as
+    /// interaction state beside the lock and the drag, because it is not a
+    /// gesture: a mixer given over to a bus's sends is being *used* that way for
+    /// as long as that bus is being worked on, and a surface that came back
+    /// showing its inputs instead is a surface that forgot what it was set to.
+    /// The lock is the opposite case — a mode that outlives the session it was
+    /// needed in is a mode nobody remembers turning on.
+    pub(crate) feeding: Option<Feeding>,
 }
 
 impl Default for MixConfig {
@@ -342,6 +383,7 @@ impl Default for MixConfig {
             show_dcas: true,
             page_size: PAGE_ALL,
             hidden: BTreeSet::new(),
+            feeding: None,
         }
     }
 }
@@ -364,6 +406,15 @@ impl MixConfig {
         }
 
         next
+    }
+
+    /// The same view with its inputs section given over to something, or handed
+    /// back to the inputs.
+    pub(crate) fn with_feeding(&self, feeding: Option<Feeding>) -> Self {
+        Self {
+            feeding,
+            ..self.clone()
+        }
     }
 
     /// How many strips fit on one page of a group of `total`, and how many
@@ -414,6 +465,7 @@ impl MixConfig {
             show_dcas: self.show_dcas,
             page_size: self.page_size,
             hidden: self.hidden.iter().map(|k| k.to_token()).collect(),
+            feeding: self.feeding.map(|feeding| feeding.to_token()),
         }
     }
 
@@ -430,6 +482,7 @@ impl MixConfig {
                 .iter()
                 .filter_map(|t| StripKey::from_token(t))
                 .collect(),
+            feeding: stored.feeding.as_deref().and_then(Feeding::from_token),
         }
     }
 }
@@ -500,14 +553,6 @@ impl MixConfigs {
     pub(crate) fn decode(payload: &str) -> Option<Self> {
         let stored: StoredMix = serde_json::from_str(payload).ok()?;
 
-        // A single surface is one view, so an arrangement made before there
-        // were tabs comes back as the tab it always was.
-        if stored.version == 1 {
-            return Some(Self {
-                views: BTreeMap::from([(FIRST_VIEW, MixConfig::from_stored(stored.legacy))]),
-            });
-        }
-
         if stored.version != MIX_VERSION {
             return None;
         }
@@ -531,14 +576,13 @@ impl MixConfigs {
                 .iter()
                 .map(|(&id, view)| (id, view.to_stored()))
                 .collect(),
-            legacy: MixConfig::default().to_stored(),
         })
     }
 }
 
-/// The mixers' view state as everyone else sees it: every view's settings,
-/// which of them are unlocked, what each is showing where its inputs go, what a
-/// drag is carrying, and the ways of changing any of them.
+/// The mixers' view state as everyone else sees it: every view's settings —
+/// which includes what each is showing where its inputs go — which of them are
+/// unlocked, what a drag is carrying, and the ways of changing any of them.
 ///
 /// Everything here that is not a stored setting is *transient interaction
 /// state*, and it is here rather than inside the mixer because the strips are
@@ -554,10 +598,6 @@ pub(crate) struct MixView {
     /// that mixer's own arrangement, and two mixers can be on screen at once —
     /// one unlocked to be rearranged beside another being mixed on.
     editing: Rc<BTreeSet<MixViewId>>,
-    /// What each mixer's inputs section has been given over to. By mixer for
-    /// exactly the reason `editing` is: the press is on one surface, and the
-    /// section it takes over is that surface's own.
-    feeding: Rc<BTreeMap<MixViewId, Feeding>>,
     /// The strip being dragged, and where it would land.
     ///
     /// One of them for every mixer rather than one each, because there is one
@@ -567,7 +607,6 @@ pub(crate) struct MixView {
     drag: Option<Drag>,
     set_configs: Callback<MixConfigs>,
     set_editing: Callback<(MixViewId, bool)>,
-    set_feeding: Callback<(MixViewId, Option<Feeding>)>,
     set_drag: Callback<Option<Drag>>,
 }
 
@@ -575,21 +614,17 @@ impl MixView {
     pub(crate) fn new(
         configs: Rc<MixConfigs>,
         editing: Rc<BTreeSet<MixViewId>>,
-        feeding: Rc<BTreeMap<MixViewId, Feeding>>,
         drag: Option<Drag>,
         set_configs: Callback<MixConfigs>,
         set_editing: Callback<(MixViewId, bool)>,
-        set_feeding: Callback<(MixViewId, Option<Feeding>)>,
         set_drag: Callback<Option<Drag>>,
     ) -> Self {
         Self {
             configs,
             editing,
-            feeding,
             drag,
             set_configs,
             set_editing,
-            set_feeding,
             set_drag,
         }
     }
@@ -658,7 +693,7 @@ impl MixView {
     /// What one mixer's inputs section is showing in place of its inputs.
     #[inline]
     pub(crate) fn feeding(&self, id: MixViewId) -> Option<Feeding> {
-        self.feeding.get(&id).copied()
+        self.configs.get(id).feeding
     }
 
     /// Give one mixer's inputs section over to a bus's sends or a DCA's
@@ -670,7 +705,7 @@ impl MixView {
     #[inline]
     pub(crate) fn toggle_feeding(&self, id: MixViewId, feeding: Feeding) {
         let next = (self.feeding(id) != Some(feeding)).then_some(feeding);
-        self.set_feeding.emit((id, next));
+        self.set_config(id, self.configs.get(id).with_feeding(next));
     }
 
     /// The strip a drag has picked up, if any.
@@ -763,17 +798,15 @@ impl MixView {
     /// Forget a mixer's arrangement. The window is closed by whoever owns the
     /// layout; this is only the settings going with it.
     ///
-    /// Its lock and its sends go the same way. An id is never handed out twice,
-    /// so a left behind one could not be inherited by the next mixer opened —
-    /// but each of those says something about a mixer, and one naming a mixer
-    /// that is not there is a statement about nothing.
+    /// What the section was given over to goes with the rest of the view, since
+    /// it is part of it. The lock has to be said separately, being the one thing
+    /// about a mixer that is not stored: an id is never handed out twice, so a
+    /// left behind one could not be inherited by the next mixer opened — but it
+    /// says something about a mixer, and one naming a mixer that is not there is
+    /// a statement about nothing.
     pub(crate) fn remove_view(&self, id: MixViewId) {
         self.set_configs.emit(self.configs.without(id));
         self.set_editing(id, false);
-
-        if self.feeding(id).is_some() {
-            self.set_feeding.emit((id, None));
-        }
     }
 
     #[inline]
@@ -879,25 +912,63 @@ mod tests {
         assert_eq!(MixConfigs::decode("{\"version\":999}"), None);
     }
 
-    /// An arrangement made when there was one mixer is that mixer, so it comes
-    /// back as the first tab rather than being thrown away for a default.
+    /// Every key is kebab-case, which is the one thing about the payload that
+    /// cannot be seen from the types: `serde` spells these, and a field added
+    /// without the rename on the container goes out in Rust's spelling and is
+    /// read back by nothing.
     #[test]
-    fn a_single_surface_is_read_as_the_default_view() {
-        let payload = r#"{"version":1,"show_inputs":false,"show_buses":true,"page_size":4}"#;
-        let read = MixConfigs::decode(payload).expect("decodes");
+    fn a_stored_view_spells_its_keys_in_kebab_case() {
+        let payload = MixConfigs::default()
+            .with(
+                FIRST_VIEW,
+                MixConfig {
+                    show_inputs: false,
+                    page_size: 8,
+                    feeding: Some(super::Feeding::Bus(api::BusId::new(3))),
+                    ..MixConfig::default()
+                },
+            )
+            .encode()
+            .expect("encodes");
 
-        assert_eq!(read.ids(), vec![FIRST_VIEW]);
-        assert_eq!(
-            read.get(FIRST_VIEW),
-            MixConfig {
-                show_inputs: false,
-                show_outputs: true,
-                show_buses: true,
-                show_dcas: true,
-                page_size: 4,
-                ..MixConfig::default()
-            }
+        for key in [
+            "show-inputs",
+            "show-outputs",
+            "show-buses",
+            "show-dcas",
+            "page-size",
+        ] {
+            assert!(payload.contains(&format!("\"{key}\"")), "missing {key}");
+        }
+
+        assert!(
+            !payload.contains('_'),
+            "a key is still spelled with one: {payload}"
         );
+    }
+
+    /// What a mixer's inputs section has been given over to is part of what that
+    /// view *shows*, so it is stored with the rest of it: a surface that came
+    /// back showing its inputs is a surface that forgot what it was set to.
+    #[test]
+    fn send_to_fader_survives_the_round_trip() {
+        for feeding in [
+            super::Feeding::Bus(api::BusId::new(3)),
+            super::Feeding::Dca(api::DcaId::new(9)),
+        ] {
+            let configs = MixConfigs::default().with(
+                FIRST_VIEW,
+                MixConfig {
+                    feeding: Some(feeding),
+                    ..MixConfig::default()
+                },
+            );
+
+            let payload = configs.encode().expect("encodes");
+            let read = MixConfigs::decode(&payload).expect("decodes");
+
+            assert_eq!(read.get(FIRST_VIEW).feeding, Some(feeding));
+        }
     }
 
     /// No mixer is special. The first can be closed like any other, and a
@@ -911,7 +982,7 @@ mod tests {
         assert_eq!(configs.without(2).ids(), vec![FIRST_VIEW]);
         assert!(configs.without(FIRST_VIEW).without(2).ids().is_empty());
 
-        let payload = r#"{"version":2,"views":{"5":{}}}"#;
+        let payload = r#"{"version":3,"views":{"5":{}}}"#;
         let read = MixConfigs::decode(payload).expect("decodes");
         assert_eq!(read.ids(), vec![5]);
     }

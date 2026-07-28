@@ -9,7 +9,7 @@ mod state;
 mod ui;
 mod wheel;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{BusId, Direction, PortId, SessionId};
@@ -28,8 +28,8 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, Drag, FIRST_VIEW, Feeding, Load, MeterConfig, MixConfigs,
-    MixView, MixViewId,
+    Band, ClockStatus, ConfigTarget, Drag, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView,
+    MixViewId,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -60,9 +60,6 @@ enum Msg {
     SetMixConfig(MixConfigs),
     /// Unlock or lock one mixer for rearranging.
     SetEditing(MixViewId, bool),
-    /// Give one mixer's inputs section over to a bus's sends or a DCA's
-    /// assignments, or hand it back to the inputs.
-    SetFeeding(MixViewId, Option<Feeding>),
     /// A strip was picked up somewhere on the surface, aimed at a new place, or
     /// let go of. Here for the reason [`Msg::SetCarried`] is: a drop lands on a
     /// strip that knows nothing about the one being dropped onto it.
@@ -277,11 +274,6 @@ struct App {
     /// By mixer, because the pencil is in one mixer's titlebar and what it
     /// guards is that mixer's own arrangement.
     editing: Rc<BTreeSet<MixViewId>>,
-    /// What each mixer's inputs section has been given over to, when it has
-    /// been. Transient like `editing`, by mixer for the same reason, and here
-    /// rather than in the mixer because it is the *strips* that read it: a
-    /// strip's link button is the answer to whatever the section is showing.
-    feeding: Rc<BTreeMap<MixViewId, Feeding>>,
     /// The strip a drag has picked up, and where it would land. Here for the
     /// reason `carried` is: a drop lands on the destination, and nothing the
     /// destination holds says what was picked up. Never persisted — it is a
@@ -441,7 +433,6 @@ impl Component for App {
             solo: api::SoloConfig::default(),
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
-            feeding: Rc::new(BTreeMap::new()),
             drag: None,
             session: session::load(),
         }
@@ -1010,10 +1001,10 @@ impl Component for App {
                         // A lock names a view, and a view id only means anything
                         // within the session that numbered it — kept, it would
                         // arm whichever mixer of the new session happened to
-                        // take the same number. What a section is showing names
-                        // one the same way, and goes for the same reason.
+                        // take the same number. It is the one thing about a
+                        // mixer that is not stored, so it is the one thing this
+                        // has to say; the rest went with the settings above.
                         self.editing = Rc::new(BTreeSet::new());
-                        self.feeding = Rc::new(BTreeMap::new());
 
                         self.session = session_id;
                         session::store(session_id);
@@ -1417,20 +1408,6 @@ impl Component for App {
 
                 true
             }
-            Msg::SetFeeding(view, feeding) => {
-                if self.feeding.get(&view).copied() == feeding {
-                    return false;
-                }
-
-                let showing = Rc::make_mut(&mut self.feeding);
-
-                match feeding {
-                    Some(feeding) => showing.insert(view, feeding),
-                    None => showing.remove(&view),
-                };
-
-                true
-            }
             Msg::SetDrag(drag) => {
                 if self.drag == drag {
                     return false;
@@ -1472,13 +1449,10 @@ impl Component for App {
         let mix_view = MixView::new(
             self.mix.clone(),
             self.editing.clone(),
-            self.feeding.clone(),
             self.drag,
             ctx.link().callback(Msg::SetMixConfig),
             ctx.link()
                 .callback(|(view, editing)| Msg::SetEditing(view, editing)),
-            ctx.link()
-                .callback(|(view, feeding)| Msg::SetFeeding(view, feeding)),
             ctx.link().callback(Msg::SetDrag),
         );
 

@@ -51,6 +51,18 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
+    /// The link this window opens onto: whatever it was last left looking at.
+    ///
+    /// A starting point rather than a controlled value — which link is being
+    /// looked at is the window's own business while it is up — but every change
+    /// is reported through `onselect`, so what the window decides is what comes
+    /// back the next time it opens. The same arrangement an effects window uses
+    /// for the slot it is editing.
+    #[prop_or_default]
+    pub(crate) focus: Option<(ChainHost, PluginId)>,
+    /// Reports the link now being looked at, so the layout can remember it.
+    #[prop_or_default]
+    pub(crate) onselect: Callback<Option<(ChainHost, PluginId)>>,
 }
 
 pub(crate) struct Sidechains {
@@ -94,15 +106,21 @@ impl Component for Sidechains {
             _plugins,
             l10n,
             _l10n_handle,
-            selected: None,
+            selected: ctx.props().focus,
         }
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        ctx.props().ready != old.ready
+        // A new aim is adopted; the one this window reported itself is already
+        // what it is showing, so it arrives equal and changes nothing.
+        if ctx.props().focus != old.focus {
+            self.selected = ctx.props().focus;
+        }
+
+        ctx.props().ready != old.ready || ctx.props().focus != old.focus
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
@@ -121,11 +139,11 @@ impl Component for Sidechains {
                 };
 
                 self.global.set_plugin_sidechain(host, plugin, sidechain);
-                self.selected = sidechain.is_keyed().then_some((host, plugin));
+                self.select(ctx, sidechain.is_keyed().then_some((host, plugin)));
                 true
             }
             Msg::Select(selected) => {
-                self.selected = selected;
+                self.select(ctx, selected);
                 true
             }
             Msg::SetTap(host, plugin, insertion) => {
@@ -274,6 +292,20 @@ impl Component for Sidechains {
 }
 
 impl Sidechains {
+    /// Look at one link, and say so, so that the layout remembers which one.
+    ///
+    /// Said on every change rather than only on a press: ticking a cell selects
+    /// the link it made, and a window that reported only half of what it does
+    /// would come back showing something nobody chose.
+    fn select(&mut self, ctx: &Context<Self>, selected: Option<(ChainHost, PluginId)>) {
+        if self.selected == selected {
+            return;
+        }
+
+        self.selected = selected;
+        ctx.props().onselect.emit(selected);
+    }
+
     /// The link one detector currently has, or [`Sidechain::NONE`].
     fn link_of(&self, host: ChainHost, plugin: PluginId) -> Sidechain {
         self.global

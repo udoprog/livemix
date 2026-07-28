@@ -33,7 +33,12 @@ const SPAN: f32 = 1000.0;
 const METERS_VERSION: u32 = 1;
 
 /// JSON envelope for [`MeterConfig`].
+///
+/// Kebab-case like every other key livemix stores. Nothing here is spelled with
+/// two words yet, and the point of saying it on the type is that the first field
+/// that is does not have to be noticed.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct StoredMeters {
     version: u32,
     #[serde(default)]

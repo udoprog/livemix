@@ -298,6 +298,7 @@ impl SessionConfig {
                         class="btn btn-danger"
                         onclick={onconfirm}
                         title={self.l10n.text("confirm")}
+                        data-test="session-remove-confirm"
                     >
                         <span class="icon trash" />
                     </span>

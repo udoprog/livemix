@@ -326,7 +326,11 @@ const LAYOUT_SCOPE: api::ConfigScope = api::ConfigScope::Session;
 /// always on screen and so was never recorded as open; a layout from then lists
 /// no mixer at all, and read as-is it would come back with an empty workspace
 /// rather than with the surface it was left showing.
-const LAYOUT_VERSION: u32 = 4;
+/// Version 5 is every key in the payload becoming kebab-case, which every
+/// multi-word field renames. Read as-is, an older payload has none of them and
+/// each falls back to its default — a surface that came up in the shipped
+/// arrangement while claiming to be the one that was stored.
+const LAYOUT_VERSION: u32 = 5;
 
 /// What a press is asking of a window.
 ///
@@ -940,7 +944,13 @@ impl Default for WinUi {
 }
 
 /// JSON envelope stored under the database's `layout` config key.
+///
+/// Kebab-case, like every key livemix stores and every enum already spelled that
+/// way here. Declared on the type rather than field by field so that a field
+/// added later is spelled the same as the ones beside it without anybody having
+/// to remember.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct StoredLayout {
     version: u32,
     #[serde(default)]
@@ -976,6 +986,10 @@ struct StoredLayout {
     /// what it was showing. A plain identifier, since a session is named by one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_target: Option<String>,
+    /// The sidechain link the keying window is showing the settings of. Beside
+    /// the other two for the same reason: there is one of that window as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidechain_target: Option<StoredSidechainTarget>,
     windows: Vec<StoredWindow>,
 }
 
@@ -1027,6 +1041,56 @@ impl StoredConfigTarget {
     }
 }
 
+/// The keying window's aim, as stored: one detector, named by the strip it runs
+/// on and its own identifier.
+///
+/// Shaped like [`StoredConfigTarget`] rather than as one string, for the reason
+/// that one is: a detector is named by what hosts it, and the host is a strip of
+/// one kind or the other.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum StoredSidechainTarget {
+    Port { port: String, plugin: String },
+    Bus { bus: String, plugin: String },
+}
+
+impl StoredSidechainTarget {
+    fn from_target((host, plugin): (ChainHost, PluginId)) -> Self {
+        let plugin = plugin.to_string();
+
+        match host {
+            ChainHost::Port { id } => Self::Port {
+                port: id.to_string(),
+                plugin,
+            },
+            ChainHost::Bus { id } => Self::Bus {
+                bus: id.to_string(),
+                plugin,
+            },
+        }
+    }
+
+    /// An identifier that no longer parses is dropped, exactly as
+    /// [`StoredConfigTarget::into_target`] drops one: the window then shows the
+    /// grid with nothing selected beneath it, which is how it opens anyway.
+    fn into_target(self) -> Option<(ChainHost, PluginId)> {
+        Some(match self {
+            Self::Port { port, plugin } => (
+                ChainHost::Port {
+                    id: port.parse().ok()?,
+                },
+                plugin.parse().ok()?,
+            ),
+            Self::Bus { bus, plugin } => (
+                ChainHost::Bus {
+                    id: bus.parse().ok()?,
+                },
+                plugin.parse().ok()?,
+            ),
+        })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum StoredWindowKind {
@@ -1052,6 +1116,7 @@ enum StoredWindowKind {
 /// filter is: the window is identified by what it shows, and it can be narrowed
 /// on either side of the matrix as well as to a bus.
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct StoredFilter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<String>,
@@ -1083,6 +1148,7 @@ impl StoredFilter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct StoredWindow {
     kind: StoredWindowKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1276,6 +1342,7 @@ struct DecodedLayout {
     settings_tab: SettingsTab,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
+    sidechain_target: Option<(ChainHost, PluginId)>,
 }
 
 impl Default for DecodedLayout {
@@ -1293,6 +1360,7 @@ impl Default for DecodedLayout {
             settings_tab: SettingsTab::default(),
             config_target: None,
             session_target: None,
+            sidechain_target: None,
         }
     }
 }
@@ -1597,6 +1665,9 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
         session_target: layout
             .session_target
             .and_then(|id| id.parse::<SessionId>().ok()),
+        sidechain_target: layout
+            .sidechain_target
+            .and_then(StoredSidechainTarget::into_target),
     })
 }
 
@@ -1610,6 +1681,7 @@ fn encode_layout(
     settings_tab: SettingsTab,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
+    sidechain_target: Option<(ChainHost, PluginId)>,
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
@@ -1637,6 +1709,7 @@ fn encode_layout(
         settings_tab,
         config_target: config_target.map(StoredConfigTarget::from_target),
         session_target: session_target.map(|id| id.to_string()),
+        sidechain_target: sidechain_target.map(StoredSidechainTarget::from_target),
         windows: entries
             .into_iter()
             .map(|(id, ui)| {
@@ -1801,6 +1874,8 @@ pub(crate) enum Msg {
     SetSettingsTab(SettingsTab),
     /// Remember which effect a host's plugin window is editing.
     SelectPlugin(ChainHost, Option<PluginId>),
+    /// Remember which sidechain link the keying window is showing.
+    SelectSidechain(Option<(ChainHost, PluginId)>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
     Retarget(WindowId, WindowId),
     /// Any press this manager makes on a window, forwarded as-is.
@@ -1937,6 +2012,11 @@ pub(crate) struct WindowManager {
     /// Which session the one session window is naming, stored for the reason
     /// `config_target` is.
     session_target: Option<SessionId>,
+    /// Which sidechain link the one keying window is showing beneath its grid,
+    /// stored for the reason the other two are. It is chosen inside that window
+    /// rather than by a press elsewhere, so it arrives back here through a
+    /// callback, exactly as an effects window reports which slot it is editing.
+    sidechain_target: Option<(ChainHost, PluginId)>,
     /// Whether the edit window is asking whether to delete what it is aimed at.
     /// Never stored: a question in flight is not part of an arrangement.
     confirm_remove: bool,
@@ -2270,6 +2350,7 @@ impl WindowManager {
         self.settings_tab = layout.settings_tab;
         self.config_target = layout.config_target;
         self.session_target = layout.session_target;
+        self.sidechain_target = layout.sidechain_target;
         self.open_windows.set_open(layout.open);
     }
 
@@ -2330,6 +2411,7 @@ impl WindowManager {
             self.settings_tab,
             self.config_target,
             self.session_target,
+            self.sidechain_target,
         ) {
             Ok(payload) => payload,
             Err(error) => {
@@ -2363,7 +2445,11 @@ impl WindowManager {
                 />
             },
             WindowId::Sidechains => html! {
-                <SidechainsWindow ready={ctx.props().ready} />
+                <SidechainsWindow
+                    ready={ctx.props().ready}
+                    focus={self.sidechain_target}
+                    onselect={link.callback(Msg::SelectSidechain)}
+                />
             },
             WindowId::Routing(filter) => html! {
                 <Routing
@@ -3055,6 +3141,7 @@ impl Component for WindowManager {
             settings_tab: SettingsTab::default(),
             config_target: None,
             session_target: None,
+            sidechain_target: None,
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             viewport_listener: None,
@@ -3399,6 +3486,17 @@ impl Component for WindowManager {
                 }
 
                 ui.selected = plugin;
+                self.persist_layout();
+                true
+            }
+            // A layout field rather than one on the window, unlike the effect
+            // above: there is one keying window, so there is one answer.
+            Msg::SelectSidechain(target) => {
+                if self.sidechain_target == target {
+                    return false;
+                }
+
+                self.sidechain_target = target;
                 self.persist_layout();
                 true
             }
@@ -4166,6 +4264,7 @@ mod tests {
             SettingsTab::default(),
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -4212,6 +4311,7 @@ mod tests {
             SettingsTab::Graph,
             None,
             None,
+            None,
         )
         .unwrap();
         let decoded = decode_layout(&payload).unwrap();
@@ -4241,6 +4341,7 @@ mod tests {
             SettingsTab::default(),
             Some(target),
             None,
+            None,
         )
         .unwrap();
 
@@ -4266,6 +4367,7 @@ mod tests {
             SettingsTab::default(),
             None,
             Some(session_id),
+            None,
         )
         .unwrap();
 
@@ -4273,6 +4375,39 @@ mod tests {
 
         assert_eq!(decoded.session_target, Some(session_id));
         assert!(decoded.open.contains(&WindowId::Session));
+    }
+
+    /// And for the keying window, which is the third of the singletons and is
+    /// aimed from inside itself rather than by a press elsewhere. Which link its
+    /// settings are showing is a thing to come back to — a detector is set up
+    /// against the strip keying it, which is not one sitting.
+    #[test]
+    fn layout_roundtrips_which_sidechain_link_is_being_looked_at() {
+        for host in [
+            ChainHost::Port { id: PortId::new(4) },
+            ChainHost::Bus { id: BusId::new(9) },
+        ] {
+            let target = (host, PluginId::new(21));
+
+            let payload = encode_layout(
+                &HashMap::new(),
+                &BTreeSet::from([WindowId::Sidechains]),
+                Attack::default(),
+                Release::default(),
+                DspView::default(),
+                [super::DEFAULT_DOCK_PERCENT; 2],
+                SettingsTab::default(),
+                None,
+                None,
+                Some(target),
+            )
+            .unwrap();
+
+            let decoded = decode_layout(&payload).unwrap();
+
+            assert_eq!(decoded.sidechain_target, Some(target));
+            assert!(decoded.open.contains(&WindowId::Sidechains));
+        }
     }
 
     /// Which dock a window is in, an explicit docked height, and a size that was
@@ -4301,6 +4436,7 @@ mod tests {
             SettingsTab::default(),
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -4320,6 +4456,7 @@ mod tests {
             DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
             None,
             None,
         )
@@ -4357,6 +4494,7 @@ mod tests {
             SettingsTab::default(),
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -4388,6 +4526,7 @@ mod tests {
             DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
+            None,
             None,
             None,
         )
@@ -4455,6 +4594,7 @@ mod tests {
             SettingsTab::default(),
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -4466,7 +4606,7 @@ mod tests {
     /// moves the surface beside it.
     #[test]
     fn layouts_without_the_extras_use_the_defaults_for_everything_they_omit() {
-        let decoded = decode_layout(r#"{"version":4,"windows":[]}"#).unwrap();
+        let decoded = decode_layout(r#"{"version":5,"windows":[]}"#).unwrap();
 
         assert_eq!(decoded.rta_attack, Attack::Fast);
         assert_eq!(decoded.rta_release, Release::Slow);
@@ -4494,6 +4634,47 @@ mod tests {
         // Version 3 never recorded a mixer as open, so read as a version 4 it
         // is a workspace with no surface in it at all.
         assert!(decode_layout(r#"{"version":3,"windows":[]}"#).is_none());
+        // Version 4 spelled every key in snake_case, so read as a version 5
+        // every one of them is missing and falls back to its default.
+        assert!(decode_layout(r#"{"version":4,"windows":[],"rta_release":"fast"}"#).is_none());
+    }
+
+    /// Every key in the payload is kebab-case, which is the one thing about it
+    /// that cannot be seen from the types: `serde` is spelling these, and a
+    /// field added without the rename on the container would go out in Rust's
+    /// spelling and be read back by nothing.
+    #[test]
+    fn a_stored_layout_spells_its_keys_in_kebab_case() {
+        let payload = encode_layout(
+            &HashMap::from([(WindowId::Settings, WindowId::Settings.default_ui())]),
+            &BTreeSet::from([WindowId::Settings]),
+            Attack::Medium,
+            Release::Medium,
+            DspView::default(),
+            [30.0, 40.0],
+            SettingsTab::Graph,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        for key in [
+            "rta-attack",
+            "rta-release",
+            "dsp-view",
+            "left-dock-percent",
+            "right-dock-percent",
+            "settings-tab",
+            "dock-order",
+        ] {
+            assert!(payload.contains(&format!("\"{key}\"")), "missing {key}");
+        }
+
+        assert!(
+            !payload.contains('_'),
+            "a key is still spelled with one: {payload}"
+        );
     }
 
     /// Each side dock has its own handle on the edge it shares with the centre,

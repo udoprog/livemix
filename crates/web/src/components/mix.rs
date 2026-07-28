@@ -265,37 +265,41 @@ impl Component for Mix {
             // which bus it is showing, so what changed is legible without
             // hunting for what moved. Not paged: the sends are the routes that
             // exist rather than a run that grows, and a page control here would
-            // be paging something the inputs beside it are not.
-            if direction == Direction::Input
-                && let Some(feeding) = feeding
-            {
-                // The section is standing in for the inputs, so it wears the
-                // icon of whatever it has been given over to rather than the
-                // one the inputs would have had.
-                let (title, icon, strips) = match feeding {
+            // be paging something the inputs beside it are not. It stands in for
+            // the inputs, so it wears the icon of whatever it has been given
+            // over to rather than the one the inputs would have had.
+            //
+            // A strip that is no longer there answers `None` and the section
+            // goes back to being the inputs, rather than the inputs section
+            // disappearing along with the bus somebody removed: what it was
+            // given over to is stored, so it outlives the thing it names.
+            let given_over = feeding.filter(|_| direction == Direction::Input).and_then(
+                |feeding| match feeding {
                     Feeding::Bus(bus_id) => {
                         let bus = buses.get(&bus_id)?;
 
-                        (
+                        Some((
                             self.l10n
                                 .msg("mix-group-sends", &args([("bus", bus.name.as_str())])),
                             Group::Buses.icon(),
                             self.send_strips(ctx, bus),
-                        )
+                        ))
                     }
                     Feeding::Dca(dca_id) => {
                         let dcas = self.global.dcas().borrow();
                         let dca = dcas.get(&dca_id)?;
 
-                        (
+                        Some((
                             self.l10n
                                 .msg("mix-group-rides", &args([("dca", dca.name.as_str())])),
                             Group::Dcas.icon(),
                             self.ride_strips(ctx, dca),
-                        )
+                        ))
                     }
-                };
+                },
+            );
 
+            if let Some((title, icon, strips)) = given_over {
                 return Some(html! {
                     <group>
                         <h4 class="group-title">

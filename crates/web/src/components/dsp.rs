@@ -114,6 +114,7 @@ const SPANS: [(u64, &str); 5] = [
 /// Exported as `DspView`: `View` says nothing on its own in a layout that also
 /// remembers window geometry and which page the settings are on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) struct View {
     /// Published windows across the whole chart, divided into [`COLUMNS`].
     pub(crate) span: u64,

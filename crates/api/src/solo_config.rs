@@ -128,7 +128,16 @@ impl SoloRouting {
 /// Every optional field is absent from a payload written before it existed, and
 /// reads back as the behaviour livemix already had rather than as `false` or
 /// `0.0` — see the tests at the bottom of this file, one per field.
+///
+/// Kebab-case, like every other key livemix stores, and declared on the type so
+/// that a field added later is spelled like the ones beside it. This is the one
+/// envelope where renaming keys did *not* come with a version bump: the version
+/// is what says a payload cannot be read at all, and these three fields already
+/// read as livemix's own behaviour when they are absent, so an older payload
+/// gives up its dim, its cue trim and its mute rule and keeps everything else —
+/// which is the same thing a payload from before they existed does.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct Stored {
     version: u32,
     #[serde(default)]
@@ -403,7 +412,7 @@ mod tests {
     #[test]
     fn a_setting_outside_the_range_is_clamped() {
         let wild =
-            format!(r#"{{"version":{VERSION},"dim_db":36.0,"level_db":-400.0,"mode":"cue"}}"#);
+            format!(r#"{{"version":{VERSION},"dim-db":36.0,"level-db":-400.0,"mode":"cue"}}"#);
         let read = SoloConfig::decode(&wild).unwrap();
 
         assert_eq!(read.dim_db, SoloConfig::MAX_DIM_DB);
