@@ -1359,7 +1359,7 @@ impl Processor {
             self.report_diag = false;
             self.publish_timings = true;
 
-            self.health.accumulate(&self.window);
+            self.health.merge(&self.window);
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 tracing::debug!(

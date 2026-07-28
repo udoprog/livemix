@@ -841,12 +841,20 @@ async fn handler(
 
         // The whole history, once. Every client gets the same hour — including
         // the part restored from the last run — so a browser opened just now and
-        // one that has been up all day draw the same chart. After this each
-        // client appends the per-second window it is already being sent, because
-        // restating an hour once a second to say that one second has passed is
-        // the same hundred kilobytes over and over.
+        // one that has been up all day draw the same chart. After this only the
+        // windows pushed since go out, because restating an hour once a second
+        // to say that one second has passed is the same hundred kilobytes over
+        // and over.
+        //
+        // Where the history ends is read with it, under the one lock, so a
+        // window pushed between handing it over and noting where it stopped is
+        // neither sent twice nor missed.
+        let (first, history) = client.shared().timings_history();
+        let mut timings_seq = first + history.len() as u64;
+
         server.broadcast(api::StateEvent::TimingsHistory(api::TimingsHistoryEvent {
-            samples: client.shared().timings_history(),
+            first,
+            samples: history,
         }))?;
 
         server.broadcast(api::StateEvent::Started)?;
@@ -870,15 +878,26 @@ async fn handler(
                         count: t.count,
                         min: t.min,
                         max: t.max,
-                        health: api::HealthEvent {
-                            input_xruns: t.health.input_xruns,
-                            output_xruns: t.health.output_xruns,
-                            input_size_mismatch: t.health.input_size_mismatch,
-                            output_size_mismatch: t.health.output_size_mismatch,
-                            output_stalled: t.health.output_stalled,
-                            output_inactive: t.health.output_inactive,
-                        },
+                        health: t.health,
                     }))?;
+
+                    // What the history has actually grown by, asked for by
+                    // sequence rather than taken from the reading above. This
+                    // tick and the audio thread's are two one-second clocks that
+                    // drift against each other, so a client appending whatever
+                    // the live reading happened to be stored some windows twice
+                    // and missed others — harmless while a window was only cycle
+                    // times, and a lie now that each one carries the glitches
+                    // counted under it. Usually one window, and nothing is sent
+                    // when there is nothing new.
+                    let (first, windows) = client.shared().timings_since(timings_seq);
+                    timings_seq = first + windows.len() as u64;
+
+                    if !windows.is_empty() {
+                        server.broadcast(api::StateEvent::TimingsWindows(
+                            api::TimingsWindowsEvent { first, samples: windows },
+                        ))?;
+                    }
 
                     // Polled on the same tick rather than pushed from the audio
                     // thread: a quantum change is rare, and a client that hears
@@ -1524,22 +1543,6 @@ impl ws::Handler for MyHandler {
                     }
                 }
 
-                outgoing.write(api::Empty);
-            }
-            api::Request::ClearHealth => {
-                // Read for its side effect of validating the body: there is one
-                // set of counters and they are cleared whole, so there is no
-                // field to bind.
-                if incoming.read::<api::ClearHealthRequest>().is_none() {
-                    return Ok(());
-                }
-
-                // Nothing is broadcast here. The counters ride the timings tick
-                // in `run`, which restates them to every socket a second at a
-                // time — including this one — so a clear reaches the other
-                // browsers and the tray by the door every other reading about
-                // the DSP comes through.
-                shared.clear_health();
                 outgoing.write(api::Empty);
             }
             api::Request::AddGraphLink => {

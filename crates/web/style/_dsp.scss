@@ -106,8 +106,12 @@
     top: $padding-xs;
 }
 
+// The foot of the cycle-time scale, which is the top of the glitch lane rather
+// than the bottom of the box. `--dsp-gutter` is set by the component from the
+// same constant the drawing uses, so the label and the rule it marks cannot
+// drift apart.
 .dsp-chart-label-bottom {
-    bottom: $padding-xs;
+    bottom: calc(var(--dsp-gutter, 0%) + #{$padding-xs});
 }
 
 // The last windows measured, one column each and the newest at the right.
@@ -124,6 +128,40 @@
     // A column is drawn past the top when a cycle overruns the scale; the plot
     // is what cuts it off, exactly as it is on the analyzer.
     overflow: hidden;
+    // The gesture the plot offers, said by the pointer before anything is
+    // pressed: this is a surface to drag a region out of.
+    cursor: crosshair;
+    // A drag that selected the panel's text as it went would leave the window
+    // highlighted behind the band.
+    user-select: none;
+    touch-action: none;
+
+    // While a band is being pulled out, what the pointer is doing is setting its
+    // two edges rather than picking a point.
+    &.dragging {
+        cursor: ew-resize;
+    }
+}
+
+// The column under the pointer. Behind the bars — a wash the reading sits on,
+// not a box drawn over it.
+.dsp-chart-hover {
+    fill: $light-text-color;
+    opacity: 0.08;
+    // It moves with the pointer, so it must never be what the pointer lands on.
+    pointer-events: none;
+}
+
+// The band being dragged out. Over everything, because it is the only thing on
+// the plot that is not a reading: it says what is about to be looked at.
+.dsp-chart-selection {
+    fill: color.scale($link-color, $alpha: -80%);
+    stroke: $link-color;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    // The band belongs to the hand, and the hand is over the plot: letting it
+    // take the pointer would break the drag that is drawing it.
+    pointer-events: none;
 }
 
 // The tint a column takes from its own worst cycle, so a run of them reads the
@@ -167,6 +205,24 @@
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;
+}
+
+// Where the cycle times stand, and under it the lane the glitches are counted
+// in. Quiet, because it is a division of the plot rather than a reading: what
+// is drawn either side of it is what is read.
+.dsp-chart-floor {
+    stroke: $plot-grid-color;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+// A column's dropped cycles, in the lane along the bottom. Red and solid, with
+// nothing else in the lane to be confused with: a bar here at all means audio
+// that never arrived, and that is a different kind of fact from every other
+// mark on this plot — which is exactly why it has a lane and not a height on
+// the cycle-time scale.
+.dsp-chart-glitch {
+    fill: $danger-color;
 }
 
 // The glitch count beside the toolbar's DSP icon. Present only when something

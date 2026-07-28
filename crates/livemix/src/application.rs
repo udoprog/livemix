@@ -147,7 +147,9 @@ where
             match db.load_cache(api::ConfigField::Timings).await {
                 Ok(Some(value)) => match value.as_blob() {
                     Some(bytes) => match api::TimingsHistoryEvent::from_storage(bytes) {
-                        Ok(history) => shared.shared().restore_timings_history(history.samples),
+                        Ok(history) => shared
+                            .shared()
+                            .restore_timings_history(history.first, history.samples),
                         Err(error) => {
                             tracing::warn!("Discarding unreadable timing history: {error}");
                         }
@@ -290,9 +292,8 @@ where
             // second for an hour is a hundred kilobytes of write amplification to
             // save a diagnostic — and a history lost to a crash is a history
             // lost, not a mixer that has forgotten a setting.
-            let history = api::TimingsHistoryEvent {
-                samples: client.shared().timings_history(),
-            };
+            let (first, samples) = client.shared().timings_history();
+            let history = api::TimingsHistoryEvent { first, samples };
 
             match history.to_storage() {
                 Ok(bytes) => {

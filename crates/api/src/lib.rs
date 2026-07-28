@@ -356,12 +356,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type ClearHealth;
-    impl Endpoint for ClearHealth {
-        impl Request for ClearHealthRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -2929,6 +2923,20 @@ pub struct TimingSample {
     /// graph waits for nobody, so one late cycle is a glitch however quiet the
     /// rest of the second was.
     pub max: u64,
+    /// What went wrong *during this window*, and not since the counters were
+    /// last cleared.
+    ///
+    /// A delta rather than a running total, because that is the only form that
+    /// merges: two adjacent windows combine by adding, exactly as the sums
+    /// above do, so the column a merge produces is the glitches that happened
+    /// under it. Totals would have to be subtracted rather than added, and the
+    /// subtraction would be wrong across a clear.
+    ///
+    /// It is worked out on the server, where the counters are monotonic and the
+    /// window before this one is still to hand. A client diffing what it is sent
+    /// could only ever difference two readings that had already been differenced
+    /// for it.
+    pub health: HealthEvent,
 }
 
 impl TimingSample {
@@ -2944,6 +2952,13 @@ impl TimingSample {
     /// Exact, not approximate — which is the property the whole chart rests on.
     #[inline]
     pub fn merge(&mut self, other: &TimingSample) {
+        // Ahead of the tests below, and outside both of the early returns: a
+        // glitch counted in a window whose cycles were never timed is still a
+        // glitch, and dropping it because the timings beside it were empty is
+        // the one way a merged column could report fewer faults than the
+        // windows under it.
+        self.health.merge(&other.health);
+
         if other.is_empty() {
             return;
         }
@@ -2951,7 +2966,9 @@ impl TimingSample {
         // An empty window has a `min` of zero, which would win every comparison
         // and report a fastest cycle that was never measured.
         if self.is_empty() {
+            let health = self.health;
             *self = *other;
+            self.health = health;
             return;
         }
 
@@ -2999,9 +3016,9 @@ impl TimingSample {
 
 /// Every window the server is still keeping, oldest first.
 ///
-/// Sent whole when a client connects and never again: the per-second
-/// [`TimingsEvent`] is one more window, which each client appends to the copy it
-/// was handed. Restating an hour of history once a second would be the same
+/// Sent whole when a client connects and never again: [`TimingsWindowsEvent`]
+/// carries the windows published after it, which each client appends to the copy
+/// it was handed. Restating an hour of history once a second would be the same
 /// hundred kilobytes over and over to say that one second had passed.
 ///
 /// This is also exactly what is written to the `cache` table on the way out, so
@@ -3009,6 +3026,19 @@ impl TimingSample {
 /// livemix is launched.
 #[derive(Debug, Default, Encode, Decode)]
 pub struct TimingsHistoryEvent {
+    /// Which window `samples[0]` is, counted from the first the server ever
+    /// published.
+    ///
+    /// A position in the history has to be nameable in a way that survives the
+    /// ring rolling forward, or a chart zoomed into a stretch of the past would
+    /// slide off it one window a second. An index from the front cannot do
+    /// that; this can.
+    ///
+    /// Cached along with the windows and put back with them, so the numbering
+    /// carries across a restart. A browser records which stretch of the chart it
+    /// is looking at in these terms, and a run that started counting from zero
+    /// again would leave it frozen on some unrelated minute.
+    pub first: u64,
     /// Oldest first, so appending is a push and the newest is the last.
     pub samples: Vec<TimingSample>,
 }
@@ -3037,6 +3067,29 @@ impl TimingsHistoryEvent {
     }
 }
 
+/// The windows published since the last of these, to be appended to the history
+/// the client was handed on connect.
+///
+/// The windows themselves rather than the live reading in [`TimingsEvent`],
+/// because the two are not on the same clock: the audio thread publishes a
+/// window when it has accumulated a second of cycles, and the socket ticks on a
+/// second of its own. They drift, so a client appending whatever the live
+/// reading happened to be at each tick stored some windows twice and missed
+/// others — invisible while a window was only cycle times, and a lie the moment
+/// one carries the glitches that happened under it.
+///
+/// So the server sends what it has actually stored, and says where it goes.
+/// Usually one window, sometimes none — in which case nothing is sent at all.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct TimingsWindowsEvent {
+    /// Which window `samples[0]` is; see [`TimingsHistoryEvent::first`]. Always
+    /// the one after the last window this client was sent, so a gap is a client
+    /// that fell further behind than the server keeps.
+    pub first: u64,
+    /// Oldest first.
+    pub samples: Vec<TimingSample>,
+}
+
 /// An event emitted to provide diagnostics to the connected client about the
 /// state of the DSP by how long it takes to process audio samples.
 #[derive(Debug, Encode, Decode)]
@@ -3057,19 +3110,58 @@ pub struct TimingsEvent {
     pub min: u64,
     /// The maximum timing.
     pub max: u64,
-    /// DSP health counters. Any non-zero value is an audible glitch; see the
-    /// individual fields.
+    /// What has gone wrong over the last [`HEALTH_WINDOW`] published windows.
+    ///
+    /// A rolling minute rather than a total since livemix started, so that it
+    /// falls back to zero once a machine stops glitching and there is nothing to
+    /// dismiss. Every reader gets this same reading — the tray, the status bar,
+    /// and the DSP window — which is the whole point of the server working it
+    /// out. See [`HealthEvent`].
     pub health: HealthEvent,
 }
 
-/// DSP health counters since they were last cleared, surfaced alongside the
-/// timings.
+/// How many published windows [`TimingsEvent::health`] covers.
 ///
-/// Counted by the server rather than by each client, because the tray is
-/// watching precisely when no browser is, and a count only one of them has
-/// dismissed is a warning that has to be ignored to be read. See
-/// [`ClearHealthRequest`].
-#[derive(Debug, Default, Encode, Decode)]
+/// The server publishes one a second, so this is the last minute.
+///
+/// Stated here rather than on either side of the socket, because it is what that
+/// field *means*: anything labelling the number has to name the same stretch the
+/// server summed it over, and a tray saying "glitches" while a browser says "in
+/// the last minute" would be two readings of one counter that disagree about
+/// what they are counting.
+pub const HEALTH_WINDOW: usize = 60;
+
+/// DSP health counters. Any non-zero value is an audible glitch.
+///
+/// Every buffer in a process cycle is exactly one cycle (`node.duration`) long,
+/// and the cycle cannot wait for anything: audio that is not there when the
+/// cycle runs is silence, and a buffer that is not the expected length has been
+/// truncated or padded. The counters name exactly those two failures, on each
+/// side of the mix.
+///
+/// Two further counters cover failures that leave no gap behind and so are
+/// invisible to the four above: a peer that never reads what it was handed
+/// ([`Self::output_stalled`]), and a port that silently takes no part in the
+/// cycle at all ([`Self::output_inactive`]). Both can run for minutes while
+/// every other counter reads zero.
+///
+/// The same six numbers say two different things depending on where they are
+/// read, and the difference matters:
+///
+/// - As **running totals**, inside the backend, where the audio thread only ever
+///   adds to them.
+/// - As a **delta** — everywhere else. [`TimingSample::health`] is what went
+///   wrong under one window, and [`TimingsEvent::health`] is the last
+///   [`HEALTH_WINDOW`] of those added up. Only this form adds up at all, which is
+///   what lets the chart merge columns.
+///
+/// Nothing outside the backend ever sees the running total, and nothing needs to
+/// clear anything. A total only goes up, so it had to have a baseline moved
+/// under it by hand to stay useful, and until somebody did that the tray went on
+/// warning about a fault from an hour ago — a warning that has to be ignored to
+/// be used. A rolling minute answers the question either of them is actually
+/// read for, which is whether it is glitching *now*.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct HealthEvent {
     /// A connected input mix had no data ready when the cycle ran, so it
     /// contributed silence.
@@ -3087,6 +3179,79 @@ pub struct HealthEvent {
     /// An output port took no part in the cycle because its format was not
     /// negotiated or it had no buffers yet, so its peers saw a stale block.
     pub output_inactive: u64,
+}
+
+impl HealthEvent {
+    /// Whether nothing went wrong. Zero across the board is the reading this is
+    /// consulted for, so it is worth a name.
+    #[inline]
+    pub fn is_clean(&self) -> bool {
+        self.total() == 0
+    }
+
+    /// Every counter added up, which is what anything reporting *whether*
+    /// something went wrong wants rather than what.
+    #[inline]
+    pub fn total(&self) -> u64 {
+        let HealthEvent {
+            input_xruns,
+            output_xruns,
+            input_size_mismatch,
+            output_size_mismatch,
+            output_stalled,
+            output_inactive,
+        } = *self;
+
+        input_xruns
+            .saturating_add(output_xruns)
+            .saturating_add(input_size_mismatch)
+            .saturating_add(output_size_mismatch)
+            .saturating_add(output_stalled)
+            .saturating_add(output_inactive)
+    }
+
+    /// These counters relative to an earlier `baseline`, per counter, saturating
+    /// at zero.
+    ///
+    /// This is what "cleared" means where they are kept as running totals, and
+    /// it is also how a window's own glitch count is arrived at: the totals at
+    /// the end of it against the totals at the end of the one before. The totals
+    /// themselves only ever go up.
+    #[inline]
+    pub fn since(&self, baseline: &HealthEvent) -> HealthEvent {
+        HealthEvent {
+            input_xruns: self.input_xruns.saturating_sub(baseline.input_xruns),
+            output_xruns: self.output_xruns.saturating_sub(baseline.output_xruns),
+            input_size_mismatch: self
+                .input_size_mismatch
+                .saturating_sub(baseline.input_size_mismatch),
+            output_size_mismatch: self
+                .output_size_mismatch
+                .saturating_sub(baseline.output_size_mismatch),
+            output_stalled: self.output_stalled.saturating_sub(baseline.output_stalled),
+            output_inactive: self
+                .output_inactive
+                .saturating_sub(baseline.output_inactive),
+        }
+    }
+
+    /// Add another window's counters to these.
+    ///
+    /// Only ever meaningful between two deltas: adding two running totals is
+    /// not a total of anything. See [`TimingSample::health`].
+    #[inline]
+    pub fn merge(&mut self, other: &HealthEvent) {
+        self.input_xruns = self.input_xruns.saturating_add(other.input_xruns);
+        self.output_xruns = self.output_xruns.saturating_add(other.output_xruns);
+        self.input_size_mismatch = self
+            .input_size_mismatch
+            .saturating_add(other.input_size_mismatch);
+        self.output_size_mismatch = self
+            .output_size_mismatch
+            .saturating_add(other.output_size_mismatch);
+        self.output_stalled = self.output_stalled.saturating_add(other.output_stalled);
+        self.output_inactive = self.output_inactive.saturating_add(other.output_inactive);
+    }
 }
 
 /// Add a new port.
@@ -3775,20 +3940,6 @@ pub struct SetAutostartRequest {
     pub enabled: bool,
 }
 
-/// Clear the DSP health counters, for everything watching them at once.
-///
-/// Carries nothing: there is one set of counters and they are cleared whole. A
-/// glitch is a fault of the machine rather than of a browser, so which counters
-/// have been read is the server's to know — the tray reports the same numbers,
-/// and it is watching exactly when nothing else is.
-///
-/// Nothing is broadcast in reply. The counters go out on the timings tick like
-/// any other reading, so every client is told within the second by the same door
-/// they arrived through in the first place. The client that asked applies it
-/// locally, as it does for anything else it changes.
-#[derive(Debug, Encode, Decode)]
-pub struct ClearHealthRequest;
-
 /// Whether livemix starts with the desktop session, as the platform currently
 /// has it.
 ///
@@ -4113,10 +4264,13 @@ pub enum StateEvent {
     /// Received DSP timings.
     TimingsUpdated(TimingsEvent),
     /// Every window the server is still keeping, handed over whole. Sent when a
-    /// client connects; after that each `TimingsUpdated` is one more window to
-    /// append.
+    /// client connects; after that each `TimingsWindows` is what to append.
     #[musli(Text, name = "timings-history")]
     TimingsHistory(TimingsHistoryEvent),
+    /// The windows published since the last of these, to be appended to the
+    /// history above.
+    #[musli(Text, name = "timings-windows")]
+    TimingsWindows(TimingsWindowsEvent),
     /// A graph link has been added or updated.
     GraphLinkUpdated(GraphLinkUpdatedEvent),
     /// A graph link has been removed.
@@ -4189,6 +4343,7 @@ impl StateEvent {
             StateEvent::DcasOrdered(_) => "dcas-ordered",
             StateEvent::TimingsUpdated(_) => "timings-updated",
             StateEvent::TimingsHistory(_) => "timings-history",
+            StateEvent::TimingsWindows(_) => "timings-windows",
             StateEvent::GraphLinkUpdated(_) => "graph-link-updated",
             StateEvent::GraphLinkRemoved(_) => "graph-link-removed",
             StateEvent::GraphNodeUpdated(_) => "graph-node-updated",

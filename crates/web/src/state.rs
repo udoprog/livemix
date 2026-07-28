@@ -1221,54 +1221,32 @@ pub(crate) type GlobalClock = api::GraphClockEvent;
 /// desktop's own startup settings as readily as one made here.
 pub(crate) type GlobalAutostart = api::AutostartEvent;
 
-/// DSP health counters, mirrored from the backend as counts *since they were
-/// last cleared*.
+/// DSP health counters, mirrored from the backend as the glitches counted over
+/// the last [`api::HEALTH_WINDOW`] windows — the last minute.
 ///
-/// The clear is the server's, not this browser's (see [`Global::clear_health`]):
-/// the system tray reports the same count and is watching exactly when no
-/// browser is, so a count dismissed here and nowhere else would leave the tray
-/// warning about faults that have been read.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct GlobalHealth {
-    pub(crate) input_xruns: u64,
-    pub(crate) output_xruns: u64,
-    pub(crate) input_size_mismatch: u64,
-    pub(crate) output_size_mismatch: u64,
-    pub(crate) output_stalled: u64,
-    pub(crate) output_inactive: u64,
-}
-
-impl GlobalHealth {
-    /// Total glitch events; zero means clean.
-    pub(crate) fn total(&self) -> u64 {
-        self.input_xruns
-            + self.output_xruns
-            + self.input_size_mismatch
-            + self.output_size_mismatch
-            + self.output_stalled
-            + self.output_inactive
-    }
-}
+/// Worked out by the server rather than by each browser, so that the system tray
+/// reports the same number: it is the only thing watching when none of them are,
+/// and two readings of one counter that disagree are worse than one.
+///
+/// Held as the wire event for the same reason the clock is: it is a reading
+/// arrived at elsewhere, with nothing derived from it here that
+/// [`api::HealthEvent`] does not already answer.
+pub(crate) type GlobalHealth = api::HealthEvent;
 
 impl GlobalTimings {
-    pub(crate) fn average(&self) -> u64 {
-        self.sample().average()
-    }
-
-    /// How far a typical cycle in this window sat from the average of it.
+    /// The accumulators on their own, which is the form everything reading this
+    /// window wants it in.
     ///
-    /// Both this and the average are the shared [`api::TimingSample`]'s, so a
-    /// bar merged from ten windows and the live reading above it are worked out
-    /// by the same arithmetic rather than by two copies of it.
-    pub(crate) fn deviation(&self) -> u64 {
-        self.sample().deviation()
-    }
-
-    /// The accumulators on their own, without the health counters beside them.
+    /// There is no `average` or `deviation` here: the DSP panel reads a
+    /// [`api::TimingSample`] whether it is showing one column of the chart, a
+    /// merge of the lot, or — through this — the live second, so the arithmetic
+    /// lives there once and this only has to hand over what it was measured
+    /// from.
     ///
-    /// This is what joins the history: a window is kept as what was measured
-    /// rather than as what it averaged out to, which is what lets the chart
-    /// merge adjacent bars exactly. See [`api::TimingSample`].
+    /// The health counters are deliberately left out: here they are a running
+    /// total since the last clear, and a `TimingSample` carries what happened
+    /// under one window. This does not join the history — the server says what
+    /// does, and it is the only side that can work the delta out.
     pub(crate) fn sample(&self) -> api::TimingSample {
         api::TimingSample {
             sum: self.sum,
@@ -1276,6 +1254,7 @@ impl GlobalTimings {
             count: self.count,
             min: self.min,
             max: self.max,
+            health: api::HealthEvent::default(),
         }
     }
 }
@@ -1303,6 +1282,13 @@ struct GlobalState {
     /// somebody was watching would be empty exactly when it was opened to be
     /// looked at.
     timings_history: RefCell<VecDeque<api::TimingSample>>,
+    /// The server's sequence number for `timings_history.front()`.
+    ///
+    /// What lets the chart be zoomed into a stretch of the past and stay there.
+    /// A view held as an index from the front of the ring would slide one window
+    /// to the left every second as the oldest is dropped, carrying whatever was
+    /// zoomed into off the edge within a minute of arriving at it.
+    timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
     autostart: RefCell<GlobalAutostart>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
@@ -1445,6 +1431,7 @@ impl GlobalState {
             dcas: RefCell::new(ById::new()),
             timings: RefCell::new(GlobalTimings::default()),
             timings_history: RefCell::new(VecDeque::new()),
+            timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
             autostart: RefCell::new(GlobalAutostart::default()),
             graph_links: RefCell::new(BTreeMap::new()),
@@ -3018,19 +3005,6 @@ impl Global {
         );
     }
 
-    /// Clear the DSP health counters, here and on the server.
-    ///
-    /// The server owns the count, so that the tray reports what the browsers do
-    /// — it is the only thing watching when none of them are. The local write is
-    /// still made rather than waited for: the counters ride the timings tick, so
-    /// leaving it to the report would mean up to a second of a button that had
-    /// visibly done nothing.
-    pub(crate) fn clear_health(&self) {
-        self.timings().borrow_mut().health = GlobalHealth::default();
-        self.timings_changed();
-        self.send(Message::ClearingHealth, api::ClearHealthRequest);
-    }
-
     /// Store one of an effect's parameters, applying it here as it goes.
     ///
     /// The local write is the point. A gesture is often several edits computed
@@ -3123,26 +3097,55 @@ impl Global {
         &self.state.timings_history
     }
 
+    /// Which window the oldest one held is, in the server's numbering.
+    ///
+    /// A position in the history is named by this rather than by where it sits
+    /// in the ring, so that something looking at a stretch of it goes on looking
+    /// at the same stretch as the ring rolls forward.
+    pub(crate) fn timings_first(&self) -> u64 {
+        self.state.timings_first.get()
+    }
+
     /// Take the whole history the server handed over on connect.
-    pub(crate) fn set_timings_history(&self, samples: Vec<api::TimingSample>) {
+    pub(crate) fn set_timings_history(&self, first: u64, samples: Vec<api::TimingSample>) {
+        self.state.timings_first.set(first);
         *self.state.timings_history.borrow_mut() = samples.into();
         self.timings_changed();
     }
 
-    /// Append one published window, dropping the oldest once the client is
-    /// holding as many as the server does.
+    /// Append the windows published since the last of these, dropping the oldest
+    /// once the client is holding as many as the server does.
     ///
-    /// The cap is the client's own: the server sends one window per tick and
-    /// never says how many it is keeping, so a browser left open for a day would
-    /// otherwise grow a day of them while the server held an hour.
-    pub(crate) fn push_timings(&self, sample: api::TimingSample) {
+    /// The cap is the client's own: the server never says how many it is
+    /// keeping, so a browser left open for a day would otherwise grow a day of
+    /// them while the server held an hour.
+    ///
+    /// `first` is trusted over what this side had counted to. It is the server's
+    /// numbering that both ends agree on, and a client that missed a broadcast
+    /// has a gap in its ring rather than a shorter history — carrying on from
+    /// its own count would put every window after the gap one place too early
+    /// and quietly shift the whole chart.
+    pub(crate) fn push_timings(&self, first: u64, samples: Vec<api::TimingSample>) {
         let mut history = self.state.timings_history.borrow_mut();
 
-        if history.len() >= TIMINGS_HISTORY {
-            history.pop_front();
+        // A run that does not carry on from where the last one stopped means
+        // windows this client never saw. Everything it holds is still true, but
+        // it is no longer next to what has just arrived, and appending anyway
+        // would draw an hour with a piece missing out of the middle of it and
+        // say nothing about that.
+        if first != self.state.timings_first.get() + history.len() as u64 {
+            self.state.timings_first.set(first);
+            history.clear();
         }
 
-        history.push_back(sample);
+        history.extend(samples);
+
+        let over = history.len().saturating_sub(TIMINGS_HISTORY);
+        history.drain(..over);
+
+        self.state
+            .timings_first
+            .set(self.state.timings_first.get() + over as u64);
     }
 
     #[inline]

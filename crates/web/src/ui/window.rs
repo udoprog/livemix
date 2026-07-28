@@ -41,8 +41,8 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, Dsp, FIRST_VIEW, GraphLinks, Inspector, MeterConfig, Mix,
-    MixView, MixViewId, Plugins, Release, Routing, Rta, Rules, SessionConfig, Settings,
+    Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, GraphLinks, Inspector, MeterConfig,
+    Mix, MixView, MixViewId, Plugins, Release, Routing, Rta, Rules, SessionConfig, Settings,
     SettingsTab, SidechainsWindow,
 };
 use crate::error::{Error, ErrorSink, Message};
@@ -947,6 +947,12 @@ struct StoredLayout {
     rta_attack: Attack,
     #[serde(default)]
     rta_release: Release,
+    /// What stretch of its history the DSP chart is showing, and how much of it
+    /// at a time. Here for the same reason the analyzer's ballistics are: it is
+    /// how a panel has been set up to be read, and two people in one session
+    /// looking into the same stumble should be looking at the same minute of it.
+    #[serde(default)]
+    dsp_view: DspView,
     /// Each side dock's share of the viewport, as a percentage. Independent of
     /// each other: the centre is what they leave over, so neither side is ever
     /// defined in terms of the other.
@@ -1263,6 +1269,7 @@ struct DecodedLayout {
     open: BTreeSet<WindowId>,
     rta_attack: Attack,
     rta_release: Release,
+    dsp_view: DspView,
     /// The share of the viewport each side dock has, indexed by
     /// [`DockSide::width_index`].
     dock_widths: [f64; 2],
@@ -1281,6 +1288,7 @@ impl Default for DecodedLayout {
             open: BTreeSet::from([WindowId::Mix(FIRST_VIEW)]),
             rta_attack: Attack::default(),
             rta_release: Release::default(),
+            dsp_view: DspView::default(),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
             settings_tab: SettingsTab::default(),
             config_target: None,
@@ -1578,6 +1586,7 @@ fn decode_layout(payload: &str) -> Option<DecodedLayout> {
         open,
         rta_attack: layout.rta_attack,
         rta_release: layout.rta_release,
+        dsp_view: layout.dsp_view,
         dock_widths,
         settings_tab: layout.settings_tab,
         config_target: layout
@@ -1596,6 +1605,7 @@ fn encode_layout(
     open: &BTreeSet<WindowId>,
     rta_attack: Attack,
     rta_release: Release,
+    dsp_view: DspView,
     dock_widths: [f64; 2],
     settings_tab: SettingsTab,
     config_target: Option<ConfigTarget>,
@@ -1621,6 +1631,7 @@ fn encode_layout(
         version: LAYOUT_VERSION,
         rta_attack,
         rta_release,
+        dsp_view,
         left_dock_percent: dock_widths[0],
         right_dock_percent: dock_widths[1],
         settings_tab,
@@ -1816,6 +1827,8 @@ pub(crate) enum Msg {
     SetRtaAttack(Attack),
     /// Persist the main analyzer's falling-bar speed.
     SetRtaRelease(Release),
+    /// Persist what stretch of its history the DSP chart is showing.
+    SetDspView(DspView),
     /// Begin dragging a window from its titlebar or its tab. Docked windows pop
     /// out first.
     DragStart(WindowId, DragFrom, MouseEvent),
@@ -1951,6 +1964,7 @@ pub(crate) struct WindowManager {
     plugin_selects: RefCell<HashMap<ChainHost, Callback<Option<PluginId>>>>,
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
+    on_dsp_view: Callback<DspView>,
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
     /// The tab strip itself, which is both how far down the centre's drop region
@@ -1972,6 +1986,10 @@ pub(crate) struct WindowManager {
     /// Display ballistics shared with the main RTA and stored in the layout.
     rta_attack: Attack,
     rta_release: Release,
+    /// What the DSP chart is showing, stored in the layout for the same reason
+    /// those are: it is how the panel has been set up to be read, and a session
+    /// is what two people looking at one machine have in common.
+    dsp_view: DspView,
     /// Whether the analyzer panel is on show. It opens when something starts
     /// being analyzed and stays open until it is closed, so dropping its last
     /// source leaves the panel standing, with its own list of sources, which is
@@ -2247,6 +2265,7 @@ impl WindowManager {
         self.windows = layout.windows;
         self.rta_attack = layout.rta_attack;
         self.rta_release = layout.rta_release;
+        self.dsp_view = layout.dsp_view;
         self.dock_widths = layout.dock_widths;
         self.settings_tab = layout.settings_tab;
         self.config_target = layout.config_target;
@@ -2306,6 +2325,7 @@ impl WindowManager {
             open,
             self.rta_attack,
             self.rta_release,
+            self.dsp_view,
             self.dock_widths,
             self.settings_tab,
             self.config_target,
@@ -2404,7 +2424,9 @@ impl WindowManager {
                     <p class="config-empty">{self.l10n.text("config-empty")}</p>
                 },
             },
-            WindowId::Dsp => html! { <Dsp /> },
+            WindowId::Dsp => html! {
+                <Dsp view={self.dsp_view} onview={self.on_dsp_view.clone()} />
+            },
             WindowId::Rules(rules) => html! { <Rules filter_port={rules.port} /> },
             WindowId::Inspector => {
                 html! { <Inspector reveal={self.open_windows.inspecting()} /> }
@@ -3027,6 +3049,7 @@ impl Component for WindowManager {
             plugin_selects: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
+            on_dsp_view: link.callback(Msg::SetDspView),
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
             tabs_ref: NodeRef::default(),
@@ -3037,6 +3060,7 @@ impl Component for WindowManager {
             dock_target: None,
             rta_attack: Attack::default(),
             rta_release: Release::default(),
+            dsp_view: DspView::default(),
             rta_open: false,
             rta_was_active: false,
             resize: None,
@@ -3419,6 +3443,15 @@ impl Component for WindowManager {
                 }
 
                 self.rta_release = release;
+                self.persist_layout();
+                true
+            }
+            Msg::SetDspView(view) => {
+                if self.dsp_view == view {
+                    return false;
+                }
+
+                self.dsp_view = view;
                 self.persist_layout();
                 true
             }
@@ -4052,7 +4085,7 @@ mod tests {
     use api::{BusId, ChainHost, Direction, PluginId, PortId, SessionId};
 
     use super::{
-        Attack, ConfigTarget, DecodedLayout, DockSide, FIRST_VIEW, GraphFilter, Release,
+        Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
         ResizeEdges, RoutingFilter, SettingsTab, WinUi, WindowId, bring_to_front, centered,
         contained, decode_layout, dock_insertion_index, dock_window_at, docked_height,
         encode_layout, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
@@ -4085,6 +4118,7 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
@@ -4116,11 +4150,21 @@ mod tests {
         );
         let open = BTreeSet::from([plugin]);
 
+        // Frozen on a stretch of the past rather than following the live edge,
+        // which is the case worth pinning down: a chart two people are looking
+        // into together is no use if one of them reopens it on a different
+        // minute.
+        let dsp_view = DspView {
+            span: 900,
+            end: Some(4_321),
+        };
+
         let payload = encode_layout(
             &windows,
             &open,
             Attack::Slow,
             Release::Fast,
+            dsp_view,
             [32.0, 18.0],
             SettingsTab::Graph,
             None,
@@ -4133,6 +4177,7 @@ mod tests {
         assert_eq!(decoded.open, open);
         assert_eq!(decoded.rta_attack, Attack::Slow);
         assert_eq!(decoded.rta_release, Release::Fast);
+        assert_eq!(decoded.dsp_view, dsp_view);
         assert_eq!(decoded.dock_widths, [32.0, 18.0]);
         assert_eq!(decoded.settings_tab, SettingsTab::Graph);
     }
@@ -4148,6 +4193,7 @@ mod tests {
             &BTreeSet::from([WindowId::Config]),
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             Some(target),
@@ -4172,6 +4218,7 @@ mod tests {
             &BTreeSet::from([WindowId::Session]),
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
@@ -4206,6 +4253,7 @@ mod tests {
             &BTreeSet::new(),
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
@@ -4226,6 +4274,7 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
@@ -4260,6 +4309,7 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
@@ -4292,6 +4342,7 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,
@@ -4356,6 +4407,7 @@ mod tests {
             &open,
             Attack::default(),
             Release::default(),
+            DspView::default(),
             [super::DEFAULT_DOCK_PERCENT; 2],
             SettingsTab::default(),
             None,

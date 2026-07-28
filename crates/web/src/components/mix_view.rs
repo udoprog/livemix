@@ -19,6 +19,7 @@ use api::{BusId, DcaId, Direction, PortId};
 use serde::{Deserialize, Serialize};
 use yew::prelude::*;
 
+use crate::Global;
 use crate::ui::{GraphFilter, WindowId};
 
 use crate::l10n::{L10n, args};
@@ -81,6 +82,78 @@ impl Group {
             Group::Dcas => "rectangle-group",
         }
     }
+
+    /// How long the run this group is ordered within is, counted over exactly
+    /// what [`StripKey::index`] counts positions in.
+    pub(crate) fn run_len(self, global: &Global) -> usize {
+        match self {
+            Group::Ports(direction) => global
+                .ports()
+                .borrow()
+                .values()
+                .filter(|p| p.direction == direction)
+                .count(),
+            Group::Buses => global.buses().borrow().values().count(),
+            Group::Dcas => global.dcas().borrow().values().count(),
+        }
+    }
+}
+
+/// What one mixer's inputs section has been given over to, when it has been.
+///
+/// Both are the same gesture — a strip asking "what feeds me?" and getting the
+/// answer where the inputs were — and they differ only in what the button on
+/// each strip does when pressed: a bus makes a route, a DCA takes the strip
+/// under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Feeding {
+    Bus(BusId),
+    Dca(DcaId),
+}
+
+/// Where a dragged strip would land, and so what a release would mean.
+///
+/// A strip is a place to land *beside*; a page is a place to land at the *end*
+/// of. One value rather than one per kind of target, because a drag is over
+/// exactly one thing and two of them would have to be kept from both being set
+/// — which is precisely what would happen with the strips answering for
+/// themselves and the page column answering for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Landing {
+    Strip(StripKey),
+    Page(Group, usize),
+}
+
+impl Landing {
+    /// Whether `source` can actually land here. A strip is only ever ordered
+    /// among its own kind, and dropping one where it already stands is not a
+    /// move.
+    #[inline]
+    fn accepts(self, source: StripKey) -> bool {
+        match self {
+            Landing::Strip(target) => target != source && target.group() == source.group(),
+            Landing::Page(group, _) => group == source.group(),
+        }
+    }
+}
+
+/// A strip being dragged across the surface, and where it would land.
+///
+/// Both halves together, unlike [`crate::ui::Carry`], which deliberately keeps
+/// what an effect is *over* out of the shared value: a chain gap is redrawn by
+/// the one rail under the pointer, and that rail is the component the pointer
+/// is in. The strip a drag is over is a *sibling* of the strip being dragged,
+/// so neither of them can hold it alone.
+///
+/// It moves when the drag reaches a different place, not on every `dragover` —
+/// see [`MixView::drag_over`] — so what this costs is a render per place aimed
+/// at rather than one per pointer event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Drag {
+    /// The strip that was picked up.
+    pub(crate) source: StripKey,
+    /// Where it would land if it were let go now.
+    pub(crate) landing: Option<Landing>,
 }
 
 /// One strip, named in a way that survives being written to the database and
@@ -110,6 +183,60 @@ impl StripKey {
             StripKey::Port(direction, _) => Group::Ports(direction),
             StripKey::Bus(_) => Group::Buses,
             StripKey::Dca(_) => Group::Dcas,
+        }
+    }
+
+    /// Where this strip stands within its own run, counting only the strips it
+    /// is ordered against.
+    pub(crate) fn index(self, global: &Global) -> Option<usize> {
+        match self {
+            StripKey::Port(direction, port_id) => global
+                .ports()
+                .borrow()
+                .values()
+                .filter(|p| p.direction == direction)
+                .position(|p| p.id == port_id),
+            StripKey::Bus(bus_id) => global
+                .buses()
+                .borrow()
+                .values()
+                .position(|b| b.id == bus_id),
+            StripKey::Dca(dca_id) => global.dcas().borrow().values().position(|d| d.id == dca_id),
+        }
+    }
+
+    /// How far this strip has to move to land where `target` stands.
+    pub(crate) fn distance_to(self, global: &Global, target: StripKey) -> Option<i32> {
+        let source = i32::try_from(self.index(global)?).ok()?;
+        let target = i32::try_from(target.index(global)?).ok()?;
+        Some(target - source)
+    }
+
+    /// Move this strip within its own run, both here and on the server.
+    ///
+    /// One place rather than one per kind of drop: a strip dropped on another
+    /// and a strip dropped on a page differ in the distance they are given, not
+    /// in what is done with it.
+    pub(crate) fn reorder(self, global: &Global, delta: i32) {
+        match self {
+            StripKey::Port(direction, port_id) => global.reorder_port(direction, port_id, delta),
+            StripKey::Bus(bus_id) => global.reorder_bus(bus_id, delta),
+            StripKey::Dca(dca_id) => global.reorder_dca(dca_id, delta),
+        }
+    }
+
+    /// Take this strip off the mixer entirely.
+    ///
+    /// A send is not named here and never can be: its key is the key of the
+    /// input port feeding it, so removing one in the sends section removes the
+    /// same port the inputs column would. That is the point of a send strip
+    /// carrying its source's key rather than one of its own — see
+    /// [`crate::components::StripTarget`].
+    pub(crate) fn remove(self, global: &Global) {
+        match self {
+            StripKey::Port(direction, port_id) => global.remove_port(direction, port_id),
+            StripKey::Bus(bus_id) => global.remove_bus(bus_id),
+            StripKey::Dca(dca_id) => global.remove_dca(dca_id),
         }
     }
 
@@ -410,7 +537,15 @@ impl MixConfigs {
 }
 
 /// The mixers' view state as everyone else sees it: every view's settings,
-/// which of them are unlocked, and the ways of changing either.
+/// which of them are unlocked, what each is showing where its inputs go, what a
+/// drag is carrying, and the ways of changing any of them.
+///
+/// Everything here that is not a stored setting is *transient interaction
+/// state*, and it is here rather than inside the mixer because the strips are
+/// what read it. A strip is told only which fader it is; what section it has
+/// been drawn into, whether the surface is unlocked and whether a drag is over
+/// it are all questions it asks of this. That is what lets a strip be handed a
+/// target and nothing else — see [`crate::components::StripTarget`].
 #[derive(Clone, PartialEq)]
 pub(crate) struct MixView {
     configs: Rc<MixConfigs>,
@@ -419,22 +554,43 @@ pub(crate) struct MixView {
     /// that mixer's own arrangement, and two mixers can be on screen at once —
     /// one unlocked to be rearranged beside another being mixed on.
     editing: Rc<BTreeSet<MixViewId>>,
+    /// What each mixer's inputs section has been given over to. By mixer for
+    /// exactly the reason `editing` is: the press is on one surface, and the
+    /// section it takes over is that surface's own.
+    feeding: Rc<BTreeMap<MixViewId, Feeding>>,
+    /// The strip being dragged, and where it would land.
+    ///
+    /// One of them for every mixer rather than one each, because there is one
+    /// hand. It also means a strip can be dragged from one mixer onto another:
+    /// the run a strip is ordered within is the model's and not the view's, so a
+    /// drop across two windows is the same move it would have been in either.
+    drag: Option<Drag>,
     set_configs: Callback<MixConfigs>,
     set_editing: Callback<(MixViewId, bool)>,
+    set_feeding: Callback<(MixViewId, Option<Feeding>)>,
+    set_drag: Callback<Option<Drag>>,
 }
 
 impl MixView {
     pub(crate) fn new(
         configs: Rc<MixConfigs>,
         editing: Rc<BTreeSet<MixViewId>>,
+        feeding: Rc<BTreeMap<MixViewId, Feeding>>,
+        drag: Option<Drag>,
         set_configs: Callback<MixConfigs>,
         set_editing: Callback<(MixViewId, bool)>,
+        set_feeding: Callback<(MixViewId, Option<Feeding>)>,
+        set_drag: Callback<Option<Drag>>,
     ) -> Self {
         Self {
             configs,
             editing,
+            feeding,
+            drag,
             set_configs,
             set_editing,
+            set_feeding,
+            set_drag,
         }
     }
 
@@ -491,6 +647,110 @@ impl MixView {
         }
     }
 
+    /// Show or hide one strip in one view. The same edit as writing the config
+    /// back, said where it is made: it is the only one a *strip* makes about the
+    /// view it is drawn in.
+    #[inline]
+    pub(crate) fn set_shown(&self, id: MixViewId, strip: StripKey, shown: bool) {
+        self.set_config(id, self.configs.get(id).with_shown(strip, shown));
+    }
+
+    /// What one mixer's inputs section is showing in place of its inputs.
+    #[inline]
+    pub(crate) fn feeding(&self, id: MixViewId) -> Option<Feeding> {
+        self.feeding.get(&id).copied()
+    }
+
+    /// Give one mixer's inputs section over to a bus's sends or a DCA's
+    /// assignments, or take it back if it is already showing them.
+    ///
+    /// Pressing the strip already on show goes back to the inputs; pressing a
+    /// different one switches straight to it, without a press in between where
+    /// the section says nothing.
+    #[inline]
+    pub(crate) fn toggle_feeding(&self, id: MixViewId, feeding: Feeding) {
+        let next = (self.feeding(id) != Some(feeding)).then_some(feeding);
+        self.set_feeding.emit((id, next));
+    }
+
+    /// The strip a drag has picked up, if any.
+    #[inline]
+    pub(crate) fn dragging(&self) -> Option<StripKey> {
+        Some(self.drag?.source)
+    }
+
+    /// Where a drag in progress would land, if anywhere.
+    #[inline]
+    pub(crate) fn landing(&self) -> Option<Landing> {
+        self.drag?.landing
+    }
+
+    /// Pick a strip up by its name.
+    #[inline]
+    pub(crate) fn take_up(&self, source: StripKey) {
+        self.set_drag.emit(Some(Drag {
+            source,
+            landing: None,
+        }));
+    }
+
+    /// Offer a place to a drag in progress.
+    ///
+    /// A place the carried strip cannot land in clears the aim rather than
+    /// keeping the last one lit: the pointer has left, and a target it is no
+    /// longer over is a drop that would not happen. Nothing is emitted while
+    /// the aim is unchanged, which is what keeps a `dragover` firing several
+    /// times a second from being several renders a second.
+    pub(crate) fn drag_over(&self, landing: Landing) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+
+        let landing = landing.accepts(drag.source).then_some(landing);
+
+        if drag.landing != landing {
+            self.set_drag.emit(Some(Drag { landing, ..drag }));
+        }
+    }
+
+    /// Take the aim off one place, if that is still where it points.
+    ///
+    /// Only if it is still this one: the pointer leaves a place by entering the
+    /// next, and the two events arrive in that order.
+    pub(crate) fn drag_leave(&self, landing: Landing) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+
+        if drag.landing == Some(landing) {
+            self.set_drag.emit(Some(Drag {
+                landing: None,
+                ..drag
+            }));
+        }
+    }
+
+    /// Let go, dropped or abandoned. Called from `dragend`, which fires either
+    /// way — a drag released over nothing still has to put the strips back.
+    #[inline]
+    pub(crate) fn put_down(&self) {
+        if self.drag.is_some() {
+            self.set_drag.emit(None);
+        }
+    }
+
+    /// Let go over one place, answering the strip that was carried there.
+    ///
+    /// The drag ends either way, which is why this is what a `drop` calls and
+    /// not something it asks first: a release is the end of the gesture whether
+    /// or not it moved anything. `None` means the drop was refused, and the
+    /// caller has nothing to do.
+    pub(crate) fn drop_on(&self, landing: Landing) -> Option<StripKey> {
+        let drag = self.drag?;
+        self.set_drag.emit(None);
+        landing.accepts(drag.source).then_some(drag.source)
+    }
+
     /// Add a mixer, with everything on show, and answer which one it is so the
     /// caller can open its window.
     pub(crate) fn add_view(&self) -> MixViewId {
@@ -503,13 +763,17 @@ impl MixView {
     /// Forget a mixer's arrangement. The window is closed by whoever owns the
     /// layout; this is only the settings going with it.
     ///
-    /// Its lock goes the same way. An id is never handed out twice, so a left
-    /// behind one could not be inherited by the next mixer opened — but the set
-    /// is what says which mixers are unlocked, and one naming a mixer that is
-    /// not there is a statement about nothing.
+    /// Its lock and its sends go the same way. An id is never handed out twice,
+    /// so a left behind one could not be inherited by the next mixer opened —
+    /// but each of those says something about a mixer, and one naming a mixer
+    /// that is not there is a statement about nothing.
     pub(crate) fn remove_view(&self, id: MixViewId) {
         self.set_configs.emit(self.configs.without(id));
         self.set_editing(id, false);
+
+        if self.feeding(id).is_some() {
+            self.set_feeding.emit((id, None));
+        }
     }
 
     #[inline]

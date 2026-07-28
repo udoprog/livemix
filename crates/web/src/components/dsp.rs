@@ -15,8 +15,11 @@
 //! where it is docked.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::UnwrapThrowExt;
+use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
@@ -24,13 +27,18 @@ use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::ui::Help;
 
-/// How many columns the chart draws, whatever it is zoomed to.
+/// How many columns the chart draws, whatever it is looking at.
 ///
-/// The width is fixed and the *span* of each column is what zoom changes, so the
-/// bars stay the same size and only the amount of time behind each one moves.
-/// A chart that changed shape as it was zoomed would be one where the eye has to
-/// find its place again at every step.
-const COLUMNS: usize = 60;
+/// The count is fixed and the *span* behind each column is what zoom changes, so
+/// the bars stay the same size and only the amount of time behind each one
+/// moves. A chart that changed shape as it was zoomed would be one where the eye
+/// has to find its place again at every step.
+///
+/// Enough of them to read a shape from, and few enough that any one of them can
+/// be picked out with a pointer: every column here is something to be *read* —
+/// it has a range, a spread, an average and a glitch count — rather than a pixel
+/// of a trend.
+const COLUMNS: u64 = 32;
 
 /// How wide one column is in the chart's own units, and how tall the whole plot
 /// is. Only the ratio matters — the drawing is stretched to whatever width the
@@ -39,47 +47,223 @@ const COLUMNS: usize = 60;
 const SLOT: f64 = 10.0;
 const PLOT_HEIGHT: f64 = 100.0;
 
-/// How many published windows go into one column, and what to call that.
+/// How much of the plot's height is given over to the glitch gutter.
+///
+/// A glitch count is not a cycle time and does not belong on the same axis, so
+/// it gets a lane of its own along the bottom rather than a bar drawn against a
+/// scale of nanoseconds.
+///
+/// Reserved whether or not anything has gone wrong. A lane that appeared only
+/// once something did would resize the plot above it at the exact moment there
+/// was something in it worth looking at, which is the one moment the eye cannot
+/// afford to go looking for its place again.
+const GUTTER: f64 = 0.2;
+
+/// How tall the shortest glitch bar is drawn, as a share of the gutter.
+///
+/// The lane is scaled to the worst column on the chart, so beside a window that
+/// dropped forty cycles a window that dropped one would round to nothing —
+/// which is the wrong way round: that one is still a fault, and the chart is
+/// read to find *where* the faults were.
+const MIN_GLITCH: f64 = 0.3;
+
+/// How far the pointer must travel before a press counts as a zoom rather than
+/// as a press that wobbled, as a fraction of the plot's width — about a column.
+///
+/// Without it every click on the chart would zoom to the pixel under it, which
+/// is the one thing a stray press must not do to a diagnostic somebody is in the
+/// middle of reading.
+const MIN_DRAG: f64 = 0.03;
+
+/// The spans the chart can be zoomed out to by name, in published windows. The
+/// server publishes one a second, so these are seconds.
+///
+/// Coarse steps rather than a continuous scale: each is a span somebody would
+/// ask for by name, and dragging covers everything in between. Every one of them
+/// is divided into the same [`COLUMNS`], so what a step changes is how much time
+/// stands behind a column and never how many there are.
 ///
 /// Merging is exact rather than approximate — see [`api::TimingSample`] — so
 /// zooming out loses no outlier: a single slow cycle an hour ago is still the
-/// `max` of the minute that holds it. That is the whole reason this can be a
-/// zoom at all rather than a choice between separate recordings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Zoom {
-    /// Windows per column. The server publishes one a second, so this is also
-    /// seconds per column.
-    span: usize,
-    /// The l10n key naming the span this covers.
-    label: &'static str,
+/// `max` of the column that holds it, and the glitches counted under it are
+/// still counted. That is the whole reason this can be a zoom at all rather than
+/// a choice between separate recordings.
+const SPANS: [(u64, &str); 5] = [
+    (60, "dsp-zoom-1m"),
+    (5 * 60, "dsp-zoom-5m"),
+    (15 * 60, "dsp-zoom-15m"),
+    (30 * 60, "dsp-zoom-30m"),
+    (60 * 60, "dsp-zoom-60m"),
+];
+
+/// What stretch of the history the chart is looking at.
+///
+/// Held in the server's own numbering rather than as an index into the ring, so
+/// that a view zoomed onto a stumble two minutes ago goes on showing that
+/// stumble. An index from the front would slide one window to the left every
+/// second as the oldest is dropped, carrying whatever was zoomed into off the
+/// edge within a minute of arriving at it.
+///
+/// Stored in the session's `layout`, which is why it is serializable and why it
+/// reaches the component as a property rather than living in it. The numbering
+/// survives a restart (`api::TimingsHistoryEvent::first` is cached with the
+/// windows), so a stored view still names the minute it named — and where it
+/// cannot, [`View::range`] clamps it back onto the history rather than showing
+/// a stretch that is not there.
+///
+/// Exported as `DspView`: `View` says nothing on its own in a layout that also
+/// remembers window geometry and which page the settings are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct View {
+    /// Published windows across the whole chart, divided into [`COLUMNS`].
+    pub(crate) span: u64,
+    /// The window just past the right-hand edge, or `None` to follow whatever
+    /// the newest is.
+    ///
+    /// Dragging a region out freezes it, because a view that went on sliding
+    /// would carry the very thing it was pointed at off the screen. Widening it
+    /// by name does not, because that is a question about how much to see and
+    /// not about when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) end: Option<u64>,
 }
 
-impl Zoom {
-    /// Coarse steps rather than a continuous scale: each is a span somebody
-    /// would ask for by name, and the whole chart is `COLUMNS` of them — one
-    /// minute, five, fifteen, half an hour, the whole hour.
-    const ALL: [Zoom; 5] = [
-        Zoom {
-            span: 1,
-            label: "dsp-zoom-1m",
-        },
-        Zoom {
-            span: 5,
-            label: "dsp-zoom-5m",
-        },
-        Zoom {
-            span: 15,
-            label: "dsp-zoom-15m",
-        },
-        Zoom {
-            span: 30,
-            label: "dsp-zoom-30m",
-        },
-        Zoom {
-            span: 60,
-            label: "dsp-zoom-60m",
-        },
-    ];
+impl Default for View {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl View {
+    /// What the window opens at, and what a double-click on the plot goes back
+    /// to: the last minute, live.
+    pub(crate) const DEFAULT: View = View {
+        span: SPANS[0].0,
+        end: None,
+    };
+
+    /// The windows on the chart, `[start, end)`, resolved against the history as
+    /// it now stands.
+    ///
+    /// `start` is allowed to fall before the history begins. Those columns are
+    /// drawn empty rather than dropped: a chart that shed them would be one
+    /// whose columns changed width as livemix ran, and the width of a column is
+    /// the only thing saying how much time stands behind it.
+    fn range(self, first: u64, len: u64) -> Range<u64> {
+        let live = first + len;
+        let end = self.end.unwrap_or(live).clamp(first, live);
+        let span = self.span.max(COLUMNS);
+        end.saturating_sub(span)..end
+    }
+}
+
+/// Everything the chart and the figures under it are drawn from, folded once.
+///
+/// One fold rather than two, because the plot and the readings below it are two
+/// pictures of the same windows: working them out separately is two walks of the
+/// history that can disagree, and a panel whose numbers do not match the bar
+/// they are printed under is worse than one that shows only the bar.
+struct Frame {
+    /// One per column, oldest first. Some may be empty.
+    columns: Vec<api::TimingSample>,
+    /// One past the newest window held, which is *now*.
+    live: u64,
+    /// What the readings under the chart are about, and over what stretch.
+    ///
+    /// The hovered column when there is one, and otherwise the whole of what is
+    /// on the chart. That is the point of it: the panel used to report the last
+    /// second whatever the chart was showing, so zooming onto a stumble a
+    /// quarter of an hour ago left every figure beside it describing now.
+    focus: api::TimingSample,
+    focused: Range<u64>,
+}
+
+impl Frame {
+    /// Fold the history into the columns one view draws, and pick out what the
+    /// readings are about.
+    ///
+    /// `None` when nothing has been measured yet, which is the state livemix
+    /// starts in: there is no chart to draw and no region to report, so the
+    /// panel falls back to the live reading until the first window arrives.
+    fn new(
+        history: &VecDeque<api::TimingSample>,
+        first: u64,
+        view: View,
+        hover: Option<u64>,
+    ) -> Option<Frame> {
+        let len = history.len() as u64;
+
+        if len == 0 {
+            return None;
+        }
+
+        let live = first + len;
+        let view = view.range(first, len);
+        let columns = columns(history, first, &view);
+
+        let (focus, focused) = match hover {
+            Some(column) => (
+                columns.get(column as usize).copied().unwrap_or_default(),
+                span_of(&view, column),
+            ),
+            None => {
+                let mut whole = api::TimingSample::default();
+
+                for column in &columns {
+                    whole.merge(column);
+                }
+
+                (whole, view)
+            }
+        };
+
+        Some(Frame {
+            columns,
+            live,
+            focus,
+            focused,
+        })
+    }
+}
+
+/// The absolute windows one column stands for.
+///
+/// Worked out from the view's own ends rather than by stepping a fixed stride,
+/// exactly as [`columns`] does — the two must agree, or the readings would be
+/// labelled with a stretch of time other than the one they were folded from.
+fn span_of(view: &Range<u64>, column: u64) -> Range<u64> {
+    let span = view.end.saturating_sub(view.start);
+    view.start + span * column / COLUMNS..view.start + span * (column + 1) / COLUMNS
+}
+
+/// A zoom being dragged out.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    pointer: i32,
+    /// Where the press landed and where the pointer is now, each a fraction
+    /// across the plot.
+    ///
+    /// Fractions rather than columns, so the band drawn follows the pointer
+    /// instead of snapping to the bars underneath it — and so a band narrower
+    /// than one column is still a band, which is how a zoom reaches a resolution
+    /// finer than the one it is being made from.
+    from: f64,
+    to: f64,
+}
+
+impl Drag {
+    fn lo(self) -> f64 {
+        self.from.min(self.to)
+    }
+
+    fn hi(self) -> f64 {
+        self.from.max(self.to)
+    }
+
+    /// Whether this is a zoom rather than a press that happened to move.
+    fn is_zoom(self) -> bool {
+        self.hi() - self.lo() >= MIN_DRAG
+    }
 }
 
 /// Where a cycle time falls against the time a cycle has. The status bar colours
@@ -187,49 +371,102 @@ impl Load {
     }
 }
 
-/// Fold the history down to the columns one zoom level draws.
+/// Fold the history down to the columns one view draws, oldest at the left.
 ///
-/// The newest window is always the right-hand edge of the newest column, so the
-/// run is walked from the back: a chart that packed from the front would leave
-/// the live column half empty and shuffle every bar sideways once a second.
+/// Always exactly [`COLUMNS`] of them, some of which may be empty: a view can
+/// reach back further than livemix has been running, and "nothing was measured
+/// then" is a column with nothing in it rather than a column that is not there.
+///
+/// The boundaries are worked out from the view's own ends rather than by
+/// stepping a fixed stride, so a span that does not divide evenly spreads the
+/// remainder across the run instead of piling it into the last column.
 ///
 /// Merging is [`api::TimingSample::merge`], which is exact, so a column stands
-/// for its whole span rather than for a sample of it.
-fn columns(history: &VecDeque<api::TimingSample>, zoom: Zoom) -> Vec<api::TimingSample> {
-    let mut out = Vec::new();
-    let mut remaining = history.iter().rev();
+/// for the whole of its span rather than for a sample of it — including the
+/// glitches counted under it.
+fn columns(
+    history: &VecDeque<api::TimingSample>,
+    first: u64,
+    view: &Range<u64>,
+) -> Vec<api::TimingSample> {
+    (0..COLUMNS)
+        .map(|column| {
+            let mut out = api::TimingSample::default();
 
-    for _ in 0..COLUMNS {
-        let mut column = api::TimingSample::default();
+            for sample in span_of(view, column)
+                .filter_map(|at| at.checked_sub(first))
+                .filter_map(|index| history.get(index as usize))
+            {
+                out.merge(sample);
+            }
 
-        for _ in 0..zoom.span {
-            let Some(sample) = remaining.next() else {
-                break;
-            };
+            out
+        })
+        .collect()
+}
 
-            column.merge(sample);
-        }
+/// Every counter of one window, in the order the panel lists them, each with the
+/// l10n key naming it.
+///
+/// Built from an **exhaustive destructure** with no `..`, for the reason
+/// `Strip::changed` is: a counter added to [`api::HealthEvent`] fails to compile
+/// here until it has been given a name, rather than quietly going unreported by
+/// both the readings that walk this — the panel's own rows, and the readout
+/// saying what one column of the chart is made of.
+fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 6] {
+    let api::HealthEvent {
+        input_xruns,
+        output_xruns,
+        input_size_mismatch,
+        output_size_mismatch,
+        output_stalled,
+        output_inactive,
+    } = *health;
 
-        // Nothing left to fold: the history is shorter than the chart is wide,
-        // which is every chart until livemix has been running an hour.
-        if column.is_empty() {
-            break;
-        }
-
-        out.push(column);
-    }
-
-    out.reverse();
-    out
+    [
+        ("dsp-health-input-xruns", input_xruns),
+        ("dsp-health-output-xruns", output_xruns),
+        ("dsp-health-input-size", input_size_mismatch),
+        ("dsp-health-output-size", output_size_mismatch),
+        ("dsp-health-output-stalled", output_stalled),
+        ("dsp-health-output-inactive", output_inactive),
+    ]
 }
 
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
-    Reset,
-    /// Show more time at less detail, or less at more. An index into
-    /// [`Zoom::ALL`].
-    SetZoom(usize),
+    /// Show more time at less detail, or less at more, without moving where the
+    /// chart is looking. One of [`SPANS`], in published windows.
+    SetSpan(u64),
+    /// Follow the newest window again, after a drag froze the view.
+    Live,
+    /// Back to what the window opens at, which is what a double-click on the
+    /// plot asks for: one gesture out of any zoom, however deep.
+    Home,
+    /// A zoom being dragged out, and the hover that rides with it.
+    Down(PointerEvent),
+    Move(PointerEvent),
+    Up(PointerEvent),
+    /// The pointer left the plot, so there is no column to report on.
+    Leave,
+}
+
+/// What the chart is looking at, and where a change to it goes.
+///
+/// The view is the *layout's*, not this component's, so that two browsers in one
+/// session are reading the same stretch of the same chart — a diagnostic is
+/// something two people look at together, and one of them saying "the spike four
+/// minutes back" is no use if the other's chart is somewhere else. It follows
+/// the analyzer's ballistics, which are in the layout for the same reason and
+/// reach `Rta` the same way.
+///
+/// What is *not* here is the hover and the drag. Those are one pointer's, and
+/// there is a pointer per browser.
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    pub(crate) view: View,
+    pub(crate) onview: Callback<View>,
 }
 
 /// The DSP window.
@@ -242,18 +479,22 @@ pub(crate) struct Dsp {
     _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Which of [`Zoom::ALL`] the chart is showing.
+    /// A zoom being dragged out, if one is.
+    drag: Option<Drag>,
+    /// Which column the pointer is over, and so which one the readout is about.
+    hover: Option<u64>,
+    /// The plot, held so that a pointer position can be measured against it.
     ///
-    /// Not persisted, unlike everything a session remembers: how far out a
-    /// diagnostic is zoomed is a question about what is being looked into right
-    /// now, and one restored days later would be an answer to a question nobody
-    /// asked.
-    zoom: usize,
+    /// Measured directly rather than read off the event: `client_x` is
+    /// viewport-relative and Yew's delegated dispatch makes `current_target`
+    /// unreliable, so this is the only handle that answers the same way whichever
+    /// bar the event bubbled out of.
+    plot: NodeRef,
 }
 
 impl Component for Dsp {
     type Message = Msg;
-    type Properties = ();
+    type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = ctx
@@ -276,48 +517,170 @@ impl Component for Dsp {
             _clock,
             l10n,
             _l10n_handle,
-            zoom: 0,
+            drag: None,
+            hover: None,
+            plot: NodeRef::default(),
         }
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        let view = ctx.props().view;
+
         match msg {
             Msg::Changed => true,
-            Msg::SetZoom(zoom) => {
-                if self.zoom == zoom {
+            Msg::SetSpan(span) => {
+                if view.span == span {
                     return false;
                 }
 
-                self.zoom = zoom;
+                // A frozen view is widened about its middle rather than about
+                // its right-hand edge, so that whatever it was pointed at is
+                // still on it afterwards. Anchoring on the edge would push that
+                // off the left of a chart that had just been asked to show
+                // *more*. A live one keeps its edge, because its edge is now.
+                let end = view.end.map(|end| {
+                    let centre = end.saturating_sub(view.span.max(COLUMNS) / 2);
+                    centre.saturating_add(span.max(COLUMNS) / 2)
+                });
+
+                // Nothing is written here. The view belongs to the layout, so it
+                // comes back as a property — which is also what carries it to
+                // every other browser in the session.
+                ctx.props().onview.emit(View { span, end });
+                false
+            }
+            Msg::Live => {
+                if view.end.is_none() {
+                    return false;
+                }
+
+                ctx.props().onview.emit(View { end: None, ..view });
+                false
+            }
+            Msg::Home => {
+                // A double-click delivers a press first, which has already taken
+                // the plot for a drag that was never meant.
+                self.drag = None;
+                ctx.props().onview.emit(View::DEFAULT);
+                true
+            }
+            Msg::Down(event) => {
+                // The gesture follows the pointer wherever it goes, including
+                // off the plot: a band is dragged to an edge as often as not,
+                // and one that stopped being tracked there could never reach it.
+                //
+                // Captured on the plot rather than on whatever the press landed
+                // on, which is a bar. Capture is released when the element
+                // holding it leaves the document, and the bars are redrawn by
+                // the very drag being tracked — so a capture taken on one of
+                // them lets go the moment the band moves.
+                if let Some(plot) = self.plot.cast::<Element>() {
+                    _ = plot.set_pointer_capture(event.pointer_id());
+                }
+
+                // Otherwise the press begins a text selection over the panel.
+                event.prevent_default();
+
+                let Some(across) = self.across(event.client_x()) else {
+                    return false;
+                };
+
+                self.drag = Some(Drag {
+                    pointer: event.pointer_id(),
+                    from: across,
+                    to: across,
+                });
+
+                self.hover = Some(column_at(across));
+                true
+            }
+            Msg::Move(event) => {
+                let Some(across) = self.across(event.client_x()) else {
+                    return false;
+                };
+
+                let column = Some(column_at(across));
+                let mut moved = self.hover != column;
+                self.hover = column;
+
+                if let Some(drag) = self
+                    .drag
+                    .as_mut()
+                    .filter(|drag| drag.pointer == event.pointer_id())
+                {
+                    // Redrawn on every move while dragging, not only when the
+                    // column under the pointer changes: it is the band that is
+                    // following the hand, and it is drawn where the hand is.
+                    drag.to = across;
+                    moved = true;
+                }
+
+                moved
+            }
+            Msg::Up(event) => {
+                let Some(drag) = self.drag.filter(|drag| drag.pointer == event.pointer_id()) else {
+                    return false;
+                };
+
+                self.drag = None;
+
+                if drag.is_zoom() {
+                    ctx.props().onview.emit(self.zoomed(view, drag));
+                }
+
+                true
+            }
+            Msg::Leave => {
+                // Not while a band is being dragged out: the pointer leaving the
+                // plot is half of how a band reaches its edge, and the drag is
+                // captured precisely so that it survives.
+                if self.drag.is_some() || self.hover.is_none() {
+                    return false;
+                }
+
+                self.hover = None;
                 true
             }
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
             }
-            Msg::Reset => {
-                // Cleared on the server, not here: the tray reports the same
-                // count and is watching exactly when this browser is not, so a
-                // count only this one had dismissed would leave it warning about
-                // faults that had already been read.
-                self.global.clear_health();
-                false
-            }
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let l10n = &self.l10n;
-        let on_reset = ctx.link().callback(|_: MouseEvent| Msg::Reset);
 
         let timings = self.global.timings().borrow();
         let clock = self.global.clock().borrow();
 
         let load = Load::new(&timings, &clock);
 
-        // Already the count since the last clear: the server keeps it, so that
-        // this and the tray never report a different number of the same faults.
-        let health = timings.health;
+        let history = self.global.timings_history().borrow();
+        let frame = Frame::new(
+            &history,
+            self.global.timings_first(),
+            ctx.props().view,
+            self.hover,
+        );
+
+        // What the readings below the chart are of. Until the first window has
+        // been published there is no chart and no region, so they report the
+        // live second — which is also all the panel ever had before the chart
+        // could be pointed at a stretch of the past.
+        let focus = frame.as_ref().map_or_else(|| timings.sample(), |f| f.focus);
+
+        // The glitches counted over the last minute, which is the server's
+        // reading and so also the tray's. Deliberately *not* the region's: this
+        // is the one figure in the window that has to agree with what the tray
+        // and the status bar are showing, and none of the three would be worth
+        // consulting if each said something different.
+        //
+        // It is a rolling minute rather than a total to be dismissed, which is
+        // why there is no longer anything here to press: a count that falls back
+        // to zero once the machine settles never needed clearing, and one that
+        // did was a warning that had to be ignored to be used.
+        let recent = timings.health.total();
 
         // Each counter gets its value (danger-highlighted when non-zero) and,
         // behind the mark beside its name, what having moved at all would mean.
@@ -456,73 +819,202 @@ impl Component for Dsp {
                     <span class="form-value">{budget}</span>
                 </div>
 
-                {reading("dsp-min", timings.min)}
-                {reading("dsp-avg", timings.average())}
-                {reading("dsp-max", timings.max)}
-                {reading("dsp-deviation", timings.deviation())}
+                // Beside the budget rather than down among the region's own
+                // counters, because like the headroom above it this is a reading
+                // of *now*: what the machine is doing this minute, which is the
+                // question the status bar's badge and the tray icon are both
+                // answering with this very number.
+                {row("dsp-recent", "dsp-recent-hint", recent)}
 
-                {self.chart(ctx, load)}
+                {self.chart(ctx, load, frame.as_ref())}
 
                 <div class="form-rule" />
 
-                <span class="form-heading">{l10n.text("dsp-health")}</span>
+                // Everything from here down is a reading of the stretch named on
+                // this line, and everything above it is a reading of now. The
+                // rule and this row are the seam between the two, which is why
+                // the figures were moved below the chart: a reading that follows
+                // the pointer has to be beside the thing the pointer is on.
+                <div class="form-field">
+                    <span class="form-label">
+                        {l10n.text("dsp-region")}
+                        <Help text={l10n.text("dsp-region-hint")} />
+                    </span>
+                    <span class="form-value">{self.region(frame.as_ref())}</span>
+                </div>
 
-                {row("dsp-health-input-xruns", "dsp-health-input-xruns-hint", health.input_xruns)}
-                {row("dsp-health-output-xruns", "dsp-health-output-xruns-hint", health.output_xruns)}
-                {row("dsp-health-input-size", "dsp-health-input-size-hint", health.input_size_mismatch)}
-                {row("dsp-health-output-size", "dsp-health-output-size-hint", health.output_size_mismatch)}
-                {row("dsp-health-output-stalled", "dsp-health-output-stalled-hint", health.output_stalled)}
-                {row("dsp-health-output-inactive", "dsp-health-output-inactive-hint", health.output_inactive)}
+                if focus.is_empty() {
+                    <span class="form-hint">{l10n.text("dsp-region-empty")}</span>
+                } else {
+                    <>
+                        <div class="form-field">
+                            <span class="form-label">{l10n.text("dsp-cycles")}</span>
+                            <span class="form-value">{focus.count.to_string()}</span>
+                        </div>
 
-                // Titled rather than left to be guessed at: there is one set of
-                // counters for the whole machine, so this is not a dismissal of
-                // what *this* browser has seen.
-                <button class="btn form-wide" title={l10n.text("dsp-reset-hint")} onclick={on_reset}>
-                    {l10n.text("dsp-reset")}
-                </button>
+                        {reading("dsp-min", focus.min)}
+                        {reading("dsp-avg", focus.average())}
+                        {reading("dsp-max", focus.max)}
+                        {reading("dsp-deviation", focus.deviation())}
+
+                        <div class="form-rule" />
+
+                        <span class="form-heading">{l10n.text("dsp-health")}</span>
+
+                        // The glitches counted *under this stretch*, which is
+                        // what a column of the chart is pointed at to find out.
+                        // Walked rather than spelled out, so that a counter added
+                        // to `api::HealthEvent` cannot be reported here and
+                        // nowhere else. See `counters`.
+                        {for counters(&focus.health).map(|(name, value)| row(name, &format!("{name}-hint"), value))}
+
+                        <div class="form-rule" />
+                    </>
+                }
+
+                // The running total the tray is also showing, and the button
+                // that clears both. Kept beside each other because they are one
+                // fact and its undo — and kept apart from the counters above,
+                // which are a stretch of history and are not what is cleared.
             </div>
         }
     }
 }
 
 impl Dsp {
-    /// The last ten windows, oldest at the left.
+    /// Where a pointer sits across the plot, as a fraction of its width.
     ///
-    /// One column per window, and each column is the whole of what that window
-    /// was rather than a single number out of it: the wick spans its slowest
-    /// cycle to its fastest, the box around the middle is a standard deviation
-    /// either side of the average, and the line across the box is the average
-    /// itself. Read together they answer the question a bare average cannot —
-    /// whether the machine is steady. Two graphs with the same average, one
-    /// drawing flat boxes and one drawing tall ones, are not the same machine to
-    /// mix on, and it is the second that is about to glitch.
-    ///
-    /// Scaled against the cycle deadline whenever there is one, so the height of
-    /// a column means the same thing from second to second and the dashed rule
-    /// across the top is the line none of them may cross.
-    fn chart(&self, ctx: &Context<Self>, load: Option<Load>) -> Html {
-        let zoom = Zoom::ALL[self.zoom];
-        let history = self.global.timings_history().borrow();
-        let samples = columns(&history, zoom);
+    /// `None` before the plot has been laid out, which is the one moment the
+    /// measurement would be a division by zero.
+    fn across(&self, client_x: i32) -> Option<f64> {
+        let rect = self.plot.cast::<Element>()?.get_bounding_client_rect();
 
-        if samples.is_empty() {
-            return Html::default();
+        (rect.width() > 0.0)
+            .then(|| ((f64::from(client_x) - rect.left()) / rect.width()).clamp(0.0, 1.0))
+    }
+
+    /// What stretch the readings under the chart are of, said as a time.
+    ///
+    /// One phrasing for both cases. A hovered column and the whole chart are the
+    /// same kind of answer — a run of windows with two ends — and saying them
+    /// two different ways would make the panel look like it had changed subject
+    /// when all that happened was that the pointer moved.
+    fn region(&self, frame: Option<&Frame>) -> String {
+        let l10n = &self.l10n;
+
+        let Some(frame) = frame else {
+            return l10n.text("dsp-unknown");
+        };
+
+        let from = elapsed(frame.live.saturating_sub(frame.focused.start));
+
+        // The newest end of the newest column is *now*, and "0s ago" is a
+        // reading somebody has to stop and work out.
+        let to = if frame.focused.end >= frame.live {
+            l10n.text("dsp-span-now")
+        } else {
+            l10n.msg(
+                "dsp-span-ago",
+                &args([("time", elapsed(frame.live - frame.focused.end))]),
+            )
+        };
+
+        l10n.msg("dsp-span", &args([("from", from), ("to", to)]))
+    }
+
+    /// The view a band dragged across the plot names, resolved against `was`.
+    fn zoomed(&self, was: View, drag: Drag) -> View {
+        let first = self.global.timings_first();
+        let len = self.global.timings_history().borrow().len() as u64;
+
+        let was = was.range(first, len);
+        let span = was.end.saturating_sub(was.start) as f64;
+
+        let lo = was.start + (drag.lo() * span).round() as u64;
+        let hi = was.start + (drag.hi() * span).round() as u64;
+
+        // A column cannot stand for less than one window, because there is
+        // nothing finer to draw. A band narrower than that is widened about its
+        // own centre rather than refused: the gesture said where to look, and
+        // only how closely was out of reach.
+        let (lo, hi) = if hi - lo < COLUMNS {
+            let lo = ((lo + hi) / 2).saturating_sub(COLUMNS / 2);
+            (lo, lo + COLUMNS)
+        } else {
+            (lo, hi)
+        };
+
+        View {
+            span: hi - lo,
+            // A band dragged out to the live edge is a request to go on
+            // watching, not to freeze one second short of now.
+            end: (hi < first + len).then_some(hi),
         }
+    }
 
-        // How far out the chart is looking. A run of `.chip`s, like every other
-        // small run of choices in the application.
-        let zooms = Zoom::ALL.iter().enumerate().map(|(index, level)| {
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetZoom(index));
+    /// The last hour of windows, or whatever stretch of it is being looked at,
+    /// oldest at the left.
+    ///
+    /// Each column is the whole of what its span was rather than a single number
+    /// out of it: the wick runs from its slowest cycle to its fastest, the box
+    /// around the middle is a standard deviation either side of the average, and
+    /// the line across the box is the average itself. Read together they answer
+    /// the question a bare average cannot — whether the machine is steady. Two
+    /// graphs with the same average, one drawing flat boxes and one drawing tall
+    /// ones, are not the same machine to mix on, and it is the second that is
+    /// about to glitch.
+    ///
+    /// Along the bottom, in a lane of its own, each column also carries what
+    /// went *wrong* under it — see [`GUTTER`]. A cycle time and a dropped cycle
+    /// are two different things and share no axis, but they share a moment, and
+    /// the whole reason to look at this chart is to find the moment.
+    ///
+    /// Dragging across it zooms into what was dragged over; hovering a column
+    /// puts every figure below the chart onto that column alone. The two
+    /// gestures share a press, which is why a drag has to travel [`MIN_DRAG`]
+    /// before it counts as one.
+    fn chart(&self, ctx: &Context<Self>, load: Option<Load>, frame: Option<&Frame>) -> Html {
+        let Some(frame) = frame else {
+            return Html::default();
+        };
+
+        let samples = &frame.columns;
+
+        // How much time is on the chart. A run of `.chip`s, like every other
+        // small run of choices in the application — and only a run of spans:
+        // *where* it is looking is said by dragging, which is a question with an
+        // answer already on the screen.
+        let spans = SPANS.iter().map(|&(span, label)| {
+            let selected = ctx.props().view.span == span;
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::SetSpan(span));
 
             html! {
                 <button
                     type="button"
-                    class={classes!("chip", (index == self.zoom).then_some("selected"))}
+                    class={classes!("chip", selected.then_some("selected"))}
+                    aria-pressed={selected.to_string()}
                     {onclick}
                 >
-                    {self.l10n.text(level.label)}
+                    {self.l10n.text(label)}
+                </button>
+            }
+        });
+
+        // Offered only once the view has been frozen by a drag. A chart that is
+        // already following the newest window has nothing to say about going
+        // back to it, and a permanently lit "live" button would be one more
+        // thing on the panel that is only ever a statement.
+        let follow = ctx.props().view.end.is_some().then(|| {
+            let onclick = ctx.link().callback(|_: MouseEvent| Msg::Live);
+
+            html! {
+                <button
+                    type="button"
+                    class="chip"
+                    title={self.l10n.text("dsp-zoom-live-hint")}
+                    {onclick}
+                >
+                    {self.l10n.text("dsp-zoom-live")}
                 </button>
             }
         });
@@ -536,7 +1028,17 @@ impl Dsp {
         // whole reason this chart exists, could not be read at all. The headroom
         // bar above is what says how the readings sit against the deadline; this
         // says how they sit against each other.
-        let lo = samples.iter().map(|s| s.min).min().unwrap_or(0);
+        //
+        // Only the columns that hold something take part. An empty one is a
+        // stretch livemix was not running for, and its `min` of zero would drag
+        // the floor of the scale down to a cycle time nothing ever took.
+        let lo = samples
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.min)
+            .min()
+            .unwrap_or(0);
+
         let hi = samples.iter().map(|s| s.max).max().unwrap_or(0);
 
         // A little room at each end, so the tallest column is not flush against
@@ -556,19 +1058,63 @@ impl Dsp {
         let ceiling = hi as f64 + pad;
         let range = (ceiling - floor).max(1.0);
 
+        // Where the cycle-time plot stops and the glitch gutter begins. Every
+        // height above is measured against the first, not against the whole, so
+        // that reserving the lane does not silently rescale the readings drawn
+        // over it.
+        let base = PLOT_HEIGHT * (1.0 - GUTTER);
+        let gutter = PLOT_HEIGHT - base;
+
         // Nanoseconds to a distance up the plot. Clamped, because a column is
         // only readable while it is inside the box that holds it.
         let y_of = |nanos: u64| {
-            let y = PLOT_HEIGHT - ((nanos as f64 - floor) / range) * PLOT_HEIGHT;
-            y.clamp(0.0, PLOT_HEIGHT)
+            let y = base - ((nanos as f64 - floor) / range) * base;
+            y.clamp(0.0, base)
         };
 
-        // Packed to the right, so the newest column is always at the edge and
-        // the chart fills leftwards as history accumulates.
-        let offset = COLUMNS.saturating_sub(samples.len());
+        // The lane is scaled to the worst column on the chart rather than to a
+        // fixed number of glitches: what is being read here is which moment was
+        // the bad one, and against a fixed scale a healthy machine's single
+        // dropped cycle and a failing one's forty would both be a red smear at
+        // the bottom.
+        let worst = samples
+            .iter()
+            .map(|s| s.health.total())
+            .max()
+            .unwrap_or(0)
+            .max(1);
 
-        let bars = samples.iter().enumerate().map(|(index, sample)| {
-            let centre = (offset + index) as f64 * SLOT + SLOT / 2.0;
+        let glitches = samples.iter().enumerate().filter_map(|(index, sample)| {
+            let total = sample.health.total();
+
+            if total == 0 {
+                return None;
+            }
+
+            let height = (gutter * (total as f64 / worst as f64)).max(gutter * MIN_GLITCH);
+            let centre = index as f64 * SLOT + SLOT / 2.0;
+
+            Some(html! {
+                <rect
+                    class="dsp-chart-glitch"
+                    x={(centre - SLOT * 0.3).to_string()}
+                    y={(PLOT_HEIGHT - height).to_string()}
+                    width={(SLOT * 0.6).to_string()}
+                    height={height.to_string()}
+                />
+            })
+        });
+
+        // Every column keeps its place, and one standing for a stretch nothing
+        // was measured in is simply not drawn. Packing what there is to one end
+        // would move every bar sideways as the history filled, which is exactly
+        // what a zoom into a moment cannot survive.
+        let bars = samples.iter().enumerate().filter_map(|(index, sample)| {
+            if sample.is_empty() {
+                return None;
+            }
+
+            let centre = index as f64 * SLOT + SLOT / 2.0;
 
             let mean = sample.average();
             let deviation = sample.deviation();
@@ -590,7 +1136,7 @@ impl Dsp {
             // came closest to the deadline.
             let band = load.map(|load| Band::of(load.share(sample.max)).fill());
 
-            html! {
+            Some(html! {
                 <g class={classes!("dsp-chart-column", band)}>
                     <rect
                         class="dsp-chart-range"
@@ -614,7 +1160,7 @@ impl Dsp {
                         height="1"
                     />
                 </g>
-            }
+            })
         });
 
         // Where the deadline sits on the scale — drawn only when it is actually
@@ -643,22 +1189,89 @@ impl Dsp {
                 }
             });
 
+        let width = COLUMNS as f64 * SLOT;
+
+        // The column under the pointer, marked behind the bars rather than
+        // around them: what is being read is the bar, and a box drawn over it
+        // would be between the eye and the reading.
+        let marked = self.hover.map(|column| {
+            html! {
+                <rect
+                    class="dsp-chart-hover"
+                    x={(column as f64 * SLOT).to_string()}
+                    y="0"
+                    width={SLOT.to_string()}
+                    height={PLOT_HEIGHT.to_string()}
+                />
+            }
+        });
+
+        // The band being dragged out, over everything, and only once it is wide
+        // enough to be a zoom — so a press that has not travelled yet shows
+        // nothing rather than flickering a sliver.
+        let selection = self.drag.filter(|drag| drag.is_zoom()).map(|drag| {
+            html! {
+                <rect
+                    class="dsp-chart-selection"
+                    x={(drag.lo() * width).to_string()}
+                    y="0"
+                    width={((drag.hi() - drag.lo()) * width).to_string()}
+                    height={PLOT_HEIGHT.to_string()}
+                />
+            }
+        });
+
+        let link = ctx.link();
+
         html! {
             <>
                 // The two ends of the scale, said outright. A plot scaled to its
                 // own readings has no fixed meaning for a height, so without
                 // these a column standing twice as tall as its neighbour could be
                 // twice the work or a fifth of a percent more of it.
-                <div class="dsp-chart-wrap form-wide">
+                //
+                // How deep the glitch lane is goes out as a custom property
+                // rather than being restated in the stylesheet: the lower label
+                // marks the foot of the *cycle-time* scale, which is the top of
+                // that lane and not the bottom of the box.
+                <div
+                    class="dsp-chart-wrap form-wide"
+                    style={format!("--dsp-gutter: {}%", GUTTER * 100.0)}
+                >
                     <svg
-                        class="dsp-chart"
-                        viewBox={format!("0 0 {} {PLOT_HEIGHT}", COLUMNS as f64 * SLOT)}
+                        ref={self.plot.clone()}
+                        class={classes!("dsp-chart", self.drag.is_some().then_some("dragging"))}
+                        viewBox={format!("0 0 {width} {PLOT_HEIGHT}")}
                         preserveAspectRatio="none"
                         role="img"
                         aria-label={self.l10n.text("dsp-chart")}
+                        onpointerdown={link.callback(Msg::Down)}
+                        onpointermove={link.callback(Msg::Move)}
+                        onpointerup={link.callback(Msg::Up)}
+                        onpointercancel={link.callback(Msg::Up)}
+                        onpointerleave={link.callback(|_: PointerEvent| Msg::Leave)}
+                        ondblclick={link.callback(|event: MouseEvent| {
+                            event.prevent_default();
+                            Msg::Home
+                        })}
                     >
+                        {marked}
+
+                        // Where the cycle times stop and the glitch lane begins.
+                        // Drawn whether or not the lane holds anything, because
+                        // an empty lane is a reading too: nothing went wrong.
+                        <line
+                            class="dsp-chart-floor"
+                            x1="0"
+                            y1={base.to_string()}
+                            x2={width.to_string()}
+                            y2={base.to_string()}
+                        />
+
                         {deadline}
                         {for bars}
+                        {for glitches}
+                        {selection}
                     </svg>
 
                     <span class="dsp-chart-label dsp-chart-label-top">
@@ -669,9 +1282,37 @@ impl Dsp {
                     </span>
                 </div>
 
-                <div class="chips form-wide">{for zooms}</div>
+                <div class="chips form-wide">
+                    {for spans}
+                    {follow}
+                </div>
+
+                <span class="form-hint">{self.l10n.text("dsp-chart-hint")}</span>
             </>
         }
+    }
+}
+
+/// Which column a position across the plot falls in.
+fn column_at(across: f64) -> u64 {
+    ((across * COLUMNS as f64) as u64).min(COLUMNS - 1)
+}
+
+/// A number of published windows as the time standing behind them. The server
+/// publishes one a second, so a count of them is a count of seconds.
+///
+/// Coarse on purpose: this labels how long ago a column was, which is read to
+/// place it in the run rather than to time anything.
+fn elapsed(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let hours = minutes / 60;
+
+    if hours > 0 {
+        format!("{hours}h {:02}m", minutes % 60)
+    } else if minutes > 0 {
+        format!("{minutes}m {:02}s", seconds % 60)
+    } else {
+        format!("{seconds}s")
     }
 }
 
@@ -700,7 +1341,9 @@ fn timing(nanos: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Band, Load, timing};
+    use std::collections::VecDeque;
+
+    use super::{Band, COLUMNS, Load, View, columns, elapsed, timing};
     use crate::state::{GlobalClock, GlobalTimings};
 
     fn load(max: u64, quantum: Option<u32>, rate: Option<u32>) -> Option<Load> {
@@ -769,5 +1412,127 @@ mod tests {
         assert_eq!(timing(1_500), "1.500μs");
         assert_eq!(timing(5_333_333), "5.333ms");
         assert_eq!(timing(2_000_000_000), "2.000s");
+    }
+
+    #[test]
+    fn a_span_reads_as_the_time_behind_it() {
+        assert_eq!(elapsed(0), "0s");
+        assert_eq!(elapsed(45), "45s");
+        assert_eq!(elapsed(150), "2m 30s");
+        assert_eq!(elapsed(3_660), "1h 01m");
+    }
+
+    #[test]
+    fn a_live_view_follows_the_newest_window() {
+        let view = View {
+            span: 60,
+            end: None,
+        };
+
+        // Whatever the history has grown to, the right-hand edge is the end of
+        // it and the span is measured back from there.
+        assert_eq!(view.range(3_600, 100), 3_640..3_700);
+        assert_eq!(view.range(3_600, 200), 3_740..3_800);
+
+        // Reaching back further than livemix has been running is not an error:
+        // the columns before it began are simply empty. What must not happen is
+        // the span changing to fit, which would leave a column standing for a
+        // different amount of time from the one beside it.
+        assert_eq!(view.range(3_600, 10), 3_550..3_610);
+    }
+
+    #[test]
+    fn a_frozen_view_stays_on_what_it_was_pointed_at() {
+        let view = View {
+            span: 60,
+            end: Some(3_700),
+        };
+
+        // The ring rolls forward under it — sixty more windows published, sixty
+        // dropped off the front — and the view is still on the same sixty. Held
+        // as an index from the front of the ring, this is where it would have
+        // slid a whole minute to the left.
+        assert_eq!(view.range(3_600, 200), 3_640..3_700);
+        assert_eq!(view.range(3_660, 200), 3_640..3_700);
+
+        // Except that it cannot outrun the history in either direction: an end
+        // ahead of the newest window is clamped back to it.
+        assert_eq!(
+            View {
+                span: 60,
+                end: Some(9_000)
+            }
+            .range(3_600, 100),
+            3_640..3_700
+        );
+    }
+
+    #[test]
+    fn a_column_is_everything_under_it_including_the_glitches() {
+        // Four windows, one of which dropped a cycle.
+        let history = (0..4u64)
+            .map(|at| api::TimingSample {
+                sum: 100 + at,
+                sum_squares: (100 + at) * (100 + at),
+                count: 1,
+                min: 100 + at,
+                max: 100 + at,
+                health: api::HealthEvent {
+                    output_xruns: u64::from(at == 2),
+                    ..api::HealthEvent::default()
+                },
+            })
+            .collect::<VecDeque<_>>();
+
+        // A view wide enough that every column holds more than one window, so
+        // the merge is what is being tested rather than a pass-through.
+        let view = View {
+            span: COLUMNS * 4,
+            end: Some(3_604),
+        };
+
+        let out = columns(&history, 3_600, &view.range(3_600, 4));
+        assert_eq!(out.len() as u64, COLUMNS);
+
+        // Everything folds into one reading of the four windows: the fastest and
+        // the slowest of them, and the one glitch, wherever it fell.
+        let mut whole = api::TimingSample::default();
+
+        for column in &out {
+            whole.merge(column);
+        }
+
+        assert_eq!(whole.count, 4);
+        assert_eq!(whole.min, 100);
+        assert_eq!(whole.max, 103);
+        assert_eq!(whole.health.output_xruns, 1);
+        assert_eq!(whole.health.total(), 1);
+    }
+
+    #[test]
+    fn an_unmeasured_stretch_is_a_column_with_nothing_in_it() {
+        // One window, and a view reaching back past the start of the history.
+        let history = VecDeque::from([api::TimingSample {
+            sum: 100,
+            sum_squares: 10_000,
+            count: 1,
+            min: 100,
+            max: 100,
+            ..api::TimingSample::default()
+        }]);
+
+        let view = View {
+            span: COLUMNS,
+            end: None,
+        };
+
+        let out = columns(&history, 3_600, &view.range(3_600, 1));
+
+        // Still the full run of columns — the width of one is the only thing
+        // saying how much time stands behind it — with everything before
+        // livemix started empty.
+        assert_eq!(out.len() as u64, COLUMNS);
+        assert!(out[..COLUMNS as usize - 1].iter().all(|c| c.is_empty()));
+        assert_eq!(out[COLUMNS as usize - 1].count, 1);
     }
 }

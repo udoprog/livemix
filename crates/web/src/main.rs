@@ -9,7 +9,7 @@ mod state;
 mod ui;
 mod wheel;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{BusId, Direction, PortId, SessionId};
@@ -21,14 +21,15 @@ use yew::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
-use crate::state::{Change, Entry, GlobalHealth, GlobalTimings, Listener, use_changes};
+use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::ui::{
     Carried, Carry, ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost,
     Press, RoutingFilter, SessionSelector, WindowId, WindowManager,
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView, MixViewId,
+    Band, ClockStatus, ConfigTarget, Drag, FIRST_VIEW, Feeding, Load, MeterConfig, MixConfigs,
+    MixView, MixViewId,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -59,6 +60,13 @@ enum Msg {
     SetMixConfig(MixConfigs),
     /// Unlock or lock one mixer for rearranging.
     SetEditing(MixViewId, bool),
+    /// Give one mixer's inputs section over to a bus's sends or a DCA's
+    /// assignments, or hand it back to the inputs.
+    SetFeeding(MixViewId, Option<Feeding>),
+    /// A strip was picked up somewhere on the surface, aimed at a new place, or
+    /// let go of. Here for the reason [`Msg::SetCarried`] is: a drop lands on a
+    /// strip that knows nothing about the one being dropped onto it.
+    SetDrag(Option<Drag>),
     /// Ask to look through another session. What comes back is a
     /// `SessionJoined`, which is what actually moves this client.
     JoinSession(SessionId),
@@ -137,9 +145,9 @@ impl Changed {
             | api::StateEvent::RuntimeLinksUpdated(..) => Changed::Graph,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
-            api::StateEvent::TimingsUpdated(..) | api::StateEvent::TimingsHistory(..) => {
-                Changed::Timings
-            }
+            api::StateEvent::TimingsUpdated(..)
+            | api::StateEvent::TimingsHistory(..)
+            | api::StateEvent::TimingsWindows(..) => Changed::Timings,
         }
     }
 
@@ -255,6 +263,16 @@ struct App {
     /// By mixer, because the pencil is in one mixer's titlebar and what it
     /// guards is that mixer's own arrangement.
     editing: Rc<BTreeSet<MixViewId>>,
+    /// What each mixer's inputs section has been given over to, when it has
+    /// been. Transient like `editing`, by mixer for the same reason, and here
+    /// rather than in the mixer because it is the *strips* that read it: a
+    /// strip's link button is the answer to whatever the section is showing.
+    feeding: Rc<BTreeMap<MixViewId, Feeding>>,
+    /// The strip a drag has picked up, and where it would land. Here for the
+    /// reason `carried` is: a drop lands on the destination, and nothing the
+    /// destination holds says what was picked up. Never persisted — it is a
+    /// gesture, and it is over by the time anything would be written.
+    drag: Option<Drag>,
     /// The session this browser is looking through. Remembered locally and
     /// asked for on every connect; the server is what confirms it, so this only
     /// moves when a `SessionJoined` says it has.
@@ -405,6 +423,8 @@ impl Component for App {
             solo: api::SoloConfig::default(),
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
+            feeding: Rc::new(BTreeMap::new()),
+            drag: None,
             session: session::load(),
         }
     }
@@ -943,8 +963,10 @@ impl Component for App {
                         // A lock names a view, and a view id only means anything
                         // within the session that numbered it — kept, it would
                         // arm whichever mixer of the new session happened to
-                        // take the same number.
+                        // take the same number. What a section is showing names
+                        // one the same way, and goes for the same reason.
                         self.editing = Rc::new(BTreeSet::new());
+                        self.feeding = Rc::new(BTreeMap::new());
 
                         self.session = session_id;
                         session::store(session_id);
@@ -1038,38 +1060,33 @@ impl Component for App {
                         max,
                         health,
                     }) => {
+                        // The live reading only. What joins the history is what
+                        // the server says it stored, which arrives separately:
+                        // this tick and the audio thread's are two one-second
+                        // clocks that drift, so appending whatever was last
+                        // measured stored some windows twice and missed others.
                         *self.global.timings().borrow_mut() = GlobalTimings {
                             sum,
                             sum_squares,
                             count,
                             min,
                             max,
-                            health: GlobalHealth {
-                                input_xruns: health.input_xruns,
-                                output_xruns: health.output_xruns,
-                                input_size_mismatch: health.input_size_mismatch,
-                                output_size_mismatch: health.output_size_mismatch,
-                                output_stalled: health.output_stalled,
-                                output_inactive: health.output_inactive,
-                            },
+                            health,
                         };
-
-                        // The window also joins the history the chart is drawn
-                        // from. A window in which nothing was measured is not
-                        // kept: the tick fires every second whether or not the
-                        // audio thread has published anything new, and a run of
-                        // empty bars is a graph that looks idle rather than one
-                        // that has not reported.
-                        let sample = self.global.timings().borrow().sample();
-
-                        if !sample.is_empty() {
-                            self.global.push_timings(sample);
-                        }
                     }
-                    api::StateEvent::TimingsHistory(api::TimingsHistoryEvent { samples }) => {
-                        // Sent once, on connect. Everything after it is a single
-                        // window appended above.
-                        self.global.set_timings_history(samples);
+                    api::StateEvent::TimingsHistory(api::TimingsHistoryEvent {
+                        first,
+                        samples,
+                    }) => {
+                        // Sent once, on connect. Everything after it arrives as
+                        // windows to append.
+                        self.global.set_timings_history(first, samples);
+                    }
+                    api::StateEvent::TimingsWindows(api::TimingsWindowsEvent {
+                        first,
+                        samples,
+                    }) => {
+                        self.global.push_timings(first, samples);
                     }
                     api::StateEvent::GraphClockUpdated(clock) => {
                         *self.global.clock().borrow_mut() = clock;
@@ -1345,6 +1362,28 @@ impl Component for App {
 
                 true
             }
+            Msg::SetFeeding(view, feeding) => {
+                if self.feeding.get(&view).copied() == feeding {
+                    return false;
+                }
+
+                let showing = Rc::make_mut(&mut self.feeding);
+
+                match feeding {
+                    Some(feeding) => showing.insert(view, feeding),
+                    None => showing.remove(&view),
+                };
+
+                true
+            }
+            Msg::SetDrag(drag) => {
+                if self.drag == drag {
+                    return false;
+                }
+
+                self.drag = drag;
+                true
+            }
             Msg::JoinSession(session_id) => {
                 if self.session == session_id {
                     return false;
@@ -1378,9 +1417,14 @@ impl Component for App {
         let mix_view = MixView::new(
             self.mix.clone(),
             self.editing.clone(),
+            self.feeding.clone(),
+            self.drag,
             ctx.link().callback(Msg::SetMixConfig),
             ctx.link()
                 .callback(|(view, editing)| Msg::SetEditing(view, editing)),
+            ctx.link()
+                .callback(|(view, feeding)| Msg::SetFeeding(view, feeding)),
+            ctx.link().callback(Msg::SetDrag),
         );
 
         let carry = Carry::new(self.carried, ctx.link().callback(Msg::SetCarried));

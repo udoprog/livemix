@@ -14,13 +14,16 @@ pub struct Status {
     pub graph: Option<Graph>,
     /// The cycle load, once there is one to report.
     pub load: Option<Load>,
-    /// How many glitches have been counted since they were last cleared. The
-    /// tray only says whether there have been any and how many; which of them,
-    /// and what each means, is what opening the web UI is for.
+    /// How many glitches have been counted over the last minute. The tray only
+    /// says whether there have been any and how many; which of them, and what
+    /// each means, is what opening the web UI is for.
     ///
-    /// Cleared for everyone at once, so a count dismissed in the web UI is
-    /// gone from here too — a tray still warning about glitches the user has
-    /// read and cleared is a tray that has to be ignored to be used.
+    /// A rolling minute rather than a total, and the same one the web UI shows,
+    /// worked out once by the server. Nothing dismisses it because nothing has
+    /// to: it falls back to "No glitches" on its own once the machine settles.
+    /// A tray still warning about a fault from an hour ago is a tray that has to
+    /// be ignored to be used, and a count that had to be cleared by hand was
+    /// exactly that until somebody went and cleared it.
     pub glitches: u64,
 }
 

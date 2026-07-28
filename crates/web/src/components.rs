@@ -1,5 +1,5 @@
 mod strip;
-pub(crate) use self::strip::{ChainSlot, Reorder, Strip};
+pub(crate) use self::strip::{Strip, StripTarget};
 
 mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
@@ -9,7 +9,7 @@ pub(crate) use self::mix::Mix;
 
 mod mix_view;
 pub(crate) use self::mix_view::{
-    FIRST_VIEW, Group, MixConfig, MixConfigs, MixView, MixViewId, StripKey,
+    Drag, FIRST_VIEW, Feeding, Group, Landing, MixConfig, MixConfigs, MixView, MixViewId, StripKey,
 };
 
 mod routing;
@@ -64,7 +64,7 @@ mod settings;
 pub(crate) use self::settings::{Settings, SettingsTab};
 
 mod dsp;
-pub(crate) use self::dsp::{Band, Dsp, Load};
+pub(crate) use self::dsp::{Band, Dsp, Load, View as DspView};
 
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;

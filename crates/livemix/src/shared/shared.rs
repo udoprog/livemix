@@ -175,8 +175,7 @@ impl Shared {
                     max: 0,
                     health: Health::default(),
                 }),
-                timings_history: Mutex::new(VecDeque::with_capacity(TIMINGS_HISTORY)),
-                health_baseline: Mutex::new(Health::default()),
+                timings_history: Mutex::new(TimingsHistory::new()),
                 graph_rate: AtomicU32::new(0),
                 graph_quantum: AtomicU32::new(0),
                 graph_config: Mutex::new(
@@ -620,73 +619,133 @@ impl<'a> SharedState<'a> {
         // ring is allocated to its full length at startup and never grows, so
         // pushing into it allocates nothing — see `TIMINGS_HISTORY`.
         if let Some(mut history) = self.inner.timings_history.try_lock() {
-            if history.len() >= TIMINGS_HISTORY {
-                history.pop_front();
+            if history.samples.len() >= TIMINGS_HISTORY {
+                history.samples.pop_front();
+                history.first += 1;
             }
 
-            history.push_back(api::TimingSample {
+            // What went wrong *under this window*, which is the running totals
+            // now against where they stood at the end of the last one. Only a
+            // delta merges, and merging is what the chart's zoom is made of.
+            let health = update.health.since(&history.health);
+            history.health = update.health;
+
+            history.samples.push_back(api::TimingSample {
                 sum: update.sum,
                 sum_squares: update.sum_squares,
                 count: update.count,
                 min: update.min,
                 max: update.max,
+                health,
             });
         }
     }
 
-    /// Every window still being kept, oldest first.
+    /// Every window still being kept, oldest first, and where the first of them
+    /// sits.
     ///
     /// Handed out whole because that is how a client is given the chart when it
-    /// connects; after that each client appends the per-second window it is
-    /// already being sent.
-    pub(crate) fn timings_history(&self) -> Vec<api::TimingSample> {
-        self.inner.timings_history.lock().iter().copied().collect()
+    /// connects; after that it is sent only what has been pushed since, which is
+    /// what the sequence is for.
+    pub(crate) fn timings_history(&self) -> (u64, Vec<api::TimingSample>) {
+        let history = self.inner.timings_history.lock();
+        (history.first, history.samples.iter().copied().collect())
     }
 
-    /// Put back a history read out of the cache at startup.
+    /// The windows pushed since `seq`, and where the first of them sits.
     ///
-    /// Appended *ahead* of whatever has been measured since rather than
-    /// replacing it: the audio thread may well have published a window already
-    /// by the time the database has been read, and a restored hour must not
-    /// discard the first seconds of the run it is being restored into.
-    pub(crate) fn restore_timings_history(&self, samples: Vec<api::TimingSample>) {
+    /// Clamped to what is still held rather than reporting a gap: a client this
+    /// far behind has lost windows the server no longer has, and the honest
+    /// answer is the oldest one it does. In practice the socket asks once a
+    /// second and the audio thread publishes once a second, so this is one
+    /// window, occasionally two, and regularly none — which is exactly why the
+    /// windows are asked for by sequence and not taken from the live reading.
+    pub(crate) fn timings_since(&self, seq: u64) -> (u64, Vec<api::TimingSample>) {
+        let history = self.inner.timings_history.lock();
+
+        // Clamped both ways: up to the oldest window still held, since a client
+        // further behind than that has lost windows nobody has any more, and
+        // down to one past the newest, so that an ask from ahead of the ring is
+        // answered with nothing rather than with a sequence that runs past it.
+        let first = seq.clamp(history.first, history.next());
+        let skip = (first - history.first) as usize;
+
+        (first, history.samples.iter().skip(skip).copied().collect())
+    }
+
+    /// Put back a history read out of the cache at startup, numbered as it was
+    /// when it was written.
+    ///
+    /// Put *ahead* of whatever has been measured since rather than replacing it:
+    /// the audio thread may well have published a window already by the time the
+    /// database has been read, and a restored hour must not discard the first
+    /// seconds of the run it is being restored into. Those few windows are then
+    /// renumbered to follow the restored ones, which is where they belong — they
+    /// came after.
+    ///
+    /// Renumbering is only safe because this runs before the server accepts a
+    /// connection, so nobody has been told the old numbers. That is also the
+    /// whole reason to do it: a browser records the stretch of chart it is
+    /// looking at by these numbers, and starting each run from zero would leave
+    /// it frozen on some unrelated minute after a restart.
+    pub(crate) fn restore_timings_history(&self, first: u64, samples: Vec<api::TimingSample>) {
         let mut history = self.inner.timings_history.lock();
 
+        let total = samples.len() as u64;
+        let mut restored = 0;
+
         for sample in samples.into_iter().rev() {
-            if history.len() >= TIMINGS_HISTORY {
+            if history.samples.len() >= TIMINGS_HISTORY {
                 break;
             }
 
-            history.push_front(sample);
+            history.samples.push_front(sample);
+            restored += 1;
         }
+
+        // Newest first, so running out of room drops the *oldest* of them and
+        // the front of the ring is no longer the window `first` named. What is
+        // left still carries its own numbers, and this is which one it starts at.
+        history.first = first + (total - restored);
     }
 
-    /// Try to get timings, with the health counters as they read *since they
-    /// were last cleared*.
+    /// Try to get timings, with the health counters as they read over the last
+    /// [`api::HEALTH_WINDOW`] published windows.
     ///
-    /// The baseline is subtracted here rather than by each reader, because the
-    /// tray and the browsers disagreeing about how many glitches there have
-    /// been is the whole of what clearing them is meant to fix, and there is
-    /// nowhere else both of them pass through.
+    /// The rolling count is worked out here rather than by each reader, because
+    /// the tray and the browsers disagreeing about how many glitches there have
+    /// been would leave the one that is watching when nothing else is telling a
+    /// different story, and there is nowhere else both of them pass through.
     #[inline]
     pub(crate) fn get_timings(&self) -> Timings {
         let mut timings = *self.inner.timings.lock();
-        let baseline = *self.inner.health_baseline.lock();
-        timings.health = timings.health.since(&baseline);
+        timings.health = self.recent_health();
         timings
     }
 
-    /// Clear the health counters, for every client and the tray at once.
+    /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.
     ///
-    /// What moves is the point they are read from, not the counters: those are
-    /// monotonic and belong to the audio thread, which is never told about this
-    /// and never has to be. A window folded in between the read and the write
-    /// is therefore counted rather than swallowed, which is the right way
-    /// round: a glitch that happened must not be able to read as one that never
-    /// did.
-    pub(crate) fn clear_health(&self) {
-        let health = self.inner.timings.lock().health;
-        *self.inner.health_baseline.lock() = health;
+    /// Summed out of the history rather than kept as a running total with a
+    /// baseline moved under it by hand. A total only ever goes up, so it had to
+    /// be cleared to stay useful, and until somebody cleared it the tray went on
+    /// warning about a fault from an hour ago — which is a tray that has to be
+    /// ignored to be used. This falls back to zero on its own, and answers the
+    /// question both readers are actually consulted for: is it glitching *now*.
+    ///
+    /// The windows carry per-window deltas already ([`api::TimingSample::
+    /// health`]), so this is a sum and not a difference, and it is the same
+    /// arithmetic the chart does when it merges a column.
+    fn recent_health(&self) -> Health {
+        let history = self.inner.timings_history.lock();
+        let skip = history.samples.len().saturating_sub(api::HEALTH_WINDOW);
+
+        let mut health = Health::default();
+
+        for sample in history.samples.iter().skip(skip) {
+            health.merge(&sample.health);
+        }
+
+        health
     }
 
     /// Publish the graph's negotiated sample rate (Hz). Called by the audio
@@ -2294,21 +2353,10 @@ impl<'a> SharedState<'a> {
 
 pub(super) struct Inner {
     timings: Mutex<Timings>,
-    // Every published window still being kept, oldest first. Where `timings`
-    // above is the last second, this is the last hour of them.
-    //
-    // Allocated to its full length once and never grown, because the audio
-    // thread pushes into it: a `VecDeque` at capacity that pops before it pushes
-    // does no allocation, and a cycle that allocated would be a cycle that might
-    // not finish. See `TIMINGS_HISTORY`.
-    timings_history: Mutex<VecDeque<api::TimingSample>>,
-    // The health counters as they stood when they were last cleared, subtracted
-    // by `get_timings` so that every reader sees the same count. Its own cell
-    // rather than a field of `Timings`, because the audio thread replaces that
-    // whole struct and would take a clear back with it.
-    //
-    // Written from the control plane only, and never read by a cycle.
-    health_baseline: Mutex<Health>,
+    // Every published window still being kept, and what is needed to say where
+    // each of them sits and what happened under it. Where `timings` above is the
+    // last second, this is the last hour of them.
+    timings_history: Mutex<TimingsHistory>,
     // The graph's negotiated sample rate in Hz, published by the audio backend
     // each cycle. Zero until the graph has started. Read by the web layer so the
     // UI can label spectrum frequencies.
@@ -3614,6 +3662,55 @@ pub(crate) struct GraphClock {
 /// out rather than a file to manage.
 pub(crate) const TIMINGS_HISTORY: usize = 60 * 60;
 
+/// The published windows, where they sit, and the point the next one's glitch
+/// count is measured from.
+///
+/// One lock over all three because the second two are only meaningful against
+/// the first. A window's own health is the difference between the running totals
+/// now and the totals when the previous window was stored, so a push skipped
+/// because the lock was held is a difference the *next* push has to cover rather
+/// than one that is lost — and that only holds while the counters and the ring
+/// move together.
+pub(crate) struct TimingsHistory {
+    /// Oldest first.
+    ///
+    /// Allocated to its full length once and never grown, because the audio
+    /// thread pushes into it: a `VecDeque` at capacity that pops before it
+    /// pushes does no allocation, and a cycle that allocated would be a cycle
+    /// that might not finish. See [`TIMINGS_HISTORY`].
+    samples: VecDeque<api::TimingSample>,
+    /// Which window `samples.front()` is.
+    ///
+    /// Continuous across a restart, because a restore puts back the numbering it
+    /// cached along with the windows (see
+    /// [`SharedState::restore_timings_history`]). That matters because a browser
+    /// stores which stretch of the chart it is looking at in these terms: a run
+    /// that started counting from zero again would put a frozen view on an
+    /// arbitrary minute of the new run rather than on the one it was left on.
+    first: u64,
+    /// The cumulative counters as they stood at the end of the last window
+    /// pushed. The audio thread's running total, which only ever goes up: it is
+    /// here to be subtracted from, so that each window can be stored as what
+    /// happened under it alone.
+    health: Health,
+}
+
+impl TimingsHistory {
+    fn new() -> Self {
+        Self {
+            samples: VecDeque::with_capacity(TIMINGS_HISTORY),
+            first: 0,
+            health: Health::default(),
+        }
+    }
+
+    /// The sequence the next window pushed will take, which is also one past
+    /// the newest one held.
+    fn next(&self) -> u64 {
+        self.first + self.samples.len() as u64
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Timings {
     pub(crate) sum: u64,
@@ -3640,80 +3737,17 @@ pub(crate) struct Timings {
 
 /// DSP health counters. Any non-zero value is an audible glitch.
 ///
-/// Every buffer in a process cycle is exactly one cycle (`node.duration`) long,
-/// and the cycle cannot wait for anything: audio that is not there when the
-/// cycle runs is silence, and a buffer that is not the expected length has been
-/// truncated or padded. The counters name exactly those two failures, on each
-/// side of the mix.
+/// The wire type itself rather than a mirror of it. These counters are counted
+/// here, handed to the tray here, published to every browser, and stored against
+/// each window of the history — four readings of one set of six numbers, and a
+/// local struct beside the wire one would mean two definitions to keep in step
+/// and a field-by-field conversion at each of the four. Everything the server
+/// does with them ([`api::HealthEvent::since`], `merge`, `total`) is arithmetic
+/// on the counters and belongs with them.
 ///
-/// Two further counters cover failures that leave no gap behind and so are
-/// invisible to the four above: a peer that never reads what it was handed
-/// ([`Health::output_stalled`]), and a port that silently takes no part in the
-/// cycle at all ([`Health::output_inactive`]). Both can run for minutes while
-/// every other counter reads zero.
-#[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct Health {
-    /// A connected input mix had no data ready when the cycle ran, so it
-    /// contributed silence.
-    pub(crate) input_xruns: u64,
-    /// An output port had no free buffer when the cycle ran, so it produced
-    /// nothing at all.
-    pub(crate) output_xruns: u64,
-    /// An input mix delivered a block that was not exactly one cycle long.
-    pub(crate) input_size_mismatch: u64,
-    /// An acquired output buffer was too small to hold a whole cycle.
-    pub(crate) output_size_mismatch: u64,
-    /// A downstream peer had not consumed the block it was handed last time
-    /// before the next one overwrote it, so a whole cycle was dropped unread.
-    pub(crate) output_stalled: u64,
-    /// An output port took no part in the cycle because its format was not
-    /// negotiated or it had no buffers yet, so its peers saw a stale block.
-    pub(crate) output_inactive: u64,
-}
-
-impl Health {
-    /// These counters relative to an earlier `baseline`, per counter, saturating
-    /// at zero. This is what "cleared" means: the totals themselves only ever
-    /// go up.
-    pub(crate) fn since(&self, baseline: &Health) -> Health {
-        Health {
-            input_xruns: self.input_xruns.saturating_sub(baseline.input_xruns),
-            output_xruns: self.output_xruns.saturating_sub(baseline.output_xruns),
-            input_size_mismatch: self
-                .input_size_mismatch
-                .saturating_sub(baseline.input_size_mismatch),
-            output_size_mismatch: self
-                .output_size_mismatch
-                .saturating_sub(baseline.output_size_mismatch),
-            output_stalled: self.output_stalled.saturating_sub(baseline.output_stalled),
-            output_inactive: self
-                .output_inactive
-                .saturating_sub(baseline.output_inactive),
-        }
-    }
-
-    /// Every counter added up, which is what anything reporting *whether*
-    /// something has gone wrong wants. Stated here so that a counter added to
-    /// this struct is added to the tray's reading by the same edit.
-    pub(crate) fn total(&self) -> u64 {
-        self.input_xruns
-            + self.output_xruns
-            + self.input_size_mismatch
-            + self.output_size_mismatch
-            + self.output_stalled
-            + self.output_inactive
-    }
-
-    /// Fold a window's counters into these cumulative totals.
-    pub(crate) fn accumulate(&mut self, other: &Health) {
-        self.input_xruns += other.input_xruns;
-        self.output_xruns += other.output_xruns;
-        self.input_size_mismatch += other.input_size_mismatch;
-        self.output_size_mismatch += other.output_size_mismatch;
-        self.output_stalled += other.output_stalled;
-        self.output_inactive += other.output_inactive;
-    }
-}
+/// Monotonic as the audio thread writes them; see [`api::HealthEvent`] for the
+/// difference between that reading and the per-window delta.
+pub(crate) type Health = api::HealthEvent;
 
 #[cfg(test)]
 mod tests {
