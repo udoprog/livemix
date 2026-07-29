@@ -33,10 +33,11 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
     let (driver, mut session) = Session::new(geckodriver.address).await?;
     let mut driver = TestDriver {
         inner: driver,
-        wait_timeout: Duration::from_secs(1),
+        wait_timeout: WAIT_TIMEOUT,
+        load_timeout: LOAD_TIMEOUT,
     };
 
-    let mut timeout = pin!(time::sleep(Duration::from_secs(10)));
+    let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
 
     let result = {
         let task = AssertUnwindSafe(f(&mut driver, &mut session)).catch_unwind();
@@ -136,6 +137,38 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
 /// a page which is still moving is not asked hundreds of times about it.
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
+/// How long any one observation of a page that is already up may take to agree.
+///
+/// A render and a websocket round trip, which is milliseconds on a quiet
+/// machine — but a whole binary's tests run at once, each with a browser and a
+/// server of its own, and this has to cover the worst of them rather than the
+/// average. It is only ever reached by a wait that is *not* going to agree, so
+/// what generosity here costs is how long a genuine failure takes to report,
+/// and what stinginess costs is a suite that fails on whichever test was
+/// unlucky.
+const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the *first* look at a page may take, which is a different quantity
+/// entirely: it covers Firefox starting, the bundle being fetched, the wasm
+/// being compiled and the websocket connecting, none of which has happened yet
+/// when [`TestDriver::wait_page`] is called and all of which is over by the time
+/// anything else is.
+///
+/// The whole binary's tests run at once, each with a browser and a server of its
+/// own, so what this has to cover is the worst of them and not the average.
+/// Judging startup by the deadline meant for an interaction is what made the
+/// suite fail in a different subset every run, on whichever tests happened to be
+/// last to get the machine.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The cap on one test, after which it is reported as hung rather than as
+/// whatever it was waiting for.
+///
+/// Comfortably past [`LOAD_TIMEOUT`], so that a page which never loads is
+/// reported by the wait that was actually watching for it — a cap that fires
+/// first turns every diagnosis into "test timed out".
+const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 macro_rules! common {
     () => {
         /// Repeat `condition` until it holds, or the wait timeout passes.
@@ -149,9 +182,23 @@ macro_rules! common {
         pub async fn wait_until(
             &self,
             what: impl std::fmt::Display,
+            condition: impl AsyncFnMut() -> Result<bool>,
+        ) -> Result<()> {
+            self.wait_for(self.wait_timeout, what, condition).await
+        }
+
+        /// [`Self::wait_until`] against a deadline of the caller's choosing.
+        ///
+        /// One caller asks for anything but the ordinary deadline:
+        /// [`TestDriver::wait_page`], which is waiting on a browser starting
+        /// rather than on a page rendering. See [`LOAD_TIMEOUT`].
+        async fn wait_for(
+            &self,
+            timeout: Duration,
+            what: impl std::fmt::Display,
             mut condition: impl AsyncFnMut() -> Result<bool>,
         ) -> Result<()> {
-            let deadline = time::Instant::now() + self.wait_timeout;
+            let deadline = time::Instant::now() + timeout;
 
             loop {
                 if condition().await? {
@@ -159,7 +206,7 @@ macro_rules! common {
                 }
 
                 if time::Instant::now() >= deadline {
-                    bail!("Timed out after {:?} waiting for {what}", self.wait_timeout);
+                    bail!("Timed out after {timeout:?} waiting for {what}");
                 }
 
                 time::sleep(POLL_INTERVAL).await;
@@ -266,15 +313,26 @@ macro_rules! common {
 
         /// Find all elements matching `by`.
         pub async fn find_all(&self, by: impl Into<By>) -> Result<Vec<TestElement>> {
+            self.find_all_within(self.wait_timeout, by).await
+        }
+
+        /// [`Self::find_all`] with a bound of the caller's choosing on the call
+        /// itself. Asked for by the one caller putting the question to a browser
+        /// which is still starting. See [`LOAD_TIMEOUT`].
+        async fn find_all_within(
+            &self,
+            timeout: Duration,
+            by: impl Into<By>,
+        ) -> Result<Vec<TestElement>> {
             let by = by.into();
             tracing::info!(?by, "Finding all elements");
 
             let task = self.inner.find_all(by.clone());
-            let timeout = time::sleep(self.wait_timeout);
+            let sleep = time::sleep(timeout);
 
             tokio::select! {
-                _ = timeout => {
-                    Err(anyhow!("find_elements({by:?}) timed out after {:?}", self.wait_timeout))
+                _ = sleep => {
+                    Err(anyhow!("find_elements({by:?}) timed out after {timeout:?}"))
                 }
                 result = task => {
                     Ok(result?.into_iter().map(|inner| TestElement { inner, wait_timeout: self.wait_timeout }).collect::<Vec<_>>())
@@ -354,6 +412,9 @@ impl TestElement {
 pub struct TestDriver {
     inner: WebDriver,
     wait_timeout: Duration,
+    /// What the first look at a page gets, which is not the same quantity as
+    /// what a look at one that is up gets. See [`LOAD_TIMEOUT`].
+    load_timeout: Duration,
 }
 
 impl TestDriver {
@@ -433,13 +494,20 @@ impl TestDriver {
     /// An attribute rather than a script hook: it is state and not an event, so
     /// there is no notification to be waiting on the wrong side of, and it can
     /// be read in devtools like anything else on the page.
+    ///
+    /// The one wait given [`LOAD_TIMEOUT`] rather than the ordinary one: it is
+    /// the only one that is waiting for a browser to start rather than for a
+    /// page that is up to agree.
     pub async fn wait_page(&self, page: &str) -> Result<()> {
         tracing::info!(page, "Waiting for page");
 
         let selector = format!("body[data-page='{page}']");
 
-        self.wait_until(format_args!("page {page}"), async || {
-            Ok(!self.find_all(By::Css(&selector)).await?.is_empty())
+        self.wait_for(self.load_timeout, format_args!("page {page}"), async || {
+            Ok(!self
+                .find_all_within(self.load_timeout, By::Css(&selector))
+                .await?
+                .is_empty())
         })
         .await
     }

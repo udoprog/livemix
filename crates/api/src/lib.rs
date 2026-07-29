@@ -376,9 +376,103 @@ macro_rules! id {
     (
         $(
             $(#[doc = $doc:literal])*
-            $vis:vis struct $name:ident;
+            $vis:vis struct $name:ident as $variant:ident = $text:literal;
         )*
     ) => {
+        /// Any identifier, carrying which kind of thing it names.
+        ///
+        /// A [`ConfigKey`] addresses a member by identifier — `port:AAAAAAAAAAA`
+        /// — and a key is parsed, compared and displayed without knowing what it
+        /// is a path *into*, so the kind has to travel with the number rather
+        /// than be supplied by whoever reads the key back.
+        ///
+        /// It is an enum over the identifier types rather than a `(kind, u64)`
+        /// pair so that adding an identifier above adds a variant here, and so
+        /// that a variant is the identifier it names rather than something that
+        /// has to be turned into one.
+        ///
+        /// Converting to a concrete identifier is [`From`] and never fails: the
+        /// kind says how the identifier was *written*, and the reader of a key
+        /// already knows what it is looking for. A key naming the wrong kind of
+        /// thing is a key that does not resolve, which is answered where the
+        /// lookup happens rather than here.
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum RawId {
+            $(
+                $(#[doc = $doc])*
+                $variant($name),
+            )*
+        }
+
+        impl RawId {
+            /// The text naming which kind of identifier this is — the part
+            /// before the `:`.
+            #[inline]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(RawId::$variant(..) => $text,)*
+                }
+            }
+
+            /// The raw `u64` representation of the identifier.
+            #[inline]
+            pub const fn get(self) -> u64 {
+                match self {
+                    $(RawId::$variant(id) => id.get(),)*
+                }
+            }
+
+            /// Test if this is the empty identifier.
+            #[inline]
+            pub const fn is_empty(self) -> bool {
+                self.get() == 0
+            }
+        }
+
+        impl fmt::Display for RawId {
+            #[inline]
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    $(RawId::$variant(id) => write!(f, concat!($text, ":{}"), id),)*
+                }
+            }
+        }
+
+        impl fmt::Debug for RawId {
+            #[inline]
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(self, f)
+            }
+        }
+
+        impl FromStr for RawId {
+            type Err = ParseRawIdError;
+
+            fn from_str(input: &str) -> Result<Self, Self::Err> {
+                let Some((kind, id)) = input.split_once(':') else {
+                    return Err(ParseRawIdError::MissingKind);
+                };
+
+                match kind {
+                    $(
+                        $text => {
+                            // base64 decodes nothing at all quite happily, so an
+                            // absent identifier would come back as the empty one
+                            // rather than as an error. It is a typo, not an
+                            // abbreviation.
+                            if id.is_empty() {
+                                return Err(ParseRawIdError::InvalidId);
+                            }
+
+                            let id = id.parse().map_err(|_| ParseRawIdError::InvalidId)?;
+                            Ok(RawId::$variant(id))
+                        }
+                    )*
+                    _ => Err(ParseRawIdError::UnknownKind),
+                }
+            }
+        }
+
         $(
             $(#[doc = $doc])*
             ///
@@ -437,6 +531,20 @@ macro_rules! id {
                 #[inline]
                 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                     fmt::Display::fmt(self, f)
+                }
+            }
+
+            impl From<RawId> for $name {
+                #[inline]
+                fn from(id: RawId) -> Self {
+                    Self(id.get())
+                }
+            }
+
+            impl From<$name> for RawId {
+                #[inline]
+                fn from(id: $name) -> Self {
+                    RawId::$variant(id)
                 }
             }
 
@@ -502,24 +610,56 @@ macro_rules! id {
 
 id! {
     /// The global identifier of a port.
-    pub struct PortId;
+    pub struct PortId as Port = "port";
     /// The global identifier of a bus.
-    pub struct BusId;
+    pub struct BusId as Bus = "bus";
     /// A persistent link between a livemix port and an external PipeWire port.
-    pub struct GraphLinkId;
+    pub struct GraphLinkId as GraphLink = "graph-link";
     /// One instantiated plugin in a chain.
     ///
     /// Plugins are stored one table per host kind, so an identifier is only
     /// unique within its own table. Everything that names a plugin names it as
     /// a [`ChainHost`] and a [`PluginId`] together, so uniqueness across tables
     /// is never relied on.
-    pub struct PluginId;
+    pub struct PluginId as Plugin = "plugin";
     /// One saved way of looking at the mixer.
-    pub struct SessionId;
+    pub struct SessionId as Session = "session";
     /// A fader that carries no signal of its own, only the strips assigned to
     /// it.
-    pub struct DcaId;
+    pub struct DcaId as Dca = "dca";
 }
+
+/// Why a [`RawId`] could not be parsed.
+///
+/// It carries no base64 detail, and is `Copy` for the same reason
+/// [`ConfigKeyErrorKind`] is: a key reports a kind and a byte offset, and one
+/// error in the chain that was not `Copy` would take that from all of them. What
+/// went wrong with the text is `InvalidId`; *where* is the offset the key
+/// reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseRawIdError {
+    /// Nothing separating the kind from the identifier.
+    MissingKind,
+    /// A kind no identifier answers to.
+    UnknownKind,
+    /// Not base64 that decodes to a 64-bit identifier.
+    InvalidId,
+}
+
+impl fmt::Display for ParseRawIdError {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            ParseRawIdError::MissingKind => "expected `<kind>:<identifier>`",
+            ParseRawIdError::UnknownKind => "not a kind of identifier",
+            ParseRawIdError::InvalidId => "not a base64 identifier",
+        };
+
+        f.write_str(message)
+    }
+}
+
+impl core::error::Error for ParseRawIdError {}
 
 impl SessionId {
     /// The session a client joins when it has chosen none.
@@ -4466,7 +4606,72 @@ pub struct Spectrum {
 mod tests {
     use core::str::FromStr;
 
-    use super::{ChannelMap, DEFAULT_SPECTRUM_BANDS, Insertion, MAX_CHANNELS, spectrum_band};
+    use super::{
+        BusId, ChannelMap, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion, MAX_CHANNELS,
+        ParseRawIdError, PluginId, PortId, RawId, SessionId, spectrum_band,
+    };
+
+    #[test]
+    fn every_kind_of_identifier_round_trips_through_its_text() {
+        let ids = [
+            RawId::Port(PortId::new(1)),
+            RawId::Bus(BusId::new(2)),
+            RawId::GraphLink(GraphLinkId::new(3)),
+            RawId::Plugin(PluginId::new(4)),
+            RawId::Session(SessionId::new(5)),
+            RawId::Dca(DcaId::new(6)),
+        ];
+
+        for id in ids {
+            assert_eq!(id.to_string().parse(), Ok(id));
+        }
+
+        // Every kind is spelled differently, which is the whole of what the
+        // prefix is for.
+        for (index, id) in ids.iter().enumerate() {
+            assert!(
+                !ids[..index]
+                    .iter()
+                    .any(|other| other.as_str() == id.as_str()),
+                "{id:?} is spelled like an earlier kind"
+            );
+        }
+    }
+
+    #[test]
+    fn a_raw_id_converts_to_any_identifier() {
+        let port = PortId::new(0x1122334455667788);
+        let raw = RawId::from(port);
+
+        assert_eq!(raw.to_string(), format!("port:{port}"));
+        assert_eq!(raw.as_str(), "port");
+        assert_eq!(raw.get(), port.get());
+        assert!(!raw.is_empty());
+
+        // The kind says how it was written; the conversion is the number, so
+        // whoever reads a key back gets the identifier it is looking for.
+        assert_eq!(PortId::from(raw), port);
+        assert_eq!(BusId::from(raw).get(), port.get());
+    }
+
+    #[test]
+    fn reports_identifiers_it_cannot_read() {
+        assert_eq!(
+            "AAAAAAAAAAE".parse::<RawId>(),
+            Err(ParseRawIdError::MissingKind)
+        );
+        assert_eq!(
+            "nonesuch:AAAAAAAAAAE".parse::<RawId>(),
+            Err(ParseRawIdError::UnknownKind)
+        );
+        // base64 decodes nothing at all quite happily, so this has to be turned
+        // away rather than read as the empty identifier.
+        assert_eq!("port:".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
+        assert_eq!(
+            "port:AAAAAAAAAAAAAAAA".parse::<RawId>(),
+            Err(ParseRawIdError::InvalidId)
+        );
+    }
 
     #[test]
     fn insertion_points_round_trip_through_their_short_form() {

@@ -16,12 +16,28 @@
 
 // A column names a detector by what it is and which strip it runs on. The kind
 // alone will not do: several strips have a compressor on them.
-.sidechain-column {
+//
+// Turned like every other matrix header (`vertical-header`), which is what lets
+// the header row be as tall as the names in it: `.btn` stands at a control's
+// height, and a control's height is now this button's width.
+//
+// `.btn.` because `.btn` is emitted after every module, so a property a button
+// already has an opinion about — its height — has to be said at a specificity
+// that outranks it.
+.btn.sidechain-column {
+    @include vertical-text;
+
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: $padding-xs;
     line-height: 1.1;
+
+    height: auto;
+    max-height: $vertical-header-max;
+    margin: 0 auto;
+
+    @include control-height($property: width);
 
     > .sidechain-column-kind {
         font-weight: 600;

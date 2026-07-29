@@ -168,11 +168,13 @@ $levels-size: 100px;
 // it was caught at, the marker stands half its own width either side of it, and
 // the two halves drifting apart is a peak that reads a pixel high.
 $meter-marker-width: 2px;
-// The room a matrix reserves above itself for its diagonal headers. A label at
-// 45° stands its own length over √2 tall, so this is what decides how long a
-// name can get before it leans out over whatever is above the matrix, and a
-// name that does only leans into the gap above, which is empty.
-$diagonal-header-height: 6em;
+// How far a matrix header will grow to fit its longest name. A vertical header
+// is as tall as what it says, which is the point of it, but a PipeWire port
+// name runs to sixty characters and a header that honoured one of those would
+// be taller than the matrix under it. Past this the name is clipped to an
+// ellipsis, at the end away from the column, so what is left is the beginning
+// of the name.
+$vertical-header-max: 12em;
 $strip-width: 64px;
 $knob-width: $strip-width - $padding;
 

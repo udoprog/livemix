@@ -253,6 +253,120 @@ async fn a_paged_group_names_its_pages_beside_the_strips() -> Result<()> {
     Ok(())
 }
 
+/// Which page a run is turned to is part of what the view shows, so it is
+/// stored with the rest of it: a session is one arrangement looked at from
+/// however many screens are on it, and a page turned on one of them is not a
+/// fact about that browser.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_turned_page_is_remembered_across_a_reload() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        // Five at four to a page, so there is a second page to be on. One at a
+        // time: the slot is redrawn as each port arrives.
+        for expected in 1..=5 {
+            driver
+                .find_one_by("[data-test='add-input']")
+                .await?
+                .click()
+                .await?;
+
+            driver.wait_count(INPUT_PORTS, expected).await?;
+        }
+
+        driver
+            .find_one_by("[data-test='page-size-4']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+        driver.find_all(By::Css(PAGE)).await?[1].click().await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+
+        // Back on the page it was left on, holding the one strip that page is
+        // named after — and not on the first, which is where a surface that had
+        // forgotten would come up.
+        driver.wait_texts(PAGE, ["1–4", "5"]).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+
+        // Turning back is remembered the same way round.
+        driver.find_all(By::Css(PAGE)).await?[0].click().await?;
+        driver.wait_count(INPUT_PORTS, 4).await?;
+
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+        driver.wait_count(INPUT_PORTS, 4).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// What a mixer's inputs section has been given over to is part of what that
+/// view *shows*, so it is stored with the rest of it rather than held as
+/// interaction state beside the lock: a mixer given over to a bus's sends is
+/// being used that way for as long as that bus is being worked on, and a surface
+/// that came back showing its inputs is a surface that forgot what it was set
+/// to.
+///
+/// A reload is the only way to ask what the *server* holds — everything drawn
+/// after an edit is this browser's own copy, since a change is never reported
+/// back to whoever made it.
+#[tokio::test]
+#[tracing::instrument]
+async fn send_to_fader_is_remembered_across_a_reload() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // One input, so the section has something in it either way and what
+        // comes back is not simply an empty column both times.
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver
+            .find_one_by("[data-test='add-input']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(INPUT_PORTS, 1).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        driver.wait_count(SENDS_TITLE, 0).await?;
+        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        driver.wait_count(SENDS_TITLE, 1).await?;
+
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+
+        // Still the bus's section, and still not the inputs' — the port is
+        // there, and it is not what this column is showing.
+        driver.wait_count(SENDS_TITLE, 1).await?;
+        driver.wait_count(INPUT_PORTS, 0).await?;
+
+        // And handing it back is remembered the same way round.
+        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        driver.wait_count(SENDS_TITLE, 0).await?;
+
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+
+        driver.wait_count(SENDS_TITLE, 0).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
 /// A strip drawn in the sends section is still a strip: it stands beside the
 /// bus strips in the group next to it, so it has to be the same height as them.
 /// What makes that true is the chain rail, which every strip keeps and which

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use api::{Direction, Kind};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -79,9 +77,6 @@ pub(crate) struct Mix {
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Which page each group is turned to. Not remembered anywhere: a page is
-    /// where you happen to be looking, not a setting.
-    pages: BTreeMap<Group, usize>,
 }
 
 impl Component for Mix {
@@ -127,7 +122,6 @@ impl Component for Mix {
             _view_handle,
             l10n,
             _l10n_handle,
-            pages: BTreeMap::new(),
         }
     }
 
@@ -151,18 +145,6 @@ impl Component for Mix {
         match msg {
             Msg::Redraw => true,
             Msg::SetMixView(view) => {
-                // Every group starts again from the top when the page size
-                // changes: the strip that was in front of you is on a different
-                // page now, and there is no sensible page to be on if it is not
-                // the first. Hiding a group is not that — the strips have not
-                // moved, only the groups around them — so it leaves the pages
-                // alone.
-                if view.config(ctx.props().view).page_size
-                    != self.view.config(ctx.props().view).page_size
-                {
-                    self.pages.clear();
-                }
-
                 self.view = view;
                 true
             }
@@ -174,12 +156,13 @@ impl Component for Mix {
                 self.view.set_config(ctx.props().view, config);
                 false
             }
+            // Written to the view like every other thing this surface shows, and
+            // so redrawn by the context coming back rather than from here. A
+            // page turned on one screen is turned on every screen looking
+            // through the same session.
             Msg::SetPage(group, page) => {
-                if self.pages.insert(group, page) == Some(page) {
-                    return false;
-                }
-
-                true
+                self.view.set_page(ctx.props().view, group, page);
+                false
             }
             // The server names what it creates: it is what knows which names are
             // already taken. Everything else about a new port or bus is set
@@ -585,10 +568,9 @@ impl Mix {
                 size.to_string()
             };
 
-            let next = MixConfig {
-                page_size: size,
-                ..config.clone()
-            };
+            // Every run goes back to its first page with it; see
+            // `MixConfig::with_page_size`.
+            let next = config.with_page_size(size);
 
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
@@ -728,12 +710,7 @@ impl Mix {
     /// looking should show its last page, not nothing at all.
     fn page_of<'a, T>(&self, ctx: &Context<Self>, group: Group, all: &'a [T]) -> (usize, &'a [T]) {
         let config = self.view.config(ctx.props().view);
-        let page = self
-            .pages
-            .get(&group)
-            .copied()
-            .unwrap_or(0)
-            .min(config.pages(all.len()) - 1);
+        let page = config.page(group).min(config.pages(all.len()) - 1);
 
         let (start, end) = config.page_range(page, all.len());
         (page, &all[start..end])

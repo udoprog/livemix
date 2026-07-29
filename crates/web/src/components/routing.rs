@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{LineMeter, PortLink, Toggle};
+use crate::components::{LineMeter, Meter, PortLink, SampleSource, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, RoutingFilter};
@@ -168,11 +168,11 @@ impl Component for Routing {
 
                         {for bus.channels().map(|bus_channel| html! {
                             <section class="table-cell column-header">
-                                <port style={bus.style.port_style()}>
-                                    {bus.channel_label(bus_channel)}
+                                <port class="vertical" style={bus.style.port_style()}>
+                                    <span class="name">{bus.channel_label(bus_channel)}</span>
 
-                                    <LineMeter
-                                        target={SampleTarget::Bus { id: bus_id }}
+                                    <Meter
+                                        sample_source={SampleSource::Bus(bus_id)}
                                         channel={bus_channel} />
                                 </port>
                             </section>
@@ -240,15 +240,16 @@ impl Component for Routing {
                             html! {
                             <section class="table-cell column-header">
                                 <PortLink
+                                    class="vertical"
                                     onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
                                         RoutingFilter::port(Direction::Output, to_id)
                                     ))}
                                     style={to.style.port_style()}
                                     title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
-                                    {to.channel_label(to_channel)}
+                                    <span class="name">{to.channel_label(to_channel)}</span>
 
-                                    <LineMeter
-                                        target={SampleTarget::Port { id: to_id }}
+                                    <Meter
+                                        sample_source={SampleSource::Port(to_id)}
                                         channel={to_channel} />
                                 </PortLink>
                             </section>

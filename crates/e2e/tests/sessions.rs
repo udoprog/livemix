@@ -41,8 +41,18 @@ const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
 const SESSION_REMOVE: &str = "[data-test='session-remove']";
 const SESSION_REMOVE_CONFIRM: &str = "[data-test='session-remove-confirm']";
 
-/// Every session on offer in the picker.
+/// Every session on offer in the picker, and the two halves of one option: the
+/// button that joins it, marked when it is the one being looked through.
 const SESSION_OPTIONS: &str = ".session-option";
+const SESSION_JOIN_CURRENT: &str = ".session-join.active";
+const SESSION_JOIN_OTHER: &str = ".session-join:not(.active)";
+
+/// The mixer's Edit toggle and the row it reveals. Here because the lock is the
+/// one thing about a mixer that a join has to say something about: it is not
+/// stored, so nothing puts it back.
+const EDIT: &str = "[data-test='mix-edit']";
+const EDIT_BAR: &str = "mix-edit-bar";
+const ADD_INPUT: &str = "[data-test='add-input']";
 
 #[tokio::test]
 #[tracing::instrument]
@@ -116,6 +126,108 @@ async fn a_new_session_can_be_named_by_whoever_made_it() -> Result<()> {
         driver
             .wait_texts(SESSION_SELECT_NAME, ["Broadcast"])
             .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// The session already being looked through, pressed again in the picker,
+/// leaves the surface exactly as it is.
+///
+/// Two rules hold that up and this asks for both together, because losing
+/// either one alone is not what the surface does about it — it simply comes
+/// back to what livemix ships, with whatever was being worked on gone.
+/// `Msg::JoinSession` does not ask for a join it is already in, and
+/// `SessionJoined` treats one that does not move the session as a
+/// *confirmation* rather than a change. The second is what a connect and every
+/// reconnect land on: a join is what makes the surface appear at all, it is
+/// answered some way behind the first render, and throwing the view away there
+/// threw away whatever had been done in between. It did, and the mixer's own
+/// suite is what found it — pressing the pencil the instant the surface was up
+/// unpressed it a moment later, in a different subset of tests every run.
+///
+/// The port is what makes the last look here worth taking. It is named by the
+/// server, so its arrival is a full round trip *sent after* the press, and the
+/// socket is ordered: anything the press provoked has landed by the time the
+/// strip is on screen.
+#[tokio::test]
+#[tracing::instrument]
+async fn rejoining_the_session_already_joined_leaves_the_surface_alone() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.wait_count(EDIT_BAR, 1).await?;
+
+        // The session already being looked through, pressed again.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 1).await?;
+        driver
+            .find_one_by(SESSION_JOIN_CURRENT)
+            .await?
+            .click()
+            .await?;
+
+        // Only offered while the surface is unlocked, so pressing it at all is
+        // half the assertion.
+        driver.find_one_by(ADD_INPUT).await?.click().await?;
+        driver
+            .wait_count("strip[data-target-type='port']", 1)
+            .await?;
+
+        // The port is here, so the join is too — and the surface is still
+        // unlocked.
+        driver.wait_count(EDIT_BAR, 1).await?;
+        driver.wait_count(ADD_INPUT, 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// What one session is showing is stored against that session, so going back to
+/// it puts it back — the other half of `joining_a_session_puts_the_surface_back`,
+/// which only says that the session being *left* goes.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_session_comes_back_to_the_arrangement_it_was_left_in() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // Arrange the default session into something a session nobody has
+        // arranged cannot be mistaken for.
+        driver.find_one_by(SETTINGS_BUTTON).await?.click().await?;
+        driver.wait_count(SETTINGS_WINDOW, 1).await?;
+
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+
+        // The new session ships with what livemix ships with, so the settings
+        // window is gone with the rest of the arrangement it was in.
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        driver.wait_count(SETTINGS_WINDOW, 0).await?;
+
+        // Back to the one that was arranged. Two sessions now, so the one not
+        // marked as current is the default.
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.wait_count(SESSION_OPTIONS, 2).await?;
+        driver
+            .find_one_by(SESSION_JOIN_OTHER)
+            .await?
+            .click()
+            .await?;
+
+        // Its layout is stored against it, so it comes back with it — and the
+        // window that was naming the new session goes, being no part of this
+        // one.
+        driver.wait_count(SETTINGS_WINDOW, 1).await?;
+        driver.wait_count(SESSION_WINDOW, 0).await?;
+        driver.wait_count(MIX_WINDOW, 1).await?;
 
         Ok(())
     })

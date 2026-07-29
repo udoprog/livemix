@@ -27,6 +27,28 @@
     }
 }
 
+// Text stood on its side, reading up the page: the label of a matrix column,
+// which is named by something far wider than the column beneath it.
+//
+// `writing-mode` rather than a quarter turn, because a transform paints an
+// element somewhere other than where it was laid out and leaves a box the size
+// it was *before* the turn: a header rotated that way cannot size the row it is
+// in, so every matrix had to reserve a height it guessed at and clip whatever
+// did not fit. A vertical writing mode is ordinary layout — the box really is
+// as long as the name — so the row is as tall as its longest label and no
+// taller.
+//
+// The half turn is what makes it read *up* rather than down, so a name begins
+// against the column it names. `sideways-lr` says the same thing in one
+// declaration and without a transform, but is younger than the browsers this is
+// likely to be opened in. Keep it on a leaf: a transform is a containing block
+// for `position: fixed`, and every menu in the app is fixed and placed from
+// viewport coordinates.
+@mixin vertical-text {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+}
+
 // A label that carries its own explanation. The question mark sits immediately
 // after the text, so it is read as part of the label rather than lining up in a
 // column of its own away from it.

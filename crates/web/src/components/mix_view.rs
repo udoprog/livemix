@@ -31,6 +31,15 @@ use crate::l10n::{L10n, args};
 /// takes the version 1 shape with it — a single flat view read out of the same
 /// names. Neither can be read now, and read as-is either would come back as a
 /// mixer showing everything, claiming to be the arrangement that was stored.
+///
+/// `pages` was added without a bump, which is the same reading `solo` was
+/// renamed under: it is a *new* optional key rather than a renamed one, so a
+/// payload from before it has every group at its first page — which is where a
+/// group nobody has turned stands anyway. Nothing else in the payload is read
+/// differently, so there is nothing here that would come back claiming to be
+/// what was stored while being the shipped arrangement, and bumping would throw
+/// away every session's mixers to add a setting that defaults to what they were
+/// already doing.
 const MIX_VERSION: u32 = 3;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
@@ -82,6 +91,33 @@ impl Group {
             // signal, only the strips under it.
             Group::Dcas => "rectangle-group",
         }
+    }
+
+    /// The same tokens a [`StripKey`] spells its own kind with, for the reason
+    /// [`Feeding`] reuses them: this names one run of strips, and a second
+    /// spelling of "the input ports" in one payload is a second thing to keep in
+    /// step.
+    fn to_token(self) -> &'static str {
+        match self {
+            Group::Ports(Direction::Input) => "pi",
+            Group::Ports(Direction::Output) => "po",
+            Group::Buses => "b",
+            Group::Dcas => "d",
+        }
+    }
+
+    /// A token this build does not recognize is dropped, exactly as
+    /// [`StripKey::from_token`] drops one: a group added later must not make an
+    /// older build refuse the whole arrangement, and a run nothing has turned is
+    /// simply showing its first page.
+    fn from_token(token: &str) -> Option<Self> {
+        Some(match token {
+            "pi" => Group::Ports(Direction::Input),
+            "po" => Group::Ports(Direction::Output),
+            "b" => Group::Buses,
+            "d" => Group::Dcas,
+            _ => return None,
+        })
     }
 
     /// How long the run this group is ordered within is, counted over exactly
@@ -323,6 +359,11 @@ struct StoredView {
     /// which is also what a build that has never written this reads.
     #[serde(default)]
     feeding: Option<String>,
+    /// Which page each run of strips is turned to, by [`Group::to_token`]. A
+    /// group on its first page is simply absent, which is what a build that has
+    /// never written this reads and what turning back to the first page writes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pages: BTreeMap<String, usize>,
 }
 
 /// JSON envelope for the whole set.
@@ -368,6 +409,13 @@ pub(crate) struct MixConfig {
     /// The lock is the opposite case — a mode that outlives the session it was
     /// needed in is a mode nobody remembers turning on.
     pub(crate) feeding: Option<Feeding>,
+    /// Which page each run of strips is turned to. Absent is the first page.
+    ///
+    /// Stored with the rest of what the view shows, for the reason `feeding` is:
+    /// a session is one arrangement looked at from however many screens are on
+    /// it, and a page turned on one of them is part of that arrangement rather
+    /// than a fact about the browser it was turned in.
+    pub(crate) pages: BTreeMap<Group, usize>,
 }
 
 impl Default for MixConfig {
@@ -384,6 +432,7 @@ impl Default for MixConfig {
             page_size: PAGE_ALL,
             hidden: BTreeSet::new(),
             feeding: None,
+            pages: BTreeMap::new(),
         }
     }
 }
@@ -413,6 +462,50 @@ impl MixConfig {
     pub(crate) fn with_feeding(&self, feeding: Option<Feeding>) -> Self {
         Self {
             feeding,
+            ..self.clone()
+        }
+    }
+
+    /// Which page one run of strips is turned to.
+    ///
+    /// Clamped by the caller rather than here: strips come and go without
+    /// anybody turning a page, and where the run has shrunk past where this
+    /// points, what the surface should show is its last page rather than
+    /// nothing — which is a question about how many strips there are now, and
+    /// this does not know.
+    #[inline]
+    pub(crate) fn page(&self, group: Group) -> usize {
+        self.pages.get(&group).copied().unwrap_or(0)
+    }
+
+    /// The same view with one run turned to `page`.
+    ///
+    /// The first page is stored as *nothing*, since that is what a run nobody
+    /// has turned already reads as. Two spellings of the same page would be two
+    /// payloads for one arrangement.
+    pub(crate) fn with_page(&self, group: Group, page: usize) -> Self {
+        let mut next = self.clone();
+
+        if page == 0 {
+            next.pages.remove(&group);
+        } else {
+            next.pages.insert(group, page);
+        }
+
+        next
+    }
+
+    /// The same view showing `page_size` strips at a time, back at the top of
+    /// every run.
+    ///
+    /// Every group starts again from the first page: the strip that was in front
+    /// of you is on a different page now, and there is no sensible page to be on
+    /// if it is not that one. Hiding a group is not this — the strips have not
+    /// moved, only the groups around them — so it leaves the pages alone.
+    pub(crate) fn with_page_size(&self, page_size: usize) -> Self {
+        Self {
+            page_size,
+            pages: BTreeMap::new(),
             ..self.clone()
         }
     }
@@ -466,6 +559,11 @@ impl MixConfig {
             page_size: self.page_size,
             hidden: self.hidden.iter().map(|k| k.to_token()).collect(),
             feeding: self.feeding.map(|feeding| feeding.to_token()),
+            pages: self
+                .pages
+                .iter()
+                .map(|(&group, &page)| (group.to_token().to_owned(), page))
+                .collect(),
         }
     }
 
@@ -483,6 +581,11 @@ impl MixConfig {
                 .filter_map(|t| StripKey::from_token(t))
                 .collect(),
             feeding: stored.feeding.as_deref().and_then(Feeding::from_token),
+            pages: stored
+                .pages
+                .into_iter()
+                .filter_map(|(token, page)| Some((Group::from_token(&token)?, page)))
+                .collect(),
         }
     }
 }
@@ -696,6 +799,16 @@ impl MixView {
         self.configs.get(id).feeding
     }
 
+    /// Turn one run of strips to a page, in one view.
+    ///
+    /// The same edit as writing the config back, said where it is made — like
+    /// [`Self::set_shown`], and unlike the page *size* beside it, which is set
+    /// from the edit bar along with everything else the view holds.
+    #[inline]
+    pub(crate) fn set_page(&self, id: MixViewId, group: Group, page: usize) {
+        self.set_config(id, self.configs.get(id).with_page(group, page));
+    }
+
     /// Give one mixer's inputs section over to a bus's sends or a DCA's
     /// assignments, or take it back if it is already showing them.
     ///
@@ -823,7 +936,7 @@ mod tests {
 
     use api::{Direction, PortId};
 
-    use super::{FIRST_VIEW, MixConfig, MixConfigs, PAGE_ALL, StripKey};
+    use super::{FIRST_VIEW, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
 
     #[test]
     fn everything_is_one_page_until_a_size_is_chosen() {
@@ -969,6 +1082,75 @@ mod tests {
 
             assert_eq!(read.get(FIRST_VIEW).feeding, Some(feeding));
         }
+    }
+
+    /// Which page each run is turned to is part of what a view shows, so it is
+    /// stored with the rest of it: a session is one arrangement looked at from
+    /// however many screens are on it, and a page turned on one of them is not a
+    /// fact about that browser.
+    #[test]
+    fn a_turned_page_survives_the_round_trip() {
+        let group = Group::Ports(Direction::Input);
+
+        let config = MixConfig::default().with_page(group, 2);
+        assert_eq!(config.page(group), 2);
+        assert_eq!(config.page(Group::Buses), 0, "a run nobody has turned");
+
+        let configs = MixConfigs::default().with(FIRST_VIEW, config);
+        let payload = configs.encode().expect("encodes");
+        let read = MixConfigs::decode(&payload).expect("decodes");
+
+        assert_eq!(read.get(FIRST_VIEW).page(group), 2);
+
+        // The first page is stored as nothing at all, since that is already
+        // what a run nobody has turned reads as. Two spellings of one page
+        // would be two payloads for one arrangement.
+        let back = read.get(FIRST_VIEW).with_page(group, 0);
+        assert!(back.pages.is_empty());
+
+        let payload = MixConfigs::default()
+            .with(FIRST_VIEW, back)
+            .encode()
+            .expect("encodes");
+
+        assert!(
+            !payload.contains("pages"),
+            "the first page is written as a key of its own: {payload}"
+        );
+    }
+
+    /// A page size is the one change that takes every run back to its first
+    /// page: the strip that was in front of you is on a different page now, and
+    /// there is no sensible page to be on if it is not that one. Hiding a group
+    /// is not that — the strips have not moved, only the groups around them.
+    #[test]
+    fn a_page_size_starts_every_run_again_and_hiding_one_does_not() {
+        let config = MixConfig::default()
+            .with_page(Group::Ports(Direction::Input), 3)
+            .with_page(Group::Buses, 1);
+
+        assert!(config.with_page_size(8).pages.is_empty());
+        assert_eq!(config.with_page_size(8).page_size, 8);
+
+        let hidden = MixConfig {
+            show_buses: false,
+            ..config.clone()
+        };
+
+        assert_eq!(hidden.page(Group::Buses), 1);
+    }
+
+    /// A group this build has no name for is dropped, exactly as an unknown
+    /// strip is: a run added later must not make an older build refuse the whole
+    /// arrangement, and a run nothing has turned is simply on its first page.
+    #[test]
+    fn an_unknown_group_is_dropped_rather_than_refused() {
+        let payload = r#"{"version":3,"views":{"1":{"pages":{"pi":2,"zz":9}}}}"#;
+        let read = MixConfigs::decode(payload).expect("decodes");
+        let view = read.get(FIRST_VIEW);
+
+        assert_eq!(view.page(Group::Ports(Direction::Input)), 2);
+        assert_eq!(view.pages.len(), 1);
     }
 
     /// No mixer is special. The first can be closed like any other, and a

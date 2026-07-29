@@ -1,33 +1,23 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// A diagonal column header.
+// A column header stood on its side.
 //
-// The label is taken out of the cell's flow and rotated about the bottom of its
-// own column, so a name lengthens the diagonal rather than widening the column:
-// the matrix collapses to the width of the cells beneath it however long the
-// names are. It is laid out at its natural width *before* the rotation, since a
-// label squeezed into the column first would wrap to nothing and its band would
-// have no width to paint.
+// The label is set upwards (`vertical-text`), so a name lengthens the header
+// rather than widening the column: the matrix collapses to the width of the
+// cells beneath it however long the names are. It was laid out at 45° and taken
+// out of the cell's flow to do the same thing, which cost the row the one thing
+// a header row wants — a transformed box is still the size it was before the
+// turn, so nothing in the header could say how tall the header was, and every
+// matrix reserved a fixed height and clipped what did not fit.
 //
-// The caller reserves the height, since a table cell and a grid item say it
-// differently.
-@mixin diagonal-header {
-    position: relative;
+// In flow, so the row is sized by what is in it. The label sits at the foot of
+// the header, against the column it names.
+@mixin vertical-header {
     font-weight: bold;
     white-space: nowrap;
     user-select: none;
-
-    // Whatever the header holds. The label alone is a `port`, which carries
-    // its own level indicator.
-    > * {
-        position: absolute;
-        left: 50%;
-        bottom: 0;
-        width: max-content;
-        transform: rotate(-45deg);
-        transform-origin: bottom left;
-    }
+    vertical-align: bottom;
 }
 
 .table-row {
@@ -102,16 +92,15 @@ td, .table-cell {
         width: fit-content;
         border-collapse: collapse;
 
+        // No height of its own: the label is in the cell's flow, so the row is
+        // as tall as the longest name in it and no taller.
         .column-header {
-            @include diagonal-header;
-
-            // Nothing is left in the cell's flow to give the row its height.
-            height: $diagonal-header-height;
+            @include vertical-header;
         }
 
-        // The axis label beside the diagonals, kept at the foot of the header
-        // row so it reads along the top of the matrix rather than floating
-        // above it.
+        // The axis label beside the headers, kept at the foot of the header row
+        // so it reads along the top of the matrix rather than floating above
+        // it.
         .corner {
             vertical-align: bottom;
         }
@@ -130,7 +119,7 @@ td, .table-cell {
 // Graph-links patchbay: a CSS grid so each external node's label can span, and
 // stay vertically centered across, all of that node's ports (which a CSS
 // `display: table` cannot do), while the checkbox columns still line up with the
-// diagonal port headers along the top.
+// vertical port headers along the top.
 .graph-matrix {
     display: grid;
     // As wide as it needs, and never narrower than the room it has been given.
@@ -139,10 +128,9 @@ td, .table-cell {
     // ends before the page does.
     width: fit-content;
     min-width: 100%;
-    // The first row is the diagonal headers, which stand out of their own flow
-    // and so cannot give the row its height.
-    grid-template-rows: $diagonal-header-height;
-    // Port rows stay ~3em; an expanded group's inline detail row grows to fit.
+    // No `grid-template-rows`: every row including the header is implicit, so
+    // the header is as tall as the longest name in it (`.graph-head-space`) and
+    // takes the same floor as a port row.
     grid-auto-rows: minmax(3em, auto);
     gap: $padding;
 
@@ -200,31 +188,56 @@ td, .table-cell {
         justify-content: center;
     }
 
-    // Diagonal header for one of our own ports, pinned to the top of the
-    // matrix as the external ports scroll under it — a matrix of ticks with
-    // nothing left saying what they connect is not worth scrolling through.
+    // The header of our own ports, pinned to the top of the matrix as the
+    // external ports scroll under it — a matrix of ticks with nothing left
+    // saying what they connect is not worth scrolling through.
+    //
+    // One element holding every band, rather than one grid item per column, for
+    // two reasons. It is what the header is *drawn on*, so the rows passing
+    // beneath do not read through the gaps between the labels; and the bands in
+    // it are then laid out against each other, which is what puts each of them
+    // on the foot of its own column whatever the one beside it is called.
     //
     // It spans every row rather than sitting in the first one because a grid
     // item can only be sticky *within its own grid area*, and one confined to
-    // row 1 would travel no further than row 1. Given the whole column it stays
-    // put, `height` keeping the box the size of the header it draws. Nothing in
-    // here is interactive, so it hands every press through to the cells it is
-    // now lying over.
-    .graph-col-header {
-        @include diagonal-header;
+    // row 1 would travel no further than row 1. The span is written out to the
+    // last row in `graph_links.rs`, since `-1` would name the end of the
+    // explicit grid and there is none. `align-self: start` then keeps the box
+    // the size of the header it draws rather than the column it is given.
+    // Nothing in here is interactive, so it hands every press through to the
+    // cells it is now lying over.
+    //
+    // The bands are laid against the end the check columns are at, and the gap
+    // is the grid's own, so band *n* stands over column *n* without this having
+    // to be told where the columns are.
+    .graph-head {
+        @include vertical-header;
 
         position: sticky;
         top: 0;
         align-self: start;
-        height: $diagonal-header-height;
+        display: flex;
+        align-items: flex-end;
+        gap: $padding;
+        background: $input-background-color;
         pointer-events: none;
         z-index: 3;
     }
 
-    // The label inside it takes its presses back: it narrows the matrix to its
-    // own port, and it is also the only part of that whole-column box that looks
-    // like something to press. The box itself stays transparent to the pointer,
-    // or it would be swallowing every cell in the column it lies over.
+    // One column's worth of header, as wide as the column (`COLUMN_WIDTH`,
+    // which is also what the grid template is written from). The band inside is
+    // the thickness a strip's name band is, so it stands over the ticks rather
+    // than out past them.
+    .graph-col {
+        flex: none;
+        display: flex;
+        justify-content: center;
+    }
+
+    // The label takes its presses back: it narrows the matrix to its own port,
+    // and it is the only part of the header that looks like something to press.
+    // The header itself stays transparent to the pointer, or it would be
+    // swallowing every cell it has been pinned over.
     .graph-col-filter {
         pointer-events: auto;
         cursor: pointer;
@@ -234,18 +247,18 @@ td, .table-cell {
         }
     }
 
-    // What the header is drawn on, so the rows passing beneath do not read
-    // through the gaps between the diagonal labels. Sticky and full-span for the
-    // same reason the headers are.
-    .graph-head-backdrop {
-        position: sticky;
-        top: 0;
-        grid-row: 1 / -1;
-        align-self: start;
-        height: $diagonal-header-height;
-        background: $input-background-color;
-        pointer-events: none;
-        z-index: 2;
+    // What holds the header's row open. The header itself cannot: a grid item
+    // that spans every row so it can be sticky in them contributes its size to
+    // all of them, and the rows beneath already have more than enough height
+    // between them to absorb it, so row 1 would collapse and the header would
+    // be pinned over the first rank of ticks.
+    //
+    // So the same bands are stated again, drawing nothing, in row 1 alone. They
+    // carry no meter — a meter is positioned out of the flow and is not part of
+    // what makes a band long — and nothing else about them may differ, since
+    // what is being asked of them is precisely the height of the real ones.
+    .graph-head-space {
+        visibility: hidden;
     }
 }
 

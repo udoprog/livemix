@@ -984,30 +984,49 @@ impl Component for App {
                             .remove(&session_id);
                     }
                     api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
-                        // Everything this session is showing arrives right
-                        // behind this, so what the last one was showing goes
-                        // now: a setting the new session never stored has to
-                        // read as its default rather than as what was there.
-                        self.global.session_configs().borrow_mut().clear();
+                        // A join that does not move the session is a
+                        // *confirmation*, not a change. One is asked for on
+                        // every connect and every reconnect — that is what makes
+                        // the surface appear at all — and it lands some way
+                        // behind the first render, so throwing the view away
+                        // here would throw away whatever has been done to the
+                        // surface in between. It was: pressing the mixer's
+                        // pencil in that window unpressed itself a moment later,
+                        // and the browser tests, which press it the instant the
+                        // surface is up, failed in a different subset each run.
+                        //
+                        // Nothing has to be put back for a session already
+                        // joined, either: a reconnect has cleared the settings
+                        // above already, and each of them arrives again behind
+                        // this and reloads itself (see `ConfigUpdated`).
+                        if self.session != session_id {
+                            // Everything the new session is showing arrives
+                            // right behind this, so what the last one was
+                            // showing goes now: a setting the new session never
+                            // stored has to read as its default rather than as
+                            // what was there.
+                            self.global.session_configs().borrow_mut().clear();
 
-                        // Read back against the now-empty set rather than
-                        // restated one field at a time: whatever is decoded from
-                        // a session-scoped setting goes to its default by the
-                        // same door every other change to it arrives through,
-                        // and a setting added later is covered without this arm
-                        // being remembered.
-                        _ = self.reload_configs();
+                            // Read back against the now-empty set rather than
+                            // restated one field at a time: whatever is decoded
+                            // from a session-scoped setting goes to its default
+                            // by the same door every other change to it arrives
+                            // through, and a setting added later is covered
+                            // without this arm being remembered.
+                            _ = self.reload_configs();
 
-                        // A lock names a view, and a view id only means anything
-                        // within the session that numbered it — kept, it would
-                        // arm whichever mixer of the new session happened to
-                        // take the same number. It is the one thing about a
-                        // mixer that is not stored, so it is the one thing this
-                        // has to say; the rest went with the settings above.
-                        self.editing = Rc::new(BTreeSet::new());
+                            // A lock names a view, and a view id only means
+                            // anything within the session that numbered it —
+                            // kept, it would arm whichever mixer of the new
+                            // session happened to take the same number. It is
+                            // the one thing about a mixer that is not stored, so
+                            // it is the one thing this has to say; the rest went
+                            // with the settings above.
+                            self.editing = Rc::new(BTreeSet::new());
 
-                        self.session = session_id;
-                        session::store(session_id);
+                            self.session = session_id;
+                            session::store(session_id);
+                        }
 
                         // The session is a prop of the window manager and of the
                         // status bar, and moving it is the whole of what puts

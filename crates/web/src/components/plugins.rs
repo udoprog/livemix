@@ -150,6 +150,15 @@ pub(crate) struct Props {
     /// Reports the effect now being edited, so the layout can remember it.
     #[prop_or_default]
     pub(crate) onselect: Callback<Option<PluginId>>,
+    /// Which section of that effect to open onto, when it is one that has them.
+    /// A starting point exactly as `focus` is, reported back the same way: an
+    /// equalizer is worked on a band at a time, and a panel that came back on
+    /// the high pass has forgotten which one that was.
+    #[prop_or_default]
+    pub(crate) section: Option<Section>,
+    /// Reports the section now being worked on, so the layout can remember it.
+    #[prop_or_default]
+    pub(crate) onsection: Callback<Option<Section>>,
 }
 
 pub(crate) struct Plugins {
@@ -244,7 +253,7 @@ impl Component for Plugins {
             add_mode: false,
             adding: None,
             add_anchor: NodeRef::default(),
-            section: Section::HighPass,
+            section: ctx.props().section.unwrap_or(Section::HighPass),
             sidechain_open: false,
             sidechain_anchor: NodeRef::default(),
             root: NodeRef::default(),
@@ -263,10 +272,23 @@ impl Component for Plugins {
             && let Some(plugin_id) = ctx.props().focus
         {
             if self.selected != Some(plugin_id) {
-                self.section = Section::HighPass;
+                // A different effect, so the section on show is the last one's.
+                // Back to the top, unless the arrangement arriving alongside
+                // says which one this effect was left on.
+                self.set_section(ctx, ctx.props().section.unwrap_or(Section::HighPass));
             }
 
             self.selected = Some(plugin_id);
+        }
+
+        // The layout is the session's, so this moves when another screen looking
+        // through the same session turns to a different section — and when this
+        // window is rebuilt from a stored arrangement. Adopted rather than
+        // reported back: it is already what is recorded.
+        if ctx.props().section != old.section
+            && let Some(section) = ctx.props().section
+        {
+            self.section = section;
         }
 
         true
@@ -364,7 +386,7 @@ impl Component for Plugins {
                 // A section is a position inside one plugin; carrying it over
                 // to another would start its panel on a band it may not have.
                 if self.selected != Some(plugin_id) {
-                    self.section = Section::HighPass;
+                    self.set_section(ctx, Section::HighPass);
                 }
 
                 self.selected = Some(plugin_id);
@@ -512,7 +534,7 @@ impl Component for Plugins {
                 // Choosing a section is working on this editor, which is also
                 // how it becomes the one a key press is meant for without a
                 // pointer being involved, tabbing onto a handle selects it.
-                self.section = section;
+                self.set_section(ctx, section);
                 self.active = true;
                 true
             }
@@ -574,7 +596,7 @@ impl Component for Plugins {
                 let bands = eq_ui::param(eq::BAND_COUNT);
                 self.set_param(ctx, plugin_id, bands, (count + 1) as f32);
 
-                self.section = Section::Band(count);
+                self.set_section(ctx, Section::Band(count));
                 true
             }
             Msg::RemoveBand(plugin_id, index) => self.remove_band(ctx, plugin_id, index),
@@ -1041,6 +1063,19 @@ impl Plugins {
             Section::Band(index) if index >= eq_ui::bands(plugin) => Section::HighPass,
             section => section,
         }
+    }
+
+    /// Work on a section, and say so.
+    ///
+    /// Every write of it goes through here, for the reason every other thing a
+    /// window shows is reported: the layout is what remembers it, and it is the
+    /// session's rather than this browser's — so a section chosen here is a
+    /// section the next screen opening this panel is looking at too. A write
+    /// that skipped the report would be a panel that came back on whatever the
+    /// last *reported* choice was, which is worse than not remembering at all.
+    fn set_section(&mut self, ctx: &Context<Self>, section: Section) {
+        self.section = section;
+        ctx.props().onsection.emit(Some(section));
     }
 
     /// The equalizer's editor: its response with a handle per section, the

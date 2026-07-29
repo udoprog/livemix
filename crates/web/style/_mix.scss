@@ -21,6 +21,7 @@ port {
     padding: 0 $padding-sm;
     // Both the name and the level indicator are kept to the band.
     overflow: hidden;
+    padding-bottom: $border-radius;
 
     @include port-colour;
 
@@ -51,8 +52,72 @@ port {
         position: absolute;
         left: 0;
         right: 0;
-        bottom: 0;
+        bottom: $border-radius;
         width: auto;
+    }
+
+    // The same band stood on its side, which is what a matrix column is named
+    // by: the column is as wide as the ticks under it and the name is not, so
+    // the name is set upwards and lengthens the header instead of widening the
+    // column.
+    //
+    // Everything here is the horizontal band turned a quarter to the left, and
+    // is written out physically rather than in logical properties: only the
+    // *name* is in a vertical writing mode, so the band around it is still
+    // being laid out the ordinary way, and a `padding-block-end` here would be
+    // the foot it no longer has.
+    &.vertical {
+        flex-direction: column;
+        // The name begins at the foot, against the column it names, whatever
+        // length the band is given. What keeps the *bands* on the foot of the
+        // header is the header itself: `align-items: flex-end` in the grid,
+        // `vertical-align: bottom` in a table cell.
+        justify-content: flex-end;
+        // Turned, the thickness of the band is its width, and its length is
+        // whatever the name in it comes to. The auto margins are for the header
+        // cell of a table, which gives the band the whole column and would
+        // otherwise leave it against one side of it.
+        width: $input-height;
+        height: auto;
+        margin-left: auto;
+        margin-right: auto;
+        padding: $padding-sm 0;
+        // What was the foot is now the right-hand edge; see `> .meter`.
+        padding-right: $border-radius;
+
+        > .name {
+            @include vertical-text;
+
+            white-space: nowrap;
+
+            // Grows to the name, up to the point where the header would be
+            // taller than what it is a header for. The clip is at the far end,
+            // since the near one is the beginning of the name.
+            //
+            // `min-height` because this is a flex item, and a flex item's
+            // automatic minimum is its content: the name's length is on the
+            // height here, so the cap would be a cap that a minimum of exactly
+            // what is being capped always beats.
+            min-height: 0;
+            max-height: $vertical-header-max;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        // The vertical meter, not the line: `LineMeter` writes the bar's length
+        // as an inline `left`, so a horizontal rule cannot be stood up by
+        // styling it. `Meter` is already the same drawing on the other axis.
+        &:has(> .meter) {
+            border-top-right-radius: 0;
+            border-bottom-right-radius: 0;
+        }
+
+        > .meter {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            right: $border-radius;
+        }
     }
 }
 

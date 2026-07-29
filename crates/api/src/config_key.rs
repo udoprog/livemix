@@ -7,7 +7,7 @@ use core::str::FromStr;
 use musli::mode::{Binary, Text};
 use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
 
-use crate::ConfigField;
+use crate::{ConfigField, ParseRawIdError, RawId};
 
 /// How many segments a key can hold.
 ///
@@ -21,6 +21,11 @@ pub const MAX_SEGMENTS: usize = 4;
 pub enum ConfigSegment {
     Field(ConfigField),
     Index(usize),
+    /// A member named by identifier rather than by position, written with the
+    /// same indexing operator an index is: `port[port:AAAAAAAAAAA]`. A position
+    /// is only a name for as long as nothing before it is removed, so anything
+    /// keyed against a thing that outlives the run is keyed by its identifier.
+    Id(RawId),
 }
 
 /// A canonical, navigable configuration path.
@@ -155,6 +160,7 @@ impl fmt::Display for ConfigKey {
                     f.write_str(field.as_str())?;
                 }
                 ConfigSegment::Index(index) => write!(f, "[{index}]")?,
+                ConfigSegment::Id(id) => write!(f, "[{id}]")?,
             }
         }
 
@@ -271,6 +277,7 @@ pub enum ConfigKeyErrorKind {
     ExpectedClosingBracket,
     ExpectedSeparator,
     IndexOverflow,
+    InvalidId(ParseRawIdError),
     TooManySegments,
 }
 
@@ -308,9 +315,14 @@ impl fmt::Display for ParseConfigKeyError {
                     self.offset()
                 );
             }
+            ConfigKeyErrorKind::InvalidId(error) => {
+                return write!(f, "{error} at byte {} in configuration key", self.offset());
+            }
             ConfigKeyErrorKind::UnknownField => "not a known field",
             ConfigKeyErrorKind::ExpectedField => "expected a field",
-            ConfigKeyErrorKind::ExpectedIndex => "expected an unsigned integer index",
+            ConfigKeyErrorKind::ExpectedIndex => {
+                "expected an unsigned integer index or a `<kind>:<identifier>`"
+            }
             ConfigKeyErrorKind::ExpectedClosingBracket => "expected `]`",
             ConfigKeyErrorKind::ExpectedSeparator => "expected `.` or `[`",
             ConfigKeyErrorKind::IndexOverflow => "index does not fit in a usize",
@@ -340,6 +352,7 @@ struct Token {
 enum TokenKind {
     Field(ConfigField),
     Index(usize),
+    Id(RawId),
     Dot,
     OpenBracket,
     CloseBracket,
@@ -347,6 +360,11 @@ enum TokenKind {
 
 /// Characters a word is made of. `-` is not an operator here, so allowing it
 /// lets a key read as `text-color` rather than `text_color`.
+///
+/// This is also exactly the URL-safe base64 alphabet livemix displays an
+/// identifier in, which is why the two halves of `port:AAAAAAAAAAA` are both
+/// words and the `:` between them is the only thing telling an identifier from a
+/// field.
 #[inline]
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
@@ -391,13 +409,27 @@ impl<'a> Lexer<'a> {
             }
             c if c.is_ascii() && is_word(c as u8) => {
                 self.at += 1;
+                self.word();
 
-                while let Some(byte) = self.input.as_bytes().get(self.at) {
-                    if !is_word(*byte) {
-                        break;
-                    }
-
+                // A word followed immediately by `:` is an identifier and not a
+                // field, so it is lexed whole — the kind, the colon and the
+                // base64 — and resolved here like everything else. That is what
+                // keeps every later stage from looking at the text again, and it
+                // is why whitespace is insignificant around an identifier but
+                // not inside one: `port:AAAAAAAAAAA` is one token, exactly as an
+                // index is.
+                if self.input.as_bytes().get(self.at) == Some(&b':') {
                     self.at += 1;
+                    self.word();
+
+                    let id = self.input[start..self.at].parse().map_err(|error| {
+                        ParseConfigKeyError::new(start, ConfigKeyErrorKind::InvalidId(error))
+                    })?;
+
+                    return Ok(Some(Token {
+                        kind: TokenKind::Id(id),
+                        start,
+                    }));
                 }
 
                 let word = &self.input[start..self.at];
@@ -427,6 +459,17 @@ impl<'a> Lexer<'a> {
         };
 
         Ok(Some(Token { kind, start }))
+    }
+
+    /// Advance past a run of word characters.
+    fn word(&mut self) {
+        while let Some(byte) = self.input.as_bytes().get(self.at) {
+            if !is_word(*byte) {
+                break;
+            }
+
+            self.at += 1;
+        }
     }
 
     fn offset(&self) -> usize {
@@ -462,7 +505,10 @@ impl<'a> Parser<'a> {
                     self.field(field)?;
                 }
                 TokenKind::OpenBracket => self.index()?,
-                TokenKind::Field(_) | TokenKind::Index(_) | TokenKind::CloseBracket => {
+                TokenKind::Field(_)
+                | TokenKind::Index(_)
+                | TokenKind::Id(_)
+                | TokenKind::CloseBracket => {
                     return Err(ParseConfigKeyError::new(
                         token.start,
                         ConfigKeyErrorKind::ExpectedSeparator,
@@ -486,14 +532,23 @@ impl<'a> Parser<'a> {
     fn index(&mut self) -> Result<(), ParseConfigKeyError> {
         let token = self.next_or(ConfigKeyErrorKind::ExpectedIndex)?;
 
-        let TokenKind::Index(index) = token.kind else {
-            return Err(ParseConfigKeyError::new(
-                token.start,
-                ConfigKeyErrorKind::ExpectedIndex,
-            ));
+        // The one operator addresses a member either way: by where it sits, or
+        // by what it is called.
+        let segment = match token.kind {
+            TokenKind::Index(index) => ConfigSegment::Index(index),
+            TokenKind::Id(id) => ConfigSegment::Id(id),
+            TokenKind::Field(_)
+            | TokenKind::Dot
+            | TokenKind::OpenBracket
+            | TokenKind::CloseBracket => {
+                return Err(ParseConfigKeyError::new(
+                    token.start,
+                    ConfigKeyErrorKind::ExpectedIndex,
+                ));
+            }
         };
 
-        self.key.push(ConfigSegment::Index(index), token.start)?;
+        self.key.push(segment, token.start)?;
 
         let closing = self.next_or(ConfigKeyErrorKind::ExpectedClosingBracket)?;
 
@@ -517,6 +572,7 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::{ConfigField, ConfigKey, ConfigKeyErrorKind, ConfigSegment, MAX_SEGMENTS};
+    use crate::{BusId, ParseRawIdError, PortId, RawId};
 
     #[test]
     fn normalizes_whitespace_and_preserves_the_path() {
@@ -613,6 +669,74 @@ mod tests {
 
         assert_eq!(error.offset(), 5);
         assert_eq!(error.kind(), ConfigKeyErrorKind::IndexOverflow);
+    }
+
+    #[test]
+    fn addresses_a_member_by_identifier() {
+        let port = PortId::new(0x1122334455667788);
+        let input = format!("band[{}].gain", RawId::from(port));
+
+        let key = input.parse::<ConfigKey>().unwrap();
+
+        assert_eq!(key.to_string(), input);
+        assert!(key.matches(&input));
+        assert_eq!(
+            key.as_slice(),
+            [
+                ConfigSegment::Field(ConfigField::Band),
+                ConfigSegment::Id(RawId::Port(port)),
+                ConfigSegment::Field(ConfigField::Gain),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_identifier_is_one_token() {
+        let id = RawId::from(BusId::new(7));
+
+        // Whitespace around it is insignificant, as it is around an index.
+        let key = format!(" band [ {id} ] ").parse::<ConfigKey>().unwrap();
+        assert_eq!(key.to_string(), format!("band[{id}]"));
+
+        // Inside it, it is not: the kind and the base64 are lexed together, so
+        // the word before the space is read as the field it is not.
+        let error = format!("band[bus : {}]", BusId::new(7))
+            .parse::<ConfigKey>()
+            .unwrap_err();
+
+        assert_eq!(error.offset(), 5);
+        assert_eq!(error.kind(), ConfigKeyErrorKind::UnknownField);
+    }
+
+    #[test]
+    fn reports_identifiers_it_cannot_read() {
+        let cases = [
+            ("band[nonesuch:AAAAAAAAAAE]", ParseRawIdError::UnknownKind),
+            ("band[port:]", ParseRawIdError::InvalidId),
+            ("band[port:AAAAAAAAAAAAAAAA]", ParseRawIdError::InvalidId),
+        ];
+
+        for (input, expected) in cases {
+            let error = input.parse::<ConfigKey>().unwrap_err();
+            assert_eq!(error.offset(), 5, "{input:?}");
+            assert_eq!(
+                error.kind(),
+                ConfigKeyErrorKind::InvalidId(expected),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_identifier_is_addressed_only_through_the_indexing_operator() {
+        let id = RawId::from(PortId::new(1));
+
+        // Not a field, so it cannot lead a key nor follow a dot.
+        let error = id.to_string().parse::<ConfigKey>().unwrap_err();
+        assert_eq!(error.kind(), ConfigKeyErrorKind::ExpectedField);
+
+        let error = format!("band.{id}").parse::<ConfigKey>().unwrap_err();
+        assert_eq!(error.kind(), ConfigKeyErrorKind::ExpectedField);
     }
 
     #[test]

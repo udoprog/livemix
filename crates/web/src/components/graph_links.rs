@@ -1,14 +1,12 @@
 use std::collections::BTreeMap;
 
-use api::{
-    Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, SampleTarget, Style,
-};
+use api::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule, Style};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{LineMeter, Toggle};
+use crate::components::{Meter, SampleSource, Toggle};
 use crate::l10n::L10n;
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowId};
@@ -40,6 +38,11 @@ impl Endpoint<'_> {
         ]))
     }
 }
+
+/// How wide one channel's column is. The header is laid out beside the grid
+/// rather than in it — one element holding every band, so that the bands are
+/// arranged against each other — so it has to be told what a column is worth.
+const COLUMN_WIDTH: &str = "3em";
 
 /// A column in a matrix: one channel of one livemix port, with its label and
 /// the colours that port is drawn with. A stereo port contributes a column per
@@ -94,6 +97,23 @@ pub(crate) struct Props {
     /// routing matrix to one bus, and is what the strip's own button asks for.
     #[prop_or(PortId::EMPTY)]
     pub(crate) filter_port: PortId,
+    /// The node group to open onto, and which the window remembers.
+    ///
+    /// A starting point rather than a controlled value — which group is
+    /// expanded is this matrix's own business while it is up — but every change
+    /// is reported back through `onexpand`, so what the window holds is what the
+    /// matrix decided. It is the *window's* because there is a links window per
+    /// part of the graph, and the layout holding it is the session's: a group
+    /// opened on one screen is opened on the screen beside it.
+    ///
+    /// A graph id belongs to one run of the daemon, so what a restart puts back
+    /// may name whatever object inherited the number, and one naming nothing at
+    /// all expands nothing — which is how this comes up anyway.
+    #[prop_or_default]
+    pub(crate) expanded: Option<GlobalId>,
+    /// Reports the group now expanded, so the window can remember it.
+    #[prop_or_default]
+    pub(crate) onexpand: Callback<Option<GlobalId>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
@@ -146,15 +166,24 @@ impl Component for GraphLinks {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
-            selected: None,
+            selected: ctx.props().expanded,
         }
     }
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        // The layout is the session's, so this moves when another screen looking
+        // through it opens a group — and when this window is rebuilt from a
+        // stored arrangement. Adopted rather than reported back: it is already
+        // what is recorded.
+        if ctx.props().expanded != old.expanded {
+            self.selected = ctx.props().expanded;
+        }
+
         ctx.props().ready != old.ready
             || ctx.props().direction != old.direction
             || ctx.props().filter_port != old.filter_port
+            || ctx.props().expanded != old.expanded
     }
 
     #[inline]
@@ -169,8 +198,12 @@ impl Component for GraphLinks {
                 false
             }
             Msg::Changed => true,
+            // Reported so the window holds it: reopening this matrix with
+            // nothing expanded loses the choice the press that got here just
+            // made, and the screen beside this one never hears about it.
             Msg::ToggleNode(node) => {
                 self.selected = (self.selected != Some(node)).then_some(node);
+                ctx.props().onexpand.emit(self.selected);
                 true
             }
             Msg::AddLink {
@@ -364,7 +397,7 @@ impl GraphLinks {
     }
 
     /// Render one connection matrix as a CSS grid: livemix ports are the
-    /// columns across the top (diagonal headers), external ports the rows, and
+    /// columns across the top (vertical headers), external ports the rows, and
     /// a checkbox at each intersection creates or removes a link. Each external
     /// node occupies its own column whose label spans, and is vertically
     /// centered across, all of that node's ports, using `grid-row: N / span`.
@@ -396,7 +429,7 @@ impl GraphLinks {
             (1, 2, 3)
         };
 
-        let checks = format!("repeat({n}, 3em)");
+        let checks = format!("repeat({n}, {COLUMN_WIDTH})");
         let template_columns = if row_header_right {
             format!("{checks} max-content max-content")
         } else {
@@ -509,38 +542,71 @@ impl GraphLinks {
             }
         }
 
-        // Diagonal column headers: our own ports, with a live meter.
-        for (c, (port_id, channel, name, style)) in cols.iter().enumerate() {
-            let col = check_base + c;
+        // Vertical column headers: our own ports, with a live meter. Bands and
+        // spacers are built together so that the pair cannot drift — see
+        // `.graph-head-space` for why the header is stated twice.
+        let mut bands = Vec::with_capacity(cols.len());
+        let mut spaces = Vec::with_capacity(cols.len());
 
-            // Spanning every row rather than sitting in the first one, so that
-            // it has the whole column to be sticky *in*: a grid item can only
-            // travel inside its own grid area, and one confined to row 1 would
-            // scroll away with everything else.
-            // Narrows the matrix to this port, in this window. The header spans
-            // every row so that it can be sticky, and so takes no pointer events
-            // itself — the label inside it takes them back, which is also the
-            // only part of the column that looks like a thing to press.
+        for (port_id, channel, name, style) in cols {
+            // Narrows the matrix to this port, in this window. The header takes
+            // no pointer events itself — the label inside it takes them back,
+            // which is also the only part of it that looks like a thing to
+            // press.
             let port = *port_id;
             let onfilter = ctx.link().callback(move |_: MouseEvent| Msg::Filter(port));
 
-            items.push(html! {
-                <div class="graph-col-header" style={format!("grid-column: {col}; grid-row: 1 / -1;")}>
+            bands.push(html! {
+                <div class="graph-col" style={format!("width: {COLUMN_WIDTH};")}>
                     <port
-                        class="graph-col-filter"
+                        class="vertical graph-col-filter"
                         style={style.port_style()}
                         title={self.l10n.text("graph-filter-port")}
                         onclick={onfilter}
                     >
-                        {name.clone()}
+                        <span class="name">{name.clone()}</span>
 
-                        <LineMeter
-                            target={SampleTarget::Port { id: *port_id }}
+                        <Meter
+                            sample_source={SampleSource::Port(*port_id)}
                             channel={*channel as usize} />
                     </port>
                 </div>
             });
+
+            spaces.push(html! {
+                <div class="graph-col" style={format!("width: {COLUMN_WIDTH};")}>
+                    <port class="vertical"><span class="name">{name.clone()}</span></port>
+                </div>
+            });
         }
+
+        // The bands sit at whichever end of the row the check columns are at.
+        let justify = if row_header_right {
+            "flex-start"
+        } else {
+            "flex-end"
+        };
+
+        // Spelled out to the last row rather than as `1 / -1`: a negative line
+        // counts back from the end of the *explicit* grid, and every row here
+        // is implicit, so `-1` is the line after row 1 — which is a header
+        // pinned to a grid area exactly its own height, and one that therefore
+        // scrolls away with the row it is in.
+        items.push(html! {
+            <div
+                class="graph-head"
+                style={format!("grid-column: 1 / -1; grid-row: 1 / {cursor}; justify-content: {justify};")}>
+                {for bands}
+            </div>
+        });
+
+        items.push(html! {
+            <div
+                class="graph-head graph-head-space"
+                style={format!("grid-column: 1 / -1; grid-row: 1; justify-content: {justify};")}>
+                {for spaces}
+            </div>
+        });
 
         // Port labels and the checkbox grid.
         for (i, endpoint) in rows.iter().enumerate() {
@@ -619,13 +685,6 @@ impl GraphLinks {
             }
         }
 
-        // A backdrop behind the pinned header, so the external ports scrolling
-        // under it do not read through the gaps between the diagonal labels.
-        // First in the grid, so everything interactive is emitted over it.
-        let backdrop = html! {
-            <div class="graph-head-backdrop" style="grid-column: 1 / -1; grid-row: 1 / -1;" />
-        };
-
         html! {
             // No heading: the window this is in is titled after it, and saying
             // it twice costs a row of the matrix's height to do so.
@@ -634,7 +693,6 @@ impl GraphLinks {
                 // that scrolls away is a matrix of ticks with nothing saying
                 // what they connect.
                 <div class="graph-matrix" style={format!("grid-template-columns: {template_columns};")}>
-                    {backdrop}
                     {for items.into_iter()}
                 </div>
             </div>

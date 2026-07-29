@@ -56,12 +56,26 @@ pub(crate) struct Props {
     /// to go there again even though the answer has not changed. Every press
     /// carries a new revision, so two of them are two different values.
     ///
-    /// What is open otherwise is this component's own state and is never
-    /// stored: a graph id belongs to one run of the daemon, so a layout that
-    /// put back a disclosure triangle would be putting it back against whatever
-    /// object happened to inherit the number.
     #[prop_or_default]
     pub(crate) reveal: Option<(GlobalId, u64)>,
+    /// What is open otherwise, as a set of *toggles* out of [`Self::opened`].
+    ///
+    /// A starting point rather than a controlled value — what is open is this
+    /// list's own business while it is up — but every change is reported back
+    /// through `ontoggle`, so what the window it is in remembers is what the
+    /// list decided. The window is where it is remembered because there is a
+    /// list per window, and the layout holding it is the *session's*: a row
+    /// opened on one screen is opened on the screen beside it.
+    ///
+    /// These name PipeWire globals, which belong to one run of the daemon, so
+    /// what a restart puts back may be a triangle opened against whatever
+    /// object inherited the number. An id naming nothing at all opens nothing,
+    /// which is how this comes up anyway.
+    #[prop_or_default]
+    pub(crate) toggled: Rc<BTreeSet<GlobalId>>,
+    /// Reports what is open now, so the window can remember it.
+    #[prop_or_default]
+    pub(crate) ontoggle: Callback<Rc<BTreeSet<GlobalId>>>,
     /// Which ports to list, and by implication which nodes: the ones owning at
     /// least one of them. `None` is the whole graph, which is what the window
     /// shows.
@@ -141,7 +155,7 @@ impl Component for Inspector {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
-            toggled: BTreeSet::new(),
+            toggled: (*ctx.props().toggled).clone(),
             revealed: NodeRef::default(),
             scroll: false,
         };
@@ -155,6 +169,14 @@ impl Component for Inspector {
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         if ctx.props().reveal != old.reveal {
             self.reveal(ctx);
+        }
+
+        // The layout is the session's, so this moves when another screen looking
+        // through it opens a row — and when this window is rebuilt from a stored
+        // arrangement. Adopted rather than reported back: it is already what is
+        // recorded.
+        if ctx.props().toggled != old.toggled {
+            self.toggled = (*ctx.props().toggled).clone();
         }
 
         true
@@ -187,6 +209,7 @@ impl Component for Inspector {
                     self.toggled.insert(id);
                 }
 
+                self.report(ctx);
                 true
             }
             Msg::Add(key, value) => {
@@ -281,6 +304,18 @@ impl Inspector {
         } else {
             self.toggled.insert(id);
         }
+
+        self.report(ctx);
+    }
+
+    /// Say what is open now.
+    ///
+    /// Every write of the set goes through here, for the reason every other
+    /// thing a window shows is reported: the window is what remembers it, and a
+    /// write that skipped this would leave the list showing one thing and the
+    /// arrangement holding another.
+    fn report(&self, ctx: &Context<Self>) {
+        ctx.props().ontoggle.emit(Rc::new(self.toggled.clone()));
     }
 
     /// A table of properties carries an action column exactly when there is an

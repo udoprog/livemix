@@ -42,8 +42,8 @@ use yew::prelude::*;
 
 use crate::components::{
     Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, GraphLinks, Inspector, MeterConfig,
-    Mix, MixView, MixViewId, Plugins, Release, Routing, Rta, Rules, SessionConfig, Settings,
-    SettingsTab, SidechainsWindow,
+    Mix, MixView, MixViewId, Plugins, Release, Routing, Rta, Rules, Section, SessionConfig,
+    Settings, SettingsTab, SidechainsWindow,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -875,7 +875,11 @@ impl WindowId {
 }
 
 /// Per-window view state: where the window currently lives.
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// `Clone` and not `Copy`: what an inspecting window has open is a set, and it
+/// belongs here beside everything else about that window rather than in a map
+/// of its own that the layout would have to be told about separately.
+#[derive(Debug, Clone, PartialEq)]
 struct WinUi {
     /// Whether the window is popped out into a floating box (vs docked).
     floating: bool,
@@ -921,6 +925,25 @@ struct WinUi {
     /// field of the layout because there is one settings window; this is per
     /// window because there is a plugin window per host.
     selected: Option<PluginId>,
+    /// Which section of an equalizer that effect's controls are showing, when it
+    /// is one. Beside `selected` and not inside it: it is the same kind of fact
+    /// about the same window, one level finer — the slot, and then the part of
+    /// the slot being worked on.
+    section: Option<Section>,
+    /// Which nodes and ports an inspector window has been toggled open or shut,
+    /// and which node group a links window has expanded.
+    ///
+    /// These name PipeWire globals rather than anything livemix owns, and a
+    /// global id belongs to one *run* of the daemon: after a restart the same
+    /// number is whatever object inherited it, so what comes back may be a
+    /// triangle opened against something else. They are stored all the same,
+    /// because the layout is the session's and the session is one arrangement
+    /// looked at from however many screens are on it — what is worth having is
+    /// the other screen following, and what a restart costs is one row open
+    /// that nobody opened. An id that names nothing at all simply expands
+    /// nothing, which is how these windows come up anyway.
+    toggled: BTreeSet<GlobalId>,
+    expanded: Option<GlobalId>,
 }
 
 impl Default for WinUi {
@@ -939,6 +962,9 @@ impl Default for WinUi {
             dock_order: 0,
             z: 0,
             selected: None,
+            section: None,
+            toggled: BTreeSet::new(),
+            expanded: None,
         }
     }
 }
@@ -1186,6 +1212,56 @@ struct StoredWindow {
     /// The effect a plugin window is editing. See [`WinUi::selected`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected: Option<String>,
+    /// Which of that effect's sections is being worked on, when it has any. See
+    /// [`WinUi::section`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    section: Option<StoredSection>,
+    /// What an inspecting window has open. See [`WinUi::toggled`].
+    ///
+    /// Plain numbers rather than the strings the other identifiers are written
+    /// as, because that is what a PipeWire global *is*: it prints as one
+    /// everywhere else — `pw-dump`, the inspector's own rows — and a stored
+    /// arrangement that can be read against those by eye is worth more than one
+    /// spelled like the ids livemix hands out itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    toggled: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expanded: Option<u32>,
+}
+
+/// An equalizer's section, as stored.
+///
+/// A shape of its own rather than the [`Section`] it stands for, for the reason
+/// [`StoredSidechainTarget`] is one: what is stored is a format this build has
+/// to go on reading, and a band is named by a number that means nothing without
+/// the word beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum StoredSection {
+    HighPass,
+    LowPass,
+    Band { index: usize },
+}
+
+impl StoredSection {
+    fn from_section(section: Section) -> Self {
+        match section {
+            Section::HighPass => Self::HighPass,
+            Section::LowPass => Self::LowPass,
+            Section::Band(index) => Self::Band { index },
+        }
+    }
+
+    /// A band the equalizer no longer has is not refused here: the panel clamps
+    /// what it is given against the effect it is actually showing, exactly as it
+    /// does for a section chosen and then deleted while the window is up.
+    fn into_section(self) -> Section {
+        match self {
+            Self::HighPass => Section::HighPass,
+            Self::LowPass => Section::LowPass,
+            Self::Band { index } => Section::Band(index),
+        }
+    }
 }
 
 impl StoredWindow {
@@ -1245,6 +1321,9 @@ impl StoredWindow {
             dock_order: ui.dock_order,
             z: ui.z,
             selected: ui.selected.map(|plugin| plugin.to_string()),
+            section: ui.section.map(StoredSection::from_section),
+            toggled: ui.toggled.iter().map(|id| id.get()).collect(),
+            expanded: ui.expanded.map(|id| id.get()),
         }
     }
 
@@ -1318,6 +1397,9 @@ impl StoredWindow {
                     // selection naming an effect that has since been removed is
                     // no worse: the panel simply opens with nothing chosen.
                     selected: self.selected.and_then(|plugin| plugin.parse().ok()),
+                    section: self.section.map(StoredSection::into_section),
+                    toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
+                    expanded: self.expanded.map(GlobalId::new),
                 },
                 viewport,
             ),
@@ -1429,7 +1511,7 @@ impl ResizeEdges {
 }
 
 /// An in-progress resize, measured from the geometry at pointer-down.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Resize {
     id: WindowId,
     edges: ResizeEdges,
@@ -1539,7 +1621,7 @@ fn resized_dock(side: DockSide, start_percent: f64, dx: f64, viewport_width: f64
 /// need every pixel of it — so a height there would only ever be a way of
 /// having less. A height set while the window was in a side dock is kept rather
 /// than discarded, so moving it back puts it back the way it was.
-fn docked_height(ui: WinUi) -> Option<f64> {
+fn docked_height(ui: &WinUi) -> Option<f64> {
     if ui.floating || ui.dock == DockSide::Center {
         return None;
     }
@@ -1685,7 +1767,7 @@ fn encode_layout(
 ) -> Result<String, serde_json::Error> {
     let mut entries = windows
         .iter()
-        .map(|(&id, &ui)| (id, ui))
+        .map(|(&id, ui)| (id, ui.clone()))
         .collect::<Vec<_>>();
 
     // A newly opened window may not have geometry yet. Include it with the
@@ -1829,7 +1911,7 @@ fn dock_insertion_index(pointer: f64, midpoints: &[f64]) -> usize {
 }
 
 fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
-    let mut ui = start;
+    let mut ui = start.clone();
     // From here the window's size is the user's answer, not the hint's, so a
     // later dock-and-pop-out cycle brings this box back rather than the one the
     // window would have asked for.
@@ -1874,6 +1956,12 @@ pub(crate) enum Msg {
     SetSettingsTab(SettingsTab),
     /// Remember which effect a host's plugin window is editing.
     SelectPlugin(ChainHost, Option<PluginId>),
+    /// Remember which of that effect's sections it is showing.
+    SelectSection(ChainHost, Option<Section>),
+    /// Remember what an inspecting window has open: which rows are toggled out
+    /// of their default, and which node group has its links expanded.
+    SetToggled(WindowId, Rc<BTreeSet<GlobalId>>),
+    SetExpanded(WindowId, Option<GlobalId>),
     /// Remember which sidechain link the keying window is showing.
     SelectSidechain(Option<(ChainHost, PluginId)>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
@@ -2042,6 +2130,14 @@ pub(crate) struct WindowManager {
     /// The plugin editors are keyed by host, since what their callback carries
     /// is which host it belongs to; the rest are one apiece.
     plugin_selects: RefCell<HashMap<ChainHost, Callback<Option<PluginId>>>>,
+    /// The same, for the section beside the slot. Keyed by host for the same
+    /// reason and memoised for the same one.
+    plugin_sections: RefCell<HashMap<ChainHost, Callback<Option<Section>>>>,
+    /// The same again, for what an inspecting window has open. Keyed by window
+    /// rather than by host: there is one inspector, but a links window per part
+    /// of the graph, and each has its own answer.
+    window_toggled: RefCell<HashMap<WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
+    window_expanded: RefCell<HashMap<WindowId, Callback<Option<GlobalId>>>>,
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
     on_dsp_view: Callback<DspView>,
@@ -2105,7 +2201,7 @@ impl WindowManager {
     fn ui(&self, id: WindowId) -> WinUi {
         self.windows
             .get(&id)
-            .copied()
+            .cloned()
             .unwrap_or_else(|| id.default_ui())
     }
 
@@ -2128,6 +2224,47 @@ impl WindowManager {
             .or_insert_with(|| {
                 ctx.link()
                     .callback(move |plugin| Msg::SelectPlugin(host, plugin))
+            })
+            .clone()
+    }
+
+    /// The same for the section that editor is showing. See
+    /// [`Self::plugin_select`].
+    fn plugin_section(&self, ctx: &Context<Self>, host: ChainHost) -> Callback<Option<Section>> {
+        self.plugin_sections
+            .borrow_mut()
+            .entry(host)
+            .or_insert_with(|| {
+                ctx.link()
+                    .callback(move |section| Msg::SelectSection(host, section))
+            })
+            .clone()
+    }
+
+    /// One inspecting window's "this is what I have open" callbacks, made once
+    /// each. See [`Self::plugin_select`] for why they are not built per render.
+    fn window_toggled(
+        &self,
+        ctx: &Context<Self>,
+        id: WindowId,
+    ) -> Callback<Rc<BTreeSet<GlobalId>>> {
+        self.window_toggled
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                ctx.link()
+                    .callback(move |toggled| Msg::SetToggled(id, toggled))
+            })
+            .clone()
+    }
+
+    fn window_expanded(&self, ctx: &Context<Self>, id: WindowId) -> Callback<Option<GlobalId>> {
+        self.window_expanded
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                ctx.link()
+                    .callback(move |expanded| Msg::SetExpanded(id, expanded))
             })
             .clone()
     }
@@ -2330,7 +2467,7 @@ impl WindowManager {
                 continue;
             }
 
-            let contained = contained(*ui, viewport);
+            let contained = contained(ui.clone(), viewport);
 
             if contained != *ui {
                 *ui = contained;
@@ -2465,6 +2602,8 @@ impl WindowManager {
                     ready={ctx.props().ready}
                     direction={graph.direction}
                     filter_port={graph.port}
+                    expanded={ui.expanded}
+                    onexpand={self.window_expanded(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
@@ -2494,8 +2633,10 @@ impl WindowManager {
                 // so there is one answer rather than a transient one shadowing a
                 // stored one that disagreed with it.
                 let focus = ui.selected;
+                let section = ui.section;
                 let onselect = self.plugin_select(ctx, host);
-                html! { <Plugins {host} {focus} {onselect} /> }
+                let onsection = self.plugin_section(ctx, host);
+                html! { <Plugins {host} {focus} {section} {onselect} {onsection} /> }
             }
             // One window aimed at one strip at a time. It can be open with
             // nothing to show — the layout puts it back before anything has
@@ -2515,7 +2656,16 @@ impl WindowManager {
             },
             WindowId::Rules(rules) => html! { <Rules filter_port={rules.port} /> },
             WindowId::Inspector => {
-                html! { <Inspector reveal={self.open_windows.inspecting()} /> }
+                let toggled = Rc::new(ui.toggled.clone());
+                let ontoggle = self.window_toggled(ctx, id);
+
+                html! {
+                    <Inspector
+                        reveal={self.open_windows.inspecting()}
+                        {toggled}
+                        {ontoggle}
+                    />
+                }
             }
             // Aimed at one session at a time, and empty for the same reasons the
             // edit window is: the layout puts it back before anything has been
@@ -2586,7 +2736,7 @@ impl WindowManager {
             // scrolls.
             (
                 classes!("window"),
-                docked_height(ui)
+                docked_height(&ui)
                     .map(|height| format!("flex: 0 0 {height}px; height: {height}px;")),
             )
         };
@@ -3149,6 +3299,9 @@ impl Component for WindowManager {
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
             plugin_selects: RefCell::new(HashMap::new()),
+            plugin_sections: RefCell::new(HashMap::new()),
+            window_toggled: RefCell::new(HashMap::new()),
+            window_expanded: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
             on_dsp_view: link.callback(Msg::SetDspView),
@@ -3355,7 +3508,7 @@ impl Component for WindowManager {
                         // this: what is in it takes the whole of the room and
                         // the windows take turns as tabs, so there is nothing
                         // for a minimize to win back there.
-                        let Some(&ui) = self.windows.get(&id) else {
+                        let Some(ui) = self.windows.get(&id) else {
                             continue;
                         };
 
@@ -3486,6 +3639,47 @@ impl Component for WindowManager {
                 }
 
                 ui.selected = plugin;
+                self.persist_layout();
+                true
+            }
+            // The section beside the slot, written the same way and for the same
+            // reason: both say what one plugin window is showing, and a window
+            // that came back on a different band of the same equalizer has
+            // forgotten as much as one that came back on a different effect.
+            Msg::SelectSection(host, section) => {
+                let ui = entry(&mut self.windows, WindowId::Plugins(host));
+
+                if ui.section == section {
+                    return false;
+                }
+
+                ui.section = section;
+                self.persist_layout();
+                true
+            }
+            // What an inspecting window has open, written where every other
+            // thing a window shows is. `entry` conjures the window's defaults if
+            // it has never been placed, which is the ordinary case here: opening
+            // a row is often the first thing done to a list just put up.
+            Msg::SetToggled(id, toggled) => {
+                let ui = entry(&mut self.windows, id);
+
+                if ui.toggled == *toggled {
+                    return false;
+                }
+
+                ui.toggled = (*toggled).clone();
+                self.persist_layout();
+                true
+            }
+            Msg::SetExpanded(id, expanded) => {
+                let ui = entry(&mut self.windows, id);
+
+                if ui.expanded == expanded {
+                    return false;
+                }
+
+                ui.expanded = expanded;
                 self.persist_layout();
                 true
             }
@@ -3672,9 +3866,10 @@ impl Component for WindowManager {
                     .clamp(0.0, (viewport_width - ui.width).max(0.0));
                 ui.y = (e.client_y() as f64 - drag.dy)
                     .clamp(0.0, (viewport_height - ui.height).max(0.0));
+                let floating = ui.floating;
                 self.windows.insert(drag.id, ui);
 
-                self.dock_target = if ui.floating {
+                self.dock_target = if floating {
                     self.dock_target_at(drag.id, e.client_x() as f64, e.client_y() as f64)
                 } else {
                     None
@@ -3721,7 +3916,7 @@ impl Component for WindowManager {
                 true
             }
             Msg::ResizeMove(e) => {
-                let Some(resize) = self.resize else {
+                let Some(resize) = self.resize.clone() else {
                     return false;
                 };
 
@@ -3922,7 +4117,7 @@ impl Component for WindowManager {
                     onmouseleave={ctx.link().callback(|_| Msg::DragEnd(false))}
                 />
             })
-        } else if let Some(resize) = self.resize {
+        } else if let Some(resize) = &self.resize {
             let edge = ResizeEdges::ALL
                 .iter()
                 .find_map(|(name, edges)| (*edges == resize.edges).then_some(*name))
@@ -4223,12 +4418,12 @@ impl Component for WindowManager {
 mod tests {
     use std::collections::{BTreeSet, HashMap};
 
-    use api::{BusId, ChainHost, Direction, PluginId, PortId, SessionId};
+    use api::{BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SessionId};
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
-        ResizeEdges, RoutingFilter, SettingsTab, WinUi, WindowId, bring_to_front, centered,
-        contained, decode_layout, dock_insertion_index, dock_window_at, docked_height,
+        ResizeEdges, RoutingFilter, Section, SettingsTab, WinUi, WindowId, bring_to_front,
+        centered, contained, decode_layout, dock_insertion_index, dock_window_at, docked_height,
         encode_layout, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
     };
 
@@ -4285,8 +4480,11 @@ mod tests {
                 dock_order: 4,
                 z: 8,
                 // Which effect a panel is editing is part of the arrangement a
-                // session puts back, not something it works out again.
+                // session puts back, not something it works out again — and so
+                // is which of that effect's sections is being worked on, one
+                // level finer.
                 selected: Some(PluginId::new(21)),
+                section: Some(Section::Band(2)),
                 ..window()
             },
         );
@@ -4323,6 +4521,56 @@ mod tests {
         assert_eq!(decoded.dsp_view, dsp_view);
         assert_eq!(decoded.dock_widths, [32.0, 18.0]);
         assert_eq!(decoded.settings_tab, SettingsTab::Graph);
+    }
+
+    /// What an inspecting window has open belongs to that window, so it comes
+    /// back with it — and, the layout being the session's, reaches whichever
+    /// other screen is looking through the same one.
+    ///
+    /// These name PipeWire globals rather than anything livemix hands out, so
+    /// they are written as the plain numbers they print as everywhere else.
+    #[test]
+    fn layout_roundtrips_what_an_inspecting_window_has_open() {
+        let inspector = WindowId::Inspector;
+        let graph = WindowId::Graph(GraphFilter::side(Direction::Input));
+
+        let windows = HashMap::from([
+            (
+                inspector,
+                WinUi {
+                    toggled: BTreeSet::from([GlobalId::new(42), GlobalId::new(7)]),
+                    ..window()
+                },
+            ),
+            (
+                graph,
+                WinUi {
+                    expanded: Some(GlobalId::new(91)),
+                    ..window()
+                },
+            ),
+        ]);
+
+        let payload = encode_layout(
+            &windows,
+            &BTreeSet::from([inspector, graph]),
+            Attack::default(),
+            Release::default(),
+            DspView::default(),
+            [super::DEFAULT_DOCK_PERCENT; 2],
+            SettingsTab::default(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert!(
+            payload.contains("\"toggled\":[7,42]"),
+            "a global is written as anything but the number it prints as: {payload}"
+        );
+
+        assert_eq!(decode_layout(&payload).unwrap().windows, windows);
     }
 
     /// There is one edit window, so what it is aimed at is the layout's to
@@ -4725,18 +4973,18 @@ mod tests {
             ..WinUi::default()
         };
 
-        assert_eq!(docked_height(sized), Some(420.0));
+        assert_eq!(docked_height(&sized), Some(420.0));
 
         assert_eq!(
-            docked_height(WinUi {
+            docked_height(&WinUi {
                 dock: DockSide::Center,
-                ..sized
+                ..sized.clone()
             }),
             None
         );
 
         assert_eq!(
-            docked_height(WinUi {
+            docked_height(&WinUi {
                 floating: true,
                 ..sized
             }),
@@ -4902,7 +5150,7 @@ mod tests {
                     ..window()
                 },
             ),
-            (minimized, floating),
+            (minimized, floating.clone()),
         ]);
 
         order_in_dock(&mut windows, DockSide::Right, vec![first], minimized, 1);
