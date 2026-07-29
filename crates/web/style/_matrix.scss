@@ -1,82 +1,84 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// A column header stood on its side.
-//
-// The label is set upwards (`vertical-text`), so a name lengthens the header
-// rather than widening the column: the matrix collapses to the width of the
-// cells beneath it however long the names are. It was laid out at 45° and taken
-// out of the cell's flow to do the same thing, which cost the row the one thing
-// a header row wants — a transformed box is still the size it was before the
-// turn, so nothing in the header could say how tall the header was, and every
-// matrix reserved a fixed height and clipped what did not fit.
-//
-// In flow, so the row is sized by what is in it. The label sits at the foot of
-// the header, against the column it names.
-@mixin vertical-header {
-    font-weight: bold;
-    white-space: nowrap;
-    user-select: none;
-    vertical-align: bottom;
-}
-
 // **One vocabulary for every two-dimensional matrix in the application**:
 // sources down the left-hand side, destinations across the top, and a cell where
-// they meet. The routing matrix, both sidechain grids and anything else with
-// that shape are the same drawing with different meanings in the cells, and they
-// were three sets of class names saying so — `.table-routing` with
-// `.column-header`, a `.sidechain-column` that restated the same turned band,
-// and the graph patchbay's `.graph-*`. Two of the three are gone; the graph's
-// remain, and only for what is genuinely its own (a label spanning a node's
-// ports, a header pinned while the rest scrolls), on top of the same mixins.
+// they meet. The routing matrix, both sidechain grids and the graph patchbay are
+// the same drawing with different meanings in the cells, and they were three
+// sets of class names saying so — `.table-routing` with `.column-header`, a
+// `.sidechain-column` that restated the same turned band, and the patchbay's own
+// `.graph-*` grid. All three are gone. What is left of the graph's is what is
+// genuinely the graph's and not a way of drawing a matrix: a node's name is
+// pressable, and it opens the live links beneath it.
 //
-// A `display: table` rather than a grid, because the columns are sized by what
-// is in them and there is no template to write: a matrix has as many columns as
-// the model has destinations, and a grid would have to be told the number.
+// **One grid, and the rows are `display: contents`.** That is what lets two
+// matrices stacked one above the other stand in the same columns — a bus's
+// input side and its output side are drawn in one of these, so the column of
+// names is one width for both and the ticks line up down the whole of it. A
+// table cannot do that: two tables are two column sets however they are nested,
+// and the only way to line them up is to guess a width.
+//
+// The price is one number: auto-placement in row flow never *creates* a column,
+// so whoever draws a matrix writes `grid-template-columns` — `repeat(n,
+// max-content)`, where `n` counts the widest row in it. Everything else here is
+// written against that.
 .matrix {
-    display: table;
-    // Fills the window it is in, with the slack going to the row heads and not
-    // to the ticks: a matrix is read across a row, and a run of ticks that stops
-    // a third of the way in leaves the eye to travel over empty window to reach
-    // the row it is looking at. Spreading the *cells* instead would move every
-    // target away from the name that selects it, which is the opposite of what
-    // is wanted. `.matrix-side` is what takes it.
+    display: grid;
+
+    // As wide as what is in it, and centred in whatever room it has been given
+    // rather than filling it. A matrix is read across its own width: stretched
+    // to the window, a run of four ticks sits a screen away from the name that
+    // selects it, and there is nothing to stretch on a screen too narrow for it
+    // anyway.
     //
-    // Never below its content: a table cannot be squeezed under its minimum, so
-    // a matrix wider than its window still overflows and scrolls as it did.
-    width: 100%;
-    // Separated, not collapsed. A matrix is read by finding the cell two names
-    // meet at, and cells packed edge to edge give the eye nothing to travel
-    // along — the ticks read as one block of ticks. This is the gap, and it is
-    // the table's own rather than a padding on each cell, so it falls *between*
-    // cells and not inside them where it would widen the targets.
-    //
-    // The same distance the graph patchbay puts between its columns, so the two
-    // matrices are the same drawing at the same spacing rather than two grids
-    // that happen to look alike.
-    border-collapse: separate;
-    border-spacing: $padding;
+    // Automatic margins are also what makes it *scroll* rather than squeeze —
+    // they are zero when there is no room to share, so a matrix wider than its
+    // window begins at the near edge and the window carries the rest of it.
+    width: max-content;
+    margin-inline: auto;
+
+    // A matrix is read by finding the cell two names meet at, and cells packed
+    // edge to edge give the eye nothing to travel along — the ticks read as one
+    // block of ticks. It is the grid's gap rather than a padding on each cell,
+    // so it falls *between* the targets and not inside them, where it would
+    // make each of them look bigger than it is.
+    gap: $padding;
 }
 
+// A row is a grouping and not a box: its cells are the grid's own items, which
+// is the whole reason every row stands in the same columns.
 .matrix-row {
-    display: table-row;
+    display: contents;
 }
 
-td,
+// Every row begins in the first column. Rows in one grid are not all the same
+// length — a bus's input side has as many columns as the bus has channels and
+// its output side as many as there are ports to deliver to — and auto-placement
+// would otherwise start the next row wherever the last one happened to stop.
+.matrix-row > .matrix-cell:first-child {
+    grid-column-start: 1;
+}
+
 .matrix-cell {
-    display: table-cell;
+    // A column, so that whatever is in the cell fills the width of it (a name
+    // band is as wide as the column of names) while standing in the middle of
+    // its height (a row is as tall as the tallest thing on it).
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     text-align: center;
-    vertical-align: middle;
 
     // Sized by the toggle it holds rather than by a number of its own: a cell
-    // wider than what is in it is a target that looks bigger than it is.
+    // wider than what is in it is a target that looks bigger than it is. Which
+    // makes it narrower than its column wherever a head is wider, so it is put
+    // in the middle of it, under the name it answers to.
     &.route {
+        flex-direction: row;
+        align-items: center;
+        justify-self: center;
+
         @include control-height;
         @include control-height($property: width);
-    }
-
-    & > * {
-        vertical-align: middle;
     }
 }
 
@@ -84,11 +86,13 @@ td,
 // the header row like the turned bands beside it, so it reads along the top of
 // the matrix instead of floating above it.
 .matrix-corner {
-    vertical-align: bottom;
-    // In the column that grows, so it is put where the row heads under it are:
-    // against the first column of ticks, rather than adrift in the middle of a
-    // corner as wide as the longest name in the matrix.
-    text-align: right;
+    justify-content: flex-end;
+    // Against the first column of ticks rather than adrift in the middle of a
+    // corner as wide as the longest name in the matrix — where the row heads
+    // under it are. The cross alignment is what does it and not `text-align`,
+    // since what is in here is a chip and a chip stretched to the column is a
+    // label pretending to be a bar.
+    align-items: flex-end;
 }
 
 // What that cell holds: which side of the thing this matrix is — the sources
@@ -126,8 +130,15 @@ td,
 // at all. Turning the cell instead would take the header out of the row's flow,
 // and a row that cannot be measured is a row every matrix has to guess the
 // height of — which is what the 45° version of this did.
+//
+// Bands of different lengths stand on the *foot* of the header row, against the
+// columns they name, rather than hanging from the top of it where the shortest
+// name would be furthest from what it is about.
 .matrix-col {
-    @include vertical-header;
+    justify-content: flex-end;
+    font-weight: bold;
+    white-space: nowrap;
+    user-select: none;
 }
 
 // A column head with nothing to draw but its name: a channel of a fold matrix,
@@ -143,31 +154,114 @@ td,
     text-overflow: ellipsis;
 }
 
-// A row head, down the side, read across into the row it names.
-//
-// **This column is what grows.** A cell asking for the whole width takes
-// whatever is left once the others have had what they need, which is the one
-// way to say "everything else keeps its size" in a table — and the ticks keep
-// theirs, since a target that stretches is a target that no longer looks like
-// what it is. Right-aligned, so a long name still ends against the first column
-// of ticks rather than trailing off away from the row it names.
+// A row head, down the side, read across into the row it names. Right-aligned,
+// so a long name still ends against the first column of ticks rather than
+// trailing off away from the row it names.
 .matrix-side {
-    width: 100%;
     font-weight: bold;
-    vertical-align: middle;
     text-align: right;
     user-select: none;
     white-space: nowrap;
 }
 
+// The second matrix of a stack, which is one grid holding two of them: the head
+// row of the lower one is where the break between the two goes, since a run of
+// rows the same distance apart is read as one matrix however it is labelled.
+.matrix-split > .matrix-cell {
+    margin-top: $padding-xl;
+}
+
+// Rows gathered under one head: every port of one node out in the graph.
+//
+// A group is one band of colour, so its rows have to touch — a row gap would cut
+// the band into stripes, since the space between cells is the grid's and not the
+// group's. The gap between *columns* is the one a matrix is read along, and it
+// stays.
+.matrix-grouped {
+    row-gap: 0;
+}
+
+.matrix-group {
+    display: contents;
+}
+
+// What tints one. Written on the group rather than on each of its cells, since
+// a row belongs to a group and not the other way about, and taken from a custom
+// property because what the colour *is* is the caller's business — the patchbay
+// hashes it from the node's name so the same device is the same colour between
+// runs.
+.matrix-group > .matrix-row > .matrix-cell {
+    background-color: var(--matrix-tint, transparent);
+}
+
+// The seam between two groups. Their tints say nothing about how near two nodes
+// are in the list, so neighbours can land on much the same hue; a clear line
+// keeps them apart. A margin, because nothing is painted in one: a padding is
+// inside the tint and would only make the band taller, and a border is inside
+// the box, which would take the gap out of the height of a cell that has one.
+.matrix-group + .matrix-group > .matrix-row:first-child > .matrix-cell {
+    margin-top: $padding;
+}
+
+// The head of a group, standing beside every row in it rather than above them:
+// what a node is called is true of each of its ports, and a line of its own
+// would be a row the matrix has no ticks for. How far it reaches is the one
+// thing written on the cell itself (`grid-row: span n`), because it is the one
+// thing only the model knows.
+.matrix-group-side {
+    align-items: flex-end;
+    font-weight: bold;
+    user-select: none;
+    white-space: nowrap;
+    padding: 0 $padding;
+}
+
+// A row under that head begins beside it rather than under it, which is exactly
+// where the flow has already got to — the head is standing in the first column
+// of every row but the first. So this is the one row head that must *not* be
+// sent back to column 1; the detail row is not one of them, since it comes after
+// the head has ended and spans the width.
+.matrix-group > .matrix-row:not(:first-child) > .matrix-cell:first-child:not(.matrix-group-detail) {
+    grid-column-start: auto;
+}
+
+// A row saying more about the group it is in, across the whole width of the
+// matrix.
+//
+// **It takes the width the matrix has rather than setting it.** An item spanning
+// every column contributes its own width to all of them, and what is in here is
+// prose — one long line of it would widen a matrix of ticks to fit a sentence.
+// A definite width contributes nothing, and the minimum then fills the row it
+// was given; anything longer than that scrolls inside the row it is in.
+.matrix-group-detail {
+    grid-column: 1 / -1;
+    width: 0;
+    min-width: 100%;
+    overflow-x: auto;
+    text-align: left;
+    padding: $padding-xl;
+}
+
+// The row heads at the end of a row rather than at the start, because the signal
+// leaves livemix towards what they name and the ticks are read before them. It
+// is the same matrix either way round; what changes is which side of the names
+// the ticks are on, so the names are set against them from the other side.
+.matrix-end {
+    .matrix-side {
+        text-align: left;
+    }
+
+    .matrix-corner,
+    .matrix-group-side {
+        align-items: flex-start;
+    }
+}
+
 // Icon-based connection toggle (`Toggle` component) used in the patchbay
-// matrices in place of a native checkbox. `inline-flex` + `vertical-align:
-// middle` lets it centre both inside a flex grid cell and inside a
-// `display: table-cell`. A connected cell shows a link glyph in the primary
-// colour; an empty cell shows a faint plus that brightens on hover.
+// matrices in place of a native checkbox. A connected cell shows a link glyph in
+// the primary colour; an empty cell shows a faint plus that brightens on hover.
 .link-toggle {
     display: inline-flex;
-    vertical-align: middle;
     align-items: center;
     justify-content: center;
     border-radius: $border-radius;
@@ -200,165 +294,27 @@ td,
     }
 }
 
-// Graph-links patchbay: a CSS grid so each external node's label can span, and
-// stay vertically centered across, all of that node's ports (which a CSS
-// `display: table` cannot do), while the checkbox columns still line up with the
-// vertical port headers along the top.
-.graph-matrix {
-    display: grid;
-    // As wide as it needs, and never narrower than the room it has been given.
-    // The node bands and the pinned header are painted across the whole of it,
-    // so a matrix that stopped at its last column would be drawing a page that
-    // ends before the page does.
-    width: fit-content;
-    min-width: 100%;
-    // No `grid-template-rows`: every row including the header is implicit, so
-    // the header is as tall as the longest name in it (`.graph-head-space`) and
-    // takes the same floor as a port row.
-    grid-auto-rows: minmax(3em, auto);
-    gap: $padding;
+// The patchbay is a `.matrix` like every other, so what is left here is only
+// what belongs to this one: a node's name is a press, and what it opens.
 
-    // Background tint painted behind a whole node group. Sits under the
-    // interactive cells (emitted after it) and never intercepts clicks.
-    .graph-band {
-        pointer-events: none;
-        border-radius: $border-radius;
-    }
+// The head of a node's group. An `inline-flex` rather than a `flex` so that it
+// is as wide as the name in it: what puts it against the ticks is the cell's
+// cross alignment, and a box filling the column has nothing to align.
+.graph-node {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    cursor: pointer;
 
-    // The node label, spanning its ports and vertically centered. Clicking it
-    // expands the live-link detail view for that node group.
-    .graph-node {
-        align-self: center;
-        display: flex;
-        align-items: center;
-        gap: $text-gap-sm;
-        font-weight: bold;
-        white-space: nowrap;
-        padding: 0 $padding-xl;
-        cursor: pointer;
-
-        .icon {
-            height: 1em;
-        }
-
-        &:hover,
-        &.selected {
-            text-decoration: underline;
-        }
-    }
-
-    // Inline live-link detail for an expanded node group, sitting in the group's
-    // tinted band across the full width of the grid.
-    .graph-detail {
-        align-self: stretch;
-        padding: $padding-xl;
-
-        .icon {
-            height: 1em;
-        }
-    }
-
-    // Per-port label down the side.
-    .graph-port {
-        align-self: center;
-        white-space: nowrap;
-        padding: 0 $padding-sm;
-    }
-
-    // A connection intersection.
-    .graph-cell {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    // The header of our own ports, pinned to the top of the matrix as the
-    // external ports scroll under it — a matrix of ticks with nothing left
-    // saying what they connect is not worth scrolling through.
-    //
-    // One element holding every band, rather than one grid item per column, for
-    // two reasons. It is what the header is *drawn on*, so the rows passing
-    // beneath do not read through the gaps between the labels; and the bands in
-    // it are then laid out against each other, which is what puts each of them
-    // on the foot of its own column whatever the one beside it is called.
-    //
-    // It spans every row rather than sitting in the first one because a grid
-    // item can only be sticky *within its own grid area*, and one confined to
-    // row 1 would travel no further than row 1. The span is written out to the
-    // last row in `graph_links.rs`, since `-1` would name the end of the
-    // explicit grid and there is none. `align-self: start` then keeps the box
-    // the size of the header it draws rather than the column it is given.
-    // Nothing in here is interactive, so it hands every press through to the
-    // cells it is now lying over.
-    //
-    // The bands are laid against the end the check columns are at, and the gap
-    // is the grid's own, so band *n* stands over column *n* without this having
-    // to be told where the columns are.
-    .graph-head {
-        @include vertical-header;
-
-        position: sticky;
-        top: 0;
-        align-self: start;
-        display: flex;
-        align-items: flex-end;
-        gap: $padding;
-        background: $input-background-color;
-        pointer-events: none;
-        z-index: 3;
-    }
-
-    // One column's worth of header, as wide as the column (`COLUMN_WIDTH`,
-    // which is also what the grid template is written from). The band inside is
-    // the thickness a strip's name band is, so it stands over the ticks rather
-    // than out past them.
-    .graph-col {
-        flex: none;
-        display: flex;
-        justify-content: center;
-    }
-
-    // The label takes its presses back: it narrows the matrix to its own port,
-    // and it is the only part of the header that looks like something to press.
-    // The header itself stays transparent to the pointer, or it would be
-    // swallowing every cell it has been pinned over.
-    .graph-col-filter {
-        pointer-events: auto;
-        cursor: pointer;
-
-        &:hover {
-            text-decoration: underline;
-        }
-    }
-
-    // What holds the header's row open. The header itself cannot: a grid item
-    // that spans every row so it can be sticky in them contributes its size to
-    // all of them, and the rows beneath already have more than enough height
-    // between them to absorb it, so row 1 would collapse and the header would
-    // be pinned over the first rank of ticks.
-    //
-    // So the same bands are stated again, drawing nothing, in row 1 alone. They
-    // carry no meter — a meter is positioned out of the flow and is not part of
-    // what makes a band long — and nothing else about them may differ, since
-    // what is being asked of them is precisely the height of the real ones.
-    .graph-head-space {
-        visibility: hidden;
+    &:hover,
+    &.selected {
+        text-decoration: underline;
     }
 }
 
-// The window a matrix is in is the frame, not the scroller: the header has to
-// stay while the externals move, so the matrix does its own scrolling and the
-// page around it holds still.
-// A matrix is as wide as the ports it holds, so what the window has, the matrix
-// gets. The `max-width: none` that used to say so was overriding a `.page` cap
-// that has not existed since the windowing refactor.
-.graph-page {
-    height: 100%;
-    min-height: 0;
-
-    .graph-matrix {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow: auto;
-    }
+// A glyph beside writing rather than inside a control: an `.icon` is a share of
+// whatever holds it, and what holds these is a line of text.
+.graph-node .icon,
+.graph-detail .icon {
+    height: 1em;
 }

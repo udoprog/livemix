@@ -155,12 +155,23 @@ impl Component for Routing {
 
             let bus_id = bus.id;
 
-            // A bus is routed a side at a time, so it gets a matrix per side:
-            // sources onto its channels, then its channels onto destinations.
-            // The two are independent: nothing about a source reaches a
-            // destination except through the bus mix.
-            let input_matrix = html! {
-                <section class="matrix">
+            // A bus is routed a side at a time — sources onto its channels, then
+            // its channels onto destinations — and the two are independent:
+            // nothing about a source reaches a destination except through the
+            // bus mix.
+            //
+            // **Both sides are drawn in one grid all the same**, as many columns
+            // wide as the wider of them, so that the column of names is one
+            // width for both and every tick in the window stands in a column
+            // that begins at the same place. Two grids are two column sets, and
+            // the two sides of one bus reading as two ragged tables is the same
+            // fact said twice in two shapes.
+            let width = 1 + bus.channels().len().max(outputs.len());
+
+            let matrix = html! {
+                <section
+                    class="matrix"
+                    style={format!("grid-template-columns: repeat({width}, max-content);")}>
                     <section class="matrix-row">
                         <section class="matrix-cell matrix-corner">
                             <span class="matrix-axis">{self.l10n.text("matrix-in")}</span>
@@ -221,12 +232,8 @@ impl Component for Routing {
                             </section>
                         }
                     })}
-                </section>
-            };
 
-            let output_matrix = html! {
-                <section class="matrix">
-                    <section class="matrix-row">
+                    <section class="matrix-row matrix-split">
                         <section class="matrix-cell matrix-corner">
                             <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
                         </section>
@@ -305,8 +312,7 @@ impl Component for Routing {
                         })}
                     </h4>
 
-                    {input_matrix}
-                    {output_matrix}
+                    {matrix}
                 </div>
             };
 

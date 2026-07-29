@@ -67,9 +67,9 @@ port {
         // `vertical-align: bottom` in a table cell.
         justify-content: flex-end;
         // Turned, the thickness of the band is its width, and its length is
-        // whatever the name in it comes to. The auto margins are for the header
-        // cell of a table, which gives the band the whole column and would
-        // otherwise leave it against one side of it.
+        // whatever the name in it comes to. The auto margins are for a matrix's
+        // header cell, which is as wide as its column and would otherwise leave
+        // the band against one side of it.
         width: $input-height;
         height: auto;
         margin-left: auto;

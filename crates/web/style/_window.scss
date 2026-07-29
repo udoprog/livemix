@@ -187,10 +187,20 @@
         width: 100%;
         min-width: min(20rem, calc(100vw - #{$padding-xl}));
 
+        // The cursor every other titlebar wears, because this one is dragged
+        // the same way and to the same places. That it also expands the window
+        // when it is pressed rather than pulled is what the button beside it
+        // says.
         .window-title {
             border-bottom: 0;
-            cursor: pointer;
         }
+    }
+
+    // Being carried. A minimized window has no body to follow the pointer with,
+    // so the title stays in the dock it is still in and dims, and what says
+    // where it is going is the dock lighting up under the pointer.
+    &-carried {
+        opacity: 0.5;
     }
 }
 

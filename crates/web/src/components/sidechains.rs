@@ -472,7 +472,9 @@ impl Sidechains {
                 <header class="sidechains-section-head">
                     {self.l10n.text("sidechains-keys")}
                 </header>
-                <section class="matrix">
+                <section
+                    class="matrix"
+                    style={format!("grid-template-columns: repeat({}, max-content);", detectors.len() + 1)}>
                     <section class="matrix-row">
                         // What the grid is about, said the way every matrix
                         // corner says it. "In" rather than "Key": what is being
@@ -602,7 +604,9 @@ impl Sidechains {
                 <header class="sidechains-section-head">
                     {self.l10n.text("sidechains-taps")}
                 </header>
-                <section class="matrix">
+                <section
+                    class="matrix"
+                    style={format!("grid-template-columns: repeat({}, max-content);", destinations.len() + 1)}>
                     <section class="matrix-row">
                         <section class="matrix-cell matrix-corner">
                             <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
@@ -881,7 +885,9 @@ impl Sidechains {
         });
 
         html! {
-            <section class="matrix">
+            <section
+                class="matrix"
+                style={format!("grid-template-columns: repeat({}, max-content);", to + 1)}>
                 <section class="matrix-row">
                     <section class="matrix-cell matrix-corner" />
                     { for header }

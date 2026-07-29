@@ -6,7 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Meter, SampleSource, Toggle};
+use crate::components::{Meter, PortLink, SampleSource, Toggle};
 use crate::l10n::L10n;
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowKind};
@@ -38,11 +38,6 @@ impl Endpoint<'_> {
         ]))
     }
 }
-
-/// How wide one channel's column is. The header is laid out beside the grid
-/// rather than in it — one element holding every band, so that the bands are
-/// arranged against each other — so it has to be told what a column is worth.
-const COLUMN_WIDTH: &str = "3em";
 
 /// A column in a matrix: one channel of one livemix port, with its label and
 /// the colours that port is drawn with. A stereo port contributes a column per
@@ -396,11 +391,15 @@ impl GraphLinks {
         }
     }
 
-    /// Render one connection matrix as a CSS grid: livemix ports are the
-    /// columns across the top (vertical headers), external ports the rows, and
-    /// a checkbox at each intersection creates or removes a link. Each external
-    /// node occupies its own column whose label spans, and is vertically
-    /// centered across, all of that node's ports, using `grid-row: N / span`.
+    /// Render one connection matrix: livemix ports are the columns across the
+    /// top, external ports the rows, and a tick at each intersection makes or
+    /// takes away a link. Every port of one node is a group, tinted as one band
+    /// and headed by the node's name standing beside each of its rows.
+    ///
+    /// The same `.matrix` the routing and sidechain grids are drawn in — this
+    /// *is* that grid, with links in the cells. What it adds is the grouping:
+    /// one `.matrix-group` per node, tinted, its head spanning the rows under
+    /// it.
     fn matrix(
         &self,
         ctx: &Context<Self>,
@@ -419,283 +418,221 @@ impl GraphLinks {
             };
         }
 
-        let n = cols.len();
+        // Two columns of names beside the ticks: which node a row is on, and
+        // which of that node's ports it is.
+        let width = cols.len() + 2;
 
-        // Grid columns: for inputs the node/port labels are on the left, for
-        // outputs on the right (signal leaves livemix towards the node).
-        let (node_col, port_col, check_base) = if row_header_right {
-            (n + 2, n + 1, 1)
-        } else {
-            (1, 2, 3)
-        };
+        // The column heads: our own ports, one band per channel, each of them
+        // the press that narrows this window to the port it names.
+        let mut head = Vec::with_capacity(cols.len());
 
-        let checks = format!("repeat({n}, {COLUMN_WIDTH})");
-        let template_columns = if row_header_right {
-            format!("{checks} max-content max-content")
-        } else {
-            format!("max-content max-content {checks}")
-        };
+        for (port_id, channel, name, style) in cols {
+            let port = *port_id;
+            let onclick = ctx.link().callback(move |()| Msg::Filter(port));
 
-        // Rows are sorted by node, so each node is a contiguous run. Walk them
-        // assigning grid rows, inserting an extra row after an expanded group
-        // for its inline live-link detail. `row_of[i]` is the grid row of port
-        // `i`.
-        struct GroupPlacement {
-            first: usize,
-            start_row: usize,
-            span: usize,
-            expanded: bool,
-            detail_row: Option<usize>,
-        }
+            head.push(html! {
+                <section class="matrix-cell matrix-col">
+                    <PortLink
+                        class="vertical"
+                        {onclick}
+                        style={style.port_style()}
+                        title={self.l10n.text("graph-filter-port")}>
+                        <span class="name">{name.clone()}</span>
 
-        let mut row_of = vec![0usize; rows.len()];
-        let mut groups: Vec<GroupPlacement> = Vec::new();
-        let mut cursor = 2usize;
-        let mut i = 0;
-
-        while i < rows.len() {
-            let node = rows[i].node.id;
-            let first = i;
-            let start_row = cursor;
-
-            while i < rows.len() && rows[i].node.id == node {
-                row_of[i] = cursor;
-                cursor += 1;
-                i += 1;
-            }
-
-            let span = i - first;
-            let expanded = selected == Some(node);
-
-            let detail_row = if expanded {
-                let row = cursor;
-                cursor += 1;
-                Some(row)
-            } else {
-                None
-            };
-
-            groups.push(GroupPlacement {
-                first,
-                start_row,
-                span,
-                expanded,
-                detail_row,
+                        <Meter
+                            sample_source={SampleSource::Port(port)}
+                            channel={*channel as usize} />
+                    </PortLink>
+                </section>
             });
         }
 
-        let mut items: Vec<Html> = Vec::new();
+        // A cell each for the two columns of names, rather than one corner
+        // spanning both: an empty cell needs no telling how far to reach, and
+        // the corner is the one of the two that stands beside the ticks.
+        let corner = html! { <section class="matrix-cell matrix-corner" /> };
+        let filler = html! { <section class="matrix-cell" /> };
 
-        // Per-node background bands, the spanning node label with an expand
-        // toggle, and the inline detail row when expanded. Emitted first so the
-        // interactive cells paint on top.
-        for group in &groups {
-            let node = rows[group.first].node;
+        let header = if row_header_right {
+            html! { <section class="matrix-row">{for head}{corner}{filler}</section> }
+        } else {
+            html! { <section class="matrix-row">{filler}{corner}{for head}</section> }
+        };
+
+        // Rows are sorted by node, so each node is a contiguous run and a run is
+        // one group.
+        let mut body = Vec::new();
+        let mut i = 0;
+
+        while i < rows.len() {
+            let node = rows[i].node;
+            let first = i;
+
+            while i < rows.len() && rows[i].node.id == node.id {
+                i += 1;
+            }
+
+            let group = &rows[first..i];
+            let expanded = selected == Some(node.id);
+            let id = node.id;
+
+            let name = html! {
+                <span
+                    class={classes!("graph-node", expanded.then_some("selected"))}
+                    title={node.name().unwrap_or_default().to_owned()}
+                    onclick={ctx.link().callback(move |_| Msg::ToggleNode(id))}>
+                    <span class={if expanded { "icon chevron-down" } else { "icon chevron-right" }} />
+                    <span>{node.label()}</span>
+                </span>
+            };
+
+            let mut group_rows = Vec::with_capacity(group.len() + 1);
+
+            for (row, endpoint) in group.iter().enumerate() {
+                // The head belongs to every row of the group, so it is written
+                // in the first of them and spans the rest.
+                let group_head = (row == 0).then(|| {
+                    html! {
+                        <section
+                            class="matrix-cell matrix-group-side"
+                            style={format!("grid-row: span {};", group.len())}>
+                            {name.clone()}
+                        </section>
+                    }
+                });
+
+                let label = endpoint.port.label();
+
+                let side = html! {
+                    <section class="matrix-cell matrix-side" title={label.clone()}>{label}</section>
+                };
+
+                // What a rule is asked about: this port's properties over its
+                // node's, which is the same question the server answers when it
+                // decides what to connect.
+                let props = endpoint.port.matched(endpoint.node);
+                let exact = endpoint.exact();
+
+                let mut ticks = Vec::with_capacity(cols.len());
+
+                for (port_id, channel, _, _) in cols {
+                    let port_id = *port_id;
+                    let channel = *channel;
+
+                    // The first link on this channel whose rule reaches this
+                    // port. Exact when the rule is the one a press here would
+                    // have written, which is what decides whether a press can
+                    // take it away again.
+                    let mut cell = Cell::Open;
+
+                    for (&id, gl) in graph_links.iter() {
+                        if gl.port != port_id || gl.channel != channel || !gl.rule.is_match(&props)
+                        {
+                            continue;
+                        }
+
+                        cell = if exact.as_ref() == Some(&gl.rule) {
+                            Cell::Exact(id)
+                        } else {
+                            Cell::ByRule(id)
+                        };
+
+                        // An exact match is the most specific thing that can be
+                        // said about this cell, so nothing later can improve on
+                        // it.
+                        if matches!(cell, Cell::Exact(_)) {
+                            break;
+                        }
+                    }
+
+                    let checked = !matches!(cell, Cell::Open);
+                    let by_rule = matches!(cell, Cell::ByRule(_));
+
+                    let exact = exact.clone();
+
+                    let onclick = ctx.link().batch_callback(move |()| match cell {
+                        Cell::Exact(id) => Some(Msg::RemoveLink(id)),
+                        // Not undone here: the rule that made this connection
+                        // names other ports too, and unticking one of them would
+                        // be deleting or narrowing something somebody wrote. The
+                        // rules window is where that is done, so that is where
+                        // this goes.
+                        Cell::ByRule(_) => Some(Msg::ShowRules(port_id)),
+                        Cell::Open => Some(Msg::AddLink {
+                            port: port_id,
+                            channel,
+                            rule: exact.clone()?,
+                        }),
+                    });
+
+                    ticks.push(html! {
+                        <section class="matrix-cell route">
+                            <Toggle {checked} {by_rule} {onclick} />
+                        </section>
+                    });
+                }
+
+                // The names are read after the ticks where the signal leaves
+                // livemix towards what they name, and before them where it
+                // arrives from there.
+                let cells = if row_header_right {
+                    ticks
+                        .into_iter()
+                        .chain([side])
+                        .chain(group_head)
+                        .collect::<Vec<_>>()
+                } else {
+                    group_head
+                        .into_iter()
+                        .chain([side])
+                        .chain(ticks)
+                        .collect::<Vec<_>>()
+                };
+
+                group_rows.push(html! {
+                    <section class="matrix-row">{for cells}</section>
+                });
+            }
+
+            if let (true, Some(detail)) = (expanded, detail) {
+                group_rows.push(html! {
+                    <section class="matrix-row">
+                        <section class="matrix-cell matrix-group-detail graph-detail">
+                            {detail.clone()}
+                        </section>
+                    </section>
+                });
+            }
 
             // Tinted by what the node is named, so the same device is the same
             // colour between runs — its id is this session's.
             let tint = node_tint(node.name().unwrap_or_default());
-            let justify = if row_header_right { "start" } else { "end" };
-            let band_span = group.span + usize::from(group.detail_row.is_some());
 
-            items.push(html! {
-                <div
-                    class="graph-band"
-                    style={format!("grid-column: 1 / -1; grid-row: {} / span {band_span}; background-color: {tint};", group.start_row)}>
-                </div>
-            });
-
-            let class = if group.expanded {
-                "graph-node selected"
-            } else {
-                "graph-node"
-            };
-
-            let icon = if group.expanded {
-                "icon chevron-down"
-            } else {
-                "icon chevron-right"
-            };
-
-            let id = node.id;
-            let toggle = ctx.link().callback(move |_| Msg::ToggleNode(id));
-
-            items.push(html! {
-                <div
-                    {class}
-                    title={node.name().unwrap_or_default().to_owned()}
-                    onclick={toggle}
-                    style={format!("grid-column: {node_col}; grid-row: {} / span {}; justify-self: {justify};", group.start_row, group.span)}>
-                    <span class={icon} />
-                    <span>{node.label()}</span>
-                </div>
-            });
-
-            if let (Some(detail_row), Some(detail)) = (group.detail_row, detail) {
-                items.push(html! {
-                    <div
-                        class="graph-detail"
-                        style={format!("grid-column: 1 / -1; grid-row: {detail_row};")}>
-                        {detail.clone()}
-                    </div>
-                });
-            }
-        }
-
-        // Vertical column headers: our own ports, with a live meter. Bands and
-        // spacers are built together so that the pair cannot drift — see
-        // `.graph-head-space` for why the header is stated twice.
-        let mut bands = Vec::with_capacity(cols.len());
-        let mut spaces = Vec::with_capacity(cols.len());
-
-        for (port_id, channel, name, style) in cols {
-            // Narrows the matrix to this port, in this window. The header takes
-            // no pointer events itself — the label inside it takes them back,
-            // which is also the only part of it that looks like a thing to
-            // press.
-            let port = *port_id;
-            let onfilter = ctx.link().callback(move |_: MouseEvent| Msg::Filter(port));
-
-            bands.push(html! {
-                <div class="graph-col" style={format!("width: {COLUMN_WIDTH};")}>
-                    <port
-                        class="vertical graph-col-filter"
-                        style={style.port_style()}
-                        title={self.l10n.text("graph-filter-port")}
-                        onclick={onfilter}
-                    >
-                        <span class="name">{name.clone()}</span>
-
-                        <Meter
-                            sample_source={SampleSource::Port(*port_id)}
-                            channel={*channel as usize} />
-                    </port>
-                </div>
-            });
-
-            spaces.push(html! {
-                <div class="graph-col" style={format!("width: {COLUMN_WIDTH};")}>
-                    <port class="vertical"><span class="name">{name.clone()}</span></port>
+            body.push(html! {
+                <div class="matrix-group" style={format!("--matrix-tint: {tint};")}>
+                    {for group_rows}
                 </div>
             });
         }
 
-        // The bands sit at whichever end of the row the check columns are at.
-        let justify = if row_header_right {
-            "flex-start"
-        } else {
-            "flex-end"
-        };
+        let class = classes!(
+            "matrix",
+            "matrix-grouped",
+            row_header_right.then_some("matrix-end")
+        );
 
-        // Spelled out to the last row rather than as `1 / -1`: a negative line
-        // counts back from the end of the *explicit* grid, and every row here
-        // is implicit, so `-1` is the line after row 1 — which is a header
-        // pinned to a grid area exactly its own height, and one that therefore
-        // scrolls away with the row it is in.
-        items.push(html! {
-            <div
-                class="graph-head"
-                style={format!("grid-column: 1 / -1; grid-row: 1 / {cursor}; justify-content: {justify};")}>
-                {for bands}
-            </div>
-        });
-
-        items.push(html! {
-            <div
-                class="graph-head graph-head-space"
-                style={format!("grid-column: 1 / -1; grid-row: 1; justify-content: {justify};")}>
-                {for spaces}
-            </div>
-        });
-
-        // Port labels and the checkbox grid.
-        for (i, endpoint) in rows.iter().enumerate() {
-            let grid_row = row_of[i];
-            let align = if row_header_right { "left" } else { "right" };
-            let label = endpoint.port.label();
-
-            items.push(html! {
-                <div
-                    class="graph-port"
-                    title={label.clone()}
-                    style={format!("grid-column: {port_col}; grid-row: {grid_row}; text-align: {align};")}>
-                    {label}
-                </div>
-            });
-
-            // What a rule is asked about: this port's properties over its
-            // node's, which is the same question the server answers when it
-            // decides what to connect.
-            let props = endpoint.port.matched(endpoint.node);
-            let exact = endpoint.exact();
-
-            for (c, (port_id, channel, _, _)) in cols.iter().enumerate() {
-                let col = check_base + c;
-                let port_id = *port_id;
-                let channel = *channel;
-
-                // The first link on this channel whose rule reaches this port.
-                // Exact when the rule is the one a press here would have
-                // written, which is what decides whether a press can take it
-                // away again.
-                let mut cell = Cell::Open;
-
-                for (&id, gl) in graph_links.iter() {
-                    if gl.port != port_id || gl.channel != channel || !gl.rule.is_match(&props) {
-                        continue;
-                    }
-
-                    cell = if exact.as_ref() == Some(&gl.rule) {
-                        Cell::Exact(id)
-                    } else {
-                        Cell::ByRule(id)
-                    };
-
-                    // An exact match is the most specific thing that can be
-                    // said about this cell, so nothing later can improve on it.
-                    if matches!(cell, Cell::Exact(_)) {
-                        break;
-                    }
-                }
-
-                let checked = !matches!(cell, Cell::Open);
-                let by_rule = matches!(cell, Cell::ByRule(_));
-
-                let exact = exact.clone();
-
-                let onclick = ctx.link().batch_callback(move |()| match cell {
-                    Cell::Exact(id) => Some(Msg::RemoveLink(id)),
-                    // Not undone here: the rule that made this connection names
-                    // other ports too, and unticking one of them would be
-                    // deleting or narrowing something somebody wrote. The rules
-                    // window is where that is done, so that is where this goes.
-                    Cell::ByRule(_) => Some(Msg::ShowRules(port_id)),
-                    Cell::Open => Some(Msg::AddLink {
-                        port: port_id,
-                        channel,
-                        rule: exact.clone()?,
-                    }),
-                });
-
-                items.push(html! {
-                    <div class="graph-cell" style={format!("grid-column: {col}; grid-row: {grid_row};")}>
-                        <Toggle {checked} {by_rule} {onclick} />
-                    </div>
-                });
-            }
-        }
+        // Every column is sized by what is in it, which is what a grid has to be
+        // told: the two of names by the longest name, and each of the rest by
+        // the tick under it.
+        let style = format!("grid-template-columns: repeat({width}, max-content);");
 
         html! {
             // No heading: the window this is in is titled after it, and saying
             // it twice costs a row of the matrix's height to do so.
-            <div class="graph-page">
-                // Only this scrolls. Our own ports are the header, and a header
-                // that scrolls away is a matrix of ticks with nothing saying
-                // what they connect.
-                <div class="graph-matrix" style={format!("grid-template-columns: {template_columns};")}>
-                    {for items.into_iter()}
-                </div>
-            </div>
+            <section {class} {style}>
+                {header}
+                {for body}
+            </section>
         }
     }
 }

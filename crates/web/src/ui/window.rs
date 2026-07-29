@@ -3845,9 +3845,18 @@ impl WindowManager {
     }
 
     /// Render a minimized window as one title in the dock.
+    ///
+    /// The title is dragged exactly as a window's own titlebar is, and lands in
+    /// a dock the same way — a minimized window was the one thing in the
+    /// workspace that could not be moved without first being brought back, put
+    /// somewhere, and minimized again. What it cannot do is follow the pointer:
+    /// there is no window to pop out, only a title standing in a dock, so it
+    /// stays where it is and dims while the dock it would land in lights up.
     fn render_minimized(&self, ctx: &Context<Self>, id: api::WindowId, kind: WindowKind) -> Html {
-        let on_restore = ctx.link().callback(move |_| Msg::Restore(id));
         let on_close = ctx.link().callback(move |_| Msg::Close(kind));
+        let on_drag_start = ctx
+            .link()
+            .callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
 
         let close = kind.closable().then(|| {
             html! {
@@ -3857,19 +3866,29 @@ impl WindowManager {
             }
         });
 
+        let carried = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
+
         html! {
             <div
                 key={id.get() as u128}
                 data-window={kind.key()}
-                class="window window-minimized"
+                class={classes!("window", "window-minimized", carried.then_some("window-carried"))}
                 ref={self.window_ref(id)}
             >
-                <div class="window-title" onclick={on_restore} title={self.l10n.text("window-expand")}>
+                // No `onclick`: the press that expands one of these is answered
+                // in `Msg::DragEnd`, because a drag has a full-viewport catcher
+                // under the pointer by the time the button comes back up and
+                // there is no click left for the title to hear.
+                <div
+                    class="window-title"
+                    onmousedown={on_drag_start}
+                    title={self.l10n.text("window-expand")}
+                >
                     <span class={classes!("icon", kind.icon())} aria-hidden="true" />
                     <span class="window-title-text">{self.window_title(kind)}</span>
                     <span
                         class="window-actions"
-                        onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                        onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                     >
                         <span class="window-btn" title={self.l10n.text("window-expand")} onclick={
                             ctx.link().callback(move |_| Msg::Restore(id))
@@ -4671,6 +4690,31 @@ impl Component for WindowManager {
 
                 let mut ui = self.ui(drag.id);
 
+                // A minimized window is a title in a dock and nothing else, so
+                // dragging one moves it *between* docks rather than out of one:
+                // there is nothing to pop out, and floating it would only make
+                // it a title drawn in a dock that no longer says it is in one.
+                // The dock under the pointer is still the answer, so it is asked
+                // for whether the window is floating or not.
+                if ui.minimized {
+                    if !drag.moved {
+                        let moved_x = (e.client_x() as f64 - drag.start_x).abs();
+                        let moved_y = (e.client_y() as f64 - drag.start_y).abs();
+
+                        if moved_x < DRAG_THRESHOLD && moved_y < DRAG_THRESHOLD {
+                            return false;
+                        }
+
+                        drag.moved = true;
+                        self.drag = Some(drag);
+                    }
+
+                    self.dock_target =
+                        self.dock_target_at(drag.id, e.client_x() as f64, e.client_y() as f64);
+
+                    return true;
+                }
+
                 if drag.undock && !ui.floating {
                     let moved_x = (e.client_x() as f64 - drag.start_x).abs();
                     let moved_y = (e.client_y() as f64 - drag.start_y).abs();
@@ -4712,9 +4756,33 @@ impl Component for WindowManager {
                 let dock_target = self.dock_target.take();
 
                 if let Some(drag) = drag {
+                    let minimized = self.ui(drag.id).minimized;
+
+                    // A press that never moved is a click, and the only thing a
+                    // minimized title is clicked for is to come back. It cannot
+                    // be an `onclick` on the title: pressing one starts a drag,
+                    // and a drag lays a catcher over the whole viewport before
+                    // the button is released.
+                    if minimized && !drag.moved {
+                        let mut ui = self.ui(drag.id);
+                        ui.minimized = false;
+                        self.set_ui(drag.id, ui);
+                        self.raise(drag.id);
+                        self.persist_dirty();
+                        return true;
+                    }
+
                     if allow_dock && let Some((side, index)) = dock_target {
                         let docked = self.docked_window_ids(side, Some(drag.id));
                         dock_window_at(&mut self.windows, side, docked, drag.id, index);
+
+                        // Docking is what *restores* a window, and this one was
+                        // not asked to come back — it was asked to stand
+                        // somewhere else. Put back what the drop cleared.
+                        if minimized && let Some(ui) = self.ui_mut(drag.id) {
+                            ui.minimized = true;
+                        }
+
                         self.dirty
                             .borrow_mut()
                             .extend(docked_ids(&self.windows, side));
