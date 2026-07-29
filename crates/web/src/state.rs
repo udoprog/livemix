@@ -10,7 +10,8 @@ use crate::error::{Error, ErrorSink, Message};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PluginLevels, Polarity, PortId, Rule, SampleTarget, SessionId, Sidechain, Style,
+    PluginKind, PluginLevels, PluginTap, Polarity, PortId, Rule, SampleTarget, SessionId,
+    Sidechain, Style,
 };
 // Brings in `ws`, and nothing else. Note that `ws::Channel` and the `api::Channel`
 // above are unrelated: one is this browser's connection, the other is a channel
@@ -452,6 +453,11 @@ pub(crate) struct Plugin {
     /// Where its detector reads instead of its own input, or
     /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
+    /// Which of its outputs carries on down the chain. `0`, the main output, is
+    /// the ordinary case.
+    pub(crate) output: u8,
+    /// Every output of it that is delivered to a port. Usually empty.
+    pub(crate) taps: Vec<PluginTap>,
 }
 
 /// The chain-arranging rules are `api`'s, shared with the server: this copy is
@@ -489,7 +495,23 @@ impl Plugin {
     /// Whether this plugin has a detector that can be keyed off another port.
     #[inline]
     pub(crate) fn takes_sidechain(&self) -> bool {
-        dsp::descriptor(self.kind).inputs.len() > dsp::INPUT_SIDECHAIN
+        dsp::descriptor(self.kind).takes_sidechain()
+    }
+
+    /// Every output this plugin has, in the order its descriptor declares them.
+    #[inline]
+    pub(crate) fn outputs(&self) -> &'static [dsp::OutputDesc] {
+        dsp::descriptor(self.kind).outputs
+    }
+
+    /// The channel map one of this plugin's outputs delivers into `port` with,
+    /// or `None` when it does not.
+    #[inline]
+    pub(crate) fn tap(&self, output: u8, port: PortId) -> Option<ChannelMap> {
+        self.taps
+            .iter()
+            .find(|tap| tap.output == output && tap.port == port)
+            .map(|tap| tap.channels)
     }
 
     /// The current value of one parameter, as the number a control works in.
@@ -2037,6 +2059,95 @@ impl Global {
                 host,
                 plugin_id,
                 sidechain,
+            },
+        );
+    }
+
+    /// Choose which of a plugin's outputs carries on down the chain it sits in.
+    ///
+    /// Applied here as it goes; see `set_port_analyze`. An output the plugin
+    /// does not declare is refused by the server, so it is refused here too:
+    /// applying it locally would show a chain reading something that is about to
+    /// come back reading the main output again.
+    pub(crate) fn set_plugin_output(&self, host: ChainHost, plugin_id: PluginId, output: u8) {
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .filter(|plugin| dsp::descriptor(plugin.kind).has_output(output as usize))
+            .is_some_and(|plugin| set(&mut plugin.output, Some(output)));
+
+        if !changed {
+            return;
+        }
+
+        self.plugins_changed(Change::One(host));
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginOutputRequest {
+                host,
+                plugin_id,
+                output,
+            },
+        );
+    }
+
+    /// Deliver one of a plugin's outputs to an output port, or stop delivering
+    /// it.
+    ///
+    /// Applied here as it goes; see `set_port_analyze`. The link exists once it
+    /// has been named and the map is what decides whether anything reaches the
+    /// destination, exactly as on the output side of a bus — so a row is added
+    /// rather than removed when a tap is broken.
+    pub(crate) fn set_plugin_tap(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        output: u8,
+        to_port: PortId,
+        channels: ChannelMap,
+    ) {
+        // A tap into the port the plugin runs on is a feedback path, and the
+        // server refuses one. Saying the same here keeps the grid from showing a
+        // tick that is about to disappear.
+        if matches!(host, ChainHost::Port { id } if id == to_port) {
+            return;
+        }
+
+        let changed = {
+            let mut plugins = self.plugins().borrow_mut();
+
+            match plugins.get_mut(host, plugin_id) {
+                Some(plugin) if dsp::descriptor(plugin.kind).has_output(output as usize) => {
+                    match plugin
+                        .taps
+                        .iter_mut()
+                        .find(|tap| tap.output == output && tap.port == to_port)
+                    {
+                        Some(tap) => set(&mut tap.channels, Some(channels)),
+                        None => {
+                            plugin.taps.push(PluginTap::new(output, to_port, channels));
+                            true
+                        }
+                    }
+                }
+                _ => false,
+            }
+        };
+
+        if changed {
+            self.plugins_changed(Change::One(host));
+        }
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginTapRequest {
+                host,
+                plugin_id,
+                output,
+                to_port,
+                channels,
             },
         );
     }

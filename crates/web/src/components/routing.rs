@@ -160,14 +160,14 @@ impl Component for Routing {
             // The two are independent: nothing about a source reaches a
             // destination except through the bus mix.
             let input_matrix = html! {
-                <section class="table table-routing">
-                    <section class="table-row">
-                        <section class="table-cell corner">
-                            <span class="btn btn-input disabled">{self.l10n.text("routing-in")}</span>
+                <section class="matrix">
+                    <section class="matrix-row">
+                        <section class="matrix-cell matrix-corner">
+                            <span class="matrix-axis">{self.l10n.text("matrix-in")}</span>
                         </section>
 
                         {for bus.channels().map(|bus_channel| html! {
-                            <section class="table-cell column-header">
+                            <section class="matrix-cell matrix-col">
                                 <port class="vertical" style={bus.style.port_style()}>
                                     <span class="name">{bus.channel_label(bus_channel)}</span>
 
@@ -184,8 +184,8 @@ impl Component for Routing {
                         let shown = bus.input_delivery(from);
 
                         html! {
-                            <section class="table-row">
-                                <section class="table-cell row-header">
+                            <section class="matrix-row">
+                                <section class="matrix-cell matrix-side">
                                     <PortLink
                                         onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
                                             RoutingFilter::port(Direction::Input, from_id)
@@ -213,7 +213,7 @@ impl Component for Routing {
                                     });
 
                                     html! {
-                                        <section class="table-cell middle route">
+                                        <section class="matrix-cell route">
                                             <Toggle {checked} {onclick} />
                                         </section>
                                     }
@@ -225,10 +225,10 @@ impl Component for Routing {
             };
 
             let output_matrix = html! {
-                <section class="table table-routing">
-                    <section class="table-row">
-                        <section class="table-cell corner">
-                            <span class="btn btn-input disabled">{self.l10n.text("routing-out")}</span>
+                <section class="matrix">
+                    <section class="matrix-row">
+                        <section class="matrix-cell matrix-corner">
+                            <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
                         </section>
 
                         {for outputs.iter().map(|&(to, to_channel)| {
@@ -238,7 +238,7 @@ impl Component for Routing {
                             let to_id = to.id;
 
                             html! {
-                            <section class="table-cell column-header">
+                            <section class="matrix-cell matrix-col">
                                 <PortLink
                                     class="vertical"
                                     onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
@@ -258,8 +258,8 @@ impl Component for Routing {
                     </section>
 
                     {for bus.channels().map(|bus_channel| html! {
-                        <section class="table-row">
-                            <section class="table-cell row-header">
+                        <section class="matrix-row">
+                            <section class="matrix-cell matrix-side">
                                 <port style={bus.style.port_style()}>
                                     {bus.channel_label(bus_channel)}
 
@@ -280,7 +280,7 @@ impl Component for Routing {
                                 });
 
                                 html! {
-                                    <section class="table-cell middle route">
+                                    <section class="matrix-cell route">
                                         <Toggle {checked} {onclick} />
                                     </section>
                                 }

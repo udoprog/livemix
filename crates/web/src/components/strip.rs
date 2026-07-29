@@ -417,6 +417,17 @@ impl Look {
         let feeding = view.feeding(id);
         let key = target.key();
 
+        // Whether the mixer showing this strip's sends is up. Read from the
+        // windows rather than from this view, because that is where the answer
+        // now is: the sends are a mixer of their own, and the button lights for
+        // as long as it is open — including when this very mixer is the one
+        // showing them, which is what a sends mixer's own bus strip would say
+        // if it were on it.
+        let sends_open = |feeding: Feeding| {
+            view.sends(feeding)
+                .is_some_and(|view| windows.contains(WindowKind::Mix(view)))
+        };
+
         // Whether a DCA on show rides this strip. Answered for a port and for a
         // bus, and for nothing else: a send is a route rather than a strip, and
         // a DCA does not ride itself.
@@ -526,7 +537,7 @@ impl Look {
                     // The bus balances the finished mix across its own channels.
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
-                    sources: Some(feeding == Some(Feeding::Bus(bus_id))),
+                    sources: Some(sends_open(Feeding::Bus(bus_id))),
                     // A bus is the one strip that can never appear in the
                     // inputs section, so this is where its answer to a DCA on
                     // show goes.
@@ -557,7 +568,7 @@ impl Look {
                     trim: None,
                     balance: None,
                     polarity: None,
-                    sources: Some(feeding == Some(Feeding::Dca(dca_id))),
+                    sources: Some(sends_open(Feeding::Dca(dca_id))),
                     linked: None,
                     shown: None,
                     reorder: None,
@@ -1132,6 +1143,18 @@ impl Component for Strip {
 
                 false
             }
+            // A mixer of its own, opened beside the surface, rather than this
+            // mixer's inputs section given over to it.
+            //
+            // The section was the console gesture — the same hands that were on
+            // the inputs are now on what each of them sends — and it cost the
+            // thing it was imitating: a desk shows you the sends *and* the
+            // inputs, and a section that has to be handed back is one you cannot
+            // work either side of. As a panel in the left dock both are on
+            // screen at once, and closing it takes nothing away.
+            //
+            // The view is made before the window is opened, because the window
+            // is named after the view; see `MixView::sends_view`.
             Msg::ToggleSources => {
                 let feeding = match target {
                     StripTarget::Bus(bus_id) => Feeding::Bus(bus_id),
@@ -1139,7 +1162,8 @@ impl Component for Strip {
                     StripTarget::Port(..) | StripTarget::Send(..) => return false,
                 };
 
-                self.view.toggle_feeding(view_id, feeding);
+                let view = self.view.sends_view(feeding);
+                self.windows.show(WindowKind::Mix(view));
                 false
             }
             Msg::SetShown(shown) => {

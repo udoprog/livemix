@@ -32,16 +32,23 @@ const LAYOUT_VALUE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][
 const LAYOUT_REMOVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-remove']";
 
-/// Replace what a field holds, and commit it.
+/// Storing is a press of its own; see `Settings::raw_row`.
+const LAYOUT_SAVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
+     //*[@data-test='raw-save']";
+
+/// Replace what a field holds.
 ///
-/// End, then enough backspaces to empty the longest payload here, then the text
-/// and Enter. Every one of those is a key event, so each fires an `input` the
-/// page hears — where `clear()` sets the value behind its back, and the next
-/// render puts back what the page still believes is there. A field being typed
-/// in is deliberately not redrawn (see `Msg::RawEdit`), which is what makes the
+/// End, then enough backspaces to empty the longest payload here, then the
+/// text. Every one of those is a key event, so each fires an `input` the page
+/// hears — where `clear()` sets the value behind its back, and the next render
+/// puts back what the page still believes is there. A field being typed in is
+/// deliberately not redrawn (see `Msg::RawEdit`), which is what makes the
 /// difference matter.
+///
+/// Nothing is committed by typing: what is stored is what is pressed, and
+/// [`LAYOUT_SAVE`] is the press.
 fn retype(text: &str) -> String {
-    format!("\u{e010}{}{text}\u{e007}", "\u{e003}".repeat(40))
+    format!("\u{e010}{}{text}", "\u{e003}".repeat(40))
 }
 
 /// Open the settings window on the raw page, with the surface arranged enough
@@ -101,14 +108,15 @@ async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
         field.send_keys(&retype("{\"version\"")).await?;
         driver.wait_count(INVALID, 1).await?;
 
-        // Enter commits, the way every text field in the application does.
         // Something other than what is stored, so that what comes back proves
-        // the write rather than the value having always been that.
+        // the write rather than the value having always been that. Typing does
+        // not store it; the press does.
         let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
         field
             .send_keys(&retype("{\"version\":6,\"note\":1}"))
             .await?;
         driver.wait_count(INVALID, 0).await?;
+        driver.find_one_by_xpath(LAYOUT_SAVE).await?.click().await?;
 
         // And it survives the page being thrown away, which is the only way to
         // ask what the *server* holds rather than what this browser drew.

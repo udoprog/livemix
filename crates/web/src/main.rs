@@ -6,6 +6,7 @@ mod knob;
 mod l10n;
 mod session;
 mod state;
+mod stored;
 mod ui;
 mod wheel;
 
@@ -28,8 +29,8 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, Drag, FIRST_VIEW, Load, MeterConfig, MixConfigs, MixView,
-    MixViewId,
+    Band, ClockStatus, ConfigTarget, Drag, FIRST_VIEW, Feeding, Load, MeterConfig, MixConfigs,
+    MixView, MixViewId,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -112,7 +113,14 @@ enum Changed {
 impl Changed {
     fn of(event: &api::StateEvent) -> Self {
         match event {
-            api::StateEvent::Connected | api::StateEvent::Started => Changed::Everything,
+            // Everything was just dropped, or everything has just been stated.
+            // `SessionStated` is here rather than beside `SessionJoined`
+            // because it is what makes the surface readable: nothing was woken
+            // for any of the rows that arrived under the join, so this is the
+            // one announcement all of them get.
+            api::StateEvent::Connected
+            | api::StateEvent::Started
+            | api::StateEvent::SessionStated => Changed::Everything,
             api::StateEvent::PortUpdated(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
@@ -211,7 +219,23 @@ struct App {
     #[allow(dead_code)]
     config: Listener<Change<ConfigKey>>,
     open: bool,
-    ready: bool,
+    /// Whether the machine's own state has been stated. `Started` closes the
+    /// connect.
+    started: bool,
+    /// Whether the joined session's state has been stated. `SessionStated`
+    /// closes the join, which is a separate question because a session cannot be
+    /// stated until the client has said which one it is in — so it is answered
+    /// one round trip behind the connect, and again every time this browser
+    /// moves to another session.
+    stated: bool,
+    /// Whether the surface has ever been ready.
+    ///
+    /// The loading indicator is for the *first* sync only. A reconnect and a
+    /// session switch reopen the gate above — nothing is woken while the state
+    /// is being restated — but the surface stays up and merely stops being live,
+    /// because taking it away and putting it back for something that is over in
+    /// a round trip loses every window on screen along with it.
+    ever_ready: bool,
     bump_when_ready: bool,
     error: Option<RcError>,
     global: Global,
@@ -222,8 +246,27 @@ struct App {
     errors: ErrorSink,
     /// Where every popover is drawn, decided once here; see `PortalHost`.
     portal: PortalHost,
+    /// Every callback this component hands down, made once.
+    ///
+    /// **A `Callback` compares by pointer identity**, so one built in `view` is
+    /// never equal to the one built by the render before it. Props holding one
+    /// therefore never compare equal, and a `ContextProvider` whose value holds
+    /// one notifies every consumer on every render of this component — which is
+    /// every meter frame. Built here, a render that moved nothing moves nothing
+    /// downstream: the window manager stopped re-reading the stored layout sixty
+    /// times a second, and every strip on the surface stopped redrawing for a
+    /// context that had not changed. The same reasoning, and the same fix, as
+    /// `ui::window`'s memoised child callbacks.
     onclearerror: Callback<()>,
     onsetlang: Callback<Locale>,
+    onwebsocketerror: Callback<ws::Error>,
+    onjoinsession: Callback<SessionId>,
+    onpresswindow: Callback<(WindowKind, Press)>,
+    onsetopenwindows: Callback<Rc<BTreeSet<WindowKind>>>,
+    onsetmixconfig: Callback<MixConfigs>,
+    onsetediting: Callback<(MixViewId, bool)>,
+    onsetdrag: Callback<Option<Drag>>,
+    onsetcarried: Callback<Option<Carried>>,
     /// Which of the windows that are opened by a press are open. View state, so
     /// it lives here rather than in the shared model: the mixer and the status
     /// bar open them and the window manager renders them, and this is what all
@@ -287,6 +330,21 @@ struct App {
 }
 
 impl App {
+    /// Whether the server has finished stating everything this browser is
+    /// looking at.
+    ///
+    /// **Both halves, because a surface is only whole once it has both.** The
+    /// machine's state is stated up front and the session's one round trip
+    /// behind it, and everything that arrives between the two is applied to the
+    /// model without waking anybody. Answering with the connect alone put the
+    /// surface up before its arrangement had been heard of, and every stored
+    /// window then arrived as an event of its own — one whole-workspace render
+    /// each, which is what the page stuttering its way in was.
+    #[inline]
+    fn ready(&self) -> bool {
+        self.started && self.stated
+    }
+
     /// Ask to look through a session.
     ///
     /// Nothing moves here: the server decides what this client is actually in,
@@ -345,12 +403,67 @@ impl App {
         changed
     }
 
-    /// Close a host's editor when that host no longer exists, reporting whether
-    /// there was one to close.
+    /// Close a host's chain window, and every effect window of that chain, when
+    /// the host no longer exists. Reports whether there was anything to close.
+    ///
+    /// The effect windows as well as the rail, because an effect is a window in
+    /// its own right now: leaving them up would be a panel of controls for
+    /// something that is not in the graph any more, on a strip that is not
+    /// either.
     fn close_plugin_window(&mut self, host: api::ChainHost) -> bool {
         let mut open = (*self.open_windows).clone();
+        let before = open.len();
 
-        if !open.remove(&WindowKind::Plugins(host)) {
+        open.remove(&WindowKind::Plugins(host));
+        open.retain(|id| !matches!(id, WindowKind::Plugin(owner, _) if *owner == host));
+
+        if open.len() == before {
+            return false;
+        }
+
+        self.open_windows = Rc::new(open);
+        self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        true
+    }
+
+    /// Close the mixer showing one bus's or DCA's sends, and forget the view it
+    /// was showing, when there is no longer anything to send to.
+    ///
+    /// Both halves, because the pair is what a sends mixer *is*: a view saying
+    /// which target it shows and a window named after that view. Left behind,
+    /// the view is a stored row that comes back on the next join and reopens a
+    /// mixer for a bus that is not there — and, because `Mix` sends a section
+    /// whose target has gone back to the inputs, what it would come back as is
+    /// a second copy of the desk's inputs with nothing saying why.
+    ///
+    /// The view goes through `Msg::SetMixConfig` rather than being dropped
+    /// here, so it is written and announced exactly like every other change to a
+    /// mixer instead of by a second path that would have to agree with that one.
+    fn close_sends(&mut self, ctx: &Context<Self>, feeding: Feeding) -> bool {
+        let Some(view) = self.mix.sends(feeding) else {
+            return false;
+        };
+
+        ctx.link()
+            .send_message(Msg::SetMixConfig(self.mix.without(view)));
+
+        let mut open = (*self.open_windows).clone();
+
+        if !open.remove(&WindowKind::Mix(view)) {
+            return false;
+        }
+
+        self.open_windows = Rc::new(open);
+        self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        true
+    }
+
+    /// The same, for one effect that has been removed from a chain that is
+    /// otherwise still there.
+    fn close_plugin(&mut self, host: api::ChainHost, plugin_id: api::PluginId) -> bool {
+        let mut open = (*self.open_windows).clone();
+
+        if !open.remove(&WindowKind::Plugin(host, plugin_id)) {
             return false;
         }
 
@@ -410,7 +523,9 @@ impl Component for App {
             spectra,
             config,
             open: matches!(state_current, ws::State::Open),
-            ready: false,
+            started: false,
+            stated: false,
+            ever_ready: false,
             bump_when_ready: false,
             error: None,
             global,
@@ -420,6 +535,14 @@ impl Component for App {
             portal: PortalHost::body(),
             onclearerror: link.callback(|()| Msg::ClearError),
             onsetlang: link.callback(Msg::SetLang),
+            onwebsocketerror: link.callback(Msg::WebSocketError),
+            onjoinsession: link.callback(Msg::JoinSession),
+            onpresswindow: link.callback(Msg::PressWindow),
+            onsetopenwindows: link.callback(Msg::SetOpenWindows),
+            onsetmixconfig: link.callback(Msg::SetMixConfig),
+            onsetediting: link.callback(|(view, editing)| Msg::SetEditing(view, editing)),
+            onsetdrag: link.callback(Msg::SetDrag),
+            onsetcarried: link.callback(Msg::SetCarried),
             open_windows: Rc::new(BTreeSet::new()),
             open_windows_revision: 0,
             carried: None,
@@ -448,7 +571,8 @@ impl Component for App {
                 self.open = matches!(state, ws::State::Open);
 
                 if matches!(state, ws::State::Closed) {
-                    self.ready = false;
+                    self.started = false;
+                    self.stated = false;
                 }
 
                 // A channel belongs to one connection, so it is asked for as
@@ -544,7 +668,8 @@ impl Component for App {
                         // windows: the layout is re-announced too, and it is
                         // what puts them all back.
                         self.open_windows = Rc::new(BTreeSet::new());
-                        self.ready = false;
+                        self.started = false;
+                        self.stated = false;
                         redraw = true;
 
                         // Nothing about a session is sent until one is asked
@@ -552,17 +677,35 @@ impl Component for App {
                         // on a first connect and on every reconnect alike.
                         self.join(self.session);
                     }
+                    // Half of the answer each, and neither is worth anything
+                    // without the other; see `App::ready`. Everything that
+                    // arrived before the second of them was applied to the model
+                    // without waking anybody, because nothing should redraw
+                    // against a half-stated model — and both report as every
+                    // part having changed, so whichever completes the pair is
+                    // what puts the surface up.
                     api::StateEvent::Started => {
-                        self.ready = true;
+                        self.started = true;
                         redraw = true;
 
-                        // Everything that arrived before this was applied to the
-                        // model without waking anybody, because nothing should
-                        // redraw against a half-stated model. `Started` reports
-                        // as every part having changed, which is what puts the
-                        // surface up.
-                        if self.bump_when_ready {
-                            self.samples.bump();
+                        if self.ready() {
+                            self.ever_ready = true;
+
+                            if self.bump_when_ready {
+                                self.samples.bump();
+                            }
+                        }
+                    }
+                    api::StateEvent::SessionStated => {
+                        self.stated = true;
+                        redraw = true;
+
+                        if self.ready() {
+                            self.ever_ready = true;
+
+                            if self.bump_when_ready {
+                                self.samples.bump();
+                            }
                         }
                     }
                     api::StateEvent::PortRemoved(api::PortRemovedEvent { port_id }) => {
@@ -784,6 +927,7 @@ impl Component for App {
                         let host = api::ChainHost::Bus { id: bus_id };
                         self.global.plugins().borrow_mut().remove_host(host);
                         redraw |= self.close_plugin_window(host);
+                        redraw |= self.close_sends(ctx, Feeding::Bus(bus_id));
                     }
                     api::StateEvent::DcaUpdated(api::DcaUpdatedEvent {
                         dca_id,
@@ -855,6 +999,7 @@ impl Component for App {
                     }
                     api::StateEvent::DcaRemoved(api::DcaRemovedEvent { dca_id }) => {
                         _ = self.global.dcas().borrow_mut().remove(&dca_id);
+                        redraw |= self.close_sends(ctx, Feeding::Dca(dca_id));
                     }
                     api::StateEvent::DcaAssigned(api::DcaAssignedEvent {
                         dca_id,
@@ -897,6 +1042,8 @@ impl Component for App {
                         enabled,
                         settings,
                         sidechain,
+                        output,
+                        taps,
                     }) => {
                         // See `PortUpdated`: every chain is repeated in the
                         // bulk re-state, so most of these change nothing.
@@ -910,6 +1057,8 @@ impl Component for App {
                                 enabled,
                                 settings: settings.into_iter().collect(),
                                 sidechain,
+                                output,
+                                taps,
                             },
                         ) {
                             return false;
@@ -919,6 +1068,11 @@ impl Component for App {
                         if !self.global.plugins().borrow_mut().remove(host, id) {
                             return false;
                         }
+
+                        // An effect is a window, so an effect that is gone is a
+                        // window showing controls for nothing. Closed by whoever
+                        // noticed, exactly as a removed host's chain is.
+                        redraw |= self.close_plugin(host, id);
                     }
                     api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
                         key,
@@ -1007,6 +1161,14 @@ impl Component for App {
                             .remove(&session_id);
                     }
                     api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
+                        // Everything this session is showing arrives between
+                        // here and the `SessionStated` that closes the join, one
+                        // row at a time. Nothing is woken for any of it — a
+                        // switch is a whole new arrangement, and drawing it as
+                        // it is assembled is the same stutter putting the
+                        // surface up early was.
+                        self.stated = false;
+
                         // A join that does not move the session is a
                         // *confirmation*, not a change. One is asked for on
                         // every connect and every reconnect — that is what makes
@@ -1238,7 +1400,7 @@ impl Component for App {
                 // reads the part of it that moved. Nothing is woken before the
                 // server has finished stating everything.
 
-                if self.ready {
+                if self.ready() {
                     changed.emit(&self.global);
                 }
 
@@ -1266,7 +1428,7 @@ impl Component for App {
                     borrow.replace_plugins(&plugins);
                 }
 
-                if self.ready {
+                if self.ready() {
                     self.samples.bump();
                     true
                 } else {
@@ -1297,7 +1459,7 @@ impl Component for App {
                     .borrow_mut()
                     .replace_spectra(sample_rate, &bands, &spectra);
 
-                if self.ready {
+                if self.ready() {
                     self.samples.bump();
                     true
                 } else {
@@ -1342,7 +1504,6 @@ impl Component for App {
                     // A press that names what to look at has asked to see it, so
                     // it opens the window rather than toggling one shut.
                     Press::Show
-                    | Press::ShowPlugin(_)
                     | Press::ShowConfig(_)
                     | Press::ShowSession(_)
                     | Press::Inspect(_) => {
@@ -1492,8 +1653,10 @@ impl Component for App {
         }
     }
 
-    fn view(&self, ctx: &Context<Self>) -> Html {
-        let ready = self.ready;
+    // Nothing here reaches for the link: every callback this hands down was made
+    // once, in `create`. See the fields it is kept in for why that matters.
+    fn view(&self, _: &Context<Self>) -> Html {
+        let ready = self.ready();
 
         let open_windows = OpenWindows::new(
             self.open_windows.clone(),
@@ -1503,21 +1666,20 @@ impl Component for App {
             self.inspect,
             self.retarget,
             self.shown,
-            ctx.link().callback(Msg::PressWindow),
-            ctx.link().callback(Msg::SetOpenWindows),
+            self.onpresswindow.clone(),
+            self.onsetopenwindows.clone(),
         );
 
         let mix_view = MixView::new(
             self.mix.clone(),
             self.editing.clone(),
             self.drag,
-            ctx.link().callback(Msg::SetMixConfig),
-            ctx.link()
-                .callback(|(view, editing)| Msg::SetEditing(view, editing)),
-            ctx.link().callback(Msg::SetDrag),
+            self.onsetmixconfig.clone(),
+            self.onsetediting.clone(),
+            self.onsetdrag.clone(),
         );
 
-        let carry = Carry::new(self.carried, ctx.link().callback(Msg::SetCarried));
+        let carry = Carry::new(self.carried, self.onsetcarried.clone());
 
         html! {
             <ContextProvider<Global> context={self.global.clone()}>
@@ -1542,17 +1704,36 @@ impl Component for App {
                                 onsetlang={self.onsetlang.clone()}
                                 graph={self.graph}
                                 session={self.session}
-                                onsetsession={ctx.link().callback(Msg::JoinSession)}
+                                onsetsession={self.onjoinsession.clone()}
                             />
 
-                            <WindowManager
-                                meters={self.meters}
-                                graph={self.graph}
-                                solo={self.solo}
-                                session={self.session}
-                                {ready}
-                                onwebsocketerror={ctx.link().callback(Msg::WebSocketError)}
-                            />
+                            // Nothing is drawn until the server has finished
+                            // stating both the machine and the session, the
+                            // first time. What arrives in between is applied
+                            // without waking anybody (see the `ready` gate in
+                            // `update`), so a surface put up before that is one
+                            // being assembled a window at a time in front of
+                            // whoever is watching — every row of a stored
+                            // arrangement rendering the whole workspace on its
+                            // way past. Afterwards the surface stays up through
+                            // a reconnect and a session change alike, and is
+                            // told it is not live rather than taken away; see
+                            // `ever_ready`.
+                            if ready || self.ever_ready {
+                                <WindowManager
+                                    meters={self.meters}
+                                    graph={self.graph}
+                                    solo={self.solo}
+                                    session={self.session}
+                                    {ready}
+                                    onwebsocketerror={self.onwebsocketerror.clone()}
+                                />
+                            } else {
+                                <div class="workspace-loading">
+                                    <span class="icon arrow-path" aria-hidden="true" />
+                                    <span>{self.l10n.text("loading")}</span>
+                                </div>
+                            }
                         </section>
                     </ContextProvider<L10n>>
                     </ContextProvider<Carry>>

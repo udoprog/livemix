@@ -305,6 +305,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPluginOutput;
+    impl Endpoint for SetPluginOutput {
+        impl Request for SetPluginOutputRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPluginTap;
+    impl Endpoint for SetPluginTap {
+        impl Request for SetPluginTapRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetAnalyzerSetting;
     impl Endpoint for SetAnalyzerSetting {
         impl<'de> Request for SetAnalyzerSettingRequest<'de>;
@@ -768,9 +780,15 @@ pub enum SampleTarget {
 impl SampleTarget {
     /// The point a spectrum of this target is keyed at.
     ///
-    /// A plugin has one output and so one tap; everything else is asked which
-    /// of its four points is meant. Both ends of the wire resolve it through
-    /// here, so there is nothing for them to disagree about.
+    /// A plugin hands the chain one signal and so has one tap; everything else
+    /// is asked which of its four points is meant. Both ends of the wire resolve
+    /// it through here, so there is nothing for them to disagree about.
+    ///
+    /// A plugin with several outputs does not change that: it is read at
+    /// whichever one the chain carries on with (see [`SetPluginOutputRequest`]),
+    /// because that is what the slot contributed. The others leave the chain
+    /// entirely, and something reading one is reading the destination it went
+    /// to.
     #[inline]
     pub fn tap(self, insertion: Insertion) -> Insertion {
         match self {
@@ -1270,6 +1288,59 @@ impl Sidechain {
     /// Whether this names a source at all.
     #[inline]
     pub const fn is_keyed(self) -> bool {
+        !self.port.is_empty()
+    }
+}
+
+/// Where one of a plugin's outputs is delivered, beyond the chain it sits in.
+///
+/// The other half of sidechain routing, and deliberately not the same shape as
+/// [`Sidechain`]. A detector has exactly one input, so a key is *one* link and
+/// making a second breaks the first; an output is a source like any other source
+/// in this mixer, so it may feed as many destinations as it is pointed at, and
+/// each of them is a row of its own.
+///
+/// A destination is an **output port**. It is not a bus: a bus takes its sources
+/// through the fader of the strip they sit on, and there is no fader on a tap —
+/// what a tap carries is the signal the plugin produced, at the level it
+/// produced it. Delivering that into a bus would put a send in the mix that no
+/// strip on the surface can be found to ride.
+///
+/// The tap does not follow the host strip's fader, its mute or its solo, for the
+/// same reason: it leaves the chain where the plugin is, which is *inside* the
+/// strip rather than at the end of it. That is what makes a reverb's wet output
+/// usable as a return feeding a different pair of speakers, which is the whole
+/// point of having one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct PluginTap {
+    /// Which of the plugin's outputs this carries, as its descriptor indexes
+    /// them. Output `0` is the main signal, which also carries on down the
+    /// chain: tapping it is a legitimate direct out rather than a mistake.
+    pub output: u8,
+    /// The output port it is delivered to.
+    pub port: PortId,
+    /// Which of the plugin's channels reach which of the destination's.
+    ///
+    /// A map that assigns nothing delivers nothing, which is how a tap is broken
+    /// — exactly as unticking the last cell of a bus output link is.
+    /// [`ChannelMap::AUTO`] is the natural fold.
+    pub channels: ChannelMap,
+}
+
+impl PluginTap {
+    /// A tap of `output` into `port`, folded by `channels`.
+    #[inline]
+    pub const fn new(output: u8, port: PortId, channels: ChannelMap) -> Self {
+        Self {
+            output,
+            port,
+            channels,
+        }
+    }
+
+    /// Whether this tap names a destination at all.
+    #[inline]
+    pub const fn is_routed(self) -> bool {
         !self.port.is_empty()
     }
 }
@@ -3948,6 +4019,50 @@ pub struct SetPluginSidechainRequest {
     pub sidechain: Sidechain,
 }
 
+/// Choose which of a plugin's outputs carries on down the chain it sits in.
+///
+/// A plugin's main output is the block it was handed, processed in place, and
+/// that is what the next slot reads unless this says otherwise. Pointing the
+/// chain at another output is what turns a reverb in an insert into a reverb in
+/// a *send*: the slot after it sees the reverberation alone, and the signal that
+/// caused it is left behind.
+///
+/// Separate from [`SetPluginTapRequest`] because it answers a different
+/// question. This one is about the run the plugin is in; that one is about
+/// leaving it.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginOutputRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// Which output continues down the chain. An index the plugin's descriptor
+    /// does not declare is refused, which leaves the main output carrying on as
+    /// it always did.
+    pub output: u8,
+}
+
+/// Deliver one of a plugin's outputs to an output port, or stop delivering it.
+///
+/// Shaped like [`SetBusOutputChannelsRequest`], because it is the same kind of
+/// edit: the link exists once it has been named, and what decides whether
+/// anything actually reaches the destination is the map. [`ChannelMap::NONE`]
+/// assigns nothing and so breaks the tap, exactly as unticking the last cell of
+/// a bus output row does.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginTapRequest {
+    /// The chain host the plugin belongs to.
+    pub host: ChainHost,
+    /// The plugin to update.
+    pub plugin_id: PluginId,
+    /// Which of the plugin's outputs is being routed.
+    pub output: u8,
+    /// The output port it is delivered to.
+    pub to_port: PortId,
+    /// Which of the plugin's channels reach which of the port's.
+    pub channels: ChannelMap,
+}
+
 /// Set one of a plugin's settings.
 #[derive(Debug, Encode, Decode)]
 pub struct SetPluginSettingRequest<'de> {
@@ -4166,6 +4281,12 @@ pub struct PluginUpdatedEvent {
     /// Where its detector reads, if it has been keyed off another strip.
     /// [`Sidechain::NONE`] is the ordinary case: it detects off its own input.
     pub sidechain: Sidechain,
+    /// Which of its outputs carries on down the chain. `0`, the main output, is
+    /// the ordinary case.
+    pub output: u8,
+    /// Every output of it that is delivered somewhere, in no particular order.
+    /// Usually empty.
+    pub taps: Vec<PluginTap>,
 }
 
 /// A plugin has been removed.
@@ -4475,6 +4596,20 @@ pub enum StateEvent {
     /// The receiving client has joined a session.
     #[musli(Text, name = "session-joined")]
     SessionJoined(SessionJoinedEvent),
+    /// Everything the joined session holds has now been stated.
+    ///
+    /// The other half of [`StateEvent::SessionJoined`], and the reason both
+    /// exist: what a session is showing is one row per window and one per
+    /// setting, and a client that redrew on each of them would draw the
+    /// arrangement being assembled a window at a time. Between the two it
+    /// applies without waking anything, and this is what puts the surface up.
+    ///
+    /// It closes a *join*, where [`StateEvent::Started`] closes a connect: the
+    /// machine's own state is stated up front, but the session's cannot be until
+    /// the client has said which session it is in, so a surface is only ready
+    /// once both have arrived.
+    #[musli(Text, name = "session-stated")]
+    SessionStated,
     /// How many clients each session is holding.
     #[musli(Text, name = "sessions-presence")]
     SessionsPresence(SessionsPresenceEvent),
@@ -4524,6 +4659,7 @@ impl StateEvent {
             StateEvent::SessionConfigUpdated(_) => "session-config-updated",
             StateEvent::SessionRemoved(_) => "session-removed",
             StateEvent::SessionJoined(_) => "session-joined",
+            StateEvent::SessionStated => "session-stated",
             StateEvent::SessionsPresence(_) => "sessions-presence",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
             StateEvent::AutostartUpdated(_) => "autostart-updated",

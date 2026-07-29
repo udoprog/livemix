@@ -296,6 +296,22 @@ impl PluginDescriptor {
     pub fn defaults(&self) -> impl Iterator<Item = f32> + '_ {
         self.params.iter().map(|p| p.default)
     }
+
+    /// Whether this plugin declares the output at `index`.
+    ///
+    /// What makes an index refusable rather than merely clamped: a chain pointed
+    /// at an output that does not exist would read a block nothing ever renders,
+    /// which is silence where the signal used to be.
+    #[inline]
+    pub fn has_output(&self, index: usize) -> bool {
+        index < self.outputs.len()
+    }
+
+    /// Whether this plugin has a detector that can be keyed from elsewhere.
+    #[inline]
+    pub fn takes_sidechain(&self) -> bool {
+        self.inputs.len() > INPUT_SIDECHAIN
+    }
 }
 
 /// The descriptor for a builtin plugin.

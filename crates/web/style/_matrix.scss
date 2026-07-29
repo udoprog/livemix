@@ -20,18 +20,53 @@
     vertical-align: bottom;
 }
 
-.table-row {
+// **One vocabulary for every two-dimensional matrix in the application**:
+// sources down the left-hand side, destinations across the top, and a cell where
+// they meet. The routing matrix, both sidechain grids and anything else with
+// that shape are the same drawing with different meanings in the cells, and they
+// were three sets of class names saying so — `.table-routing` with
+// `.column-header`, a `.sidechain-column` that restated the same turned band,
+// and the graph patchbay's `.graph-*`. Two of the three are gone; the graph's
+// remain, and only for what is genuinely its own (a label spanning a node's
+// ports, a header pinned while the rest scrolls), on top of the same mixins.
+//
+// A `display: table` rather than a grid, because the columns are sized by what
+// is in them and there is no template to write: a matrix has as many columns as
+// the model has destinations, and a grid would have to be told the number.
+.matrix {
+    display: table;
+    // Fills the window it is in, with the slack going to the row heads and not
+    // to the ticks: a matrix is read across a row, and a run of ticks that stops
+    // a third of the way in leaves the eye to travel over empty window to reach
+    // the row it is looking at. Spreading the *cells* instead would move every
+    // target away from the name that selects it, which is the opposite of what
+    // is wanted. `.matrix-side` is what takes it.
+    //
+    // Never below its content: a table cannot be squeezed under its minimum, so
+    // a matrix wider than its window still overflows and scrolls as it did.
+    width: 100%;
+    // Separated, not collapsed. A matrix is read by finding the cell two names
+    // meet at, and cells packed edge to edge give the eye nothing to travel
+    // along — the ticks read as one block of ticks. This is the gap, and it is
+    // the table's own rather than a padding on each cell, so it falls *between*
+    // cells and not inside them where it would widen the targets.
+    //
+    // The same distance the graph patchbay puts between its columns, so the two
+    // matrices are the same drawing at the same spacing rather than two grids
+    // that happen to look alike.
+    border-collapse: separate;
+    border-spacing: $padding;
+}
+
+.matrix-row {
     display: table-row;
 }
 
-td, .table-cell {
+td,
+.matrix-cell {
     display: table-cell;
     text-align: center;
-    vertical-align: top;
-
-    &.middle {
-        vertical-align: middle;
-    }
+    vertical-align: middle;
 
     // Sized by the toggle it holds rather than by a number of its own: a cell
     // wider than what is in it is a target that looks bigger than it is.
@@ -43,6 +78,86 @@ td, .table-cell {
     & > * {
         vertical-align: middle;
     }
+}
+
+// The top-left cell, which names the matrix rather than a column. At the foot of
+// the header row like the turned bands beside it, so it reads along the top of
+// the matrix instead of floating above it.
+.matrix-corner {
+    vertical-align: bottom;
+    // In the column that grows, so it is put where the row heads under it are:
+    // against the first column of ticks, rather than adrift in the middle of a
+    // corner as wide as the longest name in the matrix.
+    text-align: right;
+}
+
+// What that cell holds: which side of the thing this matrix is — the sources
+// coming *in* to it, or where its outputs go. One element for it, because the
+// corners were three different things saying the same kind of word: a span
+// wearing `.btn.btn-input.disabled` in two matrices and `.btn.btn-output` in a
+// third, where `btn-output` is a class that has never existed — so one corner
+// was a tinted chip, the next was the same chip, and the last was bare text at
+// half opacity. Not a `.btn` at all now: nothing here is pressable, and dressing
+// a label as a control that is then disabled is two lies to say one thing.
+.matrix-axis {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 $padding;
+    border-radius: $border-radius;
+    background: $input-background-color;
+    color: $hint-color;
+    font-weight: bold;
+    white-space: nowrap;
+    user-select: none;
+
+    @include control-height;
+}
+
+// A column head. The label is stood on its side, so a long name lengthens the
+// header rather than widening the column: the matrix stays as wide as the ticks
+// under it however the destinations are named.
+//
+// **The turn is on the label, never on the cell.** What goes in here is one of
+// three things, and each of them turns its own text: a `port.vertical` band
+// (whose `.name` is what is rotated — a bare label inside one is a head that is
+// the right shape and the wrong way round), a button shaped like one
+// (`.sidechain-column`), or a `.vertical-label` where there is no band to draw
+// at all. Turning the cell instead would take the header out of the row's flow,
+// and a row that cannot be measured is a row every matrix has to guess the
+// height of — which is what the 45° version of this did.
+.matrix-col {
+    @include vertical-header;
+}
+
+// A column head with nothing to draw but its name: a channel of a fold matrix,
+// where the columns are numbers of one thing rather than named strips. Turned by
+// itself, since there is no band to hang it in.
+.vertical-label {
+    @include vertical-text;
+
+    display: inline-block;
+    max-height: $vertical-header-max;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+// A row head, down the side, read across into the row it names.
+//
+// **This column is what grows.** A cell asking for the whole width takes
+// whatever is left once the others have had what they need, which is the one
+// way to say "everything else keeps its size" in a table — and the ticks keep
+// theirs, since a target that stretches is a target that no longer looks like
+// what it is. Right-aligned, so a long name still ends against the first column
+// of ticks rather than trailing off away from the row it names.
+.matrix-side {
+    width: 100%;
+    font-weight: bold;
+    vertical-align: middle;
+    text-align: right;
+    user-select: none;
+    white-space: nowrap;
 }
 
 // Icon-based connection toggle (`Toggle` component) used in the patchbay
@@ -82,37 +197,6 @@ td, .table-cell {
 
     &.off:hover .icon {
         opacity: 0.6;
-    }
-}
-
-.table {
-    display: table;
-
-    &-routing {
-        width: fit-content;
-        border-collapse: collapse;
-
-        // No height of its own: the label is in the cell's flow, so the row is
-        // as tall as the longest name in it and no taller.
-        .column-header {
-            @include vertical-header;
-        }
-
-        // The axis label beside the headers, kept at the foot of the header row
-        // so it reads along the top of the matrix rather than floating above
-        // it.
-        .corner {
-            vertical-align: bottom;
-        }
-
-        .row-header {
-            font-weight: bold;
-            padding: $padding-sm;
-            vertical-align: middle;
-            text-align: right;
-            user-select: none;
-            white-space: nowrap;
-        }
     }
 }
 

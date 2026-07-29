@@ -20,6 +20,7 @@ use yew::prelude::*;
 use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
 };
+use crate::stored::is_default;
 use crate::{GlobalSamples, gain};
 
 /// The full travel of a meter, in the knob units [`gain::from_gain`] produces.
@@ -41,11 +42,11 @@ const METERS_VERSION: u32 = 1;
 #[serde(rename_all = "kebab-case")]
 struct StoredMeters {
     version: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     attack: Attack,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     release: Release,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     peak: PeakHold,
 }
 

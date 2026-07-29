@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use api::{
     BusId as ApiBusId, ChannelMap, ConfigValue, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    Polarity, PortId as ApiPortId, Sidechain,
+    PluginTap, Polarity, PortId as ApiPortId, Sidechain,
 };
 
 use crate::plugins::ConfigKey;
@@ -258,7 +258,20 @@ pub struct Rig {
     buses: Vec<Controls>,
     outputs: Vec<Controls>,
     builtins: Vec<(Target, Insertion, PluginKind, PluginId, f32)>,
+    /// The last plugin attached after the rig was built, whole, so that engaging
+    /// or bypassing it restates it rather than reducing it to one field.
+    attached: Attached,
 }
+
+/// Everything the rig needs to restate a plugin it attached itself.
+type Attached = Option<(
+    Target,
+    PluginKind,
+    BTreeMap<ConfigKey, ConfigValue>,
+    Sidechain,
+    u8,
+    Vec<PluginTap>,
+)>;
 
 impl Rig {
     pub fn builder() -> Builder {
@@ -315,6 +328,8 @@ impl Rig {
             enabled,
             settings,
             Sidechain::NONE,
+            dsp::OUTPUT_MAIN as u8,
+            Vec::new(),
         )];
 
         let inserts = match target {
@@ -354,14 +369,87 @@ impl Rig {
         settings: BTreeMap<ConfigKey, ConfigValue>,
         sidechain: Sidechain,
     ) {
+        self.attach_routed_builtin(
+            target,
+            kind,
+            settings,
+            sidechain,
+            dsp::OUTPUT_MAIN as u8,
+            Vec::new(),
+            true,
+        );
+    }
+
+    /// Attach one builtin with its chain pointed at `output`, and each of
+    /// `taps` — an output and the rig output port it is delivered to —
+    /// delivering.
+    ///
+    /// Does what the control plane does: the chain carries the routing, and the
+    /// set of outputs worth rendering is re-established from every chain there
+    /// is.
+    pub fn tap_builtin(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, ConfigValue>,
+        output: u8,
+        taps: impl IntoIterator<Item = (u8, usize, ChannelMap)>,
+    ) {
+        let taps = taps
+            .into_iter()
+            .map(|(from, to, channels)| {
+                let port = self.mixer.outputs[self.outputs[to].slot].id;
+                PluginTap::new(from, port, channels)
+            })
+            .collect();
+
+        self.attach_routed_builtin(target, kind, settings, Sidechain::NONE, output, taps, true);
+    }
+
+    /// Engage or bypass whatever [`Rig::tap_builtin`] or [`Rig::attach_builtin`]
+    /// last attached, exactly as the control plane does: the chain is rebuilt
+    /// from the same stored plugin with one field changed, so the slot keeps its
+    /// identity and its state.
+    pub fn set_attached_builtin_enabled(&mut self, enabled: bool) {
+        let Some((target, kind, settings, sidechain, output, taps)) = self.attached.clone() else {
+            panic!("nothing has been attached to engage or bypass");
+        };
+
+        self.attach_routed_builtin(target, kind, settings, sidechain, output, taps, enabled);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attach_routed_builtin(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, ConfigValue>,
+        sidechain: Sidechain,
+        output: u8,
+        taps: Vec<PluginTap>,
+        enabled: bool,
+    ) {
+        // Kept so that engaging or bypassing it later restates the whole plugin,
+        // which is what the control plane does and what keeps a slot's identity.
+        self.attached = Some((
+            target,
+            kind,
+            settings.clone(),
+            sidechain,
+            output,
+            taps.clone(),
+        ));
+
         let chain = [Plugin::from_state(
             PluginId::new(9_000),
             kind,
             Insertion::PreFader,
             0,
-            true,
+            enabled,
             settings,
             sidechain,
+            output,
+            taps,
         )];
 
         let inserts = match target {
@@ -372,6 +460,7 @@ impl Rig {
 
         inserts.attach(&chain);
         self.mixer.refresh_sidechains();
+        self.mixer.refresh_taps();
     }
 
     /// Ask for this target to be analysed at `insertion`, as a rendered view
@@ -825,6 +914,8 @@ impl Builder {
                 true,
                 settings,
                 Sidechain::NONE,
+                dsp::OUTPUT_MAIN as u8,
+                Vec::new(),
             )];
 
             let inserts = match target {
@@ -909,6 +1000,8 @@ impl Builder {
                 true,
                 settings,
                 Sidechain::NONE,
+                dsp::OUTPUT_MAIN as u8,
+                Vec::new(),
             )];
 
             let inserts = match target {
@@ -924,6 +1017,7 @@ impl Builder {
             mixer,
             transport,
             builtins,
+            attached: None,
             alloc: bumpalo::Bump::with_capacity(super::PROCESS_ARENA_BYTES),
             inputs,
             buses,

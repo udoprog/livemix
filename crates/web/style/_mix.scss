@@ -25,13 +25,6 @@ port {
 
     @include port-colour;
 
-    // A band carrying a level is a block rather than a pill: the rule runs the
-    // full width of the foot, and rounded corners would cut its ends off.
-    &:has(> line-meter) {
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-    }
-
     &[draggable="true"] {
         cursor: grab;
 
@@ -102,14 +95,6 @@ port {
             max-height: $vertical-header-max;
             overflow: hidden;
             text-overflow: ellipsis;
-        }
-
-        // The vertical meter, not the line: `LineMeter` writes the bar's length
-        // as an inline `left`, so a horizontal rule cannot be stood up by
-        // styling it. `Meter` is already the same drawing on the other axis.
-        &:has(> .meter) {
-            border-top-right-radius: 0;
-            border-bottom-right-radius: 0;
         }
 
         > .meter {

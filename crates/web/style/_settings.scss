@@ -8,11 +8,12 @@
     display: grid;
     grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
     gap: $padding-lg;
-    // A page carries paragraphs of explanation where the effects window carries
-    // controls, and the dock is sized by what it holds. Without a ceiling, one
-    // hint measured as a single unwrapped line would push the mixer off the
-    // side of the screen.
-    max-width: min(42rem, 100%);
+    // No ceiling on the width. A window is given its width by the manager — a
+    // dock's share of the viewport, or a floating window's own stored box — so
+    // nothing here is ever sized by what it holds, and a maximum only leaves the
+    // page narrower than the room it was handed. That was invisible for as long
+    // as every page was prose and a form of short controls; the raw page is a
+    // table of stored payloads, and it is the one that notices.
     min-width: 0;
     // The rail belongs to the window, not to the page: it stays put while the
     // page moves under it. That only holds if this is given the whole of the box
@@ -78,26 +79,5 @@
         .tab {
             width: auto;
         }
-    }
-}
-
-// A heading over one set of raw settings, saying who a change to what is under
-// it would reach. Two of them on the page — the machine's, then this session's
-// — because that is the one thing somebody editing a stored payload by hand has
-// to know and cannot read off the key.
-.raw-scope {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-xs;
-    margin-top: $padding-lg;
-
-    &:first-of-type {
-        margin-top: 0;
-    }
-
-    h3 {
-        color: $heading-color;
-        font-size: $font-size-sm;
-        font-weight: bold;
     }
 }

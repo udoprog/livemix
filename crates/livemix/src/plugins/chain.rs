@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{ConfigValue, Insertion, PluginId, PluginKind, Sidechain};
+use api::{ChainHost, ConfigValue, Insertion, PluginId, PluginKind, PluginTap, Sidechain};
 
-use crate::mixer::{Sidechains, SpectrumTap};
+use crate::audio_math as math;
+use crate::mixer::{Sidechains, SpectrumTap, TapRoute, Taps};
 use crate::shared::{AtomicPluginLevels, AtomicSpectrum};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
@@ -31,6 +32,19 @@ struct Slot {
     /// [`Sidechain::NONE`]. Resolved to a signal per cycle rather than being
     /// held as one: a source may go away between one block and the next.
     sidechain: Sidechain,
+    /// Which of the plugin's outputs carries on down the chain.
+    ///
+    /// [`dsp::OUTPUT_MAIN`] is what every plugin does, and is the block it
+    /// processed in place. Anything else is rendered into scratch by
+    /// [`Taps`] and copied over that block once the plugin has run, which is
+    /// what turns a reverb in an insert into a reverb in a send.
+    output: u8,
+    /// Every output of this plugin that is delivered to a port.
+    ///
+    /// Held here so that the set of them can be rebuilt from the chains
+    /// themselves, exactly as the sidechain sources are. Read on the control
+    /// plane only; the audio path reads [`Taps`], which is where these end up.
+    taps: Vec<PluginTap>,
     /// Canonical persisted settings, adopted on the control-plane pass.
     settings: BTreeMap<ConfigKey, ConfigValue>,
     /// Whether the plugin has been configured at least once.
@@ -55,6 +69,8 @@ impl Slot {
         kind: PluginKind,
         enabled: bool,
         sidechain: Sidechain,
+        output: u8,
+        taps: Vec<PluginTap>,
         settings: BTreeMap<ConfigKey, ConfigValue>,
         levels: Arc<AtomicPluginLevels>,
         spectrum_cell: Arc<AtomicSpectrum>,
@@ -64,6 +80,8 @@ impl Slot {
             kind,
             enabled,
             sidechain,
+            output,
+            taps,
             // A slot that arrives engaged has no previous signal to be
             // continuous with, so it starts fully in rather than fading up.
             engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
@@ -195,11 +213,39 @@ impl Chain {
         self.slots.iter().map(|slot| slot.sidechain)
     }
 
+    /// Every output of this chain's plugins that has to be rendered for the
+    /// chain's own sake, which is one a slot is pointed at.
+    ///
+    /// The main output is not among them: a plugin renders that into the block
+    /// it was handed, so a chain reading it needs nowhere to put it.
+    #[inline]
+    pub(crate) fn chain_outputs(
+        &self,
+        host: ChainHost,
+    ) -> impl Iterator<Item = (ChainHost, PluginId, u8)> + '_ {
+        self.slots
+            .iter()
+            .filter(|slot| slot.output as usize != dsp::OUTPUT_MAIN)
+            .map(move |slot| (host, slot.id, slot.output))
+    }
+
+    /// Every output of this chain's plugins that is delivered to a port.
+    #[inline]
+    pub(crate) fn tap_routes(&self, host: ChainHost) -> impl Iterator<Item = TapRoute> + '_ {
+        self.slots.iter().flat_map(move |slot| {
+            slot.taps
+                .iter()
+                .map(move |tap| TapRoute::new(host, slot.id, tap.output, tap.port, tap.channels))
+        })
+    }
+
     /// Run every engaged plugin over `audio`, in order.
     pub(crate) fn process(
         &mut self,
+        host: ChainHost,
         audio: &mut Blocks<'_>,
         sidechains: &Sidechains,
+        taps: &mut Taps,
         ctx: &Ctx,
         bypass: &mut Bypass,
         spectrum: &SpectrumConfig,
@@ -225,11 +271,15 @@ impl Chain {
                 bypass.capture(audio);
             }
 
-            // Where a slot's taps go is a property of the slot rather than of
+            // Where a slot's outputs go is a property of the slot rather than of
             // the host, so it is resolved here, the one place that knows which
-            // plugin this is. Nothing patches one yet, so every slot currently
-            // renders its main output and nothing else.
-            let mut outs = Outs::default();
+            // plugin this is. A mixer with nothing tapped and no chain pointed
+            // anywhere but at a main output never looks.
+            let mut outs = if taps.is_empty() {
+                Outs::default()
+            } else {
+                taps.outs(host, slot.id, audio.channels(), ctx.frames)
+            };
 
             // Where a slot's detector reads is likewise the slot's own, and is
             // resolved per cycle. `None` here means the slot is not keyed at
@@ -244,7 +294,73 @@ impl Chain {
             slot.plugin
                 .process(audio, &aux, &mut outs, ctx, &mut levels);
 
+            // A direct out of the main output is the one tap the plugin does not
+            // render: it produced that signal into the block it was handed,
+            // because that is what processing in place means. Copied out here
+            // rather than every plugin learning to write it twice, and taken
+            // before the chain is repointed below, so that "output 0" means the
+            // plugin's main output whatever the chain happens to carry.
+            if let Some(main) = outs.get_mut(dsp::OUTPUT_MAIN) {
+                for channel in 0..main.channels() {
+                    let Some(from) = audio.get(channel) else {
+                        continue;
+                    };
+
+                    let Some(to) = main.get_mut(channel) else {
+                        continue;
+                    };
+
+                    let len = to.len().min(from.len());
+                    to[..len].copy_from_slice(&from[..len]);
+                }
+            }
+
+            // The chain carries on with whichever output this slot is pointed
+            // at. Copied over the block rather than swapped for it, because the
+            // block is the host's own storage — a port's channel accumulators, a
+            // bus's scratch — and the next slot, the fader and everything after
+            // them read it there.
+            //
+            // Taken before the ramp below, so that a slot on its way out of
+            // circuit crossfades from what it was handed to what it produced,
+            // exactly as one carrying its main output does.
+            if slot.output as usize != dsp::OUTPUT_MAIN
+                && let Some(source) = outs.get(slot.output as usize)
+            {
+                for channel in 0..audio.channels() {
+                    let Some(from) = source.get(channel) else {
+                        continue;
+                    };
+
+                    let Some(to) = audio.get_mut(channel) else {
+                        continue;
+                    };
+
+                    let len = to.len().min(from.len());
+                    to[..len].copy_from_slice(&from[..len]);
+                }
+            }
+
+            // A tap follows the plugin into and out of circuit. A bypassed slot
+            // is not run at all, so its taps are simply not rendered and deliver
+            // nothing; one part-way out is producing part of a signal, and a
+            // send that stayed at full level while the plugin feeding it faded
+            // away would be the step the crossfade exists to avoid.
             if crossfading {
+                for output in 0..dsp::MAX_OUTPUTS {
+                    let Some(blocks) = outs.get_mut(output) else {
+                        continue;
+                    };
+
+                    for channel in 0..blocks.channels() {
+                        let Some(block) = blocks.get_mut(channel) else {
+                            continue;
+                        };
+
+                        math::scale_ramp(block, start, end);
+                    }
+                }
+
                 bypass.blend(audio, start, end);
             }
 
@@ -257,6 +373,13 @@ impl Chain {
             // Read after the crossfade rather than before, so a plugin on its way
             // out is analysed at the level it is actually contributing. Its bank
             // is fed the finished block in place, so nothing is copied.
+            //
+            // A plugin with several outputs is analysed at the one the chain is
+            // carrying on with, for the same reason: what a slot's analyzer says
+            // is what that slot handed the rest of the strip. A reverb switched
+            // to its wet output shows the reverberation, because that is now what
+            // it is contributing — the picture follows the routing rather than
+            // reporting a signal the strip no longer sees.
             if let Some(tap) = &mut slot.spectrum {
                 for channel in 0..audio.channels() {
                     let Some(block) = audio.get(channel) else {
@@ -317,6 +440,8 @@ impl Chain {
                     want.kind,
                     want.enabled,
                     want.sidechain,
+                    want.output,
+                    want.taps.clone(),
                     want.settings.clone(),
                     want.levels.clone(),
                     want.spectrum.clone(),
@@ -334,6 +459,9 @@ impl Chain {
 
             slot.enabled = want.enabled;
             slot.sidechain = want.sidechain;
+            slot.output = want.output;
+            slot.taps.clear();
+            slot.taps.extend_from_slice(&want.taps);
             slot.engaged
                 .set_target(if want.enabled { 1.0 } else { 0.0 });
             if slot.settings != want.settings {
@@ -366,6 +494,8 @@ struct Wanted {
     kind: PluginKind,
     enabled: bool,
     sidechain: Sidechain,
+    output: u8,
+    taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, ConfigValue>,
     levels: Arc<AtomicPluginLevels>,
     spectrum: Arc<AtomicSpectrum>,
@@ -394,6 +524,23 @@ impl Inserts {
             .chain(self.post.sidechain_sources())
     }
 
+    /// Every output either chain has to have rendered for its own sake.
+    #[inline]
+    pub(crate) fn chain_outputs(
+        &self,
+        host: ChainHost,
+    ) -> impl Iterator<Item = (ChainHost, PluginId, u8)> + '_ {
+        self.pre
+            .chain_outputs(host)
+            .chain(self.post.chain_outputs(host))
+    }
+
+    /// Every output either chain delivers to a port.
+    #[inline]
+    pub(crate) fn tap_routes(&self, host: ChainHost) -> impl Iterator<Item = TapRoute> + '_ {
+        self.pre.tap_routes(host).chain(self.post.tap_routes(host))
+    }
+
     /// Apply one setting delta to whichever insertion contains the plugin.
     pub(crate) fn set_setting(
         &mut self,
@@ -419,6 +566,8 @@ impl Inserts {
                     kind: p.kind,
                     enabled: p.enabled,
                     sidechain: p.sidechain,
+                    output: p.output,
+                    taps: p.taps.clone(),
                     settings: p
                         .settings()
                         .map(|(key, value)| (key.clone(), value.clone()))
@@ -479,6 +628,8 @@ mod tests {
             PluginKind::Eq,
             true,
             Sidechain::NONE,
+            dsp::OUTPUT_MAIN as u8,
+            Vec::new(),
             BTreeMap::new(),
             AtomicPluginLevels::shared(),
             AtomicSpectrum::shared(),

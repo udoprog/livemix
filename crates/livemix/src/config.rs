@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, Rule,
-    SessionId, Sidechain, Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
+    Rule, SessionId, Sidechain, Style,
 };
 
 use crate::shared;
@@ -432,6 +432,11 @@ pub(crate) struct Plugin {
     /// Where its detector reads instead of its own input, or
     /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
+    /// Which of its outputs carries on down the chain. `0`, the main output, is
+    /// the ordinary case.
+    pub(crate) output: u8,
+    /// Every output of it that is delivered to a port. Usually empty.
+    pub(crate) taps: Vec<PluginTap>,
 }
 
 impl Plugin {
@@ -445,6 +450,8 @@ impl Plugin {
             self.enabled,
             self.settings.clone(),
             self.sidechain,
+            self.output,
+            self.taps.clone(),
         )
     }
 }

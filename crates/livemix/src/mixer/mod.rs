@@ -1,10 +1,10 @@
 //! The mixer core: the realtime processing path.
 //!
 //! Everything here runs inside one graph cycle, which is strictly linear:
-//! `read_inputs` -> `acquire_outputs` -> `mix_buses` -> `write_outputs`. No
-//! allocation happens on this path; every buffer is provisioned to the
-//! advertised quantum limit on the control plane, and cycle-local metadata
-//! comes from a bump arena that is reset per cycle.
+//! `read_inputs` -> `acquire_outputs` -> `mix_buses` -> `deliver_taps` ->
+//! `write_outputs`. No allocation happens on this path; every buffer is
+//! provisioned to the advertised quantum limit on the control plane, and
+//! cycle-local metadata comes from a bump arena that is reset per cycle.
 //!
 //! Nothing here knows about PipeWire. Audio reaches the mixer through
 //! [`Transport`], which [`crate::audio_backend`] implements over a PipeWire
@@ -23,6 +23,7 @@ mod processor;
 mod sidechain;
 mod solo;
 mod strip;
+mod tap;
 // The rig offers more than any one caller uses: tests reach for the counters and
 // the controls, benchmarks only for the topology builder.
 #[cfg(any(test, feature = "bench"))]
@@ -58,6 +59,7 @@ pub(crate) use self::processor::Processor;
 pub(crate) use self::sidechain::Sidechains;
 pub(crate) use self::solo::SoloBus;
 pub(crate) use self::strip::{Analysis, Balance, Dynamics, Polarity, SpectrumTap, Trim};
+pub(crate) use self::tap::{TapRoute, Taps};
 pub(crate) use self::transport::{
     Acquire, Acquired, Clock, Deliveries, Delivery, Format, PortIndex, Transport,
 };

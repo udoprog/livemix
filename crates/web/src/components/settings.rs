@@ -19,13 +19,14 @@
 //! startup settings can change just as readily, so what was asked for and what
 //! is true are not the same thing until the platform has agreed.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::UnwrapThrowExt;
-use web_sys::HtmlInputElement;
+use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
@@ -36,7 +37,7 @@ use crate::components::mix_view::MixView;
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
-use crate::ui::{Help, WidthWatch};
+use crate::ui::{Conflict, Help, Mistake, WidthWatch};
 
 /// Which page of the settings window is showing.
 ///
@@ -138,6 +139,31 @@ fn scope_of(session: bool) -> api::ConfigScope {
     }
 }
 
+/// The shortest and tallest a payload's block is drawn at. Short enough that an
+/// expanded row does not take the page over, tall enough that expanding one is
+/// worth doing.
+const MIN_AREA_ROWS: usize = 4;
+const MAX_AREA_ROWS: usize = 24;
+
+/// A stored payload laid out to be read.
+///
+/// What will not parse is handed back unchanged: it is a draft part-way through
+/// being typed, and replacing what somebody is writing with an error message is
+/// not an improvement on showing them what they wrote.
+fn pretty(payload: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return payload.to_owned();
+    };
+
+    serde_json::to_string_pretty(&value).unwrap_or_else(|_| payload.to_owned())
+}
+
+/// How tall the block holding `value` is drawn: enough for what is in it,
+/// within what one row may take of the page.
+fn area_rows(value: &str) -> usize {
+    value.lines().count().clamp(MIN_AREA_ROWS, MAX_AREA_ROWS)
+}
+
 /// How narrow the window has to get before the rail goes on top. A page here is
 /// paragraphs of explanation, and what is left of one squeezed in beside a rail
 /// cannot be read at all — which is worse than a row of tabs costing the page a
@@ -188,12 +214,38 @@ pub(crate) enum Msg {
     /// are not each sent and dropped. The flag is which scope, since the two
     /// keyspaces are only disjoint by convention.
     RawEdit(bool, api::ConfigKey, String),
-    /// Write the draft.
-    RawCommit(bool, api::ConfigKey),
-    /// Give the draft up and show what is stored.
+    /// Write the draft. Asked for by a press and by nothing else; see
+    /// [`Settings::raw_row`].
+    RawSave(bool, api::ConfigKey),
+    /// Give the draft up and show what is stored. Also how a conflict is
+    /// resolved in favour of the other browser: what it wrote is what the row
+    /// goes back to showing.
     RawRevert(bool, api::ConfigKey),
+    /// Resolve a conflict the other way: keep what is being typed, against the
+    /// value that arrived under it. Nothing is written — the draft is simply no
+    /// longer in conflict, so it can be saved.
+    RawOverride(bool, api::ConfigKey),
+    /// Show a payload as a pretty-printed block rather than as one line, or put
+    /// it back.
+    RawExpand(bool, api::ConfigKey),
     /// Forget the setting entirely.
     RawRemove(bool, api::ConfigKey),
+}
+
+/// A stored payload part-way through being typed.
+///
+/// It carries what it was started *from* as well as what is in the field, which
+/// is the whole of how a conflict is noticed: the raw page is the one surface
+/// where two browsers edit the same text, and everywhere else in livemix an
+/// edit is a control whose last mover wins. Here the last mover would silently
+/// throw away a payload somebody was part-way through writing, so the two
+/// answers are put side by side and somebody says which wins.
+struct Draft {
+    /// What is in the field.
+    text: String,
+    /// What was stored when the first character was typed. A payload that no
+    /// longer matches this is one somebody else wrote in the meantime.
+    base: String,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -223,6 +275,13 @@ pub(crate) struct Settings {
     _clock: Listener<()>,
     _autostart: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
+    /// The raw page draws every stored payload, and it is the one surface that
+    /// has to see a value move *underneath* an edit — that is what a conflict
+    /// is, and without this the row would go on showing a payload that is no
+    /// longer there and save over it without a word.
+    _config: Listener<crate::state::Change<api::ConfigKey>>,
+    /// The same page lists every effect's stored parameters.
+    _plugins: Listener<crate::state::Change<api::ChainHost>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     /// What the mixer is showing. Read from context rather than passed down,
@@ -252,7 +311,14 @@ pub(crate) struct Settings {
     /// setting. A row with no draft shows what is stored, so a change arriving
     /// from another browser is seen — except on the one row being worked on,
     /// which is the one place it must not be.
-    raw: BTreeMap<(bool, api::ConfigKey), String>,
+    raw: BTreeMap<(bool, api::ConfigKey), Draft>,
+    /// The rows showing their payload as a pretty-printed block.
+    ///
+    /// Kept here rather than in the row, because a row is a function of the
+    /// model and this is a fact about how it is being *looked at* — and because
+    /// a stored payload is a single line of JSON that is nearly always wider
+    /// than the field it is in.
+    expanded: BTreeSet<(bool, api::ConfigKey)>,
 }
 
 impl Component for Settings {
@@ -270,6 +336,8 @@ impl Component for Settings {
         // The solo page lists which output ports are monitors, so it follows
         // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));
+        let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -287,6 +355,8 @@ impl Component for Settings {
             _clock,
             _autostart,
             _ports,
+            _config,
+            _plugins,
             l10n,
             _l10n_handle,
             view,
@@ -297,6 +367,7 @@ impl Component for Settings {
             width: WidthWatch::new(),
             narrow: false,
             raw: BTreeMap::new(),
+            expanded: BTreeSet::new(),
         }
     }
 
@@ -439,39 +510,92 @@ impl Component for Settings {
                 props.onresetlayout.emit(());
                 false
             }
-            Msg::RawEdit(session, key, value) => {
-                self.raw.insert((session, key), value);
-                // Uncontrolled while it is being typed in, exactly as the name
-                // field in the session window is: a render here re-asserts
-                // `value` on an input somebody has their caret in, which moves
-                // the caret — and undoes anything that set the field's text
-                // without this having heard about it.
-                false
+            Msg::RawEdit(session, key, text) => {
+                let base = self.stored_payload(session, key).unwrap_or_default();
+
+                match self.raw.entry((session, key)) {
+                    // What the draft was started from is captured once, at the
+                    // first character. Re-reading it on every keystroke would be
+                    // reading the value a conflict is measured against *after*
+                    // the conflict arrived, which is a conflict nothing can ever
+                    // notice.
+                    Entry::Vacant(e) => {
+                        e.insert(Draft { text, base });
+                    }
+                    Entry::Occupied(e) => e.into_mut().text = text,
+                }
+
+                // Rendered, so that the marks beside the field and the state of
+                // the save button answer the keystroke that made them true
+                // rather than whatever renders next — which, on a page nothing
+                // else is moving, may be nothing at all.
+                //
+                // Safe because the value about to be rendered *is* what the
+                // field holds: Yew refreshes an input's value from the DOM
+                // before writing it and skips the write when the two agree, so
+                // there is nothing to put the caret back to the end of. Render
+                // some other string and that stops being true.
+                true
             }
             // Written the way every page beside this one writes: through
             // `set_config`, which applies it here, announces it and sends it.
             // The draft goes at the same moment, so the row goes back to
             // showing what is stored — which is now this.
-            Msg::RawCommit(session, key) => {
-                let Some(payload) = self.raw.remove(&(session, key)) else {
+            Msg::RawSave(session, key) => {
+                let Some(draft) = self.raw.get(&(session, key)) else {
                     return false;
                 };
 
-                // A payload that is not JSON is dropped by the server without a
-                // word, so it is refused here where there is somewhere to say
-                // so. The draft is kept: it is what somebody is in the middle
-                // of typing, and taking it away is losing their work.
-                if serde_json::from_str::<serde_json::Value>(&payload).is_err() {
-                    self.raw.insert((session, key), payload);
-                    return true;
+                // Neither refusal is reported from here: both are already on the
+                // row, as the mark that says why the button is disabled. This is
+                // what makes the mark the only explanation there is, rather than
+                // one of two that can disagree.
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&draft.text) else {
+                    return false;
+                };
+
+                if self.raw_conflict(session, key, draft) {
+                    return false;
                 }
 
+                // Re-serialized rather than stored as typed, so that what is
+                // kept is the payload and not the whitespace around it — the
+                // pretty-printed block below is a way of *reading* one, and a
+                // row rewritten by having been looked at would be the raw page
+                // costing bytes to open.
+                let Ok(payload) = serde_json::to_string(&value) else {
+                    return false;
+                };
+
+                self.raw.remove(&(session, key));
                 self.global.set_config(key, payload, scope_of(session));
                 true
             }
             Msg::RawRevert(session, key) => self.raw.remove(&(session, key)).is_some(),
+            // The other answer to the same question. Only the base moves: what
+            // is in the field is what somebody typed and is not this window's to
+            // rewrite, and with the base caught up there is nothing left in the
+            // way of saving it.
+            Msg::RawOverride(session, key) => {
+                let base = self.stored_payload(session, key).unwrap_or_default();
+
+                let Some(draft) = self.raw.get_mut(&(session, key)) else {
+                    return false;
+                };
+
+                draft.base = base;
+                true
+            }
+            Msg::RawExpand(session, key) => {
+                if !self.expanded.remove(&(session, key)) {
+                    self.expanded.insert((session, key));
+                }
+
+                true
+            }
             Msg::RawRemove(session, key) => {
                 self.raw.remove(&(session, key));
+                self.expanded.remove(&(session, key));
                 self.global.remove_config(key, scope_of(session));
                 true
             }
@@ -942,44 +1066,57 @@ impl Settings {
 
     /// Every setting as it is actually stored, and editable there.
     ///
-    /// The two scopes are kept apart, because which one a key is in decides who
-    /// sees a change: a machine setting reaches everyone connected, a session
-    /// setting only the browsers looking through this session. They are two
-    /// tables and two writes, and a page that ran them together would be hiding
-    /// the one thing somebody editing by hand has to know.
-    ///
     /// A `data-table` like the inspector's, for the same reason: this is a list
-    /// of names against values, read down.
+    /// of names against values, read down. It spans the form rather than sitting
+    /// in the control column, because there is nothing in the label column to
+    /// line up with — a page of two columns whose first is empty is a payload
+    /// squeezed into half the width of the window it was given.
     fn raw_page(&self, ctx: &Context<Self>) -> Html {
-        let session = self.global.sessions_ordered();
+        let sessions = self.global.sessions_ordered();
 
-        let name = session
+        let name = sessions
             .iter()
             .find(|s| s.id == ctx.props().session)
             .map(|s| s.name.clone())
             .unwrap_or_default();
 
+        let global = self.l10n.text("raw-scope-global");
+        let session = self.l10n.msg("raw-scope-session", &args([("name", name)]));
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("raw-hint")}</span>
 
-                <header class="raw-scope">
-                    <h3>{self.l10n.text("raw-scope-global")}</h3>
-                    <span class="form-hint">{self.l10n.text("raw-global-hint")}</span>
-                </header>
-                {self.raw_table(ctx, api::ConfigScope::Global)}
-
-                <header class="raw-scope">
-                    <h3>{self.l10n.msg("raw-scope-session", &args([("name", name)]))}</h3>
-                    <span class="form-hint">{self.l10n.text("raw-session-hint")}</span>
-                </header>
-                {self.raw_table(ctx, api::ConfigScope::Session)}
+                <div class="data-table actionable form-wide" data-test="raw-table">
+                    {self.raw_scope(ctx, api::ConfigScope::Global, global, "raw-global-hint")}
+                    {self.raw_scope(ctx, api::ConfigScope::Session, session, "raw-session-hint")}
+                    {self.raw_plugins()}
+                </div>
             </div>
         }
     }
 
-    /// One scope's rows.
-    fn raw_table(&self, ctx: &Context<Self>, scope: api::ConfigScope) -> Html {
+    /// One scope: what it is called, who a change to it reaches, and its rows.
+    ///
+    /// The two scopes are kept apart, because which one a key is in decides who
+    /// sees a change: a machine setting reaches everyone connected, a session
+    /// setting only the browsers looking through this session. That is a heading
+    /// over a group of rows and not a table each, though — one table is one grid,
+    /// so every key on the page is in one column and every payload starts at the
+    /// same place, where two grids side by side agree about neither and the rows
+    /// can no longer be read straight down.
+    ///
+    /// Who a change reaches is a `Help` beside the name rather than a sentence
+    /// under it, like every other explanation on these pages: a paragraph set
+    /// between two groups of rows is what pushes the rows themselves apart, and
+    /// it is read once and skipped over ever after.
+    fn raw_scope(
+        &self,
+        ctx: &Context<Self>,
+        scope: api::ConfigScope,
+        name: String,
+        hint: &str,
+    ) -> Html {
         let stored = match scope {
             api::ConfigScope::Global => self.global.configs(),
             api::ConfigScope::Session => self.global.session_configs(),
@@ -987,29 +1124,64 @@ impl Settings {
 
         let stored = stored.borrow();
 
-        if stored.is_empty() {
-            return html! { <p class="form-hint">{self.l10n.text("raw-empty")}</p> };
-        }
-
         let rows = stored
             .iter()
             .map(|(&key, payload)| self.raw_row(ctx, scope, key, payload));
 
         html! {
-            <div class="data-table actionable" data-test="raw-table">
-                { for rows }
-            </div>
+            <>
+                <span class="data-heading">
+                    {name}
+                    <Help text={self.l10n.text(hint)} />
+                </span>
+
+                if stored.is_empty() {
+                    <span class="data-empty">{self.l10n.text("raw-empty")}</span>
+                } else {
+                    { for rows }
+                }
+            </>
         }
     }
 
-    /// One stored setting: what it is keyed by, what is kept against it, and the
-    /// three things that can be done about it.
+    /// What is stored under one key right now, whatever is being typed over it.
+    fn stored_payload(&self, session: bool, key: api::ConfigKey) -> Option<String> {
+        let stored = if session {
+            self.global.session_configs()
+        } else {
+            self.global.configs()
+        };
+
+        let stored = stored.borrow();
+        stored.get(&key).cloned()
+    }
+
+    /// Whether what is stored has moved since this draft was started.
+    ///
+    /// The comparison is against the payload the draft *began* from rather than
+    /// against the draft itself: what matters is not that the two texts differ —
+    /// of course they do, somebody is typing — but that the value being typed
+    /// over is no longer the one that was on screen when they started.
+    fn raw_conflict(&self, session: bool, key: api::ConfigKey, draft: &Draft) -> bool {
+        self.stored_payload(session, key).unwrap_or_default() != draft.base
+    }
+
+    /// One stored setting: what it is keyed by, what is kept against it, and
+    /// what can be done about it.
     ///
     /// What is in the field is the *draft* where one is being typed and the
     /// stored payload otherwise. Typing does not write: a payload is edited a
     /// character at a time and most of the intermediate states are not JSON at
     /// all, so a write per keystroke would be a stream of values the server
-    /// drops, ending in one it keeps. Save is what writes.
+    /// drops, ending in one it keeps.
+    ///
+    /// **Saving is a press, and nothing else is.** It was Enter and leaving the
+    /// field, the way every other text field in the application commits — which
+    /// is right for a name and wrong for this: a payload is read and thought
+    /// about before it is stored, and a field you can lose an arrangement out of
+    /// by tabbing past it is one nobody can use to look at what is there. The
+    /// two marks beside the field are the two reasons the press does nothing,
+    /// said where the press is rather than after it.
     fn raw_row(
         &self,
         ctx: &Context<Self>,
@@ -1017,67 +1189,238 @@ impl Settings {
         key: api::ConfigKey,
         payload: &str,
     ) -> Html {
+        let link = ctx.link();
         let session = matches!(scope, api::ConfigScope::Session);
-        let draft = self.raw.get(&(session, key));
-        let value = draft.map(String::as_str).unwrap_or(payload);
+        let id = (session, key);
+        let draft = self.raw.get(&id);
+        let expanded = self.expanded.contains(&id);
+
+        // A payload is stored as one line, which is how it should be stored and
+        // not how it can be read. Expanding is therefore a way of *looking* at
+        // one: what is shown is laid out, and what is saved is compact again.
+        let value = match draft {
+            Some(draft) => draft.text.clone(),
+            None if expanded => pretty(payload),
+            None => payload.to_owned(),
+        };
 
         // Refused before it is sent rather than after. The server drops a
         // payload that is not JSON without saying so, so the row would simply
         // stay as it was — a field that quietly forgets what was typed into it.
-        // A draft that is still here after a commit is one that was refused,
-        // and this is what says so.
-        let valid = serde_json::from_str::<serde_json::Value>(value).is_ok();
+        let valid = serde_json::from_str::<serde_json::Value>(&value).is_ok();
+        let conflict = draft.is_some_and(|draft| self.raw_conflict(session, key, draft));
+        let savable = draft.is_some() && valid && !conflict;
 
-        let oninput = ctx.link().callback(move |e: InputEvent| {
+        let oninput = link.callback(move |e: InputEvent| {
             let input = e.target_unchecked_into::<HtmlInputElement>();
             Msg::RawEdit(session, key, input.value())
         });
 
-        // The same two keys every field in the application commits and abandons
-        // with, and the same blur.
-        let onblur = ctx
-            .link()
-            .callback(move |_: FocusEvent| Msg::RawCommit(session, key));
+        let onarea = link.callback(move |e: InputEvent| {
+            let area = e.target_unchecked_into::<HtmlTextAreaElement>();
+            Msg::RawEdit(session, key, area.value())
+        });
 
-        let onkeydown = ctx
-            .link()
-            .batch_callback(move |e: KeyboardEvent| match e.key().as_str() {
-                "Enter" => Some(Msg::RawCommit(session, key)),
-                "Escape" => Some(Msg::RawRevert(session, key)),
-                _ => None,
-            });
+        // Escape still abandons, as it does in every field in the application.
+        // Enter no longer stores: it is a character in a payload that is now
+        // sometimes several lines, and storing is a press.
+        let onkeydown = link.batch_callback(move |e: KeyboardEvent| {
+            (e.key() == "Escape").then_some(Msg::RawRevert(session, key))
+        });
+
+        let rows = area_rows(&value).to_string();
 
         html! {
             <div class="data-row" key={key.to_string()}>
                 <div class="data-key" data-test="raw-key">{key.to_string()}</div>
-                <div class="data-value">
-                    <input
-                        type="text"
-                        class={classes!("data-input", (!valid).then_some("invalid"))}
-                        data-test="raw-value"
-                        title={(!valid).then(|| self.l10n.text("raw-invalid"))}
-                        value={value.to_owned()}
-                        {oninput}
-                        {onblur}
-                        {onkeydown}
-                    />
+                <div class="data-value data-edit">
+                    if expanded {
+                        <textarea
+                            class={classes!("data-input", "data-area", (!valid).then_some("invalid"))}
+                            data-test="raw-value"
+                            rows={rows}
+                            value={value}
+                            oninput={onarea}
+                            onkeydown={onkeydown}
+                        />
+                    } else {
+                        <input
+                            type="text"
+                            class={classes!("data-input", (!valid).then_some("invalid"))}
+                            data-test="raw-value"
+                            value={value}
+                            oninput={oninput}
+                            onkeydown={onkeydown}
+                        />
+                    }
+
+                    if !valid {
+                        <Mistake text={self.l10n.text("raw-invalid")} />
+                    }
+
+                    if conflict {
+                        <Conflict text={self.l10n.text("raw-conflict")} />
+                    }
                 </div>
-                // One action, which is what this column holds: forget the
-                // setting. Storing one is Enter or leaving the field, the way
-                // every other text field in the application commits — a button
-                // for it would be a column that changes under the hand while
-                // being typed in, and it is exactly the render that does that
-                // which cannot happen here. See `Msg::RawEdit`.
-                <button
-                    type="button"
-                    class="data-action"
-                    data-test="raw-remove"
-                    title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
-                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::RawRemove(session, key))}
-                >
-                    <span class="icon trash" />
-                </button>
+
+                // More than one thing can be done to a row, so the column holds
+                // a run of them rather than one button: the grid gives this
+                // column what it needs and every row's buttons line up whether
+                // or not a row is offering all of them.
+                <div class="data-actions">
+                    <button
+                        type="button"
+                        class="data-action"
+                        data-test="raw-expand"
+                        title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
+                        onclick={link.callback(move |_: MouseEvent| Msg::RawExpand(session, key))}
+                    >
+                        <span class={classes!(
+                            "icon",
+                            if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }
+                        )} />
+                    </button>
+
+                    // Both answers to a conflict, side by side, because there is
+                    // no default one: taking theirs loses what was typed and
+                    // keeping ours loses what they wrote, and only the person
+                    // looking at both knows which of those is the mistake.
+                    if conflict {
+                        <button
+                            type="button"
+                            class="data-action"
+                            data-test="raw-accept"
+                            title={self.l10n.text("raw-accept-hint")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::RawRevert(session, key))}
+                        >
+                            <span class="icon arrow-down-tray" />
+                        </button>
+
+                        <button
+                            type="button"
+                            class="data-action"
+                            data-test="raw-override"
+                            title={self.l10n.text("raw-override-hint")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::RawOverride(session, key))}
+                        >
+                            <span class="icon arrow-up-tray" />
+                        </button>
+                    }
+
+                    // Shown even when it cannot be pressed, rather than
+                    // withheld: a row being edited has somewhere the change is
+                    // going, and a button that has gone is one you look for.
+                    <button
+                        type="button"
+                        class="data-action data-action-primary"
+                        data-test="raw-save"
+                        disabled={!savable}
+                        title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
+                        onclick={link.callback(move |_: MouseEvent| Msg::RawSave(session, key))}
+                    >
+                        <span class="icon check" />
+                    </button>
+
+                    <button
+                        type="button"
+                        class="data-action"
+                        data-test="raw-remove"
+                        title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
+                        onclick={link.callback(move |_: MouseEvent| Msg::RawRemove(session, key))}
+                    >
+                        <span class="icon trash" />
+                    </button>
+                </div>
             </div>
+        }
+    }
+
+    /// Every effect's stored parameters.
+    ///
+    /// Read rather than written, unlike everything above it, and that is the
+    /// one line this page does not cross: a parameter is stored against a
+    /// descriptor that says what it means, what it may be and how it is
+    /// normalized, and the only thing that knows all three is the control in the
+    /// effects window. What this answers is the question the rest of the page
+    /// answers — what is *actually* stored — for the part of the model that is
+    /// not a JSON row. A parameter nobody has touched is simply not here: the
+    /// server stores what was changed, and the descriptor's default is the rest.
+    fn raw_plugins(&self) -> Html {
+        let plugins = self.global.plugins();
+        let plugins = plugins.borrow();
+
+        let mut rows = Vec::new();
+
+        for (host, chain) in plugins.all() {
+            let (token, name) = self.raw_host(host);
+
+            for plugin in chain {
+                rows.push(html! {
+                    <span class="data-subheading" key={format!("{token}:{}", plugin.id)}>
+                        {self.l10n.msg(
+                            "raw-plugin",
+                            &args([
+                                ("kind", plugin.kind.label().to_owned()),
+                                ("host", name.clone()),
+                                ("id", plugin.id.to_string()),
+                            ]),
+                        )}
+                    </span>
+                });
+
+                for (key, value) in &plugin.settings {
+                    rows.push(html! {
+                        <div class="data-row" key={format!("{token}:{}:{key}", plugin.id)}>
+                            <div class="data-key" data-test="raw-plugin-key">{key.clone()}</div>
+                            <div class="data-value" data-test="raw-plugin-value">
+                                {value.to_string()}
+                            </div>
+                        </div>
+                    });
+                }
+            }
+        }
+
+        html! {
+            <>
+                <span class="data-heading">
+                    {self.l10n.text("raw-effects")}
+                    <Help text={self.l10n.text("raw-effects-hint")} />
+                </span>
+
+                if rows.is_empty() {
+                    <span class="data-empty">{self.l10n.text("raw-effects-empty")}</span>
+                } else {
+                    { for rows }
+                }
+            </>
+        }
+    }
+
+    /// A chain host as a key to draw rows against, and as a name to head them
+    /// with. The name is the strip's own, since a payload is being read by
+    /// somebody looking at that strip; the token is the identifiers, since two
+    /// strips may be called the same thing.
+    fn raw_host(&self, host: api::ChainHost) -> (String, String) {
+        match host {
+            api::ChainHost::Port { id } => {
+                let ports = self.global.ports().borrow();
+                let name = ports
+                    .get(&id)
+                    .map(|port| port.name.clone())
+                    .unwrap_or_else(|| id.to_string());
+
+                (format!("port:{id}"), name)
+            }
+            api::ChainHost::Bus { id } => {
+                let buses = self.global.buses().borrow();
+                let name = buses
+                    .get(&id)
+                    .map(|bus| bus.name.clone())
+                    .unwrap_or_else(|| id.to_string());
+
+                (format!("bus:{id}"), name)
+            }
         }
     }
 

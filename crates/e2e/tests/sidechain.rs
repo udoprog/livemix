@@ -13,12 +13,15 @@ use e2e::prelude::*;
 /// surface is unlocked.
 const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
+const ADD_OUTPUT: &str = "[data-test='add-output']";
 
 /// Every input port strip, and the FX button each carries.
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 
-/// The window a strip's FX button opens.
+/// One effect's own window, which a press on a slot opens. Not what a strip's
+/// FX button opens — that is the rail, and the two are separate windows so that
+/// a chain nobody is reading is not taking a column beside the controls.
 const EDITOR: &str = "[data-test='plugin-editor']";
 
 /// Adding a builtin is three presses: Add, which shows the chain where an
@@ -30,9 +33,22 @@ const ADD: &str = "[data-test='plugin-add']";
 /// The gaps, once Add has revealed them. `.adding` is the chain's own class for
 /// being in add mode, which is what tells a revealed gap from a resting one.
 const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
-const PICK_COMPRESSOR: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
-const PICK_EQ: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
-const COMPRESSOR_SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
+
+/// The kinds these tests reach for, as the stable strings a slot and a menu
+/// entry are both marked with. One name each rather than a selector each: what
+/// is pressed to *add* an effect and what is pressed to *open* it are two
+/// elements now, and they would otherwise be two constants agreeing by hand.
+const COMPRESSOR: &str = "builtin:compressor";
+const EQ: &str = "builtin:eq";
+const REVERB: &str = "builtin:reverb";
+
+fn pick(kind: &str) -> String {
+    format!("[data-test='plugin-pick'][data-kind='{kind}']")
+}
+
+fn slot(kind: &str) -> String {
+    format!("[data-test='plugin-slot'][data-kind='{kind}']")
+}
 
 /// The press that opens the link, the sources it offers, and the points on a
 /// source a key can be taken from.
@@ -49,16 +65,42 @@ const SIDECHAIN_ON: &str = "[data-test='sidechain-cell'] .link-toggle.on";
 const SIDECHAIN_OFF: &str = "[data-test='sidechain-cell'] .link-toggle.off";
 const SIDECHAIN_DETAIL: &str = "[data-test='sidechain-detail']";
 
+/// The other grid in that window: one row per plugin output, one column per
+/// output port. Free toggles rather than one-hot, because an output is a source
+/// like any other and may feed as many destinations as it is pointed at.
+const TAP_ROW: &str = "[data-test='sidechain-row']";
+const TAP_ON: &str = "[data-test='sidechain-tap-cell'] .link-toggle.on";
+const TAP_OFF: &str = "[data-test='sidechain-tap-cell'] .link-toggle.off";
+const TAP_DETAIL: &str = "[data-test='sidechain-tap-detail']";
+
+/// The control in the effects window that says which output the rest of the
+/// strip reads.
+const PLUGIN_OUTPUT: &str = "[data-test='plugin-output']";
+
 /// Make `count` input ports, leaving the surface locked again afterwards.
 ///
 /// Ports are livemix's to name, so they come back `input1`, `input2`, and so on
 /// in the order they were asked for.
 async fn add_inputs(driver: &mut TestDriver, count: usize) -> Result<()> {
+    add_ports(driver, count, 0).await
+}
+
+/// Make `inputs` input ports and `outputs` output ports, leaving the surface
+/// locked again afterwards.
+///
+/// Ports are livemix's to name, so they come back `input1`, `output1`, and so on
+/// in the order they were asked for.
+async fn add_ports(driver: &mut TestDriver, inputs: usize, outputs: usize) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
 
-    for n in 1..=count {
+    for n in 1..=inputs {
         driver.find_one_by(ADD_INPUT).await?.click().await?;
         driver.wait_count(PORT_STRIPS, n).await?;
+    }
+
+    for n in 1..=outputs {
+        driver.find_one_by(ADD_OUTPUT).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, inputs + n).await?;
     }
 
     driver.find_one_by(EDIT).await?.click().await?;
@@ -77,7 +119,8 @@ async fn press_effects(driver: &mut TestDriver) -> Result<()> {
 /// Put a compressor on `input1` and open the link it offers.
 async fn open_link(driver: &mut TestDriver) -> Result<()> {
     press_effects(driver).await?;
-    add_plugin(driver, PICK_COMPRESSOR).await?;
+    add_plugin(driver, COMPRESSOR).await?;
+    open_plugin(driver, COMPRESSOR).await?;
     driver.wait_count(SIDECHAIN, 1).await?;
     driver.find_one_by(SIDECHAIN).await?.click().await?;
     driver.wait_count(SOURCE, 2).await?;
@@ -93,11 +136,23 @@ async fn open_link(driver: &mut TestDriver) -> Result<()> {
 ///
 /// Each step is waited for rather than assumed: the gaps appear on the render
 /// after Add, and the menu is placed only once it has been measured.
-async fn add_plugin(driver: &mut TestDriver, pick: &str) -> Result<()> {
+async fn add_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
+    let pick = pick(kind);
     driver.find_one_by(ADD).await?.click().await?;
     driver.press_nth(GAP, 0).await?;
-    driver.wait_count(pick, 1).await?;
-    driver.find_one_by(pick).await?.click().await?;
+    driver.wait_count(&pick, 1).await?;
+    driver.find_one_by(&pick).await?.click().await?;
+    Ok(())
+}
+
+/// Open one effect's own window, which is what a press on its slot does.
+///
+/// Adding an effect no longer puts its controls on screen: the rail says where
+/// it went, and the controls are a window of their own that is asked for.
+async fn open_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
+    let slot = slot(kind);
+    driver.wait_count(&slot, 1).await?;
+    driver.find_one_by(&slot).await?.click().await?;
     Ok(())
 }
 
@@ -126,15 +181,16 @@ async fn only_a_detector_is_offered_a_sidechain() -> Result<()> {
         press_effects(driver).await?;
 
         // An equalizer has no detector, so there is nothing to key.
-        add_plugin(driver, PICK_EQ).await?;
+        add_plugin(driver, EQ).await?;
+        open_plugin(driver, EQ).await?;
         driver.wait_count(EDITOR, 1).await?;
         driver.wait_count(SIDECHAIN, 0).await?;
 
-        // A compressor does. Adding it does not select it — the editor stays on
-        // whatever is first in the chain — so the slot is pressed the way a hand
-        // would press it.
-        add_plugin(driver, PICK_COMPRESSOR).await?;
-        driver.find_one_by(COMPRESSOR_SLOT).await?.click().await?;
+        // A compressor does. Adding it opens nothing — the rail says where it
+        // went — so the slot is pressed the way a hand would press it, which is
+        // what opens its controls.
+        add_plugin(driver, COMPRESSOR).await?;
+        open_plugin(driver, COMPRESSOR).await?;
 
         driver.wait_count(SIDECHAIN, 1).await?;
         Ok(())
@@ -290,7 +346,8 @@ async fn the_matrix_makes_and_breaks_a_link() -> Result<()> {
         // A detector to key, made from the strip that owns it.
         add_inputs(driver, 2).await?;
         press_effects(driver).await?;
-        add_plugin(driver, PICK_COMPRESSOR).await?;
+        add_plugin(driver, COMPRESSOR).await?;
+        open_plugin(driver, COMPRESSOR).await?;
         driver.wait_count(SIDECHAIN, 1).await?;
 
         driver
@@ -330,6 +387,138 @@ async fn the_matrix_makes_and_breaks_a_link() -> Result<()> {
         driver
             .wait_until("the effects window to agree it is unkeyed", async || {
                 Ok(link_text(driver).await?.contains("Its own input"))
+            })
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// The tap grid delivers a plugin output to an output port, and is a grid of
+/// free toggles rather than a one-hot one.
+///
+/// That contrast is the whole of what separates the two grids in this window: a
+/// detector has one input, so its column moves; an output is a source like any
+/// other here, so it may feed as many destinations as it is pointed at. Pressing
+/// a second cell in the same row and finding the first still on is what says the
+/// difference is real rather than a heading.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_matrix_taps_a_plugin_output_into_ports() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        // A reverb, which is the plugin that has outputs worth routing: a main,
+        // a dry and a wet.
+        add_ports(driver, 1, 2).await?;
+        press_effects(driver).await?;
+        add_plugin(driver, REVERB).await?;
+        open_plugin(driver, REVERB).await?;
+        driver.wait_count(EDITOR, 1).await?;
+
+        driver
+            .find_one_by("[data-test='status-sidechains']")
+            .await?
+            .click()
+            .await?;
+
+        // Three outputs against two destinations, and nothing routed yet.
+        driver.wait_count(TAP_ROW, 3).await?;
+        driver.wait_count(TAP_OFF, 6).await?;
+        driver.wait_count(TAP_ON, 0).await?;
+        driver.wait_count(TAP_DETAIL, 0).await?;
+
+        driver.press_nth(TAP_OFF, 0).await?;
+
+        driver.wait_count(TAP_ON, 1).await?;
+        driver.wait_count(TAP_DETAIL, 1).await?;
+
+        // A second destination for the same output. A one-hot column would have
+        // moved the first tick here; this grid keeps both.
+        driver.press_nth(TAP_OFF, 0).await?;
+
+        driver.wait_count(TAP_ON, 2).await?;
+        driver.wait_count(TAP_DETAIL, 2).await?;
+
+        // And pressing one that is on breaks that tap alone.
+        driver.press_nth(TAP_ON, 0).await?;
+
+        driver.wait_count(TAP_ON, 1).await?;
+        driver.wait_count(TAP_DETAIL, 1).await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Only a plugin with more than one output is asked which one the chain carries.
+///
+/// A control offering a single choice is a question with one answer, so a
+/// compressor does not get one — the same rule that keeps the key off an
+/// equalizer, from the other end of the plugin.
+#[tokio::test]
+#[tracing::instrument]
+async fn only_a_plugin_with_several_outputs_chooses_one() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+
+        add_inputs(driver, 1).await?;
+        press_effects(driver).await?;
+
+        add_plugin(driver, COMPRESSOR).await?;
+        open_plugin(driver, COMPRESSOR).await?;
+        driver.wait_count(EDITOR, 1).await?;
+        driver.wait_count(PLUGIN_OUTPUT, 0).await?;
+
+        // A reverb has three. Its own window, opened by its own slot: the
+        // compressor's stays up beside it, and only one of the two offers a
+        // choice of output.
+        add_plugin(driver, REVERB).await?;
+        open_plugin(driver, REVERB).await?;
+
+        driver.wait_count(EDITOR, 2).await?;
+        driver.wait_count(PLUGIN_OUTPUT, 3).await?;
+
+        // The main output is what a plugin carries until it is told otherwise.
+        let main = "[data-test='plugin-output'][data-output='0']";
+        let wet = "[data-test='plugin-output'][data-output='2']";
+
+        driver
+            .wait_until("the main output to be the one chosen", async || {
+                driver.find_one_by(main).await?.pressed().await
+            })
+            .await?;
+
+        driver.find_one_by(wet).await?.click().await?;
+
+        // The server never reports a change back to the client that made it, so
+        // this is also the assertion that the local model was updated by the
+        // same press that sent the request.
+        driver
+            .wait_until("the wet output to be the one chosen", async || {
+                driver.find_one_by(wet).await?.pressed().await
+            })
+            .await?;
+
+        // And it is the server's answer, not this browser's: a reload throws
+        // away everything drawn here.
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+        press_effects(driver).await?;
+        driver
+            .find_one_by("[data-test='plugin-slot'][data-kind='builtin:reverb']")
+            .await?
+            .click()
+            .await?;
+
+        driver
+            .wait_until("the stored output to come back", async || {
+                driver.find_one_by(wet).await?.pressed().await
             })
             .await?;
 

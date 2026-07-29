@@ -44,7 +44,7 @@ mod eq;
 pub(crate) use self::eq::Section;
 
 mod plugins;
-pub(crate) use self::plugins::Plugins;
+pub(crate) use self::plugins::{Plugins, PluginsMode};
 
 mod dcas;
 pub(crate) use self::dcas::{DcaRides, Dcas};

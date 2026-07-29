@@ -530,6 +530,8 @@ mod tests {
             enabled: true,
             settings: BTreeMap::new(),
             sidechain: Sidechain::NONE,
+            output: 0,
+            taps: Vec::new(),
         }
     }
 

@@ -673,6 +673,7 @@ impl Bridge {
         }
 
         mixer.refresh_sidechains();
+        mixer.refresh_taps();
     }
 
     /// Apply one plugin setting without rebuilding the host's chains.

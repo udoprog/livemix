@@ -4,13 +4,15 @@
 //! bus's own channel width, run through one master strip, and the finished
 //! signal is then handed to each destination.
 
-use api::{BusId as ApiBusId, ChannelMap, Insertion, Kind, PortId as ApiPortId};
+use api::{BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, PortId as ApiPortId};
 
 use crate::audio_math as math;
 use crate::plugins::{Bypass, Ctx, Inserts};
 use crate::spectrum::SpectrumConfig;
 
-use super::{Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch, Sidechains, SoloBus};
+use super::{
+    Analysis, Balance, Dynamics, InputPort, OutputPort, Scratch, Sidechains, SoloBus, Taps,
+};
 
 /// The processing state of one source feeding a bus.
 #[derive(Default, Clone)]
@@ -136,7 +138,10 @@ impl BusData {
         bypass: &mut Bypass,
         solo: &mut SoloBus,
         sidechains: &Sidechains,
+        taps: &mut Taps,
     ) {
+        let host = ChainHost::Bus { id: self.id };
+
         let BusData {
             inputs: links,
             input_slots,
@@ -319,9 +324,15 @@ impl BusData {
         cue(solo, scratch, Insertion::PreFader);
 
         if inserts.pre.is_active() {
-            inserts
-                .pre
-                .process(&mut scratch.blocks(), sidechains, &ctx, bypass, spectrum);
+            inserts.pre.process(
+                host,
+                &mut scratch.blocks(),
+                sidechains,
+                taps,
+                &ctx,
+                bypass,
+                spectrum,
+            );
         }
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
@@ -347,9 +358,15 @@ impl BusData {
         cue(solo, scratch, Insertion::PostFader);
 
         if inserts.post.is_active() {
-            inserts
-                .post
-                .process(&mut scratch.blocks(), sidechains, &ctx, bypass, spectrum);
+            inserts.post.process(
+                host,
+                &mut scratch.blocks(),
+                sidechains,
+                taps,
+                &ctx,
+                bypass,
+                spectrum,
+            );
         }
 
         tap(analysis, scratch, Insertion::PostFaderEffects);

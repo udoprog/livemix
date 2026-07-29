@@ -164,7 +164,14 @@ input {
 // sits in nearly every label, and a column of bright marks would compete with
 // the labels they belong to. Sized from the label's own text rather than from
 // the row, so it stays proportional to the word it explains.
-.form-help {
+//
+// Its two siblings (`ui::help`) share the geometry and differ in the one thing
+// that should: what they are saying. Neither is dimmed — a refusal or a
+// conflict is not something to be found by hovering over everything on the row,
+// it is the reason the row will not save.
+.form-help,
+.form-mistake,
+.form-conflict {
     display: inline-flex;
     align-items: center;
     cursor: help;
@@ -190,6 +197,20 @@ input {
         outline-offset: $ring-width;
         border-radius: 50%;
     }
+}
+
+// Tinted by what it is saying, and at full strength, unlike the explanation it
+// sits beside. The two are told apart by colour *and* by glyph — a triangle for
+// something that is wrong, a circle for something that is merely undecided —
+// since colour alone is not a distinction everybody can read.
+.form-mistake {
+    color: $danger-color;
+    opacity: 1;
+}
+
+.form-conflict {
+    color: $warning-color;
+    opacity: 1;
 }
 
 // Positioned by `ui::popover` into the `--pop-*` variables and hidden until
@@ -218,6 +239,21 @@ input {
     // One declaration; see `.context-menu`.
     box-shadow:
         inset 0 0 0 $ring-width $border-color,
+        0 4px 16px $shadow-color;
+}
+
+// The edge of a bubble says which of the three marks raised it, so a sentence
+// caught out of the corner of the eye is placed before it is read. After the
+// bubble itself, since it is the same declaration said again in another colour.
+.form-mistake-bubble {
+    box-shadow:
+        inset 0 0 0 $ring-width $danger-color,
+        0 4px 16px $shadow-color;
+}
+
+.form-conflict-bubble {
+    box-shadow:
+        inset 0 0 0 $ring-width $warning-color,
         0 4px 16px $shadow-color;
 }
 

@@ -140,7 +140,7 @@ impl SoloRouting {
 #[serde(rename_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     insertion: Option<String>,
     /// Absent in a payload written before the setting existed, which reads as
     /// the default rather than as `false`: the behaviour it turns off is the one
@@ -301,15 +301,25 @@ impl SoloConfig {
         })
     }
 
+    /// A setting that is livemix's own is left out rather than written.
+    ///
+    /// Every field here already reads as that default when it is absent — that
+    /// is what the whole of `decode` above is — so writing one that has not been
+    /// moved says the same thing twice, and a row of six of them is a row
+    /// nothing in it was chosen. What is stored is then exactly what somebody
+    /// changed, which is what makes the raw settings page readable.
     pub fn encode(&self) -> Result<String, serde_json::Error> {
+        let defaults = Self::default();
+
         serde_json::to_string(&Stored {
             version: VERSION,
-            insertion: Some(self.insertion.short().to_owned()),
-            ignores_mute: Some(self.ignores_mute),
-            mode: Some(self.mode.short().to_owned()),
-            dim_db: Some(self.dim_db),
-            exclusive: Some(self.exclusive),
-            level_db: Some(self.level_db),
+            insertion: (self.insertion != defaults.insertion)
+                .then(|| self.insertion.short().to_owned()),
+            ignores_mute: (self.ignores_mute != defaults.ignores_mute).then_some(self.ignores_mute),
+            mode: (self.mode != defaults.mode).then(|| self.mode.short().to_owned()),
+            dim_db: (self.dim_db != defaults.dim_db).then_some(self.dim_db),
+            exclusive: (self.exclusive != defaults.exclusive).then_some(self.exclusive),
+            level_db: (self.level_db != defaults.level_db).then_some(self.level_db),
         })
     }
 }

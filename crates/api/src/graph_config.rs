@@ -25,9 +25,13 @@ const VERSION: u32 = 1;
 #[serde(rename_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[serde(default)]
+    /// Absent is livemix having no opinion about the quantum, which is what a
+    /// payload written before anybody picked one says by saying nothing. A
+    /// field at its default is left out for that reason wherever livemix stores
+    /// one: what is in the row is then what somebody actually set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     quantum: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     enforce: bool,
 }
 

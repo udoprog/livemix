@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, Polarity, PortId, Rule,
-    SessionId, Sidechain, Style,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
+    Rule, SessionId, Sidechain, Style,
 };
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
@@ -177,17 +177,21 @@ struct Read {
     // `kind` is read as text and parsed by the loader rather than by a column
     // decoder: a plugin whose kind we do not recognize has to be skipped, and a
     // decoder can only fail the whole query.
-    #[sql = "SELECT id, port_id, kind, insertion, ord, enabled FROM port_plugins"]
-    select_port_plugins: TypedStatement<(), (PluginId, PortId, String, Insertion, i64, i64)>,
+    #[sql = "SELECT id, port_id, kind, insertion, ord, enabled, output FROM port_plugins"]
+    select_port_plugins: TypedStatement<(), (PluginId, PortId, String, Insertion, i64, i64, i64)>,
     #[sql = "SELECT plugin_id, source_port, insertion, channels FROM port_plugin_sidechains"]
     select_port_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
+    #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
+    select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_settings"]
     select_port_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 
-    #[sql = "SELECT id, bus_id, kind, insertion, ord, enabled FROM bus_plugins"]
-    select_bus_plugins: TypedStatement<(), (PluginId, BusId, String, Insertion, i64, i64)>,
+    #[sql = "SELECT id, bus_id, kind, insertion, ord, enabled, output FROM bus_plugins"]
+    select_bus_plugins: TypedStatement<(), (PluginId, BusId, String, Insertion, i64, i64, i64)>,
     #[sql = "SELECT plugin_id, source_port, insertion, channels FROM bus_plugin_sidechains"]
     select_bus_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
+    #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
+    select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_settings"]
     select_bus_plugin_settings: TypedStatement<(), (PluginId, String, ConfigValue)>,
 }
@@ -459,13 +463,24 @@ struct Write {
     // See the read statements: one pair of tables per host kind, identical in
     // shape. A plugin's settings go with it through the foreign key's cascade,
     // so there is no statement that deletes them on their own.
-    #[sql = "INSERT INTO port_plugins (id, port_id, kind, insertion, ord, enabled)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO port_plugins (id, port_id, kind, insertion, ord, enabled, output)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET port_id = excluded.port_id, kind = excluded.kind,"]
-    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled"]
-    upsert_port_plugin: TypedStatement<(PluginId, PortId, PluginKind, Insertion, i64, bool), ()>,
+    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled,"]
+    #[sql = "output = excluded.output"]
+    upsert_port_plugin:
+        TypedStatement<(PluginId, PortId, PluginKind, Insertion, i64, bool, i64), ()>,
     #[sql = "DELETE FROM port_plugins WHERE id = ?"]
     delete_port_plugin: TypedStatement<(PluginId,), ()>,
+    // A plugin's taps are written as a set: the drain restates the whole plugin,
+    // and diffing a handful of rows against what is already there would be more
+    // bookkeeping than rewriting them costs.
+    #[sql = "INSERT INTO port_plugin_taps (plugin_id, output, to_port, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, output, to_port) DO UPDATE SET channels = excluded.channels"]
+    upsert_port_plugin_tap: TypedStatement<(PluginId, i64, PortId, ChannelMap), ()>,
+    #[sql = "DELETE FROM port_plugin_taps WHERE plugin_id = ?"]
+    delete_port_plugin_taps: TypedStatement<(PluginId,), ()>,
     // A link is made and broken rather than written to, so unkeying is a delete
     // and not a row saying "none".
     #[sql = "INSERT INTO port_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
@@ -479,13 +494,20 @@ struct Write {
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_plugin_setting: TypedStatement<(PluginId, String, ConfigValue), ()>,
 
-    #[sql = "INSERT INTO bus_plugins (id, bus_id, kind, insertion, ord, enabled)"]
-    #[sql = "VALUES (?, ?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO bus_plugins (id, bus_id, kind, insertion, ord, enabled, output)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET bus_id = excluded.bus_id, kind = excluded.kind,"]
-    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled"]
-    upsert_bus_plugin: TypedStatement<(PluginId, BusId, PluginKind, Insertion, i64, bool), ()>,
+    #[sql = "insertion = excluded.insertion, ord = excluded.ord, enabled = excluded.enabled,"]
+    #[sql = "output = excluded.output"]
+    upsert_bus_plugin: TypedStatement<(PluginId, BusId, PluginKind, Insertion, i64, bool, i64), ()>,
     #[sql = "DELETE FROM bus_plugins WHERE id = ?"]
     delete_bus_plugin: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO bus_plugin_taps (plugin_id, output, to_port, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, output, to_port) DO UPDATE SET channels = excluded.channels"]
+    upsert_bus_plugin_tap: TypedStatement<(PluginId, i64, PortId, ChannelMap), ()>,
+    #[sql = "DELETE FROM bus_plugin_taps WHERE plugin_id = ?"]
+    delete_bus_plugin_taps: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
     #[sql = "VALUES (?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id) DO UPDATE SET source_port = excluded.source_port,"]
@@ -639,6 +661,7 @@ enum Op {
         insertion: Insertion,
         ord: i64,
         enabled: bool,
+        output: i64,
     },
     /// Make or break the one link a plugin's detector can have. `None` is the
     /// break, which is a deleted row rather than a stored "none".
@@ -646,6 +669,17 @@ enum Op {
         host: ChainHost,
         id: PluginId,
         sidechain: Option<Sidechain>,
+    },
+    /// Everywhere a plugin's outputs are delivered, as a whole set.
+    ///
+    /// A set rather than a link at a time, because that is what the state
+    /// carries and what the event restates: the rows for the plugin are cleared
+    /// and rewritten, so a tap that is gone from the state is gone from the
+    /// table without anything having to have noticed which one it was.
+    ReplacePluginTaps {
+        host: ChainHost,
+        id: PluginId,
+        taps: Vec<PluginTap>,
     },
     RemovePlugin {
         host: ChainHost,
@@ -1508,14 +1542,41 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
                 insertion,
                 ord,
                 enabled,
+                output,
             } => match host {
                 ChainHost::Port { id: port_id } => {
                     w.upsert_port_plugin
-                        .execute((id, port_id, kind, insertion, ord, enabled))?;
+                        .execute((id, port_id, kind, insertion, ord, enabled, output))?;
                 }
                 ChainHost::Bus { id: bus_id } => {
                     w.upsert_bus_plugin
-                        .execute((id, bus_id, kind, insertion, ord, enabled))?;
+                        .execute((id, bus_id, kind, insertion, ord, enabled, output))?;
+                }
+            },
+            Op::ReplacePluginTaps { host, id, taps } => match host {
+                ChainHost::Port { .. } => {
+                    w.delete_port_plugin_taps.execute((id,))?;
+
+                    for tap in taps {
+                        w.upsert_port_plugin_tap.execute((
+                            id,
+                            i64::from(tap.output),
+                            tap.port,
+                            tap.channels,
+                        ))?;
+                    }
+                }
+                ChainHost::Bus { .. } => {
+                    w.delete_bus_plugin_taps.execute((id,))?;
+
+                    for tap in taps {
+                        w.upsert_bus_plugin_tap.execute((
+                            id,
+                            i64::from(tap.output),
+                            tap.port,
+                            tap.channels,
+                        ))?;
+                    }
                 }
             },
             Op::SetPluginSidechain {
@@ -1645,12 +1706,19 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
         insertion: p.insertion,
         ord: p.order as i64,
         enabled: p.enabled,
+        output: i64::from(p.output),
     });
 
     ops.push(Op::SetPluginSidechain {
         host,
         id: p.id,
         sidechain: p.sidechain.is_keyed().then_some(p.sidechain),
+    });
+
+    ops.push(Op::ReplacePluginTaps {
+        host,
+        id: p.id,
+        taps: p.taps.clone(),
     });
 
     for (key, value) in p.settings() {
@@ -1923,10 +1991,11 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // memory, rather than a query per plugin.
     let mut port_settings = load_settings(r.select_port_plugin_settings.query()?)?;
     let mut port_sidechains = load_sidechains(r.select_port_plugin_sidechains.query()?)?;
+    let mut port_taps = load_taps(r.select_port_plugin_taps.query()?)?;
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
 
-    while let Some((id, port_id, kind, insertion, ord, enabled)) = q.next()? {
+    while let Some((id, port_id, kind, insertion, ord, enabled, output)) = q.next()? {
         let Ok(kind) = PluginKind::from_str(&kind) else {
             tracing::warn!(?id, kind, "Skipping port plugin of unknown kind");
             continue;
@@ -1943,14 +2012,17 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 enabled: enabled != 0,
                 settings: port_settings.remove(&id).unwrap_or_default(),
                 sidechain: port_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
+                output: output.try_into().unwrap_or(0),
+                taps: port_taps.remove(&id).unwrap_or_default(),
             });
     }
 
     let mut bus_settings = load_settings(r.select_bus_plugin_settings.query()?)?;
     let mut bus_sidechains = load_sidechains(r.select_bus_plugin_sidechains.query()?)?;
+    let mut bus_taps = load_taps(r.select_bus_plugin_taps.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
 
-    while let Some((id, bus_id, kind, insertion, ord, enabled)) = q.next()? {
+    while let Some((id, bus_id, kind, insertion, ord, enabled, output)) = q.next()? {
         let Ok(kind) = PluginKind::from_str(&kind) else {
             tracing::warn!(?id, kind, "Skipping bus plugin of unknown kind");
             continue;
@@ -1967,6 +2039,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 enabled: enabled != 0,
                 settings: bus_settings.remove(&id).unwrap_or_default(),
                 sidechain: bus_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
+                output: output.try_into().unwrap_or(0),
+                taps: bus_taps.remove(&id).unwrap_or_default(),
             });
     }
 
@@ -2017,6 +2091,32 @@ fn load_sidechains(
 
     while let Some((plugin_id, port, insertion, channels)) = q.next()? {
         links.insert(plugin_id, Sidechain::new(port, insertion, channels));
+    }
+
+    Ok(links)
+}
+
+/// Collect a tap table into the set of links each plugin has.
+///
+/// A set rather than a link, unlike [`load_sidechains`]: an output may be
+/// delivered to as many ports as it is pointed at. An output index too large for
+/// this build's descriptor is kept here and dropped when the plugin is built
+/// from it, which is the one place that knows what the plugin declares.
+fn load_taps(
+    mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PortId, ChannelMap)>,
+) -> Result<BTreeMap<PluginId, Vec<PluginTap>>> {
+    let mut links: BTreeMap<_, Vec<_>> = BTreeMap::new();
+
+    while let Some((plugin_id, output, port, channels)) = q.next()? {
+        let Ok(output) = u8::try_from(output) else {
+            tracing::warn!(?plugin_id, output, "Skipping plugin tap of unknown output");
+            continue;
+        };
+
+        links
+            .entry(plugin_id)
+            .or_default()
+            .push(PluginTap::new(output, port, channels));
     }
 
     Ok(links)
@@ -2488,6 +2588,7 @@ mod tests {
                         insertion: Insertion::PreFader,
                         ord: 0,
                         enabled: true,
+                        output: 0,
                     },
                     Op::UpsertPluginSetting {
                         host: port_host,
@@ -2508,6 +2609,7 @@ mod tests {
                         insertion: Insertion::PostFader,
                         ord: 3,
                         enabled: false,
+                        output: 0,
                     },
                 ],
             )?;
@@ -2544,6 +2646,71 @@ mod tests {
         Ok(())
     }
 
+    /// Which output a chain carries on with, and everywhere its outputs are
+    /// delivered, survive a round trip — and a tap that has been taken away goes
+    /// with it rather than being left behind by an op that only ever writes.
+    #[tokio::test]
+    async fn plugin_outputs_and_taps_roundtrip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+
+        let host = ChainHost::Port {
+            id: PortId::new(10),
+        };
+
+        let plugin = |output, taps: Vec<PluginTap>| {
+            vec![
+                Op::UpsertPlugin {
+                    host,
+                    id: PluginId::new(100),
+                    kind: PluginKind::Reverb,
+                    insertion: Insertion::PreFader,
+                    ord: 0,
+                    enabled: true,
+                    output,
+                },
+                Op::ReplacePluginTaps {
+                    host,
+                    id: PluginId::new(100),
+                    taps,
+                },
+            ]
+        };
+
+        let dry = PluginTap::new(1, PortId::new(20), ChannelMap::AUTO);
+        let wet = PluginTap::new(2, PortId::new(21), ChannelMap::from_bits(0b11));
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            let mut ops = vec![test_port(10), test_port(20), test_port(21)];
+            ops.extend(plugin(2, vec![dry, wet]));
+            apply_ops(&mut w, ops)?;
+        }
+
+        let config = db.load().await?;
+        let stored = &config.plugins[&host][0];
+
+        assert_eq!(stored.output, 2);
+
+        let mut taps = stored.taps.clone();
+        taps.sort_by_key(|tap| tap.output);
+        assert_eq!(taps, vec![dry, wet]);
+
+        // The set is written as a set: one that has shrunk leaves nothing behind.
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, plugin(0, vec![wet]))?;
+        }
+
+        let config = db.load().await?;
+        let stored = &config.plugins[&host][0];
+
+        assert_eq!(stored.output, 0);
+        assert_eq!(stored.taps, vec![wet]);
+
+        Ok(())
+    }
+
     #[tokio::test]
     async fn removing_a_plugin_takes_its_settings_with_it() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -2575,6 +2742,7 @@ mod tests {
                         insertion: Insertion::PreFader,
                         ord: 0,
                         enabled: true,
+                        output: 0,
                     },
                     Op::UpsertPluginSetting {
                         host,
@@ -2617,6 +2785,7 @@ mod tests {
                         insertion: Insertion::PreFader,
                         ord: 0,
                         enabled: true,
+                        output: 0,
                     },
                     Op::UpsertPluginSetting {
                         host,

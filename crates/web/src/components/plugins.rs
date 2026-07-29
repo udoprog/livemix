@@ -18,7 +18,7 @@ use crate::components::{PluginPicker, plugin_curve, plugin_icon};
 use crate::l10n::L10n;
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{Carry, ContextMenu, Over, WidthWatch, WindowKind};
+use crate::ui::{Carry, ContextMenu, OpenWindows, Over, WidthWatch, WindowKind};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -116,6 +116,10 @@ pub(crate) enum Msg {
     SetSidechainTap(PluginId, Insertion),
     /// Show or hide the strips a detector can be keyed off.
     ToggleSidechain(bool),
+    /// Choose which of a plugin's outputs carries on down the chain. Not a
+    /// `SetParam` for the same reason a key is not: it names a wire rather than
+    /// taking a number in a range.
+    SetOutput(PluginId, u8),
     /// Work on one section of the equalizer being edited.
     SelectSection(Section),
     /// Engage or bypass one of its sections.
@@ -132,14 +136,43 @@ pub(crate) enum Msg {
     PressedAnywhere(Option<Element>),
     /// A key was pressed somewhere in the document.
     KeyAnywhere(KeyboardEvent),
+    SetOpenWindows(OpenWindows),
+}
+
+/// Which half of a host's chain a window is showing.
+///
+/// The two used to be one panel with the rail down its side, which is the wrong
+/// shape for how long each is looked at: the rail says *where* an effect sits
+/// and is read once, and the controls are what a mix is worked on. Every window
+/// holding an effect therefore gave a column to a question nobody was still
+/// asking — see [`crate::ui::WindowKind::Plugin`].
+///
+/// One component all the same. Both halves read the same chain out of the same
+/// model, and what a slot *is* — its colour, its icon, whether it is bypassed —
+/// is then decided in one place whether it is being pointed at or turned.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PluginsMode {
+    /// The slots, the gaps between them, and the button that adds one.
+    #[default]
+    Chain,
+    /// The controls of the one effect the window is named after.
+    Editor,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
+    /// Which half of the chain this window is: the rail, or one effect's
+    /// controls.
+    #[prop_or_default]
+    pub(crate) mode: PluginsMode,
     /// What the chains being edited belong to.
     pub(crate) host: ChainHost,
-    /// The effect this window opens onto: what a strip named when it opened it,
-    /// or failing that what the window was last left editing.
+    /// In [`PluginsMode::Editor`] this is the effect the window *is*, and it is
+    /// read and never reported.
+    ///
+    /// In [`PluginsMode::Chain`] it is the slot the rail marks: what a strip
+    /// named when it opened it, or failing that what the rail was last left
+    /// pointing at.
     ///
     /// A starting point rather than a controlled value — which slot is being
     /// edited is the panel's own business while it is up — but every change to
@@ -178,6 +211,10 @@ pub(crate) struct Plugins {
     /// destination and only the source knows what was picked up; see [`Carry`].
     carry: Carry,
     _carry_handle: ContextHandle<Carry>,
+    /// How a press on a slot reaches the effect's own window, which is a
+    /// different window from the rail the press landed in.
+    windows: OpenWindows,
+    _windows_handle: ContextHandle<OpenWindows>,
     drop_target: Option<Over>,
     /// Whether the chain is showing where an effect could go. This is the whole
     /// of what the Add button does: a mode rather than a hover, so the chain
@@ -238,6 +275,11 @@ impl Component for Plugins {
             .context(ctx.link().callback(Msg::SetCarry))
             .expect_throw("missing carry");
 
+        let (windows, _windows_handle) = ctx
+            .link()
+            .context(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
+
         Self {
             global,
             _global_handle,
@@ -249,6 +291,8 @@ impl Component for Plugins {
             selected: ctx.props().focus,
             carry,
             _carry_handle,
+            windows,
+            _windows_handle,
             drop_target: None,
             add_mode: false,
             adding: None,
@@ -391,11 +435,22 @@ impl Component for Plugins {
 
                 self.selected = Some(plugin_id);
                 self.active = true;
-                // Announced so the layout holds it: reopening this panel on
+                // Announced so the layout holds it: reopening this rail on
                 // whatever happened to be first is losing the choice the press
                 // that got here just made.
                 ctx.props().onselect.emit(self.selected);
+
+                // And the press is answered by the effect's own window, which
+                // is what a press on a slot is *for*. It opens rather than
+                // toggles, like every press that names something to look at:
+                // pressing a second slot is asking to work on that one, not
+                // asking for a window to go away.
+                self.windows.open_at(host, plugin_id);
                 true
+            }
+            Msg::SetOpenWindows(windows) => {
+                self.windows = windows;
+                false
             }
             Msg::ToggleAddMode => {
                 self.add_mode = !self.add_mode;
@@ -530,6 +585,10 @@ impl Component for Plugins {
                 self.sidechain_open = open;
                 true
             }
+            Msg::SetOutput(plugin_id, output) => {
+                self.global.set_plugin_output(host, plugin_id, output);
+                true
+            }
             Msg::SelectSection(section) => {
                 // Choosing a section is working on this editor, which is also
                 // how it becomes the one a key press is meant for without a
@@ -623,7 +682,7 @@ impl Component for Plugins {
                     return true;
                 }
 
-                let Some(plugin) = self.editing(host) else {
+                let Some(plugin) = self.editing(ctx, host) else {
                     return false;
                 };
 
@@ -645,7 +704,32 @@ impl Component for Plugins {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let host = ctx.props().host;
         let plugins = self.global.plugins().borrow();
-        let selected = self.editing(host);
+        let selected = self.editing(ctx, host);
+
+        // An effect's own window draws the controls and nothing else. The rail
+        // is a separate window (`WindowKind::Plugins`), which is the whole point
+        // of there being two: a chain is read to find out where something sits
+        // and is then in the way, and it was taking a column of every window
+        // that held an effect.
+        if let PluginsMode::Editor = ctx.props().mode {
+            return html! {
+                <div
+                    class={classes!("plugin-window", "plugin-editor-only",
+                        self.narrow.then_some("plugin-narrow"))}
+                    ref={self.root.clone()}
+                >
+                    { match selected.as_ref() {
+                        Some(plugin) => self.editor(ctx, plugin),
+                        // The window is named after an effect, so this is an
+                        // effect that has just been removed and a close on its
+                        // way; see `App::close_plugin`.
+                        None => html! {
+                            <div class="plugin-empty">{self.l10n.text("fx-gone")}</div>
+                        },
+                    } }
+                </div>
+            };
+        }
 
         let side = |insertion: Insertion| {
             let mut nodes = vec![self.drop_zone(ctx, insertion, 0)];
@@ -703,7 +787,8 @@ impl Component for Plugins {
 
         html! {
             <div
-                class={classes!("plugin-window", self.narrow.then_some("plugin-narrow"))}
+                class={classes!("plugin-window", "plugin-chain-only",
+                    self.narrow.then_some("plugin-narrow"))}
                 ref={self.root.clone()}
             >
                 <div class={classes!(
@@ -726,12 +811,6 @@ impl Component for Plugins {
                     <div class="plugin-adds">{add}</div>
                     {picker}
                 </div>
-                { match selected.as_ref() {
-                    Some(plugin) => self.editor(ctx, plugin),
-                    None => html! {
-                        <div class="plugin-empty">{self.l10n.text("fx-empty")}</div>
-                    },
-                } }
             </div>
         }
     }
@@ -754,10 +833,21 @@ impl Plugins {
 
     /// The plugin whose controls are on screen.
     ///
-    /// A chain that has lost the slot the panel was showing falls back to its
-    /// first, so the panel is never blank while there is something in it.
-    fn editing(&self, host: ChainHost) -> Option<Plugin> {
+    /// In an editor window the effect *is* the window, so it is looked up and
+    /// nothing else will do: falling back to the chain's first slot there would
+    /// be a window quietly retitling itself as something it was not opened for.
+    /// In a chain window the same answer marks a slot, and there the fallback is
+    /// right — a rail that has lost the slot it was marking marks its first.
+    fn editing(&self, ctx: &Context<Self>, host: ChainHost) -> Option<Plugin> {
         let plugins = self.global.plugins().borrow();
+
+        if let PluginsMode::Editor = ctx.props().mode {
+            return plugins
+                .chain(host)
+                .iter()
+                .find(|p| Some(p.id) == ctx.props().focus)
+                .cloned();
+        }
 
         plugins
             .chain(host)
@@ -1048,7 +1138,60 @@ impl Plugins {
                 <header class="plugin-editor-head">
                     <h5>{plugin.kind.label()}</h5>
                 </header>
+                {self.chain_output(ctx, plugin)}
                 {body}
+            </div>
+        }
+    }
+
+    /// Which of this plugin's outputs carries on down the chain.
+    ///
+    /// Only drawn for a plugin that has more than one, which is nearly none of
+    /// them: a control offering a single choice is a question with one answer.
+    ///
+    /// It sits above the parameters rather than among them because it is not one
+    /// — every control below it shapes the signal, and this one decides which
+    /// signal the rest of the strip gets. It is the same distinction that keeps
+    /// the key out of the parameter grid, from the other end of the plugin, and
+    /// the two are deliberately drawn alike.
+    ///
+    /// Where an output *goes* is not here at all. That is a link to somewhere
+    /// else in the mixer, and it is made in the window that shows every link
+    /// there is; this is a fact about the run the plugin is standing in.
+    fn chain_output(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let outputs = plugin.outputs();
+
+        if outputs.len() < 2 {
+            return html! {};
+        }
+
+        let id = plugin.id;
+        let link = ctx.link();
+        let current = plugin.output;
+
+        let buttons = outputs.iter().enumerate().map(|(index, out)| {
+            let output = index as u8;
+            let active = output == current;
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetOutput(id, output));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("form-toggle", active.then_some("active"))}
+                    aria-pressed={active.to_string()}
+                    data-test="plugin-output"
+                    data-output={output.to_string()}
+                    {onclick}
+                >
+                    {out.name}
+                </button>
+            }
+        });
+
+        html! {
+            <div class="plugin-output" title={self.l10n.text("fx-output-hint")}>
+                <span class="plugin-output-name">{self.l10n.text("fx-output")}</span>
+                <div class="segmented">{ for buttons }</div>
             </div>
         }
     }

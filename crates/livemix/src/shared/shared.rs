@@ -8,7 +8,8 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ConfigValue, ControlTarget,
     DcaId, DcaTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, Polarity, PortId, Rule, SampleTarget, SessionId, Sidechain, Style,
+    PluginId, PluginKind, PluginTap, Polarity, PortId, Rule, SampleTarget, SessionId, Sidechain,
+    Style,
 };
 use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
@@ -49,6 +50,22 @@ fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
         _ if !sidechain.is_keyed() => Sidechain::NONE,
         _ => sidechain,
     }
+}
+
+/// Whether `host` may deliver a tap to the port `tap` names.
+///
+/// A plugin may not tap into the port it is running on, and here that *is* a
+/// feedback path rather than a longer way of saying nothing — the opposite of
+/// what [`keyable`] refuses. An output port's chains run after everything has
+/// been mixed into it, so a tap out of one is delivered on the following cycle
+/// and summed back into the very block that produced it: a loop with a block of
+/// delay in it and no gain anywhere to hold it down.
+///
+/// Asked in one place for the same reason a key is, and at the same three
+/// moments: when a tap is set, and when a plugin is carried or copied onto the
+/// port it was already delivering to.
+fn tappable(host: ChainHost, tap: PluginTap) -> bool {
+    !matches!(host, ChainHost::Port { id } if id == tap.port)
 }
 use system::EventFd;
 use tokio::sync::Notify;
@@ -1102,6 +1119,21 @@ impl<'a> SharedState<'a> {
                 }
             }
 
+            // And into every plugin that was delivering an output to it, for
+            // exactly the same reason: a tap is a link the port's own foreign
+            // key takes with it, so leaving it here would be shared state
+            // outliving the row that backs it. Chains hosted *by* the port go
+            // whole, below.
+            {
+                let mut plugins = self.inner.plugins.lock();
+
+                for chain in plugins.values_mut() {
+                    for plugin in chain.iter_mut() {
+                        plugin.taps.retain(|tap| tap.port != port_id);
+                    }
+                }
+            }
+
             self.drop_dca_assignments(DcaTarget::Port { id: port_id });
             self.drop_chain(ChainHost::Port { id: port_id });
         }
@@ -2015,8 +2047,11 @@ impl<'a> SharedState<'a> {
                     //
                     // Except for a key it can no longer have: landing on the
                     // very port it was reading is the one thing a detector may
-                    // not do, and it has just been carried there.
+                    // not do, and it has just been carried there. A tap into
+                    // the port it has just landed on goes for the other reason
+                    // — that one really is a feedback path.
                     plugin.sidechain = keyable(to, plugin.sidechain);
+                    plugin.taps.retain(|tap| tappable(to, *tap));
 
                     let destination = plugins.entry(to).or_default();
                     api::attach_plugin(destination, plugin, insertion, position);
@@ -2050,6 +2085,7 @@ impl<'a> SharedState<'a> {
                     // set of meters is two readings of one signal.
                     let mut copy = original.duplicate(copy_id);
                     copy.sidechain = keyable(to, copy.sidechain);
+                    copy.taps.retain(|tap| tappable(to, *tap));
 
                     let destination = plugins.entry(to).or_default();
                     let order = api::attach_plugin(destination, copy, insertion, position);
@@ -2129,6 +2165,98 @@ impl<'a> SharedState<'a> {
             }
 
             plugin.sidechain = sidechain;
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Choose which of a plugin's outputs carries on down the chain it sits in.
+    ///
+    /// An index the plugin does not declare is refused rather than clamped: a
+    /// chain pointed at an output nothing renders is silence from that slot
+    /// onward, and a request that asked for it has already been misunderstood by
+    /// whatever sent it.
+    pub(crate) fn set_plugin_output(&self, host: ChainHost, plugin_id: PluginId, output: u8) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if !dsp::descriptor(plugin.kind).has_output(output as usize) {
+                return;
+            }
+
+            if plugin.output == output {
+                return;
+            }
+
+            plugin.output = output;
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Deliver one of a plugin's outputs to an output port, or stop delivering
+    /// it.
+    ///
+    /// The link exists once it has been named and what decides whether anything
+    /// reaches the destination is the map, exactly as on the output side of a
+    /// bus: the row is where the channel assignment is edited, so removing it
+    /// the moment it assigns nothing would take the grid being edited away with
+    /// it.
+    pub(crate) fn set_plugin_tap(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        output: u8,
+        port: PortId,
+        channels: ChannelMap,
+    ) {
+        let tap = PluginTap::new(output, port, channels);
+
+        if !tap.is_routed() || !tappable(host, tap) {
+            return;
+        }
+
+        // A destination is an output port. Anything else is wiring that could
+        // never carry a sample, and it would sit in the grid claiming otherwise.
+        if self.inner.ports.lock().get(&port).map(|p| p.direction) != Some(Direction::Output) {
+            return;
+        }
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if !dsp::descriptor(plugin.kind).has_output(output as usize) {
+                return;
+            }
+
+            match plugin
+                .taps
+                .iter_mut()
+                .find(|t| t.output == output && t.port == port)
+            {
+                Some(existing) => {
+                    if existing.channels == channels {
+                        return;
+                    }
+
+                    existing.channels = channels;
+                }
+                None => plugin.taps.push(tap),
+            }
         }
 
         self.notify(ClientEvent::PluginsChanged(host));
@@ -2957,12 +3085,26 @@ pub struct Plugin {
     /// a number within a range its descriptor declares, and this is a link.
     /// [`Sidechain::NONE`] is the ordinary case, detecting off its own input.
     pub(crate) sidechain: Sidechain,
+    /// Which of this plugin's outputs carries on down the chain.
+    ///
+    /// `0`, the main output, is what every plugin does until told otherwise, and
+    /// is the only output most of them have. Pointing the chain at another one
+    /// is what turns a reverb in an insert into a reverb in a send.
+    pub(crate) output: u8,
+    /// Every output of this plugin that is delivered to a port, at most one
+    /// entry per (output, port) pairing. Usually empty.
+    ///
+    /// Not settings and not a single link: see [`PluginTap`] for why the output
+    /// side is a set where the input side is one link.
+    pub(crate) taps: Vec<PluginTap>,
     /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
     /// Latest spectrum magnitudes of the signal *leaving* this plugin.
     ///
-    /// One cell, not the four a strip carries: a plugin has a single output, so
-    /// where its analyzer reads is not a question. It is allocated with the
+    /// One cell, not the four a strip carries: a plugin hands the chain a single
+    /// signal, so where its analyzer reads is not a question — a plugin with
+    /// several outputs is read at whichever one [`Self::output`] carries on
+    /// with, which is what that slot contributed. It is allocated with the
     /// plugin rather than when something starts watching, for the same reason a
     /// strip's are — a bank allocated later still has to have somewhere to
     /// publish.
@@ -2980,13 +3122,16 @@ impl Plugin {
             true,
             BTreeMap::new(),
             Sidechain::NONE,
+            dsp::OUTPUT_MAIN as u8,
+            Vec::new(),
         )
     }
 
     /// Another plugin exactly like this one, under a new name.
     ///
     /// Everything that says what it *does* is carried: its kind, whether it is
-    /// engaged, every setting, and the key its detector reads. What is not
+    /// engaged, every setting, the key its detector reads, which output carries
+    /// on down its chain, and everywhere its outputs are delivered. What is not
     /// carried is where it sits — the caller is placing it — and the lock-free
     /// cells, which are fresh: they are where the audio thread publishes what
     /// this instance is doing, and two plugins sharing a set of them would be
@@ -3000,6 +3145,8 @@ impl Plugin {
             enabled: self.enabled,
             settings: self.settings.clone(),
             sidechain: self.sidechain,
+            output: self.output,
+            taps: self.taps.clone(),
             levels: AtomicPluginLevels::shared(),
             spectrum: AtomicSpectrum::shared(),
         }
@@ -3014,6 +3161,8 @@ impl Plugin {
         enabled: bool,
         mut settings: BTreeMap<ConfigKey, ConfigValue>,
         sidechain: Sidechain,
+        output: u8,
+        mut taps: Vec<PluginTap>,
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
@@ -3034,6 +3183,19 @@ impl Plugin {
         // disagree with what the plugin actually is.
         settings.retain(|key, _| descriptor.params.iter().any(|param| key.matches(param.key)));
 
+        // An output this build does not declare is dropped for the same reason,
+        // and unlike a stale source port it cannot come back: a port may be
+        // replugged, but a plugin that has lost an output has lost it because
+        // this build says it has none. A chain pointed at one would read a block
+        // nothing renders, which is silence where the signal was.
+        taps.retain(|tap| descriptor.has_output(tap.output as usize));
+
+        let output = if descriptor.has_output(output as usize) {
+            output
+        } else {
+            dsp::OUTPUT_MAIN as u8
+        };
+
         Self {
             id,
             kind,
@@ -3047,6 +3209,8 @@ impl Plugin {
             // device was unplugged is worse than a detector that reads its own
             // input until it does.
             sidechain,
+            output,
+            taps,
             levels: AtomicPluginLevels::shared(),
             spectrum: AtomicSpectrum::shared(),
         }
@@ -3797,7 +3961,10 @@ pub(crate) type Health = api::HealthEvent;
 
 #[cfg(test)]
 mod tests {
-    use api::{ConfigValue, Insertion, MeterLevels, PluginId, PluginKind, place_plugin};
+    use api::{
+        ChainHost, ChannelMap, ConfigValue, Insertion, MeterLevels, PluginId, PluginKind,
+        PluginTap, PortId, place_plugin,
+    };
 
     use super::{AtomicMeter, AtomicState, Plugin, State};
     use crate::plugins::ConfigKey;
@@ -3810,6 +3977,86 @@ mod tests {
         assert!(!plugin.set_setting(&key, &ConfigValue::Float(0.0)));
         assert!(plugin.set_setting(&key, &ConfigValue::Float(6.0)));
         assert!(!plugin.set_setting(&key, &ConfigValue::Float(6.0)));
+    }
+
+    /// A plugin carried onto a port it was already delivering to loses that tap,
+    /// and only that one.
+    ///
+    /// The rule is asked in one place ([`super::tappable`]) precisely so that
+    /// this holds however the plugin got there. Here it *is* a feedback path:
+    /// an output port's chains run after everything has been mixed into it, so a
+    /// tap out of one is summed back in on the following cycle.
+    #[test]
+    fn a_tap_into_the_port_a_plugin_lands_on_is_dropped() {
+        let elsewhere = PortId::new(20);
+        let landing = PortId::new(21);
+
+        let mut plugin = Plugin::new(
+            PluginId::random(),
+            PluginKind::Reverb,
+            Insertion::PreFader,
+            0,
+        );
+        plugin.taps = vec![
+            PluginTap::new(1, elsewhere, ChannelMap::AUTO),
+            PluginTap::new(2, landing, ChannelMap::AUTO),
+        ];
+
+        let to = ChainHost::Port { id: landing };
+        plugin.taps.retain(|tap| super::tappable(to, *tap));
+
+        assert_eq!(
+            plugin.taps,
+            [PluginTap::new(1, elsewhere, ChannelMap::AUTO)]
+        );
+
+        // A bus hosting the same plugin has no such conflict: a bus is not a
+        // port, so nothing it delivers can arrive back at itself this way.
+        let mut plugin = Plugin::new(
+            PluginId::random(),
+            PluginKind::Reverb,
+            Insertion::PreFader,
+            0,
+        );
+        plugin.taps = vec![PluginTap::new(2, landing, ChannelMap::AUTO)];
+
+        let to = ChainHost::Bus {
+            id: api::BusId::new(1),
+        };
+        plugin.taps.retain(|tap| super::tappable(to, *tap));
+
+        assert_eq!(plugin.taps.len(), 1);
+    }
+
+    /// A plugin is built from what was stored for it, and what was stored may
+    /// name an output this build no longer has.
+    ///
+    /// Unlike a source port, which may well be replugged, an output that is not
+    /// declared is not coming back — so the chain falls back to the main output
+    /// rather than reading a block nothing renders, and the tap naming it is
+    /// dropped rather than sitting in the grid pointing at nothing.
+    #[test]
+    fn an_output_this_build_does_not_have_is_dropped() {
+        let port = PortId::new(20);
+
+        let plugin = Plugin::from_state(
+            PluginId::random(),
+            // An equalizer declares its main output and nothing else.
+            PluginKind::Eq,
+            Insertion::PreFader,
+            0,
+            true,
+            Default::default(),
+            api::Sidechain::NONE,
+            7,
+            vec![
+                PluginTap::new(0, port, ChannelMap::AUTO),
+                PluginTap::new(7, port, ChannelMap::AUTO),
+            ],
+        );
+
+        assert_eq!(plugin.output, 0);
+        assert_eq!(plugin.taps, [PluginTap::new(0, port, ChannelMap::AUTO)]);
     }
 
     #[test]

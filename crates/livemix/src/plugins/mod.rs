@@ -312,16 +312,20 @@ impl<'a> Aux<'a> {
     }
 }
 
-/// Where a plugin's auxiliary outputs go this cycle.
+/// Where a plugin's outputs go this cycle, beyond the block it is processing.
 ///
-/// Output `0` is always the main audio and is never in here, it arrives as
-/// [`Blocks`], because it is the block being processed rather than something
-/// the plugin additionally produces.
+/// Output `0` is the main audio, and a plugin renders that into [`Blocks`] in
+/// place whatever else it is asked for: it is the thing being processed rather
+/// than something additionally produced. An entry here for output `0` is a
+/// *direct out* — a second copy of the same signal for something else to carry
+/// away — and it is filled by [`chain::Chain::process`] rather than by the plugin, which
+/// has already produced that signal by the time anything can ask for a copy of
+/// it. No plugin writes it twice.
 ///
-/// Nothing patches a plugin output anywhere yet, so every entry is currently
-/// empty and a plugin that has a tap to offer simply does not render it. When
-/// something does patch one, it fills in the block to render into, no signature
-/// here changes, and no plugin has to learn a second way to run.
+/// Every entry is empty unless something is listening, which is the usual case,
+/// and a plugin asks before it renders a tap. That is what keeps producing one
+/// free while nothing wants it, which for the main output's sake has to stay the
+/// cheap path rather than the exceptional one.
 pub(crate) struct Outs<'a> {
     outputs: [Option<Blocks<'a>>; dsp::MAX_OUTPUTS],
 }
@@ -336,14 +340,30 @@ impl Default for Outs<'_> {
 }
 
 impl<'a> Outs<'a> {
-    /// Where one of the plugin's outputs goes, if anywhere.
+    /// Offer somewhere for one of the plugin's outputs to be rendered.
     ///
-    /// A plugin asks before it renders a tap, so producing one costs nothing at
-    /// all while nothing is listening, which, for the main output's sake, must
-    /// stay the cheap path rather than the exceptional one.
+    /// An index the plugin does not declare is simply never asked for, so
+    /// offering one costs nothing beyond the slot it sits in; one beyond
+    /// [`dsp::MAX_OUTPUTS`] is dropped, exactly as [`Blocks::new`] drops a
+    /// channel the mixer cannot produce.
+    #[inline]
+    pub(crate) fn set(&mut self, output: usize, blocks: Blocks<'a>) {
+        if let Some(slot) = self.outputs.get_mut(output) {
+            *slot = Some(blocks);
+        }
+    }
+
+    /// Where one of the plugin's outputs goes, if anywhere.
     #[inline]
     pub(crate) fn get_mut(&mut self, output: usize) -> Option<&mut Blocks<'a>> {
         self.outputs.get_mut(output)?.as_mut()
+    }
+
+    /// What was rendered into one of the plugin's outputs, for the chain to read
+    /// back — the one thing the plugin itself never does.
+    #[inline]
+    pub(crate) fn get(&self, output: usize) -> Option<&Blocks<'a>> {
+        self.outputs.get(output)?.as_ref()
     }
 }
 

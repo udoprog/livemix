@@ -1777,3 +1777,227 @@ fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
+
+/// A settings map from descriptor keys, for the plugin tests below.
+fn plugin_settings(
+    pairs: &[(&str, f64)],
+) -> std::collections::BTreeMap<crate::plugins::ConfigKey, api::ConfigValue> {
+    pairs
+        .iter()
+        .map(|(key, value)| {
+            (
+                key.parse::<crate::plugins::ConfigKey>()
+                    .expect("descriptor key"),
+                api::ConfigValue::Float(*value),
+            )
+        })
+        .collect()
+}
+
+/// A plugin output that is routed reaches the port it names, and one that is not
+/// reaches nothing.
+///
+/// The whole of the output side of sidechain routing, asserted exactly rather
+/// than approximately: a reverb's dry output is the signal precisely as it
+/// arrived, so a tap of it into an idle output port is the input block and
+/// nothing else. That also pins the two things a tap deliberately does *not*
+/// pick up on the way — the host strip's fader is downstream of where the tap
+/// leaves, and nothing else is mixed into the destination.
+#[test]
+fn a_tapped_plugin_output_reaches_the_port_it_names() {
+    use api::PluginKind;
+
+    // Output 0 carries the ordinary path, so it says whether the strip is still
+    // working; output 1 is fed by nothing at all except the tap.
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let programme = ramp_block(64);
+
+    // Fully wet, so the main output is plainly not the dry one and a tap that
+    // quietly delivered the wrong signal could not pass.
+    let config = plugin_settings(&[("mix", 100.0)]);
+
+    let mut tapped = build();
+    tapped.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        config.clone(),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_DRY as u8, 1, ChannelMap::AUTO)],
+    );
+    tapped.feed(0, &programme);
+    settle(&mut tapped);
+
+    assert_eq!(tapped.published(1, 0), &programme[..]);
+
+    // The same plugin with nothing tapped. The output it was reaching is silent,
+    // which is what says the delivery is the routing's doing and not something
+    // every reverb does.
+    let mut untapped = build();
+    untapped.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        config,
+        dsp::OUTPUT_MAIN as u8,
+        [],
+    );
+    untapped.feed(0, &programme);
+    settle(&mut untapped);
+
+    assert_eq!(untapped.published(1, 0), &vec![0.0f32; 64][..]);
+}
+
+/// Pointing a slot at another of its outputs changes what the chain carries on
+/// with, and nothing else about the strip.
+///
+/// A reverb at full mix is the case worth asserting on, because the two answers
+/// are unmistakable: down the main output the strip carries reverberation alone,
+/// and down the dry output it carries exactly what arrived, with a reverb still
+/// engaged in front of it.
+#[test]
+fn a_chain_pointed_at_the_dry_output_carries_it_on() {
+    use api::PluginKind;
+
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let programme = ramp_block(64);
+    let config = plugin_settings(&[("mix", 100.0)]);
+
+    let mut dry = build();
+    dry.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        config.clone(),
+        dsp::OUTPUT_DRY as u8,
+        [],
+    );
+    dry.feed(0, &programme);
+    settle(&mut dry);
+
+    assert_eq!(dry.published(0, 0), &programme[..]);
+
+    let mut main = build();
+    main.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        config,
+        dsp::OUTPUT_MAIN as u8,
+        [],
+    );
+    main.feed(0, &programme);
+    settle(&mut main);
+
+    assert_ne!(
+        main.published(0, 0),
+        &programme[..],
+        "a fully wet reverb left the signal untouched, so this proves nothing"
+    );
+}
+
+/// A tap of output `0` is a direct out: the plugin's main output, taken where it
+/// leaves the plugin rather than where it leaves the strip.
+///
+/// The one output no plugin renders into scratch, because it has already
+/// produced it into the block it was handed. Asserted through the fader, which
+/// is what makes it a *direct* out: the strip is pulled right down and the tap
+/// is unmoved.
+#[test]
+fn a_direct_out_is_taken_ahead_of_the_strip_fader() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    // Fully dry, so the plugin's main output is the block it was handed and the
+    // assertion is exact.
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 0.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_MAIN as u8, 1, ChannelMap::AUTO)],
+    );
+
+    let programme = ramp_block(64);
+    rig.feed(0, &programme);
+
+    rig.set_state(
+        Target::Input(0),
+        State {
+            gain: 0.0,
+            ..State::default()
+        },
+    );
+    settle(&mut rig);
+
+    // The mix is gone, and the direct out is exactly what the plugin produced.
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &programme[..]);
+}
+
+/// A bypassed plugin delivers nothing, rather than delivering the last block it
+/// rendered for as long as the routing stands.
+///
+/// The stale-buffer bug, which is invisible while a plugin keeps running: a tap
+/// scratch is only ever written when its plugin is run, so a slot taken out of
+/// circuit has to stop the delivery rather than leave one cycle's audio looping
+/// in the destination.
+#[test]
+fn a_bypassed_plugin_stops_delivering_its_tap() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 0.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_MAIN as u8, 1, ChannelMap::AUTO)],
+    );
+
+    let programme = ramp_block(64);
+    rig.feed(0, &programme);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(1, 0), &programme[..]);
+
+    rig.set_attached_builtin_enabled(false);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(1, 0), &vec![0.0f32; 64][..]);
+}

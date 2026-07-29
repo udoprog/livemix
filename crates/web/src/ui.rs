@@ -10,7 +10,7 @@ mod error_box;
 pub(crate) use self::error_box::ErrorBox;
 
 mod help;
-pub(crate) use self::help::Help;
+pub(crate) use self::help::{Conflict, Help, Mistake};
 
 mod language_selector;
 pub(crate) use self::language_selector::LanguageSelector;

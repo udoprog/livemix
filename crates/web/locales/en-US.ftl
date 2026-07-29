@@ -5,6 +5,9 @@
 
 status-connected = Connected
 status-disconnected = Disconnected
+# Shown in place of the workspace until the server has stated both the machine
+# and the session this browser is looking through.
+loading = Loading…
 status-dsp-open = DSP cycle times and health — click for details
 status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
 status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has — the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
@@ -109,6 +112,9 @@ mix-add-dca-hint = Add a DCA — a fader that carries no signal, only the strips
 # one of them: "Mixer 1" on its own invites you to go looking for the second.
 mix-untitled = Mixer
 mix-untitled-numbered = Mixer { $position }
+# A mixer opened onto one bus's or DCA's sends, which is a panel beside the
+# surface rather than another view of it.
+window-mix-sends = Sends · { $name }
 
 ## Mixer strip (strip.rs)
 
@@ -314,6 +320,15 @@ raw-revert = Revert
 raw-revert-hint = Give up the edit and show what is stored
 raw-remove-hint = Forget { $key } entirely
 raw-invalid = Not JSON, so it would be refused
+raw-expand-hint = Show the payload laid out over several lines
+raw-collapse-hint = Show the payload as the single line it is stored as
+raw-conflict = This setting was changed elsewhere while you were editing it. Take what arrived and lose your edit, or keep yours and store it over theirs.
+raw-accept-hint = Take what arrived and give up this edit
+raw-override-hint = Keep this edit and store it over what arrived
+raw-effects = Effects
+raw-effects-hint = What each effect on the mixer has stored, parameter by parameter. Read only: a parameter means what its effect says it means, so the control that knows that is where it is changed. A parameter nobody has touched is not stored at all and is not listed.
+raw-effects-empty = No effects.
+raw-plugin = { $kind } on { $host } ({ $id })
 
 ## Realtime analyzer (rta.rs)
 
@@ -387,6 +402,7 @@ fx-add-here = Add an effect here
 fx-add-title = Add an effect — { $side }
 fx-fader = Fader
 fx-empty = No plugins on this channel yet.
+fx-gone = This effect has been removed.
 fx-slot-hint = Drag to reorder or move across the fader
 fx-bypass = Bypass
 fx-engage = Engage
@@ -396,6 +412,8 @@ fx-sidechain-missing = Port unavailable
 fx-sidechain-hint = Which strip this detector listens to
 fx-sidechain-prompt = Key this detector from
 fx-sidechain-tap = Tapped at
+fx-output = Chain carries
+fx-output-hint = Which of this plugin's outputs the rest of the strip reads
 eq-highpass = High pass
 eq-lowpass = Low pass
 eq-band = Band
@@ -413,13 +431,19 @@ window-routing = Routing
 window-sidechains = Sidechains
 status-sidechains = Show every sidechain link
 status-inspector = Show what the graph publishes: every node, its ports, and their properties
-sidechains-key = Key
+sidechains-keys = What feeds a plugin
+sidechains-taps = Where a plugin's outputs go
 sidechains-own = A plugin cannot be keyed off the strip it runs on
-sidechains-hint = Pick a detector to set where its key is tapped and which channels it reads.
+sidechains-tap-own = A plugin cannot be tapped into the port it runs on
+sidechains-hint = Pick a plugin to set where its key is tapped and which channels each of its links folds.
 sidechains-column = { $kind } on { $host }
+sidechains-plugin = { $kind } on { $host }
 sidechains-detail = { $source } keys the { $kind } on { $host }
+sidechains-tap-detail = { $output } of the { $kind } on { $host } feeds { $port }
 sidechains-no-detectors = No plugin here takes a sidechain. Add a compressor or an expander to a strip.
 sidechains-no-sources = There are no input ports to key anything from.
+sidechains-no-plugins = There are no plugins to take an output from. Add one to a strip.
+sidechains-no-destinations = There are no output ports to deliver anything to.
 window-routing-port = Routing · { $direction } · { $name }
 window-routing-bus = Routing · { $name }
 window-graph-inputs = Inputs
@@ -438,6 +462,8 @@ window-session = Session
 window-session-target = Session · { $name }
 window-fx-port = { $direction } · { $name }
 window-fx-bus = { $name }
+window-fx-plugin = { $kind } · { $name }
+window-fx-plugin-gone = Effect
 window-clear-filter = Show everything
 window-dock = Dock
 window-float = Pop out
@@ -451,8 +477,11 @@ window-resize-height = Drag to change this panel's height
 
 ## Routing and graph windows (routing.rs, graph_links.rs)
 
-routing-in = in
-routing-out = out
+# The corner of any matrix, naming which side of its subject it is wiring: the
+# sources coming in to it, or where its outputs go. Shared by the routing matrix
+# and both sidechain grids, which is why they are not spelled per window.
+matrix-in = In
+matrix-out = Out
 routing-only = Open a window showing only the routes related to `{ $name }`
 routing-only-bus = Open a window showing only the routes for this bus
 routing-stereo = stereo

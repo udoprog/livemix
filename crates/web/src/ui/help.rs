@@ -1,10 +1,16 @@
-//! The explanation behind a form label: a question mark that says what a
-//! setting does, on hover.
+//! The marks that sit beside a label and say something on hover: what a setting
+//! does, why a value will not be accepted, and why one cannot be saved.
 //!
 //! A dialog that states every setting's rationale underneath it is read once
 //! and skipped over ever after, and the prose is what pushes the controls apart
 //! in the meantime. The sentence is therefore kept a hover away from the label
 //! it explains rather than set permanently under the control it applies to.
+//!
+//! The three are one component with a different tint and glyph each, for the
+//! reason a strip's buttons are one `Block`: what they *are* is a mark against
+//! something with a sentence behind it, and drawing that twice is two of them
+//! drifting apart. What differs is the only thing that should — whether the
+//! sentence is an explanation, a refusal, or a question about who wins.
 
 use web_sys::HtmlElement;
 use yew::prelude::*;
@@ -19,6 +25,54 @@ pub(crate) struct Props {
     pub(crate) text: AttrValue,
 }
 
+/// What a mark is saying, which decides how loudly it says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// An explanation of the control beside it. Dimmed: one sits in nearly
+    /// every label, and a column of bright marks would compete with them.
+    Help,
+    /// What is in the field cannot be stored. Not dimmed — a refusal nobody
+    /// notices is a field that quietly forgets what was typed into it.
+    Mistake,
+    /// What is stored moved while this was being typed. Its own kind rather
+    /// than a second `Mistake`, because nothing here is wrong: there are two
+    /// answers and the question is which of them wins.
+    Conflict,
+}
+
+impl Kind {
+    fn class(self) -> &'static str {
+        match self {
+            Kind::Help => "form-help",
+            Kind::Mistake => "form-mistake",
+            Kind::Conflict => "form-conflict",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Kind::Help => "question-mark-circle",
+            Kind::Mistake => "exclamation-triangle",
+            Kind::Conflict => "exclamation-circle",
+        }
+    }
+
+    /// What a screen reader is told this is. An explanation is an aside; the
+    /// other two are reports about the state of what is being edited.
+    fn role(self) -> &'static str {
+        match self {
+            Kind::Help => "note",
+            Kind::Mistake | Kind::Conflict => "status",
+        }
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct MarkProps {
+    text: AttrValue,
+    kind: Kind,
+}
+
 pub(crate) enum Msg {
     /// The pointer entered or left the trigger.
     Hover(bool),
@@ -27,7 +81,7 @@ pub(crate) enum Msg {
     Focus(bool),
 }
 
-pub(crate) struct Help {
+struct Mark {
     /// The trigger, measured directly so placement never depends on event
     /// targets, which are unreliable under Yew's delegated dispatch.
     anchor: NodeRef,
@@ -42,7 +96,7 @@ pub(crate) struct Help {
     portal: PortalHost,
 }
 
-impl Help {
+impl Mark {
     /// Pointer and keyboard open it independently, so a bubble opened by
     /// tabbing to the mark does not close because the pointer happened to pass
     /// over it and leave again.
@@ -57,13 +111,16 @@ impl Help {
     /// see `PortalHost` for why. The placement is unaffected either way:
     /// `popover::place` writes its coordinates onto the bubble's own style, so
     /// none of them are inherited from where the bubble sits.
-    fn bubble(&self, text: &AttrValue) -> Html {
+    fn bubble(&self, text: &AttrValue, kind: Kind) -> Html {
         if !self.open() {
             return Html::default();
         }
 
         let bubble = html! {
-            <span class="form-help-bubble" ref={self.bubble.clone()}>
+            <span
+                class={classes!("form-help-bubble", format!("{}-bubble", kind.class()))}
+                ref={self.bubble.clone()}
+            >
                 {text.clone()}
             </span>
         };
@@ -72,9 +129,9 @@ impl Help {
     }
 }
 
-impl Component for Help {
+impl Component for Mark {
     type Message = Msg;
-    type Properties = Props;
+    type Properties = MarkProps;
 
     fn create(ctx: &Context<Self>) -> Self {
         let (errors, _) = ctx
@@ -141,14 +198,15 @@ impl Component for Help {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let text = &ctx.props().text;
+        let MarkProps { text, kind } = ctx.props();
+        let kind = *kind;
 
         html! {
             <span
-                class="form-help"
+                class={kind.class()}
                 ref={self.anchor.clone()}
                 tabindex="0"
-                role="note"
+                role={kind.role()}
                 // The bubble is the only description there is, so it is what a
                 // screen reader is given rather than the word "help".
                 aria-label={text.clone()}
@@ -157,9 +215,30 @@ impl Component for Help {
                 onfocus={link.callback(|_: FocusEvent| Msg::Focus(true))}
                 onblur={link.callback(|_: FocusEvent| Msg::Focus(false))}
             >
-                <span class="icon question-mark-circle" />
-                {self.bubble(text)}
+                <span class={classes!("icon", kind.icon())} />
+                {self.bubble(text, kind)}
             </span>
         }
     }
+}
+
+/// The explanation behind a label: a question mark that says what a setting
+/// does.
+#[function_component]
+pub(crate) fn Help(props: &Props) -> Html {
+    html! { <Mark kind={Kind::Help} text={props.text.clone()} /> }
+}
+
+/// Why what is in a field will not be accepted.
+#[function_component]
+pub(crate) fn Mistake(props: &Props) -> Html {
+    html! { <Mark kind={Kind::Mistake} text={props.text.clone()} /> }
+}
+
+/// That what is stored moved underneath an edit in progress. What to do about
+/// it is a pair of buttons beside this rather than anything in the bubble: a
+/// bubble is a hover away and cannot be pressed.
+#[function_component]
+pub(crate) fn Conflict(props: &Props) -> Html {
+    html! { <Mark kind={Kind::Conflict} text={props.text.clone()} /> }
 }

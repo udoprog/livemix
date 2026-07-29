@@ -57,15 +57,44 @@
     min-width: 0;
 }
 
+// Carries its own explanation the same way a form's heading does, since a group
+// of rows can need one as readily as a group of fields can — and a sentence set
+// between two groups instead is what holds the rows themselves apart.
 .data-heading {
     color: $heading-color;
     font-weight: bold;
     font-size: $font-size-sm;
+
+    @include helped;
+
+    // A heading that is not the first thing in its table is closing one group
+    // off from the next, and the table's own row gap is the spacing *within* a
+    // group. Without this the heading sits as close to the last row above it as
+    // that row does to the one above that, and the group it names reads as
+    // belonging to the one before it.
+    &:not(:first-child) {
+        margin-top: $padding;
+    }
 }
 
 .data-empty {
     color: $hint-color;
     font-size: $font-size-sm;
+}
+
+// A second level of heading, for a group inside a group: one effect's
+// parameters under the heading that says these are effects at all. Set in the
+// body colour rather than the heading one, so the two levels are told apart by
+// weight and not only by indent.
+.data-subheading {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-top: $padding-xs;
+    padding-left: $padding-sm;
+    border-left: $ring-width solid $border-color;
+    color: $text-color;
+    font-size: $font-size-sm;
+    font-weight: bold;
 }
 
 // A table whose rows can be acted on: the action sits in a column of its own at
@@ -75,12 +104,42 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
+// More than one thing can be done to a row. They sit in the one column together
+// rather than each claiming it, which is what keeps every row's buttons at the
+// same place across a table where some rows offer more than others.
+.data-actions {
+    grid-column: 3;
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+}
+
+// The value column where it is written into rather than only read: the field
+// takes the width and the marks that say why it will not save sit at the end of
+// it, beside what they are about rather than in a column of their own.
+.data-edit {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+
+    .data-input {
+        flex: 1;
+    }
+
+    // A block is read down, so the marks belong at its top line rather than
+    // centred against the whole of it.
+    &:has(.data-area) {
+        align-items: flex-start;
+    }
+}
+
 // What that column holds. Dimmed until it is wanted, exactly as a field's help
 // mark is: one sits on every row, and a column of bright buttons would compete
 // with the values they belong to.
 .data-action {
     grid-column: 3;
     display: inline-flex;
+    flex: none;
     align-items: center;
     padding: 0 $padding-xs;
     border: 0;
@@ -106,6 +165,24 @@
 
     &:focus-visible {
         @include ring($primary-color);
+    }
+
+    // What the row is *for* while it is being edited, so it is the one button
+    // there that is not dimmed away — and it says plainly when it cannot be
+    // pressed, since a press that silently does nothing is indistinguishable
+    // from one that did not land.
+    &.data-action-primary:not([disabled]) {
+        color: $primary-color;
+        opacity: 1;
+    }
+
+    &[disabled] {
+        opacity: 0.2;
+        cursor: default;
+
+        &:hover {
+            background: transparent;
+        }
     }
 }
 
@@ -251,4 +328,20 @@
     &.invalid:focus {
         border-color: $danger-color;
     }
+}
+
+// The same field, given the room to show a payload laid out rather than as the
+// one line it is stored as. A stored arrangement is a hundred characters of
+// JSON, and reading one through a field a few words wide is what the button
+// that opens this is for.
+.data-area {
+    display: block;
+    width: 100%;
+    resize: vertical;
+    white-space: pre;
+    // Wraps nowhere and scrolls sideways instead: a pretty-printed payload is
+    // read by its indentation, and a line folded back to the left margin is a
+    // line that has lost its place in the tree.
+    overflow-wrap: normal;
+    overflow-x: auto;
 }

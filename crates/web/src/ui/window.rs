@@ -41,13 +41,14 @@ use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, GraphLinks, Inspector, MeterConfig,
-    Mix, MixView, MixViewId, Plugins, Release, Routing, Rta, Rules, Section, SessionConfig,
-    Settings, SettingsTab, SidechainsWindow,
+    Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, GraphLinks, Inspector,
+    MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Release, Routing, Rta, Rules,
+    Section, SessionConfig, Settings, SettingsTab, SidechainsWindow,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
+use crate::stored::is_default;
 use crate::ui::ContextMenu;
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
@@ -68,8 +69,24 @@ pub(crate) enum WindowKind {
     Mix(MixViewId),
     /// The realtime analyzer.
     Rta,
-    /// The plugin chains of one host.
+    /// The plugin chains of one host: the rail of slots, the gaps between them,
+    /// and the button that adds one. What a slot *does* is not here — see
+    /// [`WindowKind::Plugin`].
     Plugins(ChainHost),
+    /// The controls of one effect.
+    ///
+    /// Its own window rather than half of the one above, because the chain and
+    /// the effect are looked at for different lengths of time: the rail says
+    /// where a thing sits in the signal and is read once, and the controls are
+    /// what a mix is worked on. Together, the rail took a column of every window
+    /// that held an effect, whether or not anybody was still asking where it
+    /// was.
+    ///
+    /// Identified by the effect and not merely aimed at one, unlike the edit
+    /// window: two effects side by side is a thing to want — an equalizer above
+    /// the compressor it feeds, or the same equalizer on two strips — and it is
+    /// the window's identity that decides whether that is possible.
+    Plugin(ChainHost, PluginId),
     /// The routing matrix, showing the part of the graph its filter names.
     Routing(RoutingFilter),
     /// Every sidechain link there is: which strip keys which detector.
@@ -384,8 +401,6 @@ pub(crate) enum Press {
     /// toggle arriving when the window is somehow already closed would reopen
     /// the very thing being dismissed.
     Close,
-    /// Open it on one particular effect.
-    ShowPlugin(PluginId),
     /// Open the edit window on one particular strip.
     ShowConfig(ConfigTarget),
     /// Open the session window on one particular session.
@@ -522,11 +537,14 @@ impl OpenWindows {
         self.toggle_window(WindowKind::Plugins(host));
     }
 
-    /// Open the window for a host on one particular effect.
+    /// Open one effect's own window.
+    ///
+    /// The chain it belongs to is *not* opened with it: what a press on a slot
+    /// asks for is that effect's controls, and a rail is only in the way of
+    /// them. Opening the rail is its own press — see [`Self::toggle`].
     #[inline]
     pub(crate) fn open_at(&self, host: ChainHost, plugin_id: PluginId) {
-        self.press
-            .emit((WindowKind::Plugins(host), Press::ShowPlugin(plugin_id)));
+        self.show(WindowKind::Plugin(host, plugin_id));
     }
 
     /// Show the routes through one part of the graph.
@@ -633,7 +651,13 @@ impl WindowKind {
             // Taller than it is wide: it is a list read down, and a property
             // value is a line of text that would rather wrap than be cut.
             WindowKind::Inspector => (560.0, 720.0),
-            WindowKind::Rta | WindowKind::Plugins(_) => (672.0, 608.0),
+            WindowKind::Rta => (672.0, 608.0),
+            // The rail alone, which is a column of slots: narrow, and as tall as
+            // the chain it is holding.
+            WindowKind::Plugins(_) => (272.0, 608.0),
+            // What the rail used to be drawn beside. The plot of a curve and the
+            // controls under it, with nothing else in the box now.
+            WindowKind::Plugin(..) => (560.0, 608.0),
         };
 
         WinUi {
@@ -688,6 +712,12 @@ impl WindowKind {
             ),
             WindowKind::Plugins(ChainHost::Port { id }) => format!("plugins:port:{id}"),
             WindowKind::Plugins(ChainHost::Bus { id }) => format!("plugins:bus:{id}"),
+            WindowKind::Plugin(ChainHost::Port { id }, plugin) => {
+                format!("plugin:port:{id}:{plugin}")
+            }
+            WindowKind::Plugin(ChainHost::Bus { id }, plugin) => {
+                format!("plugin:bus:{id}:{plugin}")
+            }
         }
     }
 
@@ -753,7 +783,8 @@ impl WindowKind {
             // glanced at.
             WindowKind::Dsp => Some(560.0),
             WindowKind::Rta => Some(440.0),
-            WindowKind::Plugins(_) => Some(520.0),
+            WindowKind::Plugins(_) => Some(360.0),
+            WindowKind::Plugin(..) => Some(520.0),
             WindowKind::Routing(_) | WindowKind::Graph(_) | WindowKind::Sidechains => Some(560.0),
         }
     }
@@ -780,7 +811,9 @@ impl WindowKind {
             // What this is *for* is reading a graph object's properties, and a
             // list is what it draws.
             WindowKind::Inspector => "list-bullet",
-            WindowKind::Plugins(_) => "puzzle-piece",
+            // The chain and one link of it wear the same picture, since the
+            // second is opened from the first and the pair is one subject.
+            WindowKind::Plugins(_) | WindowKind::Plugin(..) => "puzzle-piece",
             WindowKind::Routing(_) => "arrows-right-left",
             WindowKind::Sidechains => "arrow-turn-down-right",
             WindowKind::Graph(graph) => match graph.direction {
@@ -899,6 +932,32 @@ impl WindowKind {
                 let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
 
                 l10n.msg("window-fx-bus", &args([("name", name)]))
+            }
+            // Titled after the effect *and* the strip it runs on, because that
+            // is what tells two of these apart — and the pair is what a press on
+            // a slot names.
+            WindowKind::Plugin(host, plugin_id) => {
+                let plugins = global.plugins().borrow();
+
+                let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == plugin_id) else {
+                    return l10n.text("window-fx-plugin-gone");
+                };
+
+                let name = match host {
+                    ChainHost::Port { id } => {
+                        let ports = global.ports().borrow();
+                        ports.get(&id).map(|p| p.name.clone()).unwrap_or_default()
+                    }
+                    ChainHost::Bus { id } => {
+                        let buses = global.buses().borrow();
+                        buses.get(&id).map(|b| b.name.clone()).unwrap_or_default()
+                    }
+                };
+
+                l10n.msg(
+                    "window-fx-plugin",
+                    &args([("kind", plugin.kind.label().to_owned()), ("name", name)]),
+                )
             }
         }
     }
@@ -1109,7 +1168,9 @@ struct StoredLayout {
 /// A kind and up to two identifiers rather than one string, for the same reason
 /// [`StoredFilter`] is shaped that way: what is being edited is named by what it
 /// is, and a route is named by both ends of it.
-#[derive(Debug, Serialize, Deserialize)]
+// `PartialEq` so that `is_default` can ask whether the field holding one is
+// worth writing; see `crate::stored`.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum StoredConfigTarget {
     Port { port: String },
@@ -1158,7 +1219,7 @@ impl StoredConfigTarget {
 /// Shaped like [`StoredConfigTarget`] rather than as one string, for the reason
 /// that one is: a detector is named by what hosts it, and the host is a strip of
 /// one kind or the other.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum StoredSidechainTarget {
     Port { port: String, plugin: String },
@@ -1209,6 +1270,11 @@ enum StoredWindowKind {
     Rta,
     PortPlugins,
     BusPlugins,
+    /// One effect of a chain, which is named by both ends: the host is in
+    /// `view`, exactly as it is for the chain itself, and the effect in
+    /// `plugin`.
+    PortPlugin,
+    BusPlugin,
     Routing,
     GraphInputs,
     GraphOutputs,
@@ -1226,14 +1292,14 @@ enum StoredWindowKind {
 /// Three optional fields rather than one identifier, because that is what the
 /// filter is: the window is identified by what it shows, and it can be narrowed
 /// on either side of the matrix as well as to a bus.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct StoredFilter {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     from: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     to: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     bus: Option<String>,
 }
 
@@ -1275,44 +1341,59 @@ struct StoredWindow {
     /// Which mixer a mix window is showing. Not an identity any more — the
     /// window's key is — but still what it shows, so it is stored like the
     /// filters below it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     view: Option<String>,
+    /// Which effect of that host's chain an effect window is showing. The other
+    /// half of its identity; `view` holds the host.
+    #[serde(default, skip_serializing_if = "is_default")]
+    plugin: Option<String>,
     /// Which part of the graph a routing window is showing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     filter: Option<StoredFilter>,
     /// Which port a graph links window is showing, if it is showing one rather
     /// than the whole of its side.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     port: Option<String>,
     /// Whether a window that is opened by a press is open. The RTA's presence
     /// remains derived from whether any mixer strip has analysis enabled and
     /// the mixer is simply always there, so those two are the windows this says
     /// nothing about.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_default")]
     open: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
     floating: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     dock: DockSide,
+    #[serde(default, skip_serializing_if = "is_default")]
     minimized: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_default")]
     maximized: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
     x: f64,
+    #[serde(default, skip_serializing_if = "is_default")]
     y: f64,
+    /// The box a floating window is given, which a docked one keeps for when it
+    /// is pulled back out. **Written whatever it says**, unlike everything
+    /// around it: what a window that has never been sized comes up at is its
+    /// *kind's* size (`WindowKind::default_ui`), and an envelope has no way to
+    /// say "the one for this kind" — absent would have to mean zero, and a
+    /// window zero wide is one that cannot be found again.
     width: f64,
     height: f64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_default")]
     sized: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     dock_height: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     dock_order: u32,
+    #[serde(default, skip_serializing_if = "is_default")]
     z: u32,
     /// The effect a plugin window is editing. See [`WinUi::selected`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     selected: Option<String>,
     /// Which of that effect's sections is being worked on, when it has any. See
     /// [`WinUi::section`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     section: Option<StoredSection>,
     /// What an inspecting window has open. See [`WinUi::toggled`].
     ///
@@ -1321,26 +1402,26 @@ struct StoredWindow {
     /// everywhere else — `pw-dump`, the inspector's own rows — and a stored
     /// arrangement that can be read against those by eye is worth more than one
     /// spelled like the ids livemix hands out itself.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "is_default")]
     toggled: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     expanded: Option<u32>,
     /// What the window is aimed at. Each of these belonged to the layout while
     /// "there is one of that window" was a fact about identity; see
     /// [`WinUi::settings_tab`].
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     settings_tab: SettingsTab,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     config_target: Option<StoredConfigTarget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     session_target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     sidechain_target: Option<StoredSidechainTarget>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     dsp_view: DspView,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     rta_attack: Attack,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     rta_release: Release,
 }
 
@@ -1386,6 +1467,7 @@ impl StoredWindow {
 
         let mut filter = None;
         let mut port = None;
+        let mut plugin = None;
 
         let (kind, view) = match *kind {
             WindowKind::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
@@ -1418,12 +1500,21 @@ impl StoredWindow {
             WindowKind::Plugins(ChainHost::Bus { id }) => {
                 (StoredWindowKind::BusPlugins, Some(id.to_string()))
             }
+            WindowKind::Plugin(host, id) => {
+                plugin = Some(id.to_string());
+
+                match host {
+                    ChainHost::Port { id } => (StoredWindowKind::PortPlugin, Some(id.to_string())),
+                    ChainHost::Bus { id } => (StoredWindowKind::BusPlugin, Some(id.to_string())),
+                }
+            }
         };
 
         Self {
             version: WINDOW_VERSION,
             kind,
             view,
+            plugin,
             filter,
             port,
             open,
@@ -1498,6 +1589,18 @@ impl StoredWindow {
             StoredWindowKind::BusPlugins => {
                 let id = self.view?.parse().ok()?;
                 WindowKind::Plugins(ChainHost::Bus { id })
+            }
+            // Both halves or nothing: a window named after an effect with no
+            // effect in its name is not a window this build can put anywhere.
+            StoredWindowKind::PortPlugin => {
+                let id = self.view.as_deref()?.parse().ok()?;
+                let plugin = self.plugin.as_deref()?.parse().ok()?;
+                WindowKind::Plugin(ChainHost::Port { id }, plugin)
+            }
+            StoredWindowKind::BusPlugin => {
+                let id = self.view.as_deref()?.parse().ok()?;
+                let plugin = self.plugin.as_deref()?.parse().ok()?;
+                WindowKind::Plugin(ChainHost::Bus { id }, plugin)
             }
         };
 
@@ -1917,6 +2020,10 @@ fn new_window_id(windows: &Windows) -> api::WindowId {
 
 /// Put `id` after every known window and compact existing z values so repeated
 /// clicks cannot grow the CSS z-index without bound.
+///
+/// **Call [`WindowManager::raise`] rather than this.** Every window's row moves
+/// here, and a caller that renumbers without marking them is one whose press is
+/// undone by the next thing to read the stored layout back.
 fn bring_to_front(windows: &mut Windows, id: api::WindowId) -> bool {
     let before = windows.clone();
 
@@ -2063,7 +2170,9 @@ pub(crate) enum Msg {
     /// Remember which effect a host's plugin window is editing.
     SelectPlugin(ChainHost, Option<PluginId>),
     /// Remember which of that effect's sections it is showing.
-    SelectSection(ChainHost, Option<Section>),
+    /// The window reporting it, rather than the host it belongs to: a chain and
+    /// each of its effects are separate windows, and each remembers its own.
+    SelectSection(WindowKind, Option<Section>),
     /// Remember what an inspecting window has open: which rows are toggled out
     /// of their default, and which node group has its links expanded.
     SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
@@ -2231,9 +2340,10 @@ pub(crate) struct WindowManager {
     /// The plugin editors are keyed by host, since what their callback carries
     /// is which host it belongs to; the rest are one apiece.
     plugin_selects: RefCell<HashMap<ChainHost, Callback<Option<PluginId>>>>,
-    /// The same, for the section beside the slot. Keyed by host for the same
-    /// reason and memoised for the same one.
-    plugin_sections: RefCell<HashMap<ChainHost, Callback<Option<Section>>>>,
+    /// The same, for the section beside the slot. Keyed by the *window* rather
+    /// than by the host, because a chain and each of its effects are windows of
+    /// their own and each remembers which section it was left on.
+    plugin_sections: RefCell<HashMap<WindowKind, Callback<Option<Section>>>>,
     /// The same again, for what an inspecting window has open. Keyed by window
     /// rather than by host: there is one inspector, but a links window per part
     /// of the graph, and each has its own answer.
@@ -2408,13 +2518,13 @@ impl WindowManager {
 
     /// The same for the section that editor is showing. See
     /// [`Self::plugin_select`].
-    fn plugin_section(&self, ctx: &Context<Self>, host: ChainHost) -> Callback<Option<Section>> {
+    fn plugin_section(&self, ctx: &Context<Self>, kind: WindowKind) -> Callback<Option<Section>> {
         self.plugin_sections
             .borrow_mut()
-            .entry(host)
+            .entry(kind)
             .or_insert_with(|| {
                 ctx.link()
-                    .callback(move |section| Msg::SelectSection(host, section))
+                    .callback(move |section| Msg::SelectSection(kind, section))
             })
             .clone()
     }
@@ -2782,6 +2892,15 @@ impl WindowManager {
                 continue;
             };
 
+            // Not the side under the hand. A seam is dragged before it is
+            // written — the row still says where it was when the drag started —
+            // so applying it here puts the seam back and the next pointer event
+            // moves it out again, which is a dock that shudders for as long as
+            // it is being resized.
+            if self.dock_resize.map(|resize| resize.side) == Some(side) {
+                continue;
+            }
+
             let Some(percent) = decode_dock(side, &payload) else {
                 continue;
             };
@@ -2791,6 +2910,23 @@ impl WindowManager {
             };
 
             self.dock_widths[index] = percent;
+        }
+
+        // What this browser has changed and not yet written wins over what is
+        // arriving, exactly as a fader mid-drag wins over a report of where it
+        // was: a gesture moves faster than it can be written, so every row that
+        // arrives during one states the arrangement from *before* it. Applied,
+        // the window snaps back to where the drag started and the next pointer
+        // event moves it out again — which is what resizing a window looked
+        // like, and it is the same correction the model makes by dropping a
+        // report of its own edit. The row is written when the gesture ends, and
+        // that write is what settles it.
+        for id in self.dirty.borrow().iter().copied() {
+            let Some(window) = self.windows.get(&id) else {
+                continue;
+            };
+
+            next.insert(id, window.clone());
         }
 
         // Every row this browser wrote comes back byte for byte, so what is left
@@ -2834,6 +2970,26 @@ impl WindowManager {
             .filter(|(_, window)| match window.kind {
                 WindowKind::Plugins(ChainHost::Port { id }) => ports.get(&id).is_none(),
                 WindowKind::Plugins(ChainHost::Bus { id }) => buses.get(&id).is_none(),
+                // An effect window outlives neither its host nor the effect
+                // itself. Both are checked, because a chain can lose one slot
+                // with the strip still there — and a closed window naming an
+                // effect that is gone can never be opened again, which is what
+                // this whole pass is about.
+                WindowKind::Plugin(host, plugin) => {
+                    let hosted = match host {
+                        ChainHost::Port { id } => ports.get(&id).is_some(),
+                        ChainHost::Bus { id } => buses.get(&id).is_some(),
+                    };
+
+                    !hosted
+                        || !self
+                            .global
+                            .plugins()
+                            .borrow()
+                            .chain(host)
+                            .iter()
+                            .any(|p| p.id == plugin)
+                }
                 WindowKind::Graph(graph) => {
                     !graph.port.is_empty() && ports.get(&graph.port).is_none()
                 }
@@ -2935,6 +3091,52 @@ impl WindowManager {
         for id in dirty {
             self.persist_window(id);
         }
+    }
+
+    /// Where a window lands the first time it is opened.
+    ///
+    /// The kind's own answer, except for the one window whose dock is not a fact
+    /// about its kind: a mixer given over to a bus's or a DCA's sends is not the
+    /// surface, it is a panel *beside* it, and opening it in the centre would
+    /// put it in the tabs with the mixer it was opened from — one behind the
+    /// other, which is exactly the two-things-at-once this replaced a section
+    /// with. The left dock, so it reads into the surface from the side the
+    /// signal comes in on.
+    ///
+    /// Asked of the view rather than stored on the window, because the view is
+    /// what says a mixer is a sends mixer, and a second place saying so is a
+    /// second place to disagree.
+    fn dock_for(&self, kind: WindowKind) -> DockSide {
+        if let WindowKind::Mix(view) = kind
+            && self.view.feeding(view).is_some()
+        {
+            return DockSide::Left;
+        }
+
+        kind.default_dock()
+    }
+
+    /// Put a window at the front, marking every row the renumbering moved.
+    ///
+    /// **The only way to raise a window.** [`bring_to_front`] renumbers every
+    /// `z` there is, so a raise is a change to *every* row rather than to one —
+    /// and a change that is not marked is one `load_layout` cannot tell from a
+    /// stale copy of itself. It resolves that in favour of what is stored, so
+    /// the window comes forward and drops back the moment anything else happens
+    /// on the socket: an unmarked raise does not read as "not saved", it reads
+    /// as the press being ignored.
+    ///
+    /// This is the same job [`Self::ui_mut`] does by marking as it hands a
+    /// placement out, and the reason a bare `bring_to_front` is not called
+    /// anywhere any more: it mutates the map behind the manager's back, which
+    /// is exactly what that marking exists to make impossible.
+    fn raise(&mut self, id: api::WindowId) -> bool {
+        if !bring_to_front(&mut self.windows, id) {
+            return false;
+        }
+
+        self.dirty_all();
+        true
     }
 
     /// Mark every window as needing its row written.
@@ -3062,15 +3264,36 @@ impl WindowManager {
                 />
             },
             WindowKind::Plugins(host) => {
-                // What this window was left showing, whether it was named by a
-                // press on a strip or picked inside the panel — both write here,
-                // so there is one answer rather than a transient one shadowing a
-                // stored one that disagreed with it.
+                // Which slot the rail marks. Written here as well as read,
+                // because a press on a slot both opens that effect's window and
+                // says which of the rail's slots is the one being worked on.
                 let focus = ui.selected;
                 let section = ui.section;
                 let onselect = self.plugin_select(ctx, host);
-                let onsection = self.plugin_section(ctx, host);
-                html! { <Plugins {host} {focus} {section} {onselect} {onsection} /> }
+                let onsection = self.plugin_section(ctx, WindowKind::Plugins(host));
+                html! {
+                    <Plugins mode={PluginsMode::Chain} {host} {focus} {section} {onselect} {onsection} />
+                }
+            }
+            // The same component, showing the other half of itself. One file,
+            // because both halves are about one host's chain and read the same
+            // model through the same context — and because what a slot is is
+            // decided in one place whether it is being pointed at or turned.
+            //
+            // The effect is the window's identity, so it is handed down rather
+            // than remembered: there is nothing for `onselect` to report back.
+            WindowKind::Plugin(host, plugin) => {
+                let section = ui.section;
+                let onsection = self.plugin_section(ctx, WindowKind::Plugin(host, plugin));
+                html! {
+                    <Plugins
+                        mode={PluginsMode::Editor}
+                        {host}
+                        focus={Some(plugin)}
+                        {section}
+                        {onsection}
+                    />
+                }
             }
             // One window aimed at one strip at a time. It can be open with
             // nothing to show — the layout puts it back before anything has
@@ -3329,6 +3552,31 @@ impl WindowManager {
         // two of them apart on a row of tabs. The name is the view's rather than
         // the window's: renaming a tab is a change to the arrangement it holds.
         if let WindowKind::Mix(view) = id {
+            // Except the one that is not a view of the desk at all: a mixer
+            // given over to a bus's sends is named after that bus, since what it
+            // is showing is one strip's sources and "Mixer 2" says nothing about
+            // which. A target that has gone falls through to the ordinary name —
+            // the window is on its way out (`App::close_sends`), and a title
+            // naming a bus that is no longer there is worse than a plain one.
+            if let Some(feeding) = self.view.feeding(view) {
+                let name = match feeding {
+                    Feeding::Bus(bus_id) => {
+                        let buses = self.global.buses().borrow();
+                        buses.get(&bus_id).map(|bus| bus.name.clone())
+                    }
+                    Feeding::Dca(dca_id) => {
+                        let dcas = self.global.dcas().borrow();
+                        dcas.get(&dca_id).map(|dca| dca.name.clone())
+                    }
+                };
+
+                if let Some(name) = name {
+                    return self
+                        .l10n
+                        .msg("window-mix-sends", &args([("name", name.as_str())]));
+                }
+            }
+
             return self.view.name_of(view, &self.l10n);
         }
 
@@ -3713,6 +3961,15 @@ impl Component for WindowManager {
             .context::<MixView>(ctx.link().callback(Msg::SetMixView))
             .expect("missing mix view");
 
+        // The surface as it ships, before anything stored is read over it. A
+        // session that has never been arranged announces no layout at all, so
+        // there is nothing arriving to put a mixer up — and a workspace that
+        // came up empty would have no way back, since what opens the windows is
+        // in the windows. This used to be installed by `changed` on the way to
+        // being ready; the app now draws this component only once it is, so it
+        // is what the component starts life holding.
+        let default = DecodedLayout::default();
+
         let mut manager = Self {
             global,
             _global_handle,
@@ -3732,7 +3989,7 @@ impl Component for WindowManager {
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             viewport_listener: None,
-            windows: HashMap::new(),
+            windows: default.windows,
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
             plugin_selects: RefCell::new(HashMap::new()),
@@ -3746,7 +4003,7 @@ impl Component for WindowManager {
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
             tabs_ref: NodeRef::default(),
             row_ref: NodeRef::default(),
-            dock_widths: [DEFAULT_DOCK_PERCENT; 2],
+            dock_widths: default.dock_widths,
             layout_payload: None,
             stored: RefCell::new(HashMap::new()),
             dirty: RefCell::new(BTreeSet::new()),
@@ -3759,6 +4016,13 @@ impl Component for WindowManager {
             dock_height_resize: None,
         };
         manager.load_layout();
+
+        // What is open is derived from the windows, and everything outside this
+        // manager reads it from the app. Said here as well as in `load_layout`,
+        // because a session with nothing stored takes the early way out of that
+        // and the shipped mixer above would then be open without anything else
+        // having been told.
+        manager.publish_open();
         manager
     }
 
@@ -3796,6 +4060,12 @@ impl Component for WindowManager {
     /// date. Both are told to this component rather than worked out from the
     /// layout going missing, because a layout is missing for a third reason as
     /// well: it has been written and its update has not come back yet.
+    ///
+    /// The *first* sync is not one of them: the app draws nothing until it is
+    /// ready, so this component is created against a model that is already
+    /// whole and starts life holding the surface as it ships (see `create`).
+    /// What is left here is every time after that, when the surface stays up
+    /// through the restating rather than being taken away and put back.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         // A dropped connection puts the windows away, since the graph they point
         // at is restated from scratch, and the layout announced on the way back
@@ -3979,7 +4249,7 @@ impl Component for WindowManager {
                         // furthest from the top and, in a dock that is already
                         // full, off the bottom of it.
                         if fresh {
-                            let side = kind.default_dock();
+                            let side = self.dock_for(kind);
                             let docked = self.docked_window_ids(side, Some(id));
                             dock_window_at(&mut self.windows, side, docked, id, 0);
                             self.dirty
@@ -4032,8 +4302,7 @@ impl Component for WindowManager {
                             window.ui.minimized = false;
                         }
 
-                        bring_to_front(&mut self.windows, id);
-                        self.dirty_all();
+                        self.raise(id);
                     }
 
                     self.persist_dirty();
@@ -4067,24 +4336,11 @@ impl Component for WindowManager {
                 true
             }
             Msg::Nothing => false,
+            // An effect used to be named by a press against the chain window,
+            // which then had to be written into that window's row so the panel
+            // could be rebuilt from it. An effect is a window of its own now, so
+            // the press names it directly and there is nothing to remember.
             Msg::Press(id, press) => {
-                // An effect named by a press is this window's own choice, and is
-                // written here exactly as one picked inside it is. It used to
-                // live only in the press — cleared by the next press anywhere,
-                // stored nowhere — so the panel was showing an effect no part of
-                // the arrangement knew about, and the first thing to rebuild the
-                // panel had nothing to rebuild it from.
-                if let (WindowKind::Plugins(host), Press::ShowPlugin(plugin_id)) = (id, press) {
-                    let window = self.find_or_create(WindowKind::Plugins(host));
-
-                    if let Some(ui) = self.ui_mut(window)
-                        && ui.selected != Some(plugin_id)
-                    {
-                        ui.selected = Some(plugin_id);
-                        self.persist_dirty();
-                    }
-                }
-
                 self.open_windows.press(id, press);
                 false
             }
@@ -4160,8 +4416,12 @@ impl Component for WindowManager {
             // reason: both say what one plugin window is showing, and a window
             // that came back on a different band of the same equalizer has
             // forgotten as much as one that came back on a different effect.
-            Msg::SelectSection(host, section) => {
-                let window = self.find_or_create(WindowKind::Plugins(host));
+            // Written on the row of the window that reported it, which is the
+            // effect's own window and not the rail's: the section is part of
+            // what *that* window is showing, and the two now read their own
+            // rows back.
+            Msg::SelectSection(kind, section) => {
+                let window = self.find_or_create(kind);
                 let Some(ui) = self.ui_mut(window) else {
                     return false;
                 };
@@ -4238,17 +4498,20 @@ impl Component for WindowManager {
                         .extend(docked_ids(&self.windows, ui.dock));
                 }
 
-                bring_to_front(&mut self.windows, id);
-                self.dirty_all();
+                self.raise(id);
                 self.persist_dirty();
                 true
             }
             // Focusing renumbers every window's `z`, so every row moved.
+            //
+            // A tab and a titlebar have both already answered the press by the
+            // time this arrives — see `Msg::DragStart`, which is where a press
+            // takes effect — so this is usually a raise that changes nothing.
+            // It is kept for the presses that do not begin there.
             Msg::Focus(id) => {
-                let changed = bring_to_front(&mut self.windows, id);
+                let changed = self.raise(id);
 
                 if changed {
-                    self.dirty_all();
                     self.persist_dirty();
                 }
 
@@ -4262,8 +4525,7 @@ impl Component for WindowManager {
                 ui.maximized = !ui.maximized;
                 ui.minimized = false;
                 self.set_ui(id, ui);
-                bring_to_front(&mut self.windows, id);
-                self.dirty_all();
+                self.raise(id);
                 self.persist_dirty();
                 true
             }
@@ -4286,8 +4548,7 @@ impl Component for WindowManager {
 
                 ui.minimized = true;
                 self.set_ui(id, ui);
-                bring_to_front(&mut self.windows, id);
-                self.dirty_all();
+                self.raise(id);
                 self.persist_dirty();
                 true
             }
@@ -4295,8 +4556,7 @@ impl Component for WindowManager {
                 let mut ui = self.ui(id);
                 ui.minimized = false;
                 self.set_ui(id, ui);
-                bring_to_front(&mut self.windows, id);
-                self.dirty_all();
+                self.raise(id);
                 self.persist_dirty();
                 true
             }
@@ -4342,6 +4602,22 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
+            // **A press on a tab or a titlebar takes effect here**, on the way
+            // down, and is written here — not on the click that follows it.
+            //
+            // There may not be one. A drag is caught by a `.window-drag-catcher`
+            // over the whole viewport, and this is what puts it there, so the
+            // `mouseup` after a plain press lands on the catcher rather than on
+            // the tab. The browser then delivers the `click` to whatever the two
+            // have in common, which is neither of them, and `Msg::Focus` never
+            // arrives. That it *sometimes* did — when the release beat the
+            // render that adds the catcher — is what made pressing a tab in the
+            // centre look unreliable rather than broken.
+            //
+            // Raising it here was never the missing half: `bring_to_front`
+            // renumbers every `z` and this path marked none of them, so the
+            // press moved the live arrangement and nothing else, and the next
+            // `load_layout` put the stored one back over it. See `raise`.
             Msg::DragStart(id, from, e) => {
                 self.remember_docked_geometry(id);
                 let ui = self.ui(id);
@@ -4351,7 +4627,10 @@ impl Component for WindowManager {
                 self.dock_resize = None;
                 self.dock_height_resize = None;
                 self.dock_target = None;
-                bring_to_front(&mut self.windows, id);
+
+                if self.raise(id) {
+                    self.persist_dirty();
+                }
 
                 let (origin_x, origin_y) = if ui.floating {
                     (ui.x, ui.y)
@@ -4460,7 +4739,11 @@ impl Component for WindowManager {
                 self.dock_resize = None;
                 self.dock_height_resize = None;
                 self.dock_target = None;
-                bring_to_front(&mut self.windows, id);
+
+                // Marked but not written: the resize itself writes when the
+                // pointer is let go, and every row this moved goes with it.
+                self.raise(id);
+
                 let ui = self.ui(id);
                 self.resize = Some(Resize {
                     id,

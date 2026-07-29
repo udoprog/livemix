@@ -682,17 +682,26 @@ async fn handler(
             session_id,
         }))?;
 
-        let config = shared.session_config().lock();
+        {
+            let config = shared.session_config().lock();
 
-        if let Some(settings) = config.get(&session_id) {
-            for (key, payload) in settings {
-                server.broadcast(config_event(
-                    *key,
-                    payload.clone(),
-                    api::ConfigScope::Session,
-                ))?;
+            if let Some(settings) = config.get(&session_id) {
+                for (key, payload) in settings {
+                    server.broadcast(config_event(
+                        *key,
+                        payload.clone(),
+                        api::ConfigScope::Session,
+                    ))?;
+                }
             }
         }
+
+        // What closes the join. Everything above is one row per window and one
+        // per setting, and a client redrawing on each of them draws the
+        // arrangement being assembled a window at a time — which is exactly what
+        // the surface coming up looked like. Between the join and this the
+        // client applies without waking anything.
+        server.broadcast(api::StateEvent::SessionStated)?;
 
         Ok(())
     }
@@ -824,6 +833,8 @@ async fn handler(
                 .map(|(key, value)| (key.to_string(), value.clone()))
                 .collect(),
             sidechain: p.sidechain,
+            output: p.output,
+            taps: p.taps.clone(),
         })
     }
 
@@ -1437,6 +1448,30 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_plugin_sidechain(request.host, request.plugin_id, request.sidechain);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginOutput => {
+                let Some(request) = incoming.read::<api::SetPluginOutputRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_output(request.host, request.plugin_id, request.output);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginTap => {
+                let Some(request) = incoming.read::<api::SetPluginTapRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_tap(
+                    request.host,
+                    request.plugin_id,
+                    request.output,
+                    request.to_port,
+                    request.channels,
+                );
 
                 outgoing.write(api::Empty);
             }

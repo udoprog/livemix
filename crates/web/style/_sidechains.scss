@@ -4,8 +4,9 @@
 
 // The matrix of every sidechain link, and the one link being looked at.
 //
-// It borrows `.table-routing` for the grid itself, because it *is* that grid —
-// what differs is what a cell means, not how a matrix is drawn.
+// The grid itself is `.matrix` (`_table.scss`), the one vocabulary every
+// two-dimensional matrix here is drawn in, because this *is* that grid — what
+// differs is what a cell means, not how a matrix is drawn.
 .sidechains {
     display: flex;
     flex-direction: column;
@@ -17,9 +18,12 @@
 // A column names a detector by what it is and which strip it runs on. The kind
 // alone will not do: several strips have a compressor on them.
 //
-// Turned like every other matrix header (`vertical-header`), which is what lets
-// the header row be as tall as the names in it: `.btn` stands at a control's
-// height, and a control's height is now this button's width.
+// The one column head in the application that is not a `port.vertical` band,
+// and only because it is a *button*: pressing it is what aims the detail
+// beneath the grids. Everything about the band is shared all the same — the
+// same turn (`vertical-text`), the same thickness (a control's height, worn as
+// a width), and the same ceiling on the name ($vertical-header-max) — so a
+// detector column and a port column stand the same height in the same row.
 //
 // `.btn.` because `.btn` is emitted after every module, so a property a button
 // already has an opinion about — its height — has to be said at a specificity
@@ -49,6 +53,44 @@
     }
 }
 
+// The same header worn as a row instead of a column, which is what the tap grid
+// needs: its sources are plugin outputs, so they are read down the left-hand
+// side rather than across the top. Everything about it but the turn is shared,
+// which is why this undoes the rotation rather than restating the button.
+.btn.sidechain-column.sidechain-row {
+    @include control-height;
+
+    writing-mode: horizontal-tb;
+    transform: none;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: $padding-xs;
+
+    width: 100%;
+    max-height: none;
+    margin: 0;
+
+    > .sidechain-column-output {
+        margin-left: auto;
+        font-weight: 600;
+    }
+}
+
+// Each side of the routing, one under the other, so that the difference between
+// a column that holds one tick and a grid that holds any number is read as two
+// answers to two questions rather than as one grid behaving inconsistently.
+.sidechains-section {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+}
+
+.sidechains-section-head {
+    font-weight: 600;
+    opacity: 0.8;
+}
+
 // The cell where a plugin meets the strip it runs on. Not a toggle that refuses
 // to move, which reads as broken: nothing is offered there at all.
 .sidechain-own {
@@ -68,6 +110,19 @@
 
 .sidechains-detail-head {
     font-weight: 600;
+}
+
+// One link of the selected plugin: its key, or one of its outputs. A plugin may
+// have several, so each is a block of its own rather than a run of controls that
+// would have to be read to be told apart.
+.sidechains-detail-block {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+}
+
+.sidechains-detail-sub {
+    opacity: 0.8;
 }
 
 .sidechains-detail-tap {

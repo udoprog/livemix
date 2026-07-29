@@ -218,13 +218,17 @@ CREATE TABLE graph_links (
 
 CREATE INDEX graph_links_port ON graph_links (port_id);
 
+-- `output` is which of the plugin's outputs carries on down the chain, as its
+-- descriptor indexes them. `0` is the main output, which is both the default and
+-- the "never written" sentinel, and they mean the same thing here.
 CREATE TABLE port_plugins (
     id INTEGER PRIMARY KEY,
     port_id INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     insertion INTEGER NOT NULL DEFAULT 0,
     ord INTEGER NOT NULL DEFAULT 0,
-    enabled INTEGER NOT NULL DEFAULT 1
+    enabled INTEGER NOT NULL DEFAULT 1,
+    output INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE INDEX port_plugins_port ON port_plugins (port_id);
@@ -242,7 +246,8 @@ CREATE TABLE bus_plugins (
     kind TEXT NOT NULL,
     insertion INTEGER NOT NULL DEFAULT 0,
     ord INTEGER NOT NULL DEFAULT 0,
-    enabled INTEGER NOT NULL DEFAULT 1
+    enabled INTEGER NOT NULL DEFAULT 1,
+    output INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE INDEX bus_plugins_bus ON bus_plugins (bus_id);
@@ -285,3 +290,33 @@ CREATE TABLE bus_plugin_sidechains (
 ) STRICT;
 
 CREATE INDEX bus_plugin_sidechains_source ON bus_plugin_sidechains (source_port);
+
+-- Where one of a plugin's outputs is delivered, beyond the chain it sits in.
+--
+-- The other half of `*_plugin_sidechains`, and deliberately not the same shape.
+-- A detector has one input, so a key is one row per plugin and making a second
+-- breaks the first. An output is a source like any other here, so it may feed as
+-- many destinations as it is pointed at: the key is the output *and* the port,
+-- and a row per pairing is what a routing matrix of free toggles needs.
+--
+-- A destination is always an output port. Both ends cascade, so a port that goes
+-- away takes the taps aimed at it with it, exactly as `bus_output_links` does.
+CREATE TABLE port_plugin_taps (
+    plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
+    output INTEGER NOT NULL,
+    to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin_id, output, to_port)
+) STRICT;
+
+CREATE INDEX port_plugin_taps_to ON port_plugin_taps (to_port);
+
+CREATE TABLE bus_plugin_taps (
+    plugin_id INTEGER NOT NULL REFERENCES bus_plugins (id) ON DELETE CASCADE,
+    output INTEGER NOT NULL,
+    to_port INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin_id, output, to_port)
+) STRICT;
+
+CREATE INDEX bus_plugin_taps_to ON bus_plugin_taps (to_port);

@@ -23,6 +23,7 @@ use crate::Global;
 use crate::ui::{GraphFilter, WindowKind};
 
 use crate::l10n::{L10n, args};
+use crate::stored::is_default;
 
 /// Stored under the database's `mix` config key.
 ///
@@ -332,6 +333,14 @@ fn shown() -> bool {
     true
 }
 
+/// The other half of [`shown`]: a group that is on show is what a payload
+/// saying nothing about it reads as, so saying it is what there is no reason to
+/// write. Its own predicate rather than [`is_default`], because the default here
+/// is not `bool`'s.
+fn is_shown(value: &bool) -> bool {
+    *value
+}
+
 /// JSON envelope for one view.
 ///
 /// Kebab-case, like the layout beside it and every other key livemix stores.
@@ -341,29 +350,29 @@ fn shown() -> bool {
 #[serde(rename_all = "kebab-case")]
 struct StoredView {
     version: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     name: String,
-    #[serde(default = "shown")]
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
     show_inputs: bool,
-    #[serde(default = "shown")]
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
     show_outputs: bool,
-    #[serde(default = "shown")]
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
     show_buses: bool,
-    #[serde(default = "shown")]
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
     show_dcas: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     page_size: usize,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     hidden: Vec<String>,
     /// Which strip this view's inputs section has been given over to, as the
     /// token in [`Feeding::to_token`]. Absent is the section showing its inputs,
     /// which is also what a build that has never written this reads.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     feeding: Option<String>,
     /// Which page each run of strips is turned to, by [`Group::to_token`]. A
     /// group on its first page is simply absent, which is what a build that has
     /// never written this reads and what turning back to the first page writes.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pages: BTreeMap<String, usize>,
 }
 
@@ -430,6 +439,26 @@ impl Default for MixConfig {
 }
 
 impl MixConfig {
+    /// A mixer given over to one bus's or DCA's sends, and to nothing else.
+    ///
+    /// This is what pressing a bus's sources button now opens, in place of
+    /// giving *this* mixer's inputs section over to it: the sends are then a
+    /// panel beside the surface rather than a section that displaced the inputs
+    /// the hand was already on, and closing them puts nothing back because
+    /// nothing was taken away. Every other group is off, since a mixer holding
+    /// one bus's sends and the whole of the desk beside them is the surface
+    /// again with an extra section.
+    pub(crate) fn sends(feeding: Feeding) -> Self {
+        Self {
+            feeding: Some(feeding),
+            show_inputs: true,
+            show_outputs: false,
+            show_buses: false,
+            show_dcas: false,
+            ..Self::default()
+        }
+    }
+
     /// Whether this view draws `strip` at all when the surface is locked.
     #[inline]
     pub(crate) fn shows(&self, strip: StripKey) -> bool {
@@ -447,15 +476,6 @@ impl MixConfig {
         }
 
         next
-    }
-
-    /// The same view with its inputs section given over to something, or handed
-    /// back to the inputs.
-    pub(crate) fn with_feeding(&self, feeding: Option<Feeding>) -> Self {
-        Self {
-            feeding,
-            ..self.clone()
-        }
     }
 
     /// Which page one run of strips is turned to.
@@ -618,6 +638,22 @@ impl MixConfigs {
     /// reshuffle itself when one of them is edited.
     pub(crate) fn ids(&self) -> Vec<MixViewId> {
         self.views.keys().copied().collect()
+    }
+
+    /// The view given over to one target's sends, if there is one.
+    ///
+    /// **Found rather than remembered**, which is the same rule
+    /// `ui::window::WindowManager::find` keeps for windows: the view *is* the
+    /// one showing those sends, so there is nowhere else for "which mixer is
+    /// that bus's" to be written and nothing that can come to disagree with it.
+    /// The lowest id wins where somehow there are two, so the answer does not
+    /// depend on the order a map happens to iterate in.
+    pub(crate) fn sends(&self, feeding: Feeding) -> Option<MixViewId> {
+        self.views
+            .iter()
+            .filter(|(_, config)| config.feeding == Some(feeding))
+            .map(|(&id, _)| id)
+            .min()
     }
 
     /// The id a new view would take: one past the highest, so an id is never
@@ -813,16 +849,32 @@ impl MixView {
         self.set_config(id, self.configs.get(id).with_page(group, page));
     }
 
-    /// Give one mixer's inputs section over to a bus's sends or a DCA's
-    /// assignments, or take it back if it is already showing them.
-    ///
-    /// Pressing the strip already on show goes back to the inputs; pressing a
-    /// different one switches straight to it, without a press in between where
-    /// the section says nothing.
+    /// The mixer showing one target's sends, if there is one. See
+    /// [`MixConfigs::sends`].
     #[inline]
-    pub(crate) fn toggle_feeding(&self, id: MixViewId, feeding: Feeding) {
-        let next = (self.feeding(id) != Some(feeding)).then_some(feeding);
-        self.set_config(id, self.configs.get(id).with_feeding(next));
+    pub(crate) fn sends(&self, feeding: Feeding) -> Option<MixViewId> {
+        self.configs.sends(feeding)
+    }
+
+    /// The mixer given over to one bus's or DCA's sends, making one if there is
+    /// none. The window that shows it is opened by the caller.
+    ///
+    /// It writes as it answers, which is the only way round it can be: a view is
+    /// a *stored* setting, and the window that will show it is named after the
+    /// id this hands back — so a caller that opened the window first would be
+    /// naming a mixer nothing had written yet. The write goes through
+    /// `set_config` like every other change to a view, so it is applied here,
+    /// announced here and sent, and the browser that pressed the button does not
+    /// wait for the round trip to draw what it asked for.
+    pub(crate) fn sends_view(&self, feeding: Feeding) -> MixViewId {
+        if let Some(id) = self.sends(feeding) {
+            return id;
+        }
+
+        let id = self.configs.next_id();
+        self.set_configs
+            .emit(self.configs.with(id, MixConfig::sends(feeding)));
+        id
     }
 
     /// The strip a drag has picked up, if any.

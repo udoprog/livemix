@@ -2,6 +2,31 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+// What stands in the workspace's place until the server has finished stating
+// both the machine and the session. It takes the same grid area the row does, so
+// the status bar above it does not move when the surface arrives — a shell that
+// grew a workspace under it would put the whole surface up with a jump.
+.workspace-loading {
+    grid-area: workspace;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: $text-gap;
+    min-height: 0;
+    color: $hint-color;
+
+    .icon {
+        height: 1.2em;
+        animation: workspace-spin 1.2s linear infinite;
+    }
+}
+
+@keyframes workspace-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
 // A dock: a column of the workspace row that holds docked panels and collapses
 // to nothing when empty. There are three; the two sides are each given a share
 // of the viewport and the centre takes what they leave over.
@@ -177,6 +202,20 @@
     font-weight: bold;
     user-select: none;
     cursor: grab;
+
+    // The window's own picture, and the whole of what a minimized title has to
+    // be recognised by once its body is gone. Sized here because `.icon` is
+    // `height: 100%` by default, which in a flex row with no definite height
+    // resolves to no height at all: the glyph was in the markup and painted
+    // nothing. The same declaration a tab's icon carries, so the tab and the
+    // minimized title of one window are the same size.
+    //
+    // The direct child only. A titlebar button sizes its own glyph against the
+    // control it sits in (`.window-btn`).
+    > .icon {
+        flex: 0 0 auto;
+        height: 1em;
+    }
 }
 
 .window-title-text {

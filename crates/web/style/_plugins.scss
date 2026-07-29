@@ -17,6 +17,16 @@
     min-height: 0;
 }
 
+// One thing in the box rather than two: the rail and one effect's controls are
+// separate windows (`ui::window::WindowKind::Plugin`), so each takes the whole
+// of whatever it was given. The two-column rule above is what is left of their
+// having been one panel, and it is still what a chain window uses when it is
+// wide enough to be worth it.
+.plugin-window.plugin-chain-only,
+.plugin-window.plugin-editor-only {
+    grid-template-columns: minmax(0, 1fr);
+}
+
 // Too narrow to hold the settings beside the chain, so the chain goes above
 // them. What is left of a squeezed column is not a chain you can read, and the
 // slot being edited is what the window is open for. Set by the component; see
@@ -403,6 +413,26 @@
         min-width: 0;
 
         @include port-colour;
+    }
+}
+
+// Which of the plugin's outputs the rest of the strip reads. Drawn like the key
+// beside it and above the parameters, because the two are the same kind of fact
+// — where the signal comes from, where it goes on to — and neither is a number
+// in a range.
+.plugin-output {
+    display: flex;
+    align-items: center;
+    gap: $padding;
+    font-size: 0.78em;
+
+    > .plugin-output-name {
+        flex: 0 0 auto;
+    }
+
+    > .segmented {
+        flex: 1 1 auto;
+        min-width: 0;
     }
 }
 
