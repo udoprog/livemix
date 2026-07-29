@@ -1,0 +1,16 @@
+-- A mixer is named by identifier rather than by position.
+--
+-- `mix[2]` meant "the second tab of this session", which is only a name for as
+-- long as nothing before it is closed — and, because the number was one past the
+-- highest, closing the second tab and opening another handed the new one the
+-- closed one's row: a mixer that came up wearing hidden strips nobody chose. The
+-- key is `mix[0x…]` now, drawn at random, exactly as a window's is and for the
+-- same reason: a session is looked at from more than one screen.
+--
+-- The old rows are deleted rather than rewritten. Nothing reads them — a
+-- decimal index no longer parses as a mixer at all — so left behind they are
+-- rows that can never be reached, one per mixer the session ever had. What is
+-- lost with them is which strips those tabs hid, which comes back as what
+-- livemix ships, once. The window rows naming the same mixers are discarded by
+-- their own version; see `WINDOW_VERSION`.
+DELETE FROM session_config WHERE key LIKE 'mix[%' AND key NOT LIKE 'mix[0x%';

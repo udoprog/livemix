@@ -255,24 +255,29 @@ pub fn dock_of(key: &ConfigKey) -> Option<ConfigField> {
     }
 }
 
-/// The key one mixer view's settings are stored under — `mix[2]`.
+/// The key one mixer view's settings are stored under — `mix[0x1f]`.
 ///
 /// A key per view rather than one holding all of them, for the reason a window
 /// has a key: turning a page or hiding a strip in one mixer used to rewrite
 /// every mixer the session had, and hand all of them to every other screen.
+///
+/// By identifier rather than by position, for the reason [`ConfigSegment::Id`]
+/// exists: a mixer outlives the run of tabs it happens to be in, and a position
+/// is only a name for as long as nothing before it is closed.
 #[inline]
-pub const fn mix_key(view: u32) -> ConfigKey {
-    ConfigKey::field(ConfigField::Mix).with_index(view as usize)
+pub fn mix_key(view: crate::MixId) -> ConfigKey {
+    ConfigKey::field(ConfigField::Mix).with_id(view.into())
 }
 
-/// Which mixer view a key names, if it names one at all.
+/// Which mixer view a key names, if it names one at all. The inverse of
+/// [`mix_key`].
 #[inline]
-pub fn mix_of(key: &ConfigKey) -> Option<u32> {
+pub fn mix_of(key: &ConfigKey) -> Option<crate::MixId> {
     match key.as_slice() {
         [
             ConfigSegment::Field(ConfigField::Mix),
-            ConfigSegment::Index(view),
-        ] => u32::try_from(*view).ok(),
+            ConfigSegment::Id(id),
+        ] => Some((*id).into()),
         _ => None,
     }
 }

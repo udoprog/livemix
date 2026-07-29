@@ -8,21 +8,21 @@
 //! There is more than one mixer. Each is a *view* — a name, which groups of
 //! strips it shows, and which individual strips it hides — so a session can
 //! carry a tab for tracking and a tab for the broadcast feed, each holding
-//! exactly the strips that job needs. They are all stored under the one `mix`
-//! key rather than a key each, because they are read and written together: a
-//! session restores every tab it had or none of them.
+//! exactly the strips that job needs. Each is stored under `mix[<id>]`, keyed by
+//! an identifier of its own, so hiding a strip in one mixer writes that mixer
+//! and closing one takes its row with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{BusId, DcaId, Direction, PortId};
+use api::{BusId, DcaId, Direction, MixId, PortId};
 use serde::{Deserialize, Serialize};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::ui::{GraphFilter, WindowKind};
 
-use crate::l10n::{L10n, args};
+use crate::l10n::L10n;
 use crate::stored::is_default;
 
 /// Stored under the database's `mix` config key.
@@ -52,16 +52,21 @@ pub(crate) const PAGE_ALL: usize = 0;
 
 /// Which mixer a window is showing. Part of the window's identity, so two
 /// mixers are two windows and the layout remembers each.
-pub(crate) type MixViewId = u32;
+pub(crate) type MixViewId = MixId;
 
-/// The id the first mixer gets, and the one a stored window falls back to when
-/// its number will not parse.
+/// The id the mixer a fresh workspace ships with gets, and the one a stored
+/// window falls back to when its identifier will not parse.
+///
+/// The one mixer identifier that is *not* drawn at random, and it has to be:
+/// the shipped arrangement is worked out from nothing, by every browser that
+/// joins a session before anything has been stored, and two of them inventing a
+/// number each would be two mixers where the arrangement says one.
 ///
 /// It is not special in any other way. Every mixer can be closed, including this
 /// one — the status bar is where another is opened from, so there is always a
 /// way back even from an empty workspace, and a first mixer that could not be
 /// closed was a tab you had to keep whether or not it was the one you wanted.
-pub(crate) const FIRST_VIEW: MixViewId = 1;
+pub(crate) const FIRST_VIEW: MixViewId = MixViewId::new(1);
 
 /// The run of strips a [`StripKey`] is ordered within. Only strips sharing one
 /// can be dropped on each other, and each is paged separately.
@@ -603,19 +608,18 @@ impl MixConfig {
     }
 }
 
-/// Every mixer view this session has.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Every mixer view this session has stored.
+///
+/// Empty is a perfectly ordinary set, and it is what a session that has never
+/// arranged anything holds: which mixers are *on screen* is what the windows
+/// say, and this only holds what each of them is showing — an unstored one
+/// reads its defaults through [`Self::get`]. It used to invent the first view
+/// so that a counter had somewhere to count from, and that is gone with the
+/// counter; inventing one now would be a row written for a mixer that was
+/// closed, which is precisely what closing one is supposed to take away.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct MixConfigs {
     views: BTreeMap<MixViewId, MixConfig>,
-}
-
-impl Default for MixConfigs {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            views: BTreeMap::from([(FIRST_VIEW, MixConfig::default())]),
-        }
-    }
 }
 
 impl MixConfigs {
@@ -656,14 +660,26 @@ impl MixConfigs {
             .min()
     }
 
-    /// The id a new view would take: one past the highest, so an id is never
-    /// reused by a view that is not the one the layout remembers.
-    pub(crate) fn next_id(&self) -> MixViewId {
-        self.views
-            .keys()
-            .copied()
-            .max()
-            .map_or(FIRST_VIEW, |id| id.saturating_add(1))
+    /// The id a new view takes.
+    ///
+    /// Drawn at random rather than counted up from the highest, exactly as a
+    /// window's is and for the same reason — see [`crate::ui::random_u64`]. What
+    /// counting cost here was worse than a clash between two screens, because a
+    /// mixer's settings are keyed by this: closing the second tab and opening
+    /// another handed the new one `mix[2]` again, so it came up wearing the
+    /// hidden strips and the page size of the mixer that was closed.
+    ///
+    /// Neither the empty identifier nor one already in use is handed out, for
+    /// the reason the window draw refuses them: `0x0` means nothing everywhere
+    /// else, and a repeat would be the very inheritance this is here to stop.
+    pub(crate) fn new_id(&self) -> MixViewId {
+        loop {
+            let id = MixId::new(crate::ui::random_u64());
+
+            if !id.is_empty() && !self.views.contains_key(&id) {
+                return id;
+            }
+        }
     }
 
     pub(crate) fn with(&self, id: MixViewId, config: MixConfig) -> Self {
@@ -703,23 +719,14 @@ impl MixConfigs {
         Some(serde_json::to_string(&self.views.get(&id)?.to_stored()))
     }
 
-    /// The same set built from whatever rows arrived.
-    ///
-    /// No view is invented to stand in for a missing one — a mixer whose row has
-    /// not arrived reads its defaults through [`Self::get`] — but *no rows at
-    /// all* is the shipped set rather than the empty one. Empty is not a
-    /// workspace with no mixers in it: which mixers are on screen is what the
-    /// windows say, and this only holds what each of them is showing. What
-    /// empty would cost is [`Self::next_id`], which would hand the next mixer
-    /// the number the first one is already using.
+    /// The same set built from whatever rows arrived, and nothing else: no view
+    /// is invented to stand in for a missing one, and no rows at all is the
+    /// empty set. See the type's own note for why that is not a workspace with
+    /// no mixers in it.
     pub(crate) fn from_rows(rows: impl IntoIterator<Item = (MixViewId, MixConfig)>) -> Self {
-        let views = rows.into_iter().collect::<BTreeMap<_, _>>();
-
-        if views.is_empty() {
-            return Self::default();
+        Self {
+            views: rows.into_iter().collect(),
         }
-
-        Self { views }
     }
 }
 
@@ -778,12 +785,15 @@ impl MixView {
         self.configs.get(id)
     }
 
-    /// What one view is called, falling back to its place in the set when it
-    /// has never been named.
+    /// What one view is called, which is simply "the mixer" until it is named.
     ///
-    /// The number is only worth saying once there is something to tell it
-    /// apart from: a lone surface titled "Mixer 1" reads as one of several and
-    /// sends you looking for the rest, so it is simply the mixer.
+    /// It used to be numbered by its place in the set once there was more than
+    /// one, and that place is no longer anything to name a tab after: an
+    /// identifier is *drawn* rather than counted, so the order the set falls in
+    /// says nothing about when a mixer was made, and opening a third renumbered
+    /// the two already on screen. A tab that renames itself because a different
+    /// tab was opened is worse than two tabs alike — and naming one is a press
+    /// away, which is the answer to telling them apart.
     pub(crate) fn name_of(&self, id: MixViewId, l10n: &L10n) -> String {
         let config = self.configs.get(id);
 
@@ -791,18 +801,7 @@ impl MixView {
             return config.name;
         }
 
-        let ids = self.configs.ids();
-
-        if ids.len() <= 1 {
-            return l10n.text("mix-untitled");
-        }
-
-        let position = ids
-            .iter()
-            .position(|&other| other == id)
-            .map_or(id as usize, |index| index + 1);
-
-        l10n.msg("mix-untitled-numbered", &args([("position", position)]))
+        l10n.text("mix-untitled")
     }
 
     /// Whether one view may be rearranged: strips added, removed, hidden and
@@ -871,7 +870,7 @@ impl MixView {
             return id;
         }
 
-        let id = self.configs.next_id();
+        let id = self.configs.new_id();
         self.set_configs
             .emit(self.configs.with(id, MixConfig::sends(feeding)));
         id
@@ -958,7 +957,7 @@ impl MixView {
     /// Add a mixer, with everything on show, and answer which one it is so the
     /// caller can open its window.
     pub(crate) fn add_view(&self) -> MixViewId {
-        let id = self.configs.next_id();
+        let id = self.configs.new_id();
         self.set_configs
             .emit(self.configs.with(id, MixConfig::default()));
         id
@@ -990,7 +989,7 @@ impl MixView {
 mod tests {
     use std::collections::BTreeSet;
 
-    use api::{Direction, PortId};
+    use api::{Direction, MixId, PortId};
 
     use super::{FIRST_VIEW, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
 
@@ -1065,7 +1064,7 @@ mod tests {
                 },
             )
             .with(
-                4,
+                MixId::new(4),
                 MixConfig {
                     name: "Broadcast".to_owned(),
                     ..MixConfig::default()
@@ -1082,9 +1081,12 @@ mod tests {
 
         assert_eq!(read, configs);
         assert_eq!(read.get(FIRST_VIEW).hidden, hidden);
-        assert_eq!(read.ids(), vec![FIRST_VIEW, 4]);
+        assert_eq!(read.ids(), vec![FIRST_VIEW, MixId::new(4)]);
         assert_eq!(MixConfigs::decode("{\"version\":999}"), None);
-        assert!(configs.encode(9).is_none(), "a view that is not stored");
+        assert!(
+            configs.encode(MixId::new(9)).is_none(),
+            "a view that is not stored"
+        );
     }
 
     /// Every key is kebab-case, which is the one thing about the payload that
@@ -1227,11 +1229,15 @@ mod tests {
     /// another is opened from.
     #[test]
     fn every_view_can_be_removed_including_the_first() {
-        let configs = MixConfigs::default().with(2, MixConfig::default());
+        let second = MixId::new(2);
 
-        assert_eq!(configs.without(FIRST_VIEW).ids(), vec![2]);
-        assert_eq!(configs.without(2).ids(), vec![FIRST_VIEW]);
-        assert!(configs.without(FIRST_VIEW).without(2).ids().is_empty());
+        let configs = MixConfigs::default()
+            .with(FIRST_VIEW, MixConfig::default())
+            .with(second, MixConfig::default());
+
+        assert_eq!(configs.without(FIRST_VIEW).ids(), vec![second]);
+        assert_eq!(configs.without(second).ids(), vec![FIRST_VIEW]);
+        assert!(configs.without(FIRST_VIEW).without(second).ids().is_empty());
 
         // A row that says nothing but its version is a mixer showing
         // everything, which is what a tab nobody has narrowed is.
@@ -1251,12 +1257,20 @@ mod tests {
         assert!(hidden.with_shown(strip, true).shows(strip));
     }
 
-    /// An id is never handed out twice, so a closed tab's layout entry cannot be
-    /// inherited by the next one opened.
+    /// Nothing is invented to fill a set out — not the first view, not a view
+    /// whose row has not arrived. A closed mixer's row is gone, and a set built
+    /// without it must not put it back on the next join.
+    ///
+    /// What stops the *next* mixer inheriting a closed one's arrangement is no
+    /// longer anything here: [`MixConfigs::new_id`] draws, so there is no
+    /// counter to be tested for reuse.
     #[test]
-    fn a_new_view_takes_an_id_no_view_has_had() {
-        let configs = MixConfigs::default().with(9, MixConfig::default());
-        assert_eq!(configs.next_id(), 10);
-        assert_eq!(configs.without(9).next_id(), 2);
+    fn nothing_is_invented_to_stand_in_for_a_view_that_is_not_stored() {
+        assert!(MixConfigs::default().ids().is_empty());
+        assert!(MixConfigs::from_rows([]).ids().is_empty());
+
+        // Unstored still reads as a mixer showing everything, which is what a
+        // window opened before its row is written draws.
+        assert_eq!(MixConfigs::default().get(FIRST_VIEW), MixConfig::default());
     }
 }

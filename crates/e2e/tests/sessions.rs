@@ -30,7 +30,11 @@ const SESSION_ADD: &str = "[data-test='session-add']";
 const SESSION_WINDOW: &str = "[data-window='session']";
 
 /// The one mixer a session that has never been arranged comes up with.
-const MIX_WINDOW: &str = "[data-window='mix:1']";
+///
+/// Named by prefix rather than in full: a mixer's identifier is drawn rather
+/// than counted, so what a window is showing is not something a test can spell —
+/// and what is being asserted is that a mixer is up, not which one.
+const MIX_WINDOW: &str = "[data-window^='mix:']";
 
 /// The name field in the session window, and the picker's own reading of the
 /// session being looked through.

@@ -357,16 +357,24 @@ status {
     gap: $text-gap;
 }
 
-// The tabs above the centre dock are one run rather than a scatter of separate
-// buttons, so only the ends of the row are rounded — which is `.segmented`'s
-// job, and all that is left here is what a tab row is that a button group is not.
+// The tabs naming the windows taking turns in one box are one run rather than a
+// scatter of separate buttons, so only the ends of the row are rounded — which
+// is `.segmented`'s job, and all that is left here is what a tab row is that a
+// button group is not.
 .window-tabs {
     @include segmented;
 
-    // Never squashed by what is under it: the strip is measured to decide how
-    // far down the centre's drop region reaches, so a row that gave up height to
-    // a tall panel would be a target that shrank as the window it names grew.
+    // Never squashed by what is under it: the strip is what a drop offering to
+    // join this box is aimed at, so a row that gave up height to a tall panel
+    // would be a target that shrank as the window it names grew.
     flex: 0 0 auto;
+    // Sits inside the box, under its titlebar, so the row is exactly as wide as
+    // the box wherever the box is — including one floating in the middle of the
+    // screen, which has no column to be laid out against.
+    margin: 0 $padding $padding;
+    // A row of tabs is read across; one that wrapped would push the window under
+    // it down every time another was added.
+    overflow-x: auto;
 
     // Dragged like the titlebar it stands in for, so it says so the same way.
     > .tab {
@@ -430,8 +438,8 @@ status {
 }
 
 // Where a window being dragged would land among the tabs. An empty tab rather
-// than a bar between the panels: the centre shows one thing at a time, so what
-// a drop there does is add a turn, and this is that turn about to exist.
+// than a bar between the panels: a box shows one thing at a time, so what a drop
+// onto its tabs does is add a turn, and this is that turn about to exist.
 .tab-drop {
     width: 4rem;
     background: rgba($primary-color, 0.3);

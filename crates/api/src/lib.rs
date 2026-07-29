@@ -554,6 +554,22 @@ id! {
     /// A fader that carries no signal of its own, only the strips assigned to
     /// it.
     pub struct DcaId;
+    /// One mixer of the workspace — a name, which strips it shows and how many
+    /// at a time.
+    ///
+    /// Opaque and drawn at random for the same reason a [`WindowId`] is: a
+    /// session is looked at from more than one screen, and a mixer numbered one
+    /// past the highest is two browsers opening one at the same moment and each
+    /// taking the other's stored arrangement for its own.
+    pub struct MixId;
+    /// One box of the workspace that several windows take turns in.
+    ///
+    /// A region is *found* rather than stored — it is the set of windows naming
+    /// it, and it exists for as long as more than one of them does — so this
+    /// names nothing that has a row of its own. Drawn at random for the reason a
+    /// [`WindowId`] is: two screens making a tab group at the same moment must
+    /// not make the same one.
+    pub struct RegionId;
     /// One window of the workspace.
     ///
     /// Opaque, like every identifier here, and for a reason worth stating: a

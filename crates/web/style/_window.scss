@@ -55,29 +55,29 @@
         flex: 0 0 auto;
     }
 
+    // A dock divides its height between the boxes in it and never scrolls: a
+    // box is a share of the column, so there is nothing to scroll *to*, and a
+    // column that scrolled would be one whose bottom box could be pushed off
+    // the end by opening another.
+    overflow: hidden;
+
     &-center {
         flex: 1 1 0;
 
-        // Whatever is in the centre gets all of the height, always. Nothing
-        // here has a height of its own to keep — see `docked_height` — so a
-        // basis of zero rather than of content is what says the room is the
-        // dock's to give and not the window's to claim a share of.
+        // Whatever is in the centre gets all of the height, always. That is what
+        // the centre is for, and it is why nothing there is given a share.
         > .window {
             flex: 1 1 0;
         }
     }
 
-    // Panels share the height of the dock they are in; one that has been given a
-    // height of its own keeps it (set inline), and the dock scrolls when the
-    // heights it is holding do not fit.
+    // A box fills the room its side gives it. The share is set inline, per box —
+    // equal until a divider between two of them is dragged — and a basis of zero
+    // rather than of content is what says the room is the dock's to divide and
+    // not the window's to claim.
     > .window {
-        flex: 1 1 auto;
-        min-height: 6rem;
-
-        &.window-minimized {
-            flex: 0 0 auto;
-            min-height: 0;
-        }
+        flex: 1 1 0;
+        min-height: 0;
     }
 
     // The dock a drag is currently offering to put the window in.
@@ -183,24 +183,55 @@
         z-index: 1000;
     }
 
-    &-minimized {
-        width: 100%;
-        min-width: min(20rem, calc(100vw - #{$padding-xl}));
+}
 
-        // The cursor every other titlebar wears, because this one is dragged
-        // the same way and to the same places. That it also expands the window
-        // when it is pressed rather than pulled is what the button beside it
-        // says.
-        .window-title {
-            border-bottom: 0;
-        }
+// The divider between two boxes down one side of the workspace.
+//
+// Drawn *between* them rather than along the bottom of each, because what it
+// moves is the seam the two of them share: a handle belonging to one would be
+// two handles over one boundary, disagreeing about which way is bigger. The
+// same reasoning — and the same drawing — as the seam between two docks; that
+// one runs down a gap and this one runs across it.
+.window-stack-seam {
+    // No height of its own: the dock already puts a gap between what it holds,
+    // and a handle that added one would make the seam between two boxes twice
+    // the seam between a box and the edge. It lays itself *over* that gap
+    // instead — which is also what makes grabbing it grabbing the space between
+    // the panels rather than a strip of one of them.
+    flex: 0 0 0;
+    position: relative;
+    z-index: 3;
+    cursor: ns-resize;
+
+    &::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: -$padding;
+        height: $padding * 2;
     }
 
-    // Being carried. A minimized window has no body to follow the pointer with,
-    // so the title stays in the dock it is still in and dims, and what says
-    // where it is going is the dock lighting up under the pointer.
-    &-carried {
-        opacity: 0.5;
+    // Nothing is drawn until it is pointed at. A line standing permanently
+    // across every one of these would be the chrome the docks deliberately do
+    // without.
+    &::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: -$ring-width;
+        border-top: 2px dotted rgba($light-text-color, 0.4);
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    &:hover::after,
+    // Held visible for the length of the drag: the catcher that captures the
+    // pointer is over the whole viewport, so nothing is hovering the handle any
+    // more once the seam is actually moving.
+    &-active::after {
+        opacity: 1;
     }
 }
 
@@ -213,12 +244,11 @@
     user-select: none;
     cursor: grab;
 
-    // The window's own picture, and the whole of what a minimized title has to
-    // be recognised by once its body is gone. Sized here because `.icon` is
-    // `height: 100%` by default, which in a flex row with no definite height
-    // resolves to no height at all: the glyph was in the markup and painted
-    // nothing. The same declaration a tab's icon carries, so the tab and the
-    // minimized title of one window are the same size.
+    // The window's own picture. Sized here because `.icon` is `height: 100%` by
+    // default, which in a flex row with no definite height resolves to no
+    // height at all: the glyph was in the markup and painted nothing. The same
+    // declaration a tab's icon carries, so a window's title and its tab wear it
+    // at the same size.
     //
     // The direct child only. A titlebar button sizes its own glyph against the
     // control it sits in (`.window-btn`).

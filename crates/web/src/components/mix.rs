@@ -310,6 +310,15 @@ impl Component for Mix {
                 .filter(|p| editing || config.shows(StripKey::Port(direction, p.id)))
                 .collect::<Vec<_>>();
 
+            // A side of the graph with nothing on it is a title and an empty run
+            // of strips, which says only that livemix has a word for the thing
+            // that is not there. Unlocked it stays, because the slot that makes
+            // the first port lives in it — the same reason the buses group is
+            // held open by its own slot.
+            if of_direction.is_empty() && !editing {
+                return None;
+            }
+
             let (page, on_page) = self.page_of(ctx, group, &of_direction);
 
             Some(html! {

@@ -8,18 +8,27 @@
 //! different parts of the graph at once, and both are remembered.
 //!
 //! [`WindowManager`] hosts a set of panels that live *docked* in one of three
-//! docks, or are *popped out* into a floating, draggable window (and popped back
-//! in), or minimized into a title at their dock position. Which panels exist is
-//! derived from application state — the mixer is simply always there, the RTA is
-//! up whenever any channel has analysis enabled, and the rest are opened by a
-//! press — while geometry, placement, minimize state, and stacking order are
-//! persisted as the session's layout.
+//! docks or are *popped out* into a floating, draggable window (and popped back
+//! in). Which panels exist is derived from application state — the RTA is up
+//! whenever any channel has analysis enabled, and the rest are opened by a press
+//! — while geometry, placement and stacking order are persisted as the session's
+//! layout.
+//!
+//! **What a dock holds is boxes, and what a box holds is windows taking turns.**
+//! Dropping a window on another's titlebar puts the two in one box with a row of
+//! tabs; every box answers that, floating ones included, and the centre — which
+//! has always worked this way — is simply the dock a box usually fills on its
+//! own. There is nothing to *minimize* any more: a window opened into a side
+//! dock becomes a tab of what is already at the top of it, so it has the whole
+//! of its box rather than a share of a column, and what was there is one press
+//! away.
 //!
 //! The two side docks are given a share of the viewport each, independently, and
-//! the centre takes whatever they leave over. Storing those shares as
-//! percentages rather than as pixels is what keeps them shares — the browser
-//! holds the invariant through a window resize without anything here being told
-//! about it.
+//! the centre takes whatever they leave over. Down a side, the boxes divide its
+//! height equally until a divider between two of them is dragged. Storing every
+//! one of those as a percentage rather than as pixels is what keeps them
+//! shares — the browser holds the invariant through a window resize without
+//! anything here being told about it.
 //!
 //! Dragging reuses the full-viewport "catcher" idiom already used by the
 //! context menus: while a drag is in progress a transparent
@@ -379,7 +388,23 @@ const LAYOUT_VERSION: u32 = 6;
 /// Bumped when one window's stored row would be read wrongly. It is versioned
 /// separately from the workspace holding it, because the two are separate rows
 /// now and a change to one is not a change to the other.
-const WINDOW_VERSION: u32 = 1;
+///
+/// Version 2 is two changes that a version 1 row would be read wrongly for, not
+/// merely incompletely.
+///
+/// A mixer is named by identifier rather than by position: the numbers a version
+/// 1 row holds are decimal and an identifier is base64, so every stored mixer
+/// would fail to parse and fall back to the first one — a workspace that had two
+/// of them coming back as one window claiming to be both.
+///
+/// And a side dock is a column of *stacks* rather than of panels each keeping
+/// its own height. `dock_height` is gone, and what took its place is a share of
+/// the side belonging to a whole stack; read as one, a row of panels that were
+/// sized to fit a dock together would each be claiming that many percent of it.
+/// `minimized` went with it — there is nothing to minimize when a window opens
+/// as a tab of what is already there — and a row still carrying it would be a
+/// window drawn as a title with nothing able to put it back.
+const WINDOW_VERSION: u32 = 2;
 
 /// What a press is asking of a window.
 ///
@@ -664,7 +689,6 @@ impl WindowKind {
             dock: self.default_dock(),
             width,
             height,
-            dock_height: self.dock_height_hint(),
             ..WinUi::default()
         }
     }
@@ -672,11 +696,11 @@ impl WindowKind {
     /// A stable identity for the virtual DOM.
     ///
     /// Without one, Yew reconciles a list of windows *by position*: a dock whose
-    /// contents shift — the centre changing which tab is up, a drop slot
-    /// appearing mid-drag, a window being minimized — has every window after the
-    /// change diffed against a different window's markup, and the whole run
-    /// re-rendered to sort it out. Keyed, each is matched against itself and the
-    /// ones that did not move are left alone.
+    /// contents shift — a box changing which tab is up, a drop slot appearing
+    /// mid-drag — has every window after the change diffed against a different
+    /// window's markup, and the whole run re-rendered to sort it out. Keyed,
+    /// each is matched against itself and the ones that did not move are left
+    /// alone.
     ///
     /// Derived from the identity rather than from a counter, because that is
     /// exactly what has to be stable across renders: two routing windows on
@@ -760,32 +784,6 @@ impl WindowKind {
             | WindowKind::Graph(_)
             | WindowKind::Sidechains => DockSide::Center,
             _ => DockSide::Right,
-        }
-    }
-
-    /// The height a window is given when it first appears in a dock.
-    ///
-    /// A panel opening into a share of whatever its neighbours were using is a
-    /// panel whose size is decided by what else happens to be open, so each
-    /// says what it needs instead. The mixer is the exception and answers
-    /// `None`: it is the surface, and in the centre it takes the room.
-    fn dock_height_hint(self) -> Option<f64> {
-        match self {
-            WindowKind::Mix(_) => None,
-            WindowKind::Settings => Some(560.0),
-            WindowKind::Config => Some(560.0),
-            WindowKind::Session => Some(440.0),
-            WindowKind::Rules(_) => Some(560.0),
-            WindowKind::Inspector => Some(560.0),
-            // Tall enough for the headroom bar, the cycle times and the
-            // counters at once: it is read as one reading, and a panel that
-            // showed two thirds of it would be scrolled every time it is
-            // glanced at.
-            WindowKind::Dsp => Some(560.0),
-            WindowKind::Rta => Some(440.0),
-            WindowKind::Plugins(_) => Some(360.0),
-            WindowKind::Plugin(..) => Some(520.0),
-            WindowKind::Routing(_) | WindowKind::Graph(_) | WindowKind::Sidechains => Some(560.0),
         }
     }
 
@@ -972,9 +970,8 @@ impl WindowKind {
 struct WinUi {
     /// Whether the window is popped out into a floating box (vs docked).
     floating: bool,
-    /// Which dock the window sits in, and which one its minimized title sits
-    /// in. Kept while floating so that docking it again puts it back where it
-    /// came from.
+    /// Which dock the window sits in. Kept while floating so that docking it
+    /// again puts it back where it came from.
     dock: DockSide,
     /// The floating box's top-left in viewport pixels. Only meaningful while
     /// `floating`; a window that has never been placed is centred on pop-out.
@@ -989,18 +986,40 @@ struct WinUi {
     /// pages open wider than an analyzer without either of them ever forgetting
     /// a size that was set deliberately.
     sized: bool,
-    /// An explicit height for the window while docked. `None` leaves it sharing
-    /// the dock with its neighbours, which is the arrangement a dock that has
-    /// never been adjusted is in.
-    dock_height: Option<f64>,
-    /// Whether only this window's title is shown in the dock.
-    minimized: bool,
+    /// Which box this window shares with others, when it shares one.
+    ///
+    /// `None` is a window in a box of its own, which is what every window is
+    /// until one is dropped onto another's titlebar. Windows naming the same
+    /// region take turns in one box, exactly as the centre's tabs always have —
+    /// the centre is no longer a special case, it is simply the dock a region
+    /// usually fills.
+    ///
+    /// A region is the set of windows naming it and nothing besides: there is no
+    /// row for one, nothing to keep in step with the windows in it, and a region
+    /// down to its last window is that window alone again. Everything about
+    /// *where* the box is — the dock, the order in it, the share of it, the
+    /// floating geometry — is still each window's own field, written to every
+    /// member together, because a box is only one box for as long as its
+    /// windows agree about where it is.
+    region: Option<api::RegionId>,
+    /// This region's share of the side dock it is in, as a percentage.
+    ///
+    /// `None` takes an equal share of whatever the regions with a share of their
+    /// own leave over, which is what every stack is until a divider between two
+    /// of them is dragged. It was a height in pixels per *window*, back when a
+    /// side dock was a column of panels each keeping its own; a stack fills the
+    /// side now, and what a divider moves is where two of them meet.
+    share: Option<f64>,
     /// Whether the window is filling the whole workspace. Kept apart from
     /// `floating` so that unmaximizing puts it back exactly where it was rather
     /// than leaving it loose in the middle of the screen.
     maximized: bool,
-    /// Position among windows in the dock, including minimized titles. This is
-    /// independent of `z`, which only controls overlapping floating windows.
+    /// Position among the windows of the dock, running across every box in it.
+    ///
+    /// One number doing two jobs: the boxes are ordered by the first of these in
+    /// each, and the tabs within a box by their own. See [`order_in_dock`] for
+    /// why that is one field rather than two. Independent of `z`, which only
+    /// says which tab is up and which floating box is in front.
     dock_order: u32,
     /// Relative stacking order. Larger values are in front.
     z: u32,
@@ -1069,8 +1088,8 @@ impl Default for WinUi {
             width: 672.0,
             height: 608.0,
             sized: false,
-            dock_height: None,
-            minimized: false,
+            region: None,
+            share: None,
             maximized: false,
             dock_order: 0,
             z: 0,
@@ -1364,8 +1383,10 @@ struct StoredWindow {
     floating: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     dock: DockSide,
+    /// The box this window shares with others, when it shares one. See
+    /// [`WinUi::region`].
     #[serde(default, skip_serializing_if = "is_default")]
-    minimized: bool,
+    region: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     maximized: bool,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -1382,8 +1403,9 @@ struct StoredWindow {
     height: f64,
     #[serde(default, skip_serializing_if = "is_default")]
     sized: bool,
+    /// This window's region's share of its side dock. See [`WinUi::share`].
     #[serde(default, skip_serializing_if = "is_default")]
-    dock_height: Option<f64>,
+    share: Option<f64>,
     #[serde(default, skip_serializing_if = "is_default")]
     dock_order: u32,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -1520,14 +1542,14 @@ impl StoredWindow {
             open,
             floating: ui.floating,
             dock: ui.dock,
-            minimized: ui.minimized,
+            region: ui.region.map(|region| region.to_string()),
             maximized: ui.maximized,
             x: ui.x,
             y: ui.y,
             width: ui.width,
             height: ui.height,
             sized: ui.sized,
-            dock_height: ui.dock_height,
+            share: ui.share,
             dock_order: ui.dock_order,
             z: ui.z,
             selected: ui.selected.map(|plugin| plugin.to_string()),
@@ -1613,16 +1635,23 @@ impl StoredWindow {
                 WinUi {
                     floating: self.floating,
                     dock: self.dock,
-                    minimized: self.minimized,
+                    // A region that will not parse is a window in a box of its
+                    // own, which is what every window is anyway — the same
+                    // reading every other unparseable identifier here gets.
+                    region: self.region.and_then(|region| region.parse().ok()),
                     maximized: self.maximized,
                     x: finite_or(self.x, default.x),
                     y: finite_or(self.y, default.y),
                     width: finite_or(self.width, default.width),
                     height: finite_or(self.height, default.height),
                     sized: self.sized,
-                    dock_height: self.dock_height.filter(|height| height.is_finite()).map(
-                        |height| height.clamp(MIN_DOCK_HEIGHT, viewport.1.max(MIN_DOCK_HEIGHT)),
-                    ),
+                    // A share outside the dock is one no divider could have been
+                    // dragged to, and a stack given all of a side would leave the
+                    // ones under it no room to be dragged back out of.
+                    share: self
+                        .share
+                        .filter(|share| share.is_finite())
+                        .map(|share| share.clamp(MIN_STACK_PERCENT, 100.0 - MIN_STACK_PERCENT)),
                     dock_order: self.dock_order,
                     z: self.z,
                     // An identifier that no longer parses is dropped rather than
@@ -1762,18 +1791,56 @@ struct DockResize {
     start_percent: f64,
 }
 
-/// An in-progress drag of a docked window's bottom edge.
+/// An in-progress drag of the divider between two stacks of a side dock.
 #[derive(Debug, Clone, Copy)]
-struct DockHeightResize {
-    id: api::WindowId,
+struct StackResize {
+    side: DockSide,
+    /// The stack above the divider. What it and the one below it hold between
+    /// them is what the drag divides, and nothing else in the column moves.
+    index: usize,
     start_y: f64,
-    start_height: f64,
+    /// The shares those two had when the drag began, so the whole gesture is
+    /// measured against one pair of numbers rather than accumulating.
+    start_shares: (f64, f64),
+}
+
+/// What a drag in progress is being offered.
+///
+/// The two are genuinely different edits rather than one with a flag: joining a
+/// box leaves the arrangement of the dock alone and adds a turn to something
+/// already in it, where standing a stack up divides the side. Saying so here is
+/// what lets the drop apply one of them and the preview draw the other without
+/// either having to work out which it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DockTarget {
+    /// Join a box as a tab, landing at `index` along its tabs. The box says
+    /// where it is, so this carries no side.
+    Tab { group: Group, index: usize },
+    /// Stand up a box of its own, at `index` among the stacks of `side`.
+    Stack { side: DockSide, index: usize },
+}
+
+impl DockTarget {
+    /// Which dock this drop would put the window in, when that is a dock at all.
+    ///
+    /// A box being joined may be floating, and a floating box is in no dock —
+    /// which is exactly what the callers asking this need to know, since what
+    /// they do with the answer is light a dock up.
+    fn side(self, manager: &WindowManager) -> Option<DockSide> {
+        match self {
+            DockTarget::Stack { side, .. } => Some(side),
+            DockTarget::Tab { group, .. } => {
+                let id = manager.group_members(group).first().copied()?;
+                let ui = manager.ui(id);
+                (!ui.floating).then_some(ui.dock)
+            }
+        }
+    }
 }
 
 const MIN_FLOATING_WIDTH: f64 = 352.0;
 const MIN_FLOATING_HEIGHT: f64 = 192.0;
 const MIN_DOCK_WIDTH: f64 = 320.0;
-const MIN_DOCK_HEIGHT: f64 = 120.0;
 const MIN_MAIN_WIDTH: f64 = 240.0;
 const DRAG_THRESHOLD: f64 = 3.0;
 
@@ -1789,6 +1856,16 @@ const DEFAULT_DOCK_PERCENT: f64 = 20.0;
 /// How far in from its edge the centre offers itself as a drop, and the floor
 /// under a side dock's own strip. See [`DockSide::contains_pointer`].
 const DOCK_EDGE: f64 = 36.0;
+
+/// The least of a side dock one stack can be dragged down to.
+///
+/// A percentage, because that is what a stack's share is: the stacks divide the
+/// side between them, and what a divider moves is where two of them meet rather
+/// than how many pixels either has. Enough to leave a titlebar and the top of
+/// what is under it — a stack squeezed past this is one that can no longer be
+/// read, and the divider that would give it its room back is the one thing left
+/// to grab.
+const MIN_STACK_PERCENT: f64 = 8.0;
 
 /// How far in from its edge a side dock that is holding nothing offers itself.
 ///
@@ -1842,26 +1919,74 @@ fn resized_dock(side: DockSide, start_percent: f64, dx: f64, viewport_width: f64
     (start_percent + moved / width * 100.0).clamp(minimum, maximum)
 }
 
-/// The height a docked window is drawn at, if it has one of its own.
+/// How a side dock is divided between the stacks in it, as percentages in the
+/// order they are drawn.
 ///
-/// Never in the centre. That dock exists to give what is in it the whole of the
-/// room — it is where the mixer and the wide matrices go precisely because they
-/// need every pixel of it — so a height there would only ever be a way of
-/// having less. A height set while the window was in a side dock is kept rather
-/// than discarded, so moving it back puts it back the way it was.
-fn docked_height(ui: &WinUi) -> Option<f64> {
-    if ui.floating || ui.dock == DockSide::Center {
-        return None;
+/// Equal shares is the answer until a divider is dragged, which is the whole of
+/// the rule: a stack fills the side, two stacks take half each, and what a
+/// divider moves is where two of them meet. A stack that has been given a share
+/// keeps it and the ones that have not divide what is left, so dragging one
+/// divider does not silently resize a stack at the other end of the column.
+///
+/// Always sums to 100 for a side that holds anything: shares are what the
+/// browser is handed to lay the column out with, and a column that adds up to
+/// less leaves a gap at the bottom which is not a stack and cannot be dropped
+/// into.
+fn stack_shares(shares: &[Option<f64>]) -> Vec<f64> {
+    if shares.is_empty() {
+        return Vec::new();
     }
 
-    ui.dock_height
+    let held = shares.iter().flatten().sum::<f64>();
+    let free = shares.iter().filter(|share| share.is_none()).count();
+    // What the stacks with no share of their own have between them. Clamped at
+    // zero: explicit shares are each bounded, but a column read back from a
+    // narrower screen can still hold more of them than there is room for.
+    let each = if free > 0 {
+        ((100.0 - held) / free as f64).max(MIN_STACK_PERCENT)
+    } else {
+        0.0
+    };
+
+    let resolved = shares
+        .iter()
+        .map(|share| share.unwrap_or(each))
+        .collect::<Vec<_>>();
+
+    // Normalized rather than trusted. Every share here has been clamped on its
+    // own, and clamped numbers do not add up to anything in particular.
+    let total = resolved.iter().sum::<f64>();
+
+    if total <= 0.0 {
+        return vec![100.0 / resolved.len() as f64; resolved.len()];
+    }
+
+    resolved
+        .into_iter()
+        .map(|share| share / total * 100.0)
+        .collect()
 }
 
-/// A docked window's height after dragging its bottom edge by `dy`. The dock
-/// scrolls, so the only ceiling is the viewport it is drawn in.
-fn resized_dock_height(start_height: f64, dy: f64, viewport_height: f64) -> f64 {
-    let maximum = viewport_height.max(MIN_DOCK_HEIGHT);
-    (start_height + dy).clamp(MIN_DOCK_HEIGHT, maximum)
+/// Where the divider between the stack at `index` and the one after it lands
+/// after being dragged by `dy`, as the pair of shares those two stacks take.
+///
+/// Only the two: a divider is the seam between one stack and its neighbour, and
+/// what it takes from one it gives to the other. Every other stack in the column
+/// is untouched, which is what makes dragging the bottom divider of a tall column
+/// something you can predict before you do it.
+fn resized_stack(shares: &[f64], index: usize, dy: f64, height: f64) -> Option<(f64, f64)> {
+    let (above, below) = (*shares.get(index)?, *shares.get(index + 1)?);
+    let pair = above + below;
+    let moved = dy / height.max(1.0) * 100.0;
+
+    // The pair may be tighter than two minimums between them, on a screen too
+    // short to hold what was stored. Then the seam simply does not move, rather
+    // than the clamp inverting and swapping the two stacks over.
+    let low = MIN_STACK_PERCENT.min(pair / 2.0);
+    let high = (pair - low).max(low);
+    let above = (above + moved).clamp(low, high);
+
+    Some((above, pair - above))
 }
 
 /// Bring a floating window back inside the viewport.
@@ -1899,7 +2024,6 @@ fn centered(mut ui: WinUi, hint: (f64, f64), viewport: (f64, f64)) -> WinUi {
     }
 
     ui.floating = true;
-    ui.minimized = false;
 
     let mut ui = contained(ui, viewport);
     ui.x = ((viewport.0 - ui.width) / 2.0).max(0.0);
@@ -1995,11 +2119,8 @@ type Windows = HashMap<api::WindowId, Window>;
 
 /// An identifier for a window that does not exist yet.
 ///
-/// Random rather than one past the highest, because a session is looked at from
-/// more than one screen: two browsers opening a window at the same moment would
-/// otherwise pick the same number, and each would take the other's row for its
-/// own. The browser's own generator rather than `rand`, which in a wasm build
-/// means arranging a `getrandom` backend to arrive at the same numbers.
+/// Random rather than one past the highest; see [`crate::ui::random_u64`] for
+/// why, which is the same reason a mixer's identifier is drawn the same way.
 ///
 /// The empty identifier is never handed out, so `0x0` can go on meaning
 /// "nothing" here as it does everywhere else. A collision with a window that
@@ -2007,13 +2128,59 @@ type Windows = HashMap<api::WindowId, Window>;
 /// is cheaper than reasoning about what would happen if it did.
 fn new_window_id(windows: &Windows) -> api::WindowId {
     loop {
-        // Two draws: `Math.random` yields a double, whose mantissa is 53 bits.
-        let hi = (js_sys::Math::random() * (1u64 << 32) as f64) as u64;
-        let lo = (js_sys::Math::random() * (1u64 << 32) as f64) as u64;
-        let id = api::WindowId::new((hi << 32) | lo);
+        let id = api::WindowId::new(crate::ui::random_u64());
 
         if !id.is_empty() && !windows.contains_key(&id) {
             return id;
+        }
+    }
+}
+
+/// An identifier for a tab group that does not exist yet, drawn like a window's
+/// and refused for the same two reasons; see [`new_window_id`].
+fn new_region_id(windows: &Windows) -> api::RegionId {
+    loop {
+        let id = api::RegionId::new(crate::ui::random_u64());
+
+        let taken = windows.values().any(|window| window.ui.region == Some(id));
+
+        if !id.is_empty() && !taken {
+            return id;
+        }
+    }
+}
+
+/// One box of the workspace, whether it holds one window or several.
+///
+/// A window that shares no box with anything is still a box, which is what
+/// [`Group::Alone`] says — the alternative was every caller asking "does this
+/// have a region?" and then answering the same question twice. What a drop is
+/// aimed at, what fills a stack and what a tab strip is drawn for are all this,
+/// so there is one thing to compare rather than an `Option` and an id beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Group {
+    /// A window in a box of its own.
+    Alone(api::WindowId),
+    /// One of several taking turns in one box.
+    Tabbed(api::RegionId),
+}
+
+impl Group {
+    /// The box this window is in.
+    fn of(id: api::WindowId, ui: &WinUi) -> Self {
+        match ui.region {
+            Some(region) => Group::Tabbed(region),
+            None => Group::Alone(id),
+        }
+    }
+
+    /// What a window joining this box is given, which is a region either way: a
+    /// box that was one window becomes a region of two, and that is the only
+    /// moment a region is ever made.
+    fn region(self, windows: &Windows) -> api::RegionId {
+        match self {
+            Group::Tabbed(region) => region,
+            Group::Alone(_) => new_region_id(windows),
         }
     }
 }
@@ -2057,21 +2224,82 @@ fn sort_for_render(windows: &mut [(api::WindowId, Window)]) {
     windows.sort_by_key(|(id, window)| (window.ui.dock_order, *id));
 }
 
-/// Put `id` at `index` in `side` and compact the order of every window
-/// represented in that dock. `docked` must contain the other residents of that
-/// dock in their current order.
+/// Put the stack `id` is in at `index` in `side` and compact the order of every
+/// window represented in that dock. `stacks` must contain the other stacks of
+/// that dock, each as its windows in tab order, in their current order.
+///
+/// **One number does both jobs.** `dock_order` runs across the whole dock, so a
+/// side holding a pair of tabs above a single window numbers them 0, 1, 2 — the
+/// stacks are then ordered by the first number in each and the tabs within a
+/// stack by their own, and there is no second field to keep in step with the
+/// first. Renumbering the whole dock on every move is what keeps that true.
 fn order_in_dock(
     windows: &mut Windows,
     side: DockSide,
-    mut docked: Vec<api::WindowId>,
+    mut stacks: Vec<Vec<api::WindowId>>,
     id: api::WindowId,
     index: usize,
 ) {
-    docked.retain(|window_id| *window_id != id);
-    let index = index.min(docked.len());
-    docked.insert(index, id);
+    // Out of whatever stack it was in, wherever that was: a window is in one box
+    // at a time, and the caller has just said which.
+    for stack in &mut stacks {
+        stack.retain(|window_id| *window_id != id);
+    }
 
-    for (dock_order, window_id) in docked.into_iter().enumerate() {
+    stacks.retain(|stack| !stack.is_empty());
+
+    let index = index.min(stacks.len());
+    stacks.insert(index, vec![id]);
+
+    for (dock_order, window_id) in stacks.into_iter().flatten().enumerate() {
+        let Some(window) = windows.get_mut(&window_id) else {
+            continue;
+        };
+
+        window.ui.dock = side;
+        window.ui.dock_order = dock_order as u32;
+    }
+}
+
+/// The same renumbering, for a window joining a stack that is already there
+/// rather than standing up one of its own.
+///
+/// `index` is a place among that stack's tabs. Everything else about where the
+/// box is — which dock, which stack of it, what share of it — is the stack's,
+/// and the caller has already copied it onto the window being put in.
+fn order_in_stack(
+    windows: &mut Windows,
+    side: DockSide,
+    mut stacks: Vec<Vec<api::WindowId>>,
+    id: api::WindowId,
+    stack: usize,
+    index: usize,
+) {
+    for stack in &mut stacks {
+        stack.retain(|window_id| *window_id != id);
+    }
+
+    // Emptied by the window leaving it, which is a stack that is no longer
+    // there: a hole in the column is a place nothing can be dropped into and a
+    // divider with nothing on one side of it.
+    let removed = stacks
+        .iter()
+        .take(stack)
+        .filter(|stack| stack.is_empty())
+        .count();
+
+    stacks.retain(|stack| !stack.is_empty());
+
+    let Some(target) = stacks.get_mut(stack.saturating_sub(removed)) else {
+        // The stack it was going into held nothing but this window. It is
+        // already where it was asked to be.
+        return;
+    };
+
+    let index = index.min(target.len());
+    target.insert(index, id);
+
+    for (dock_order, window_id) in stacks.into_iter().flatten().enumerate() {
         let Some(window) = windows.get_mut(&window_id) else {
             continue;
         };
@@ -2094,19 +2322,28 @@ fn docked_ids(windows: &Windows, side: DockSide) -> Vec<api::WindowId> {
         .collect()
 }
 
-/// Dock `id` at `index` in `side` and expand it there.
+/// Dock `id` as a stack of its own at `index` in `side`.
+///
+/// A stack of its own, always: this is the drop that lands *between* stacks, and
+/// joining one is [`order_in_stack`]. So the window leaves whatever region it
+/// was a tab of, which is what makes dragging a tab out into the column below it
+/// the way a group is taken apart.
 fn dock_window_at(
     windows: &mut Windows,
     side: DockSide,
-    docked: Vec<api::WindowId>,
+    stacks: Vec<Vec<api::WindowId>>,
     id: api::WindowId,
     index: usize,
 ) {
-    order_in_dock(windows, side, docked, id, index);
+    order_in_dock(windows, side, stacks, id, index);
 
     if let Some(window) = windows.get_mut(&id) {
         window.ui.floating = false;
-        window.ui.minimized = false;
+        window.ui.region = None;
+        // Whatever share the stack it was in had is that stack's, not this
+        // window's: standing up a new one is asking for a share of the side
+        // like every other stack that has never been dragged.
+        window.ui.share = None;
     }
 }
 
@@ -2202,10 +2439,6 @@ pub(crate) enum Msg {
     Focus(api::WindowId),
     /// Fill the workspace with one window, or put it back where it was.
     ToggleMaximize(api::WindowId),
-    /// Collapse a window into a title at its position in the dock.
-    Minimize(api::WindowId),
-    /// Expand a window from its title in the dock.
-    Restore(api::WindowId),
     /// Persist the main analyzer's rising-bar speed.
     SetRtaAttack(Attack),
     /// Persist the main analyzer's falling-bar speed.
@@ -2234,12 +2467,13 @@ pub(crate) enum Msg {
     DockResizeMove(MouseEvent),
     /// Finish resizing the dock and persist its width.
     DockResizeEnd,
-    /// Begin resizing a docked window from its bottom edge.
-    DockHeightStart(api::WindowId, MouseEvent),
-    /// Update the docked window's height during an edge drag.
-    DockHeightMove(MouseEvent),
-    /// Finish resizing a docked window and persist its height.
-    DockHeightEnd,
+    /// Begin dragging the divider below the stack at this position in a side
+    /// dock.
+    StackResizeStart(DockSide, usize, MouseEvent),
+    /// Update the two shares either side of that divider.
+    StackResizeMove(MouseEvent),
+    /// Finish dividing the dock and persist what it settled on.
+    StackResizeEnd,
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
     Close(WindowKind),
@@ -2326,8 +2560,11 @@ pub(crate) struct WindowManager {
     windows: Windows,
     /// DOM roots used to measure a window's docked box.
     window_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
-    /// The centre's tabs, used to measure where across the row a drop lands.
+    /// Each box's tabs, used to measure where across the row a drop lands.
     tab_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
+    /// Each window's titlebar, which is what says a drop is offering to make a
+    /// tab group of the box under it.
+    title_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     /// Callbacks handed down to window bodies, made once and reused.
     ///
     /// A `Callback` compares by pointer identity, so one built fresh in `view`
@@ -2354,9 +2591,13 @@ pub(crate) struct WindowManager {
     on_dsp_view: Callback<DspView>,
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
-    /// The tab strip itself, which is both how far down the centre's drop region
-    /// reaches and whether there is a row to read a position across at all.
-    tabs_ref: NodeRef,
+    /// Each box's tab strip, which is what a drop offering to join it is
+    /// measured against — and, by being on screen at all, what says the box has
+    /// tabs rather than holding one window.
+    ///
+    /// One per box rather than one for the centre, which is what it was while
+    /// the centre was the only place windows took turns.
+    tabs_refs: RefCell<HashMap<Group, NodeRef>>,
     /// The workspace row, which is what a title drag is hit-tested against. The
     /// docks themselves are not: an empty one is not on screen, and it still has
     /// to be possible to aim at.
@@ -2379,8 +2620,8 @@ pub(crate) struct WindowManager {
     dirty: RefCell<BTreeSet<api::WindowId>>,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
-    /// Dock and insertion position offered during the current drag.
-    dock_target: Option<(DockSide, usize)>,
+    /// What the current drag is being offered, if anything.
+    dock_target: Option<DockTarget>,
     /// Whether the analyzer panel is on show. It opens when something starts
     /// being analyzed and stays open until it is closed, so dropping its last
     /// source leaves the panel standing, with its own list of sources, which is
@@ -2394,8 +2635,8 @@ pub(crate) struct WindowManager {
     resize: Option<Resize>,
     /// The current dock-width resize, if any.
     dock_resize: Option<DockResize>,
-    /// The current docked-height resize, if any.
-    dock_height_resize: Option<DockHeightResize>,
+    /// The current drag of a divider between two stacks, if any.
+    stack_resize: Option<StackResize>,
 }
 
 impl WindowManager {
@@ -2448,12 +2689,34 @@ impl WindowManager {
         get(&self.windows.get(&self.find(kind)?)?.ui)
     }
 
-    /// Put a window's placement back, having worked on a copy of it.
+    /// Put a window's placement back, having worked on a copy of it, and carry
+    /// *where it is* across to whatever shares its box.
+    ///
+    /// Only where it is. What a window shows and what it is aimed at are its
+    /// own, tab or not — two windows in one box are still two windows, and
+    /// copying the settings page across to the analyzer beside it would be a
+    /// group that is one window wearing several names.
     fn set_ui(&mut self, id: api::WindowId, ui: WinUi) {
-        if let Some(window) = self.windows.get_mut(&id) {
-            window.ui = ui;
-            self.dirty.borrow_mut().insert(id);
-        }
+        let Some(window) = self.windows.get_mut(&id) else {
+            return;
+        };
+
+        window.ui = ui;
+        self.dirty.borrow_mut().insert(id);
+
+        let moved = self.ui(id);
+
+        self.set_group_ui(id, |ui| {
+            ui.floating = moved.floating;
+            ui.dock = moved.dock;
+            ui.maximized = moved.maximized;
+            ui.x = moved.x;
+            ui.y = moved.y;
+            ui.width = moved.width;
+            ui.height = moved.height;
+            ui.sized = moved.sized;
+            ui.share = moved.share;
+        });
     }
 
     /// The window showing `kind`, if there is one.
@@ -2499,6 +2762,18 @@ impl WindowManager {
 
     fn tab_ref(&self, id: api::WindowId) -> NodeRef {
         self.tab_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    /// One window's titlebar, which is what a drop offering to make a tab group
+    /// is measured against.
+    fn title_ref(&self, id: api::WindowId) -> NodeRef {
+        self.title_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    /// One box's tab strip. Keyed by the box rather than by a window in it,
+    /// since the strip is the box's and outlives which of them is showing.
+    fn group_ref(&self, refs: &RefCell<HashMap<Group, NodeRef>>, group: Group) -> NodeRef {
+        refs.borrow_mut().entry(group).or_default().clone()
     }
 
     /// One host's plugin editor's selection callback, made once. Memoised the
@@ -2594,31 +2869,93 @@ impl WindowManager {
         present
     }
 
-    /// Windows currently represented in one dock, optionally omitting the
-    /// window being dragged. A minimized floating window lives here until it is
-    /// restored to its saved floating geometry.
-    fn docked_window_ids(
+    /// The stacks one dock is holding, each as the windows taking turns in it in
+    /// tab order, in the order they are drawn down the dock.
+    ///
+    /// This is the arrangement `view` draws and the arrangement a drop is
+    /// resolved against, so both are asking one method rather than agreeing
+    /// twice. Grouping is by [`Group`] and ordering by `dock_order` throughout;
+    /// see [`order_in_dock`] for why one number does both.
+    fn docked_stacks(
         &self,
         side: DockSide,
         exclude: Option<api::WindowId>,
-    ) -> Vec<api::WindowId> {
-        self.present_windows()
-            .into_iter()
-            .filter_map(|(id, Window { ui, .. })| {
-                // The same three buckets `view` sorts them into, and it has to
-                // stay the same three: a window that is drawn somewhere else
-                // still remembers the dock it belongs to, so asking only where
-                // it belongs counts a maximized panel as filling a dock that is
-                // standing empty on screen — which is a dock that goes on
-                // claiming its whole strip against a drag aimed past it.
-                //
-                // Minimized is the exception in both places. A minimized window
-                // is in its dock; being in the dock as a title is what
-                // minimizing is.
-                let docked = ui.minimized || !(ui.maximized || ui.floating);
-                (docked && ui.dock == side && Some(id) != exclude).then_some(id)
-            })
-            .collect()
+    ) -> Vec<Vec<api::WindowId>> {
+        let mut stacks: Vec<(Group, Vec<api::WindowId>)> = Vec::new();
+
+        for (id, Window { ui, .. }) in self.present_windows() {
+            // The same buckets `view` sorts them into, and it has to stay the
+            // same ones: a window that is drawn somewhere else still remembers
+            // the dock it belongs to, so asking only where it belongs counts a
+            // maximized panel as filling a dock that is standing empty on
+            // screen — which is a dock that goes on claiming its whole strip
+            // against a drag aimed past it.
+            if ui.maximized || ui.floating || ui.dock != side || Some(id) == exclude {
+                continue;
+            }
+
+            let group = Group::of(id, &ui);
+
+            match stacks.iter_mut().find(|(other, _)| *other == group) {
+                Some((_, stack)) => stack.push(id),
+                None => stacks.push((group, vec![id])),
+            }
+        }
+
+        stacks.into_iter().map(|(_, stack)| stack).collect()
+    }
+
+    /// The window showing in a stack, which is whichever of them was last
+    /// brought forward.
+    ///
+    /// Nothing stores which tab is up, for the reason the centre never stored
+    /// it: the one in front *is* the one showing, so pressing a tab is focusing
+    /// it and there is no second fact that can come to disagree.
+    fn front_of(&self, stack: &[api::WindowId]) -> Option<api::WindowId> {
+        stack
+            .iter()
+            .max_by_key(|id| (self.ui(**id).z, **id))
+            .copied()
+    }
+
+    /// How a side dock is divided between the stacks it is holding.
+    ///
+    /// A stack's share is carried by every window in it, so it is read off the
+    /// first — they are written together, and a stack whose windows disagreed
+    /// about how tall it is would be one drawn at whichever of them happened to
+    /// be first.
+    fn shares_in(&self, stacks: &[Vec<api::WindowId>]) -> Vec<f64> {
+        let held = stacks
+            .iter()
+            .map(|stack| stack.first().and_then(|id| self.ui(*id).share))
+            .collect::<Vec<_>>();
+
+        stack_shares(&held)
+    }
+
+    /// Write one placement field to every window sharing a box.
+    ///
+    /// Everything about where a box is lives on each of its windows, so this is
+    /// the only way any of it is ever changed: a region is one box for exactly
+    /// as long as its windows agree about where that box is, and a move applied
+    /// to the tab that was dragged alone is a group that comes apart the moment
+    /// it is dropped.
+    fn set_group_ui(&mut self, id: api::WindowId, apply: impl Fn(&mut WinUi)) {
+        let group = Group::of(id, &self.ui(id));
+
+        let members = self
+            .windows
+            .iter()
+            .filter(|(&other, window)| Group::of(other, &window.ui) == group)
+            .map(|(&other, _)| other)
+            .collect::<Vec<_>>();
+
+        for member in members {
+            if let Some(window) = self.windows.get_mut(&member) {
+                apply(&mut window.ui);
+                self.dirty.borrow_mut().insert(member);
+            }
+        }
     }
 
     /// Whether this dock is standing on screen holding the room the window being
@@ -2632,25 +2969,22 @@ impl WindowManager {
             .is_some_and(|drag| drag.undock && self.ui(drag.id).dock == side)
     }
 
-    /// Return the dock and insertion position under the viewport point, if any.
-    fn dock_target_at(&self, dragged: api::WindowId, x: f64, y: f64) -> Option<(DockSide, usize)> {
+    /// What the point under the pointer is offering a dragged window, if
+    /// anything.
+    ///
+    /// Two questions in one pass, and the order between them is the whole of the
+    /// gesture: **a titlebar or a tab strip is asked first**, because that is a
+    /// thing on screen being aimed at, where a dock band is a region of the
+    /// workspace being passed through. Every box answers a titlebar drop,
+    /// floating ones included — a group is a property of a box, and a box
+    /// floating in the middle of the screen is a box.
+    fn dock_target_at(&self, dragged: api::WindowId, x: f64, y: f64) -> Option<DockTarget> {
+        if let Some(target) = self.tab_target_at(dragged, x, y) {
+            return Some(target);
+        }
+
         let row = self.row_ref.cast::<HtmlElement>()?;
         let rect = row.get_bounding_client_rect();
-
-        // The centre's tab strip, when it has one. It answers two questions at
-        // once — how far down the centre's drop region reaches, and whether
-        // there is a row to read a position across — so it is measured here and
-        // its presence is what the rest of this reads "tabbed" off. That is the
-        // arrangement actually on screen rather than a second statement of the
-        // condition that put it there.
-        let tabs = self
-            .tabs_ref
-            .cast::<HtmlElement>()
-            .map(|el| el.get_bounding_client_rect())
-            // A ref outlives the element it was set on, and a node that has been
-            // taken out of the document measures zero. Taking up room is what
-            // says the strip is still there to be aimed at.
-            .filter(|tabs| tabs.height() > 0.0);
 
         let side = DockSide::HIT_ORDER.into_iter().find(|side| {
             // A side dock holding something is aimed at over the whole strip it
@@ -2664,62 +2998,210 @@ impl WindowManager {
             // out of is on screen and claims its whole strip, the same as one
             // holding a panel — a gap that can be seen and not aimed at would be
             // worse than no gap at all.
-            //
-            // A tabbed centre reaches down past its tabs instead: the whole row
-            // is the target, and which tab a drop lands beside is said by the
-            // ghost tab rather than by having to hit a band above them.
             let near = match side.width_index() {
                 Some(_)
-                    if self.docked_window_ids(*side, Some(dragged)).is_empty()
+                    if self.docked_stacks(*side, Some(dragged)).is_empty()
                         && !self.dock_reserved(*side) =>
                 {
                     EMPTY_DOCK_EDGE
                 }
                 Some(index) => (rect.width() * self.dock_widths[index] / 100.0).max(DOCK_EDGE),
-                None => tabs.as_ref().map_or(DOCK_EDGE, |tabs| {
-                    (tabs.bottom() - rect.top()).max(DOCK_EDGE)
-                }),
+                None => DOCK_EDGE,
             };
 
             side.contains_pointer(&rect, x, y, near, DOCK_EDGE)
         })?;
 
-        // In the same order as the tabs and panels are rendered, and without the
-        // window being dragged, which is exactly what is on screen to drop
-        // between while a drag is in progress.
-        let ids = self.docked_window_ids(side, Some(dragged));
+        // In the same order as they are drawn, and without the window being
+        // dragged, which is exactly what is on screen to drop between while a
+        // drag is in progress.
+        let stacks = self.docked_stacks(side, Some(dragged));
 
-        // A tabbed centre is a row, so the position is read across it. Reading
-        // it down the panels would be reading it against the one window showing,
-        // which is a whole dock's worth of height and says nothing about where
-        // in a row of tabs the drop goes.
-        let index = if side == DockSide::Center && tabs.is_some() {
-            let midpoints = ids
-                .into_iter()
+        // The centre gives what is in it the whole of the room, which is what it
+        // is *for*: the mixer and the wide matrices go there because they need
+        // every pixel of it. So it holds one stack, and a drop through its band
+        // joins that stack rather than dividing the room the way a side does.
+        if side == DockSide::Center {
+            return Some(match stacks.first().and_then(|stack| stack.first()) {
+                Some(&id) => DockTarget::Tab {
+                    group: Group::of(id, &self.ui(id)),
+                    index: stacks.first().map_or(0, |stack| stack.len()),
+                },
+                None => DockTarget::Stack { side, index: 0 },
+            });
+        }
+
+        // Down the stacks, each half of one targeting the gap on that side, so a
+        // drop below the bottom stack stands a new one up under it — which is
+        // what dividing a side dock is.
+        let midpoints = stacks
+            .iter()
+            .filter_map(|stack| {
+                let front = self.front_of(stack)?;
+                let el = self.window_ref(front).cast::<HtmlElement>()?;
+                let rect = el.get_bounding_client_rect();
+                Some(rect.top() + rect.height() / 2.0)
+            })
+            .collect::<Vec<_>>();
+
+        Some(DockTarget::Stack {
+            side,
+            index: dock_insertion_index(y, &midpoints),
+        })
+    }
+
+    /// The box whose titlebar or tab strip is under the pointer, and where along
+    /// its tabs a drop would land.
+    ///
+    /// The dragged window's own box is not offered: a drop that puts a window
+    /// back where it already is has done nothing, and it would light up the
+    /// moment a drag began, before the pointer had gone anywhere.
+    fn tab_target_at(&self, dragged: api::WindowId, x: f64, y: f64) -> Option<DockTarget> {
+        let dragged_group = Group::of(dragged, &self.ui(dragged));
+
+        for (id, window) in self.present_windows() {
+            let group = Group::of(id, &window.ui);
+
+            if group == dragged_group {
+                continue;
+            }
+
+            // The strip, when the box has one, and otherwise the titlebar of
+            // whatever is showing in it. Both are the same offer — join this box
+            // — and which of them is on screen is a question about how many
+            // windows the box already holds.
+            let hit = self
+                .group_ref(&self.tabs_refs, group)
+                .cast::<HtmlElement>()
+                .map(|el| el.get_bounding_client_rect())
+                // A ref outlives the element it was set on, and a node taken out
+                // of the document measures zero.
+                .filter(|rect| rect.height() > 0.0)
+                .or_else(|| {
+                    let rect = self
+                        .title_ref(id)
+                        .cast::<HtmlElement>()?
+                        .get_bounding_client_rect();
+
+                    (rect.height() > 0.0).then_some(rect)
+                });
+
+            let Some(hit) = hit else {
+                continue;
+            };
+
+            if x < hit.left() || x > hit.right() || y < hit.top() || y > hit.bottom() {
+                continue;
+            }
+
+            let stack = self.group_members(group);
+
+            // Across the tabs where there are tabs to read across; onto the end
+            // where the box is one window, since there is one place to put a
+            // second and no row to have aimed along.
+            let midpoints = stack
+                .iter()
                 .filter_map(|id| {
-                    self.tab_ref(id).cast::<HtmlElement>().map(|tab| {
-                        let rect = tab.get_bounding_client_rect();
-                        rect.left() + rect.width() / 2.0
-                    })
+                    let el = self.tab_ref(*id).cast::<HtmlElement>()?;
+                    let rect = el.get_bounding_client_rect();
+                    (rect.width() > 0.0).then(|| rect.left() + rect.width() / 2.0)
                 })
                 .collect::<Vec<_>>();
 
-            dock_insertion_index(x, &midpoints)
-        } else {
-            let midpoints = ids
-                .into_iter()
-                .filter_map(|id| {
-                    self.window_ref(id).cast::<HtmlElement>().map(|window| {
-                        let rect = window.get_bounding_client_rect();
-                        rect.top() + rect.height() / 2.0
-                    })
-                })
-                .collect::<Vec<_>>();
+            let index = if midpoints.is_empty() {
+                stack.len()
+            } else {
+                dock_insertion_index(x, &midpoints)
+            };
 
-            dock_insertion_index(y, &midpoints)
+            return Some(DockTarget::Tab { group, index });
+        }
+
+        None
+    }
+
+    /// Put one window into a box that is already on screen, as a tab at `index`.
+    ///
+    /// **This is the only place a region is ever made.** A box holding one
+    /// window has no region — it does not need one, being told apart by the
+    /// window in it — so the first window to join gives both of them a drawn
+    /// identifier, and from then on the box is that identifier.
+    ///
+    /// Where the box is comes across in full: a window keeping its own dock or
+    /// its own floating corner while naming the same region is two boxes
+    /// claiming to be one, drawn wherever whichever of them is in front happens
+    /// to be.
+    fn join_group(&mut self, id: api::WindowId, group: Group, index: usize) {
+        let Some(&host) = self.group_members(group).first() else {
+            return;
         };
 
-        Some((side, index))
+        if host == id {
+            return;
+        }
+
+        let region = group.region(&self.windows);
+        let placement = self.ui(host);
+
+        // Every window of the box it was in *and* the one it is joining: the
+        // first because a box that has lost a window may now be one window,
+        // the second because the region is new when the box was one window.
+        self.set_group_ui(host, |ui| ui.region = Some(region));
+
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.ui.region = Some(region);
+            window.ui.floating = placement.floating;
+            window.ui.dock = placement.dock;
+            window.ui.maximized = placement.maximized;
+            window.ui.x = placement.x;
+            window.ui.y = placement.y;
+            window.ui.width = placement.width;
+            window.ui.height = placement.height;
+            window.ui.sized = placement.sized;
+            window.ui.share = placement.share;
+            self.dirty.borrow_mut().insert(id);
+        }
+
+        // A floating box is in no dock, so there is no column to renumber —
+        // but its tabs are still ordered by the same number, so the box itself
+        // is put back in order. Skipping it is a tab dropped between two others
+        // that lands wherever its old number happens to fall.
+        if placement.floating {
+            let mut members = self.group_members(group);
+            members.retain(|member| *member != id);
+            members.insert(index.min(members.len()), id);
+
+            for (dock_order, member) in members.into_iter().enumerate() {
+                if let Some(window) = self.windows.get_mut(&member) {
+                    window.ui.dock_order = dock_order as u32;
+                    self.dirty.borrow_mut().insert(member);
+                }
+            }
+
+            return;
+        }
+
+        let side = placement.dock;
+        let stacks = self.docked_stacks(side, None);
+
+        let stack = stacks
+            .iter()
+            .position(|stack| stack.contains(&host))
+            .unwrap_or(stacks.len());
+
+        order_in_stack(&mut self.windows, side, stacks, id, stack, index);
+        self.dirty
+            .borrow_mut()
+            .extend(docked_ids(&self.windows, side));
+    }
+
+    /// Every present window sharing one box, in the order its tabs are drawn.
+    fn group_members(&self, group: Group) -> Vec<api::WindowId> {
+        self.present_windows()
+            .into_iter()
+            .filter(|(id, window)| Group::of(*id, &window.ui) == group)
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// The size a window asks for when it is popped out.
@@ -3012,12 +3494,22 @@ impl WindowManager {
         }
 
         for id in gone {
-            self.windows.remove(&id);
-            self.stored.borrow_mut().remove(&id);
-            self.global.remove_config(api::window_key(id), LAYOUT_SCOPE);
+            self.forget(id);
         }
 
         true
+    }
+
+    /// Take one window's record away entirely — the window itself, the copy of
+    /// the row this browser wrote, and the row.
+    ///
+    /// All three, because they are one fact said in three places: a window left
+    /// in the map is one `publish_open` goes on answering for, and a row left
+    /// behind is one the next join reads back.
+    fn forget(&mut self, id: api::WindowId) {
+        self.windows.remove(&id);
+        self.stored.borrow_mut().remove(&id);
+        self.global.remove_config(api::window_key(id), LAYOUT_SCOPE);
     }
 
     /// Tell the app which kinds of window are open, which is what everything
@@ -3195,14 +3687,29 @@ impl WindowManager {
     /// so names it by identifier, while the body is chosen by what the window is
     /// showing. Keeping the two apart is the whole change — a window used to be
     /// nothing but the second.
-    fn render_window(&self, ctx: &Context<Self>, id: api::WindowId, window: &Window) -> Html {
+    /// One box of the workspace, drawn as the window showing in it.
+    ///
+    /// `tabs` is the row naming the others taking turns in the same box, when
+    /// there are others. It is drawn *inside* the box, under the titlebar,
+    /// rather than above it: the box is one element — fixed and positioned while
+    /// floating, a share of a column while docked — and a strip outside it would
+    /// have to be positioned all over again to sit against a box that moves.
+    ///
+    /// `share` is how much of its side dock this box takes, when it is in one.
+    fn render_window(
+        &self,
+        ctx: &Context<Self>,
+        id: api::WindowId,
+        window: &Window,
+        tabs: Option<Html>,
+        share: Option<f64>,
+    ) -> Html {
         let link = ctx.link();
         let Window { kind, ui, .. } = window;
         let (kind, ui) = (*kind, ui.clone());
 
         let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
         let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
-        let on_minimize = link.callback(move |_| Msg::Minimize(id));
         let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
         let on_close = link.callback(move |_| Msg::Close(kind));
         let on_drag_start =
@@ -3352,21 +3859,6 @@ impl WindowManager {
                 .collect::<Html>()
         });
 
-        // A docked window is only ever given a height: its width is the dock's
-        // to decide, so there is one edge to drag and it is the bottom one. The
-        // centre has no such edge — see `docked_height`.
-        let dock_height_handle = (!ui.floating && ui.dock != DockSide::Center).then(|| {
-            let onmousedown = link.callback(move |e: MouseEvent| Msg::DockHeightStart(id, e));
-
-            html! {
-                <div
-                    class="window-resize-handle window-resize-south"
-                    title={self.l10n.text("window-resize-height")}
-                    {onmousedown}
-                />
-            }
-        });
-
         let dragging = self.drag.is_some_and(|drag| drag.id == id) && ui.floating;
 
         let (class, style) = if ui.maximized {
@@ -3388,13 +3880,15 @@ impl WindowManager {
                 )),
             )
         } else {
-            // Without a height of its own a docked window fills the dock, or
-            // shares it with its neighbours; with one it keeps it and the dock
-            // scrolls.
+            // A docked box takes its side's height in the share the stacks
+            // divide it into — equal until a divider is dragged. No window has a
+            // height of its own any more, which is what makes "a window in a
+            // sidebar fills it" a fact rather than a default nobody has dragged
+            // away from yet. The centre is given no share at all and takes the
+            // room, which is what the centre is for.
             (
                 classes!("window"),
-                docked_height(&ui)
-                    .map(|height| format!("flex: 0 0 {height}px; height: {height}px;")),
+                share.map(|share| format!("flex: 0 0 {share}%; min-height: 0;")),
             )
         };
 
@@ -3439,7 +3933,11 @@ impl WindowManager {
                 ref={self.window_ref(id)}
                 onmousedown={on_focus}
             >
-                <div class="window-title" onmousedown={on_drag_start}>
+                <div
+                    class="window-title"
+                    ref={self.title_ref(id)}
+                    onmousedown={on_drag_start}
+                >
                     <span class={classes!("icon", kind.icon())} aria-hidden="true" />
                     <span class="window-title-text">{self.window_title(kind)}</span>
                     <span
@@ -3467,15 +3965,12 @@ impl WindowManager {
                                 "arrows-pointing-out"
                             })} />
                         </span>
-                        <span class="window-btn" title={self.l10n.text("window-minimize")} onclick={on_minimize}>
-                            <span class="icon minus" />
-                        </span>
                         {close}
                     </span>
                 </div>
+                {tabs}
                 <div class="window-body">{body}</div>
                 {resize_handles}
-                {dock_height_handle}
             </div>
         }
     }
@@ -3844,62 +4339,96 @@ impl WindowManager {
         }
     }
 
-    /// Render a minimized window as one title in the dock.
+    /// The row of tabs one box wears, when more than one window is taking turns
+    /// in it.
     ///
-    /// The title is dragged exactly as a window's own titlebar is, and lands in
-    /// a dock the same way — a minimized window was the one thing in the
-    /// workspace that could not be moved without first being brought back, put
-    /// somewhere, and minimized again. What it cannot do is follow the pointer:
-    /// there is no window to pop out, only a title standing in a dock, so it
-    /// stays where it is and dims while the dock it would land in lights up.
-    fn render_minimized(&self, ctx: &Context<Self>, id: api::WindowId, kind: WindowKind) -> Html {
-        let on_close = ctx.link().callback(move |_| Msg::Close(kind));
-        let on_drag_start = ctx
-            .link()
-            .callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
+    /// **Every box, not only the centre's.** A box holding two windows shows
+    /// which two and which is up, wherever it is — that is what a group *is*,
+    /// and the centre was only ever the first place one could be made.
+    ///
+    /// The strip stays out for the whole of a drag rather than only while the
+    /// pointer is over it, because the strip is the target: one that appears
+    /// when aimed at and vanishes when missed is one whose region moves while it
+    /// is being aimed for. The drag that reveals it is usually its own tab being
+    /// pulled out, which is what leaves a single window behind.
+    fn render_tabs(
+        &self,
+        ctx: &Context<Self>,
+        group: Group,
+        stack: &[api::WindowId],
+        front: Option<api::WindowId>,
+        dropping: Option<usize>,
+    ) -> Option<Html> {
+        if stack.len() < 2 && dropping.is_none() && !self.drag.is_some_and(|drag| drag.moved) {
+            return None;
+        }
 
-        let close = kind.closable().then(|| {
-            html! {
-                <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
-                    <span class="icon x-mark" />
-                </span>
+        let mut tabs = Vec::with_capacity(stack.len() + 1);
+
+        for (index, id) in stack.iter().copied().enumerate() {
+            let Some(kind) = self.kind(id) else {
+                continue;
+            };
+
+            if dropping == Some(index) {
+                tabs.push(html! { <span class="tab tab-drop" /> });
             }
-        });
 
-        let carried = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Focus(id));
 
-        html! {
-            <div
-                key={id.get() as u128}
-                data-window={kind.key()}
-                class={classes!("window", "window-minimized", carried.then_some("window-carried"))}
-                ref={self.window_ref(id)}
-            >
-                // No `onclick`: the press that expands one of these is answered
-                // in `Msg::DragEnd`, because a drag has a full-viewport catcher
-                // under the pointer by the time the button comes back up and
-                // there is no click left for the title to hear.
-                <div
-                    class="window-title"
-                    onmousedown={on_drag_start}
-                    title={self.l10n.text("window-expand")}
+            // A tab is the window, so it is dragged like its titlebar: the same
+            // drag, the same ghost tab saying where it lands, and the same drop
+            // that would have moved it to another dock moves it along this row
+            // instead. Below the drag threshold nothing is pulled out and the
+            // press is still just a press, which is what leaves `onclick` doing
+            // what it did.
+            //
+            // The middle button closes the tab, as it does everywhere else tabs
+            // are. Taken on mousedown as well as on the click, because the
+            // browser's own middle-click gesture (autoscroll) starts there and
+            // would otherwise be armed over the surface — and a middle press is
+            // never a drag, so this is also what keeps it from starting one.
+            let ondrag = ctx.link().callback(move |e: MouseEvent| {
+                if e.button() == MIDDLE_BUTTON {
+                    e.prevent_default();
+                    return Msg::Nothing;
+                }
+
+                Msg::DragStart(id, DragFrom::Tab, e)
+            });
+
+            let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
+                (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
+                    e.prevent_default();
+                    Msg::Close(kind)
+                })
+            });
+
+            tabs.push(html! {
+                <button
+                    type="button"
+                    ref={self.tab_ref(id)}
+                    class={classes!("tab", (front == Some(id)).then_some("active"))}
+                    aria-pressed={(front == Some(id)).to_string()}
+                    onmousedown={ondrag}
+                    {onauxclick}
+                    {onclick}
                 >
                     <span class={classes!("icon", kind.icon())} aria-hidden="true" />
-                    <span class="window-title-text">{self.window_title(kind)}</span>
-                    <span
-                        class="window-actions"
-                        onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                    >
-                        <span class="window-btn" title={self.l10n.text("window-expand")} onclick={
-                            ctx.link().callback(move |_| Msg::Restore(id))
-                        }>
-                            <span class="icon plus" />
-                        </span>
-                        {close}
-                    </span>
-                </div>
-            </div>
+                    <span class="tab-text">{self.window_title(kind)}</span>
+                </button>
+            });
         }
+
+        if dropping.is_some_and(|index| index >= stack.len()) {
+            tabs.push(html! { <span class="tab tab-drop" /> });
+        }
+
+        Some(html! {
+            <div class="window-tabs" ref={self.group_ref(&self.tabs_refs, group)}>
+                { for tabs }
+            </div>
+        })
     }
 
     /// Disable analysis on every currently-analyzed target.
@@ -4011,6 +4540,7 @@ impl Component for WindowManager {
             windows: default.windows,
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
+            title_refs: RefCell::new(HashMap::new()),
             plugin_selects: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
@@ -4020,7 +4550,7 @@ impl Component for WindowManager {
             on_dsp_view: link.callback(Msg::SetDspView),
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
-            tabs_ref: NodeRef::default(),
+            tabs_refs: RefCell::new(HashMap::new()),
             row_ref: NodeRef::default(),
             dock_widths: default.dock_widths,
             layout_payload: None,
@@ -4032,7 +4562,7 @@ impl Component for WindowManager {
             rta_was_active: false,
             resize: None,
             dock_resize: None,
-            dock_height_resize: None,
+            stack_resize: None,
         };
         manager.load_layout();
 
@@ -4261,66 +4791,55 @@ impl Component for WindowManager {
 
                         self.dirty.borrow_mut().insert(id);
 
-                        // First in its dock rather than last: a window is placed
-                        // at the moment it is asked for, and the dock it lands
-                        // in already holds whatever was asked for before it, so
-                        // appending puts the one thing the hand is reaching for
-                        // furthest from the top and, in a dock that is already
-                        // full, off the bottom of it.
+                        // **A window opens as a tab of what is already there.**
+                        // The dock it lands in is one column, and a window
+                        // opened into a share of it is a panel that is shorter
+                        // for every one opened before it — the arrangement that
+                        // used to be answered by minimizing the rest, which
+                        // left a column of titles and one panel. As a tab it
+                        // has the whole of the box, and what was there is one
+                        // press away rather than one press from being restored.
+                        //
+                        // The first box of the dock, since the top of a column
+                        // is where the thing just asked for belongs; and only
+                        // when there is one, because a dock holding nothing has
+                        // no box to be a tab of.
                         if fresh {
                             let side = self.dock_for(kind);
-                            let docked = self.docked_window_ids(side, Some(id));
-                            dock_window_at(&mut self.windows, side, docked, id, 0);
-                            self.dirty
-                                .borrow_mut()
-                                .extend(docked_ids(&self.windows, side));
-                        }
 
-                        // And it is given the dock to itself. A side dock is one
-                        // column, so a third window opened onto two already
-                        // there is three panels sharing the height and none of
-                        // them tall enough to read; the others stay as titles,
-                        // one press from being back.
-                        //
-                        // The centre is left alone, because it already answers
-                        // this: what is in it takes the whole of the room and
-                        // the windows take turns as tabs, so there is nothing
-                        // for a minimize to win back there.
-                        let Some(window) = self.windows.get(&id) else {
-                            continue;
-                        };
-
-                        let (floating, dock) = (window.ui.floating, window.ui.dock);
-
-                        if floating || dock == DockSide::Center {
-                            continue;
-                        }
-
-                        for other in self.docked_window_ids(dock, Some(id)) {
-                            if let Some(window) = self.windows.get_mut(&other) {
-                                window.ui.minimized = true;
-                                self.dirty.borrow_mut().insert(other);
+                            match self
+                                .docked_stacks(side, Some(id))
+                                .first()
+                                .and_then(|stack| stack.first())
+                                .copied()
+                            {
+                                Some(host) => {
+                                    let group = Group::of(host, &self.ui(host));
+                                    let index = self.group_members(group).len();
+                                    self.join_group(id, group, index);
+                                }
+                                None => {
+                                    let stacks = self.docked_stacks(side, Some(id));
+                                    dock_window_at(&mut self.windows, side, stacks, id, 0);
+                                    self.dirty
+                                        .borrow_mut()
+                                        .extend(docked_ids(&self.windows, side));
+                                }
                             }
                         }
                     }
 
                     // Whatever the press asked to see is brought forward, opened
-                    // by it or not. Being open is not being looked at: in the
-                    // centre the windows take turns, so a press naming one
-                    // already sitting behind another was a press that did
-                    // nothing. A minimized one is restored for the same reason —
-                    // there is no focusing something collapsed to its title.
+                    // by it or not. Being open is not being looked at: the
+                    // windows of a box take turns, so a press naming one sitting
+                    // behind another is a press that would otherwise do nothing.
                     //
-                    // Right everywhere else too, and cheap: docked panels do not
-                    // overlap, so all this decides is which tab is up and which
-                    // floating window is on top.
+                    // Right everywhere else too, and cheap: boxes do not overlap
+                    // in a dock, so all this decides is which tab is up and which
+                    // floating box is on top.
                     if let Some(kind) = self.open_windows.asked_for()
                         && let Some(id) = self.find(kind)
                     {
-                        if let Some(window) = self.windows.get_mut(&id) {
-                            window.ui.minimized = false;
-                        }
-
                         self.raise(id);
                     }
 
@@ -4506,12 +5025,13 @@ impl Component for WindowManager {
                     let ui = self.float_geometry(id, ui);
                     self.set_ui(id, ui);
                 } else {
-                    // The dock button has no pointer position to target, so put
-                    // the window after the existing expanded windows of the dock
-                    // it came out of.
-                    let docked = self.docked_window_ids(ui.dock, Some(id));
-                    let index = docked.len();
-                    dock_window_at(&mut self.windows, ui.dock, docked, id, index);
+                    // The dock button has no pointer position to target, so the
+                    // box goes under whatever the dock it came out of is
+                    // holding — as a stack of its own, since a press that named
+                    // no box to join has not asked to be a tab of one.
+                    let stacks = self.docked_stacks(ui.dock, Some(id));
+                    let index = stacks.len();
+                    dock_window_at(&mut self.windows, ui.dock, stacks, id, index);
                     self.dirty
                         .borrow_mut()
                         .extend(docked_ids(&self.windows, ui.dock));
@@ -4539,41 +5059,13 @@ impl Component for WindowManager {
             // Maximizing does not move the window: it is still docked or
             // floating exactly where it was, and is simply being drawn over
             // everything until it is put back.
+            // Maximizing is the whole box, not the window showing in it: the
+            // tabs go over the workspace with it, so the others are still one
+            // press away rather than stranded in a dock that is no longer on
+            // screen.
             Msg::ToggleMaximize(id) => {
                 let mut ui = self.ui(id);
                 ui.maximized = !ui.maximized;
-                ui.minimized = false;
-                self.set_ui(id, ui);
-                self.raise(id);
-                self.persist_dirty();
-                true
-            }
-            Msg::Minimize(id) => {
-                let mut ui = self.ui(id);
-
-                // A floating window has no current dock position. Put its
-                // minimized title after the existing residents of the dock it
-                // belongs to, while retaining its floating geometry for
-                // restoration.
-                if ui.floating {
-                    let docked = self.docked_window_ids(ui.dock, Some(id));
-                    let index = docked.len();
-                    order_in_dock(&mut self.windows, ui.dock, docked, id, index);
-                    self.dirty
-                        .borrow_mut()
-                        .extend(docked_ids(&self.windows, ui.dock));
-                    ui = self.ui(id);
-                }
-
-                ui.minimized = true;
-                self.set_ui(id, ui);
-                self.raise(id);
-                self.persist_dirty();
-                true
-            }
-            Msg::Restore(id) => {
-                let mut ui = self.ui(id);
-                ui.minimized = false;
                 self.set_ui(id, ui);
                 self.raise(id);
                 self.persist_dirty();
@@ -4644,7 +5136,7 @@ impl Component for WindowManager {
                 e.prevent_default();
                 self.resize = None;
                 self.dock_resize = None;
-                self.dock_height_resize = None;
+                self.stack_resize = None;
                 self.dock_target = None;
 
                 if self.raise(id) {
@@ -4690,37 +5182,32 @@ impl Component for WindowManager {
 
                 let mut ui = self.ui(drag.id);
 
-                // A minimized window is a title in a dock and nothing else, so
-                // dragging one moves it *between* docks rather than out of one:
-                // there is nothing to pop out, and floating it would only make
-                // it a title drawn in a dock that no longer says it is in one.
-                // The dock under the pointer is still the answer, so it is asked
-                // for whether the window is floating or not.
-                if ui.minimized {
-                    if !drag.moved {
-                        let moved_x = (e.client_x() as f64 - drag.start_x).abs();
-                        let moved_y = (e.client_y() as f64 - drag.start_y).abs();
-
-                        if moved_x < DRAG_THRESHOLD && moved_y < DRAG_THRESHOLD {
-                            return false;
-                        }
-
-                        drag.moved = true;
-                        self.drag = Some(drag);
-                    }
-
-                    self.dock_target =
-                        self.dock_target_at(drag.id, e.client_x() as f64, e.client_y() as f64);
-
-                    return true;
-                }
-
                 if drag.undock && !ui.floating {
                     let moved_x = (e.client_x() as f64 - drag.start_x).abs();
                     let moved_y = (e.client_y() as f64 - drag.start_y).abs();
 
                     if moved_x < DRAG_THRESHOLD && moved_y < DRAG_THRESHOLD {
                         return false;
+                    }
+
+                    // Out of the box it was taking turns in, before anything
+                    // about where it is is written. Placement is carried across
+                    // every window of a box, so a tab that floats while still
+                    // naming its region takes the rest of the box into the
+                    // middle of the screen with it — and a tab pulled out is
+                    // precisely how a group is taken apart.
+                    //
+                    // Here rather than at the press, because a press that never
+                    // moved is a click on a tab, and a click must not dissolve
+                    // anything.
+                    if ui.region.is_some() {
+                        if let Some(window) = self.windows.get_mut(&drag.id) {
+                            window.ui.region = None;
+                            window.ui.share = None;
+                        }
+
+                        self.dirty.borrow_mut().insert(drag.id);
+                        ui = self.ui(drag.id);
                     }
 
                     // Dragged out rather than pressed out, so the pointer says
@@ -4756,36 +5243,24 @@ impl Component for WindowManager {
                 let dock_target = self.dock_target.take();
 
                 if let Some(drag) = drag {
-                    let minimized = self.ui(drag.id).minimized;
-
-                    // A press that never moved is a click, and the only thing a
-                    // minimized title is clicked for is to come back. It cannot
-                    // be an `onclick` on the title: pressing one starts a drag,
-                    // and a drag lays a catcher over the whole viewport before
-                    // the button is released.
-                    if minimized && !drag.moved {
-                        let mut ui = self.ui(drag.id);
-                        ui.minimized = false;
-                        self.set_ui(drag.id, ui);
-                        self.raise(drag.id);
-                        self.persist_dirty();
-                        return true;
-                    }
-
-                    if allow_dock && let Some((side, index)) = dock_target {
-                        let docked = self.docked_window_ids(side, Some(drag.id));
-                        dock_window_at(&mut self.windows, side, docked, drag.id, index);
-
-                        // Docking is what *restores* a window, and this one was
-                        // not asked to come back — it was asked to stand
-                        // somewhere else. Put back what the drop cleared.
-                        if minimized && let Some(ui) = self.ui_mut(drag.id) {
-                            ui.minimized = true;
+                    match dock_target.filter(|_| allow_dock) {
+                        // A box of its own, dividing the side between the stacks
+                        // that were there and this one.
+                        Some(DockTarget::Stack { side, index }) => {
+                            let stacks = self.docked_stacks(side, Some(drag.id));
+                            dock_window_at(&mut self.windows, side, stacks, drag.id, index);
+                            self.dirty
+                                .borrow_mut()
+                                .extend(docked_ids(&self.windows, side));
                         }
-
-                        self.dirty
-                            .borrow_mut()
-                            .extend(docked_ids(&self.windows, side));
+                        // A turn in a box that is already there. Everything
+                        // about where that box is comes across with it — this is
+                        // one box now, and a box is one box for exactly as long
+                        // as its windows agree about where it is.
+                        Some(DockTarget::Tab { group, index }) => {
+                            self.join_group(drag.id, group, index);
+                        }
+                        None => {}
                     }
 
                     self.dirty.borrow_mut().insert(drag.id);
@@ -4805,7 +5280,7 @@ impl Component for WindowManager {
                 e.stop_propagation();
                 self.drag = None;
                 self.dock_resize = None;
-                self.dock_height_resize = None;
+                self.stack_resize = None;
                 self.dock_target = None;
 
                 // Marked but not written: the resize itself writes when the
@@ -4853,7 +5328,7 @@ impl Component for WindowManager {
                 e.stop_propagation();
                 self.drag = None;
                 self.resize = None;
-                self.dock_height_resize = None;
+                self.stack_resize = None;
                 self.dock_target = None;
 
                 self.dock_resize = Some(DockResize {
@@ -4916,14 +5391,20 @@ impl Component for WindowManager {
                 self.persist_dock(resize.side);
                 true
             }
-            Msg::DockHeightStart(id, e) => {
-                let ui = self.ui(id);
-
-                // Nothing in the centre offers this edge, and nothing else may
-                // set one behind its back.
-                if ui.floating || ui.dock == DockSide::Center {
+            Msg::StackResizeStart(side, index, e) => {
+                // The centre gives what is in it the whole of the room, so it is
+                // one stack and has no seam of its own.
+                if side == DockSide::Center {
                     return false;
                 }
+
+                let stacks = self.docked_stacks(side, None);
+                let shares = self.shares_in(&stacks);
+
+                let (Some(&above), Some(&below)) = (shares.get(index), shares.get(index + 1))
+                else {
+                    return false;
+                };
 
                 e.prevent_default();
                 e.stop_propagation();
@@ -4931,41 +5412,63 @@ impl Component for WindowManager {
                 self.resize = None;
                 self.dock_resize = None;
                 self.dock_target = None;
-                self.remember_docked_geometry(id);
 
-                // Measured rather than read back, so the first drag of a window
-                // that has been sharing the dock starts from the height it is
-                // actually showing.
-                let start_height = self
-                    .window_ref(id)
-                    .cast::<HtmlElement>()
-                    .map(|el| el.get_bounding_client_rect().height())
-                    .or(self.ui(id).dock_height)
-                    .unwrap_or(MIN_DOCK_HEIGHT);
-
-                self.dock_height_resize = Some(DockHeightResize {
-                    id,
+                // Resolved rather than read back, so the first drag of a divider
+                // in a column nobody has touched starts from the equal shares
+                // that column is actually showing.
+                self.stack_resize = Some(StackResize {
+                    side,
+                    index,
                     start_y: e.client_y() as f64,
-                    start_height,
+                    start_shares: (above, below),
                 });
                 true
             }
-            Msg::DockHeightMove(e) => {
-                let Some(resize) = self.dock_height_resize else {
+            Msg::StackResizeMove(e) => {
+                let Some(resize) = self.stack_resize else {
                     return false;
                 };
 
-                let mut ui = self.ui(resize.id);
-                ui.dock_height = Some(resized_dock_height(
-                    resize.start_height,
-                    e.client_y() as f64 - resize.start_y,
-                    viewport_size().1,
-                ));
-                self.set_ui(resize.id, ui);
+                let stacks = self.docked_stacks(resize.side, None);
+
+                // Measured against the dock rather than the viewport: the seam
+                // divides the dock, and a drag of half its height should move it
+                // half way whatever else is on screen.
+                let height = stacks
+                    .first()
+                    .and_then(|stack| self.front_of(stack))
+                    .and_then(|id| self.window_ref(id).cast::<HtmlElement>())
+                    .and_then(|el| el.parent_element())
+                    .map(|el| el.get_bounding_client_rect().height())
+                    .unwrap_or_else(|| viewport_size().1);
+
+                let start = [resize.start_shares.0, resize.start_shares.1];
+
+                let Some((above, below)) =
+                    resized_stack(&start, 0, e.client_y() as f64 - resize.start_y, height)
+                else {
+                    return false;
+                };
+
+                // Both stacks, because a seam is what the two of them share:
+                // written to one only, the column adds up to something other
+                // than the dock and the browser makes the difference up
+                // somewhere nobody asked it to.
+                for (index, share) in [(resize.index, above), (resize.index + 1, below)] {
+                    let Some(id) = stacks.get(index).and_then(|stack| stack.first()).copied()
+                    else {
+                        continue;
+                    };
+
+                    let mut ui = self.ui(id);
+                    ui.share = Some(share);
+                    self.set_ui(id, ui);
+                }
+
                 true
             }
-            Msg::DockHeightEnd => {
-                let was = self.dock_height_resize.take();
+            Msg::StackResizeEnd => {
+                let was = self.stack_resize.take();
                 if was.is_some() {
                     self.persist_dirty();
                 }
@@ -4981,13 +5484,25 @@ impl Component for WindowManager {
                         self.rta_open = false;
                         self.close_rta();
                     }
-                    // A mixer's arrangement goes with it. It is the window's
-                    // own: leaving it behind would mean the next mixer opened
-                    // inherited a set of hidden strips nobody chose, and there
-                    // would be no way to reach it to clear them.
+                    // A mixer's arrangement goes with it, and so does its window
+                    // row. It is the window's own: leaving it behind would mean
+                    // the next mixer opened inherited a set of hidden strips
+                    // nobody chose, and there would be no way to reach it to
+                    // clear them.
+                    //
+                    // The row goes for the reason `prune` takes any other away —
+                    // a closed window nothing can open again — and here rather
+                    // than there because a mixer is the one window kind of which
+                    // that is true the moment it is closed: a new mixer is a new
+                    // identifier, so this box will never be asked for again, and
+                    // left behind it is one dead row per mixer ever closed.
                     WindowKind::Mix(view) => {
                         self.open_windows.close(id);
                         self.view.remove_view(view);
+
+                        if let Some(window) = self.find(id) {
+                            self.forget(window);
+                        }
                     }
                     // Closed, not toggled: a close button is only ever reachable
                     // on a window that is up, and asking to toggle it is asking
@@ -5005,32 +5520,55 @@ impl Component for WindowManager {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        // Determine which windows are present, then split by placement. A
-        // minimized title stays in the sequence of the dock it belongs to, at
-        // its saved order. One bucket per dock, in the order `DockSide::ALL` is
-        // written.
-        let mut docked: [Vec<(api::WindowId, Window)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        // A box that is not in a dock: floating, or drawn over the workspace. A
+        // box rather than a window, because taking turns is a property of the
+        // box — a floating group is one titlebar with two tabs under it, exactly
+        // as a docked one is.
+        let mut loose: Vec<(Group, Vec<api::WindowId>)> = Vec::new();
+
+        for (id, window) in self.present_windows() {
+            if !(window.ui.maximized || window.ui.floating) {
+                continue;
+            }
+
+            let group = Group::of(id, &window.ui);
+
+            match loose.iter_mut().find(|(other, _)| *other == group) {
+                Some((_, stack)) => stack.push(id),
+                None => loose.push((group, vec![id])),
+            }
+        }
+
         let mut floating = Vec::new();
         let mut maximized = Vec::new();
 
-        for (id, window) in self.present_windows() {
-            // A maximized window is drawn over the whole workspace, so it leaves
+        for (group, stack) in loose {
+            let Some(front) = self.front_of(&stack) else {
+                continue;
+            };
+
+            let Some(window) = self.windows.get(&front) else {
+                continue;
+            };
+
+            let dropping = match self.dock_target {
+                Some(DockTarget::Tab {
+                    group: target,
+                    index,
+                }) if target == group => Some(index),
+                _ => None,
+            };
+
+            let tabs = self.render_tabs(ctx, group, &stack, Some(front), dropping);
+            let node = self.render_window(ctx, front, window, tabs, None);
+
+            // A maximized box is drawn over the whole workspace, so it leaves
             // the dock it is in rather than stretching it. Where it belongs is
             // untouched, which is what putting it back means.
-            if window.ui.maximized && !window.ui.minimized {
-                maximized.push(self.render_window(ctx, id, &window));
-                continue;
-            }
-
-            if window.ui.floating && !window.ui.minimized {
-                floating.push(self.render_window(ctx, id, &window));
-                continue;
-            }
-
-            match window.ui.dock {
-                DockSide::Left => docked[0].push((id, window)),
-                DockSide::Center => docked[1].push((id, window)),
-                DockSide::Right => docked[2].push((id, window)),
+            if window.ui.maximized {
+                maximized.push(node);
+            } else {
+                floating.push(node);
             }
         }
 
@@ -5067,216 +5605,169 @@ impl Component for WindowManager {
                 />
             })
         } else {
-            self.dock_height_resize.map(|_| {
+            self.stack_resize.map(|_| {
                 html! {
                     <div
                         class="window-drag-catcher window-resizing-south"
-                        onmousemove={ctx.link().callback(Msg::DockHeightMove)}
-                        onmouseup={ctx.link().callback(|_| Msg::DockHeightEnd)}
-                        onmouseleave={ctx.link().callback(|_| Msg::DockHeightEnd)}
+                        onmousemove={ctx.link().callback(Msg::StackResizeMove)}
+                        onmouseup={ctx.link().callback(|_| Msg::StackResizeEnd)}
+                        onmouseleave={ctx.link().callback(|_| Msg::StackResizeEnd)}
                     />
                 }
             })
         };
 
-        let mut docks = docked
-            .into_iter()
-            .zip(DockSide::ALL)
-            .map(|(present, side)| {
-                let dropping = self
+        let mut docks = DockSide::ALL.into_iter().map(|side| {
+            let stacks = self.docked_stacks(side, None);
+            let shares = self.shares_in(&stacks);
+
+            // Where a *new* stack would be stood up in this dock, if that is
+            // what the drag is offering. A drop onto a box's tabs is the
+            // box's own affair and is drawn by that box's strip; see
+            // `render_tabs`.
+            let slots = match self.dock_target {
+                Some(DockTarget::Stack {
+                    side: target,
+                    index,
+                }) if target == side => Some(index),
+                _ => None,
+            };
+
+            let targeted = slots.is_some()
+                || self
                     .dock_target
-                    .filter(|(target, _)| *target == side)
-                    .map(|(_, index)| index);
+                    .and_then(|target| target.side(self))
+                    .is_some_and(|target| target == side);
 
-                // The centre is where whatever needs the room goes, so two things
-                // in it do not share the room — they take turns. The one in front
-                // is the one showing, which means a tab is pressed by focusing it
-                // and nothing new has to be remembered to know which is up.
-                //
-                // A drag over an occupied centre is offering to add a turn, so the
-                // tabs come out for it even when there is only one so far: what a
-                // drop there does is add a tab, and that is where it should be seen
-                // about to happen.
-                //
-                // They stay out for the whole of a drag rather than only while it
-                // is over them, because the strip is the target: one that appears
-                // when aimed at and vanishes when missed is one whose region moves
-                // while it is being aimed for. The drag that shows it is often the
-                // strip's own tab being pulled out of it, which is what leaves a
-                // single window here.
-                let tabbed = side == DockSide::Center
-                    && !present.is_empty()
-                    && (present.len() > 1
-                        || dropping.is_some()
-                        || self.drag.is_some_and(|drag| drag.moved));
+            let mut nodes = Vec::with_capacity(stacks.len() + 1);
 
-                let front = tabbed
-                    .then(|| present.iter().max_by_key(|(id, window)| (window.ui.z, *id)))
-                    .flatten()
-                    .map(|(id, _)| *id);
-
-                let tabs = tabbed.then(|| {
-                    let mut tabs = Vec::with_capacity(present.len() + 1);
-
-                    for (index, (id, window)) in present.iter().enumerate() {
-                        let (id, kind) = (*id, window.kind);
-                        if dropping == Some(index) {
-                            tabs.push(html! { <span class="tab tab-drop" /> });
-                        }
-
-                        let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Focus(id));
-
-                        // A tab is the window, so it is dragged like its
-                        // titlebar: the same drag, the same ghost tab saying
-                        // where it lands, and the same drop that would have
-                        // moved it to another dock moves it along this row
-                        // instead. Below the drag threshold nothing is pulled
-                        // out and the press is still just a press, which is what
-                        // leaves `onclick` doing what it did.
-                        // The middle button closes the tab, as it does everywhere
-                        // else tabs are. Taken on mousedown as well as on the
-                        // click, because the browser's own middle-click gesture
-                        // (autoscroll) starts there and would otherwise be armed
-                        // over the surface — and a middle press is never a drag,
-                        // so this is also what keeps it from starting one.
-                        let ondrag = ctx.link().callback(move |e: MouseEvent| {
-                            if e.button() == MIDDLE_BUTTON {
-                                e.prevent_default();
-                                return Msg::Nothing;
-                            }
-
-                            Msg::DragStart(id, DragFrom::Tab, e)
-                        });
-
-                        let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
-                            (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
-                                e.prevent_default();
-                                Msg::Close(kind)
-                            })
-                        });
-
-                        tabs.push(html! {
-                            <button
-                                type="button"
-                                ref={self.tab_ref(id)}
-                                class={classes!("tab", (front == Some(id)).then_some("active"))}
-                                aria-pressed={(front == Some(id)).to_string()}
-                                onmousedown={ondrag}
-                                {onauxclick}
-                                {onclick}
-                            >
-                                <span class={classes!("icon", kind.icon())} aria-hidden="true" />
-                                <span class="tab-text">{self.window_title(kind)}</span>
-                            </button>
-                        });
-                    }
-
-                    if dropping.is_some_and(|index| index >= present.len()) {
-                        tabs.push(html! { <span class="tab tab-drop" /> });
-                    }
-
-                    html! { <div class="window-tabs" ref={self.tabs_ref.clone()}>{ for tabs }</div> }
-                });
-
-                let nodes = present
-                    .into_iter()
-                    .filter(|(id, _)| front.is_none_or(|front| front == *id))
-                    .map(|(id, window)| {
-                        if window.ui.minimized {
-                            self.render_minimized(ctx, id, window.kind)
-                        } else {
-                            self.render_window(ctx, id, &window)
-                        }
-                    })
-                    .collect::<Vec<_>>();
-
-                let occupied = !nodes.is_empty();
-                let targeted = dropping.is_some();
-                let count = nodes.len();
-                let mut with_slots = Vec::with_capacity(count + 1);
-
-                // Where the drop is being offered is said once. In a tabbed
-                // centre the tabs say it, and a slot wedged between the panels
-                // as well would be pointing at a place a window cannot go: there
-                // is only ever one of them on show.
-                let slots = dropping.filter(|_| !tabbed);
-
-                for (index, node) in nodes.into_iter().enumerate() {
-                    if slots == Some(index) {
-                        with_slots.push(html! {
-                            <div key="drop-slot" class="window-dock-drop-slot" />
-                        });
-                    }
-
-                    with_slots.push(node);
+            for (index, stack) in stacks.iter().enumerate() {
+                if slots == Some(index) {
+                    nodes.push(html! {
+                        <div key="drop-slot" class="window-dock-drop-slot" />
+                    });
                 }
 
-                if slots.is_some_and(|index| index >= count) {
-                    with_slots.push(html! {
-                            <div key="drop-slot" class="window-dock-drop-slot" />
-                        });
-                }
+                let Some(front) = self.front_of(stack) else {
+                    continue;
+                };
 
-                // The dock the window was lifted out of keeps its room for the
-                // length of the drag. Collapsing it the moment the window leaves
-                // is the surface jumping sideways under a gesture that has not
-                // finished — and the room is only given back at all if the drop
-                // lands somewhere else, which is not known until it lands. So it
-                // is given back once, on the drop, rather than at the start and
-                // then taken again on every drag back over it.
-                //
-                // `dock_target_at` asks the same question of the same method, so
-                // a dock standing here is a dock that can be aimed at over the
-                // whole of what is standing.
-                let reserved = !occupied && self.dock_reserved(side);
+                let Some(window) = self.windows.get(&front) else {
+                    continue;
+                };
 
-                // A drop offered into a side dock holding nothing is a preview of
-                // where the window would land, and a preview that takes up room
-                // moves the very thing it is being previewed against: the whole
-                // surface slides sideways each time a drag crosses the edge, and
-                // back again when it leaves. There is nothing in an empty dock to
-                // be displaced by, so it is laid over the row instead of into it.
-                //
-                // Not when the room is already reserved above — there the preview
-                // has somewhere of its own to be drawn, and drawing it over the
-                // top would be covering the gap it is being previewed into.
-                //
-                // Only the sides. The centre has no edge of its own to be pinned
-                // to, being what the sides leave over, and it holds the row open
-                // whether or not anything is in it.
-                let overlay =
-                    targeted && !occupied && !reserved && side.width_index().is_some();
+                let group = Group::of(front, &window.ui);
 
-                // A share of the viewport rather than a pixel width, so the browser
-                // holds the proportion through a window resize on its own. The
-                // centre is given none and takes what is left.
-                let style = self
-                    .dock_width(side)
-                    .map(|percent| format!("flex: 0 0 {percent}%; width: {percent}%;"));
+                let dropping = match self.dock_target {
+                    Some(DockTarget::Tab {
+                        group: target,
+                        index,
+                    }) if target == group => Some(index),
+                    _ => None,
+                };
 
-                // Render a dock when it holds any windows, when a drag is asking to
-                // put one there, or when it is holding the room a drag took out of
-                // it; otherwise it collapses and what is beside it reclaims the
-                // width. Which dock a drag is offering is worked out from the
-                // workspace, not from the docks, so an absent one does not have to
-                // be standing there to be aimed at.
-                (occupied || targeted || reserved).then(|| {
-                    html! {
+                let tabs = self.render_tabs(ctx, group, stack, Some(front), dropping);
+
+                // The centre is given no share and takes the room; a side is
+                // divided between the stacks in it. See `stack_shares`.
+                let share = (side != DockSide::Center)
+                    .then(|| shares.get(index).copied())
+                    .flatten();
+
+                nodes.push(self.render_window(ctx, front, window, tabs, share));
+
+                // The divider between this stack and the next. Between them
+                // rather than under each, because what it moves is the seam
+                // the two share — a handle belonging to one of them would be
+                // two handles over one boundary, disagreeing about which way
+                // is bigger.
+                if side != DockSide::Center && index + 1 < stacks.len() {
+                    nodes.push(html! {
                         <div
+                            key={format!("seam-{index}")}
                             class={classes!(
-                                "window-dock",
-                                side.class(),
-                                targeted.then_some("window-dock-targeted"),
-                                overlay.then_some("window-dock-empty"),
+                                "window-stack-seam",
+                                self.stack_resize
+                                    .is_some_and(|resize| {
+                                        resize.side == side && resize.index == index
+                                    })
+                                    .then_some("window-stack-seam-active"),
                             )}
-                            style={style}
-                        >
-                            {tabs}
-                            { for with_slots }
-                        </div>
-                    }
-                })
-            });
+                            title={self.l10n.text("window-resize-stack")}
+                            onmousedown={ctx.link().callback(move |e: MouseEvent| {
+                                Msg::StackResizeStart(side, index, e)
+                            })}
+                        />
+                    });
+                }
+            }
+
+            if slots.is_some_and(|index| index >= stacks.len()) {
+                nodes.push(html! {
+                    <div key="drop-slot" class="window-dock-drop-slot" />
+                });
+            }
+
+            let occupied = !stacks.is_empty();
+
+            // The dock the window was lifted out of keeps its room for the
+            // length of the drag. Collapsing it the moment the window leaves
+            // is the surface jumping sideways under a gesture that has not
+            // finished — and the room is only given back at all if the drop
+            // lands somewhere else, which is not known until it lands. So it
+            // is given back once, on the drop, rather than at the start and
+            // then taken again on every drag back over it.
+            //
+            // `dock_target_at` asks the same question of the same method, so
+            // a dock standing here is a dock that can be aimed at over the
+            // whole of what is standing.
+            let reserved = !occupied && self.dock_reserved(side);
+
+            // A drop offered into a side dock holding nothing is a preview of
+            // where the window would land, and a preview that takes up room
+            // moves the very thing it is being previewed against: the whole
+            // surface slides sideways each time a drag crosses the edge, and
+            // back again when it leaves. There is nothing in an empty dock to
+            // be displaced by, so it is laid over the row instead of into it.
+            //
+            // Not when the room is already reserved above — there the preview
+            // has somewhere of its own to be drawn, and drawing it over the
+            // top would be covering the gap it is being previewed into.
+            //
+            // Only the sides. The centre has no edge of its own to be pinned
+            // to, being what the sides leave over, and it holds the row open
+            // whether or not anything is in it.
+            let overlay = targeted && !occupied && !reserved && side.width_index().is_some();
+
+            // A share of the viewport rather than a pixel width, so the browser
+            // holds the proportion through a window resize on its own. The
+            // centre is given none and takes what is left.
+            let style = self
+                .dock_width(side)
+                .map(|percent| format!("flex: 0 0 {percent}%; width: {percent}%;"));
+
+            // Render a dock when it holds any windows, when a drag is asking to
+            // put one there, or when it is holding the room a drag took out of
+            // it; otherwise it collapses and what is beside it reclaims the
+            // width. Which dock a drag is offering is worked out from the
+            // workspace, not from the docks, so an absent one does not have to
+            // be standing there to be aimed at.
+            (occupied || targeted || reserved).then(|| {
+                html! {
+                    <div
+                        class={classes!(
+                            "window-dock",
+                            side.class(),
+                            targeted.then_some("window-dock-targeted"),
+                            overlay.then_some("window-dock-empty"),
+                        )}
+                        style={style}
+                    >
+                        { for nodes }
+                    </div>
+                }
+            })
+        });
 
         let left = docks.next().flatten();
         let center = docks.next().flatten();
@@ -5351,8 +5842,8 @@ mod tests {
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
         ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, WinUi, Window, WindowKind,
         bring_to_front, centered, contained, decode_dock, decode_layout, decode_window,
-        dock_insertion_index, dock_window_at, docked_height, encode_dock, encode_layout,
-        encode_window, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
+        dock_insertion_index, dock_window_at, encode_dock, encode_layout, encode_window,
+        order_in_stack, resized, resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     fn window() -> WinUi {
@@ -5400,7 +5891,7 @@ mod tests {
     fn a_window_row_keeps_what_it_is_showing() {
         for kind in [
             WindowKind::Mix(FIRST_VIEW),
-            WindowKind::Mix(9),
+            WindowKind::Mix(api::MixId::new(9)),
             WindowKind::Rta,
             WindowKind::Settings,
             WindowKind::Config,
@@ -5435,9 +5926,9 @@ mod tests {
             kind: WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
             ui: WinUi {
                 floating: false,
-                minimized: true,
                 dock: DockSide::Left,
-                dock_height: Some(420.0),
+                region: Some(api::RegionId::new(0x2a)),
+                share: Some(42.0),
                 sized: true,
                 dock_order: 4,
                 z: 8,
@@ -5447,10 +5938,14 @@ mod tests {
         });
 
         assert!(!stored.ui.floating);
-        assert!(stored.ui.minimized);
         assert!(stored.ui.sized);
         assert_eq!(stored.ui.dock, DockSide::Left);
-        assert_eq!(stored.ui.dock_height, Some(420.0));
+        // Which box this window takes its turn in, and how much of the side that
+        // box has. Both are what makes a stack a stack rather than a panel with
+        // a height, so a row that lost either would come back as a column of
+        // windows nobody grouped.
+        assert_eq!(stored.ui.region, Some(api::RegionId::new(0x2a)));
+        assert_eq!(stored.ui.share, Some(42.0));
         assert_eq!(stored.ui.dock_order, 4);
         assert_eq!(stored.ui.z, 8);
         assert_eq!(stored.ui.width, 600.0);
@@ -5653,8 +6148,12 @@ mod tests {
 
     /// The centre is for whatever wants the whole of the room: the surface, and
     /// the wide matrices that are read across. Everything else is a panel beside
-    /// it — and, being a panel, opens at the height it asks for, where the
-    /// surface has none of its own to keep it from filling the dock.
+    /// it.
+    ///
+    /// None of them opens with a height or a share of one. A window fills the
+    /// box it is in and the boxes divide the side equally, so what a panel is
+    /// given is decided by how many boxes are down that side rather than by
+    /// anything the panel asked for.
     #[test]
     fn the_centre_takes_the_surface_and_the_matrices() {
         for id in [
@@ -5666,15 +6165,17 @@ mod tests {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        assert_eq!(WindowKind::Mix(FIRST_VIEW).default_ui().dock_height, None);
-
         for id in [WindowKind::Rta, WindowKind::Settings] {
             assert_eq!(id.default_ui().dock, DockSide::Right);
-            assert!(
-                id.default_ui().dock_height.is_some(),
-                "a panel opens at the height it asks for, not at a share of \
-                 whatever its neighbours happen to be using"
-            );
+        }
+
+        for id in [
+            WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Rta,
+            WindowKind::Settings,
+        ] {
+            assert_eq!(id.default_ui().share, None, "{id:?}");
+            assert_eq!(id.default_ui().region, None, "{id:?}");
         }
     }
 
@@ -5719,7 +6220,6 @@ mod tests {
             "dsp-view",
             "settings-tab",
             "dock-order",
-            "dock-height",
         ] {
             assert!(payload.contains(&format!("\"{key}\"")), "missing {key}");
         }
@@ -5767,44 +6267,43 @@ mod tests {
         );
     }
 
-    /// The centre is where whatever needs the room goes, so nothing in it is
-    /// ever drawn at less than all of it — but a height it was given at the side
-    /// is still there when it goes back.
+    /// Equal shares until a divider is dragged, which is the whole rule: one box
+    /// fills the side, two take half each, and a box that has been given a share
+    /// keeps it while the rest divide what is left.
     #[test]
-    fn nothing_in_the_centre_is_drawn_at_a_height_of_its_own() {
-        let sized = WinUi {
-            floating: false,
-            dock_height: Some(420.0),
-            ..WinUi::default()
-        };
+    fn a_side_dock_is_divided_equally_between_the_boxes_in_it() {
+        assert_eq!(stack_shares(&[]), Vec::<f64>::new());
+        assert_eq!(stack_shares(&[None]), vec![100.0]);
+        assert_eq!(stack_shares(&[None, None]), vec![50.0, 50.0]);
+        assert_eq!(stack_shares(&[None, None, None]).len(), 3);
 
-        assert_eq!(docked_height(&sized), Some(420.0));
+        // One dragged to 70 leaves 30 for the other, and the two of them still
+        // add up to the dock: a column that adds up to less has a gap at the
+        // bottom which is not a box and cannot be dropped into.
+        assert_eq!(stack_shares(&[Some(70.0), None]), vec![70.0, 30.0]);
 
-        assert_eq!(
-            docked_height(&WinUi {
-                dock: DockSide::Center,
-                ..sized.clone()
-            }),
-            None
-        );
-
-        assert_eq!(
-            docked_height(&WinUi {
-                floating: true,
-                ..sized
-            }),
-            None
-        );
+        let three = stack_shares(&[Some(50.0), None, None]);
+        assert_eq!(three, vec![50.0, 25.0, 25.0]);
+        assert!((three.iter().sum::<f64>() - 100.0).abs() < 1e-9);
     }
 
+    /// A divider moves the seam between two boxes and touches nothing else, so
+    /// what it takes from one it gives to the other and the column still adds up.
     #[test]
-    fn a_docked_window_is_given_a_height_from_its_bottom_edge() {
-        assert_eq!(resized_dock_height(300.0, 120.0, 1080.0), 420.0);
-        assert_eq!(
-            resized_dock_height(300.0, -1000.0, 1080.0),
-            super::MIN_DOCK_HEIGHT
-        );
-        assert_eq!(resized_dock_height(300.0, 5000.0, 1080.0), 1080.0);
+    fn a_divider_moves_what_two_boxes_hold_between_them() {
+        let shares = [50.0, 50.0];
+
+        let (above, below) = resized_stack(&shares, 0, 108.0, 1080.0).unwrap();
+        assert_eq!((above, below), (60.0, 40.0));
+
+        // Dragged past what the box below it can give up, which is where the
+        // divider stops rather than the box inverting.
+        let (above, below) = resized_stack(&shares, 0, 10_000.0, 1080.0).unwrap();
+        assert_eq!(above, 100.0 - super::MIN_STACK_PERCENT);
+        assert_eq!(below, super::MIN_STACK_PERCENT);
+
+        // The seam below the last box is not a seam.
+        assert_eq!(resized_stack(&shares, 1, 10.0, 1080.0), None);
     }
 
     /// A floating window is placed against the viewport, and its titlebar is the
@@ -5938,7 +6437,6 @@ mod tests {
                 WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
                 WinUi {
                     dock_order: 0,
-                    minimized: true,
                     z: 10,
                     ..window()
                 },
@@ -5962,48 +6460,73 @@ mod tests {
         );
     }
 
+    /// One number runs across the whole dock, so a box holding two tabs above a
+    /// box holding one numbers them 0, 1, 2 — the boxes are ordered by the first
+    /// number in each and the tabs by their own. A window joining the first box
+    /// therefore renumbers the box below it, which is what keeps that readable.
     #[test]
-    fn minimizing_a_floating_window_appends_without_losing_its_geometry() {
+    fn a_window_joining_a_box_renumbers_the_dock_around_it() {
         let first = api::WindowId::new(1);
-        let minimized = api::WindowId::new(2);
-        let floating = WinUi {
-            floating: true,
-            x: 321.0,
-            y: 123.0,
-            width: 700.0,
-            height: 500.0,
-            dock_order: 0,
-            ..WinUi::default()
-        };
+        let joining = api::WindowId::new(2);
+        let below = api::WindowId::new(3);
 
         let mut windows = HashMap::from([
-            placed(
-                1,
-                WindowKind::Rta,
-                WinUi {
-                    floating: false,
-                    dock_order: 4,
-                    ..window()
-                },
-            ),
+            placed(1, WindowKind::Rta, WinUi { ..window() }),
             placed(
                 2,
                 WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
-                floating.clone(),
+                WinUi { ..window() },
+            ),
+            placed(
+                3,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(8) }),
+                WinUi { ..window() },
             ),
         ]);
 
-        order_in_dock(&mut windows, DockSide::Right, vec![first], minimized, 1);
+        order_in_stack(
+            &mut windows,
+            DockSide::Right,
+            vec![vec![first], vec![below]],
+            joining,
+            0,
+            1,
+        );
 
         assert_eq!(windows[&first].ui.dock_order, 0);
-        assert_eq!(windows[&minimized].ui.dock_order, 1);
-        assert_eq!(
-            windows[&minimized].ui,
-            WinUi {
-                dock_order: 1,
-                ..floating
-            }
+        assert_eq!(windows[&joining].ui.dock_order, 1);
+        assert_eq!(windows[&below].ui.dock_order, 2);
+        assert_eq!(windows[&joining].ui.dock, DockSide::Right);
+    }
+
+    /// A window leaving the box it was in empties that box, and an empty box is
+    /// no longer a place in the column: the ones under it move up rather than
+    /// leaving a hole nothing can be dropped into.
+    #[test]
+    fn a_box_emptied_by_the_window_leaving_it_stops_being_a_place() {
+        let alone = api::WindowId::new(1);
+        let host = api::WindowId::new(2);
+
+        let mut windows = HashMap::from([
+            placed(1, WindowKind::Rta, WinUi { ..window() }),
+            placed(
+                2,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WinUi { ..window() },
+            ),
+        ]);
+
+        order_in_stack(
+            &mut windows,
+            DockSide::Right,
+            vec![vec![alone], vec![host]],
+            alone,
+            1,
+            0,
         );
+
+        assert_eq!(windows[&alone].ui.dock_order, 0);
+        assert_eq!(windows[&host].ui.dock_order, 1);
     }
 
     #[test]
@@ -6045,7 +6568,7 @@ mod tests {
         dock_window_at(
             &mut windows,
             DockSide::Right,
-            vec![first, last],
+            vec![vec![first], vec![last]],
             inserted,
             1,
         );
@@ -6054,6 +6577,9 @@ mod tests {
         assert_eq!(windows[&inserted].ui.dock_order, 1);
         assert_eq!(windows[&last].ui.dock_order, 2);
         assert!(!windows[&inserted].ui.floating);
+        // A box of its own: this is the drop that lands *between* boxes, and it
+        // is how a window is taken back out of a group it was a tab of.
+        assert_eq!(windows[&inserted].ui.region, None);
     }
 
     /// Dropping into the other dock is a move, not a copy: the window is what

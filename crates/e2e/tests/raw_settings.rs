@@ -32,9 +32,12 @@ const LAYOUT_VALUE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][
 const LAYOUT_REMOVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-remove']";
 
-/// Storing is a press of its own; see `Settings::raw_row`.
+/// Storing is a press, or Enter in the field; see `Settings::raw_row`.
 const LAYOUT_SAVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-save']";
+
+/// Enter, as the driver spells it.
+const ENTER: &str = "\u{e007}";
 
 /// Replace what a field holds.
 ///
@@ -135,6 +138,38 @@ async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
             .wait_until("the stored payload to be what was saved", async || {
                 let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
                 Ok(field.value().await? == "{\"version\":6,\"note\":1}")
+            })
+            .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Enter in the field stores it, which is what submitting a one-line field is.
+/// The same write the button makes, so it is asked of the server the same way:
+/// by throwing the page away and reading back what comes.
+#[tokio::test]
+#[tracing::instrument]
+async fn enter_stores_the_payload_being_edited() -> Result<()> {
+    e2e::run(async |driver, _| {
+        open_raw(driver).await?;
+
+        let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+        field
+            .send_keys(&format!("{}{ENTER}", retype("{\"version\":6,\"note\":2}")))
+            .await?;
+
+        driver.reload().await?;
+        driver.wait_page("page-mix").await?;
+        driver.wait_count(RAW_TABLE, 1).await?;
+
+        driver
+            .wait_until("the stored payload to be what Enter stored", async || {
+                let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
+                Ok(field.value().await? == "{\"version\":6,\"note\":2}")
             })
             .await?;
 

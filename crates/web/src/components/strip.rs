@@ -363,9 +363,14 @@ struct Look {
     /// can invert them. Only an input port is: polarity sits at the head of a
     /// capture strip beside the trim, and nothing else here has a head.
     polarity: Option<Polarity>,
-    /// Whether the sources feeding this strip are on show, when it has any to
-    /// show. A bus has its sends; a DCA has the strips it rides.
-    sources: Option<bool>,
+    /// Whether this strip has sources to be looked at — a bus has the sends
+    /// summed into it, a DCA the strips it rides — and so carries the button
+    /// that opens the mixer of them.
+    ///
+    /// Deliberately not whether that mixer is up. The sends are a window like
+    /// any other and the press only ever opens one, so a light here would be a
+    /// light the button it is on cannot put out.
+    sources: bool,
     /// Whether this strip is linked to whatever the mixer is currently showing
     /// the sends or assignments of, when that is a question about this strip.
     ///
@@ -417,17 +422,6 @@ impl Look {
         let feeding = view.feeding(id);
         let key = target.key();
 
-        // Whether the mixer showing this strip's sends is up. Read from the
-        // windows rather than from this view, because that is where the answer
-        // now is: the sends are a mixer of their own, and the button lights for
-        // as long as it is open — including when this very mixer is the one
-        // showing them, which is what a sends mixer's own bus strip would say
-        // if it were on it.
-        let sends_open = |feeding: Feeding| {
-            view.sends(feeding)
-                .is_some_and(|view| windows.contains(WindowKind::Mix(view)))
-        };
-
         // Whether a DCA on show rides this strip. Answered for a port and for a
         // bus, and for nothing else: a send is a route rather than a strip, and
         // a DCA does not ride itself.
@@ -463,7 +457,7 @@ impl Look {
                     polarity: matches!(direction, Direction::Input).then_some(port.polarity),
                     // Only a stereo port has two sides to sit between.
                     balance: port.kind.is_stereo().then_some(port.balance),
-                    sources: None,
+                    sources: false,
                     // An input drawn here is one in a DCA's assignments, since
                     // the section showing them is the section the inputs would
                     // be in. An output is never drawn there, so it never asks.
@@ -510,7 +504,7 @@ impl Look {
                     // two sides.
                     balance: bus.kind.is_stereo().then_some(state.balance),
                     polarity: None,
-                    sources: None,
+                    sources: false,
                     linked: editing.then_some(routed),
                     shown: None,
                     reorder: None,
@@ -537,7 +531,7 @@ impl Look {
                     // The bus balances the finished mix across its own channels.
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
-                    sources: Some(sends_open(Feeding::Bus(bus_id))),
+                    sources: true,
                     // A bus is the one strip that can never appear in the
                     // inputs section, so this is where its answer to a DCA on
                     // show goes.
@@ -568,7 +562,7 @@ impl Look {
                     trim: None,
                     balance: None,
                     polarity: None,
-                    sources: Some(sends_open(Feeding::Dca(dca_id))),
+                    sources: true,
                     linked: None,
                     shown: None,
                     reorder: None,
@@ -1491,23 +1485,18 @@ impl Component for Strip {
                 .onclick(link.callback(|_: MouseEvent| Msg::OpenRoutes))
         });
 
-        // What feeds this strip, revealed where the inputs are. A bus has the
+        // What feeds this strip, opened as a mixer of its own. A bus has the
         // sends summed into it; a DCA has the strips it rides. Both are the same
-        // press and the same place, but they are not the same sentence, so the
+        // press and the same window, but they are not the same sentence, so the
         // button says which it is — the DCA was describing itself as a bus.
-        let sources = look.sources.map(|shown| {
-            let dca = matches!(target, StripTarget::Dca(_));
-
-            let title = self.l10n.text(match (dca, shown) {
-                (true, true) => "strip-rides-hide",
-                (true, false) => "strip-rides-show",
-                (false, true) => "strip-sources-hide",
-                (false, false) => "strip-sources-show",
+        let sources = look.sources.then(|| {
+            let title = self.l10n.text(match target {
+                StripTarget::Dca(_) => "strip-rides-show",
+                _ => "strip-sources-show",
             });
 
             Block::new("sources", "sources", title)
                 .icon("view-columns")
-                .pressed(shown)
                 .onclick(link.callback(|_: MouseEvent| Msg::ToggleSources))
         });
 

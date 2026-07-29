@@ -1221,11 +1221,30 @@ impl Settings {
             Msg::RawEdit(session, key, area.value())
         });
 
-        // Escape still abandons, as it does in every field in the application.
-        // Enter no longer stores: it is a character in a payload that is now
-        // sometimes several lines, and storing is a press.
+        // Escape abandons, as it does in every field in the application, and
+        // Enter stores — the same press the save button is, said with the hands
+        // already on the keys.
+        //
+        // Plain Enter only in the one-line field, where it is what submitting
+        // *is*. The expanded block is a payload laid out over several lines and
+        // Enter is one of the characters in it, so there it takes the modifier a
+        // multi-line field takes everywhere else. Neither refusal is answered
+        // here: `Msg::RawSave` turns away a draft that is not JSON or that
+        // somebody else has moved under it, which is what keeps the mark beside
+        // the field the only explanation there is.
         let onkeydown = link.batch_callback(move |e: KeyboardEvent| {
-            (e.key() == "Escape").then_some(Msg::RawRevert(session, key))
+            if e.key() == "Escape" {
+                return Some(Msg::RawRevert(session, key));
+            }
+
+            if e.key() != "Enter" || (expanded && !e.ctrl_key() && !e.meta_key()) {
+                return None;
+            }
+
+            // Or the keystroke that stored the payload also writes a newline
+            // into the field it was stored from.
+            e.prevent_default();
+            Some(Msg::RawSave(session, key))
         });
 
         let rows = area_rows(&value).to_string();

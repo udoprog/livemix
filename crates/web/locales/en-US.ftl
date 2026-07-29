@@ -108,10 +108,10 @@ mix-add = Add
 mix-add-port-hint = Add an { $direction } port — name, layout and colour are set from its own strip
 mix-add-bus-hint = Add a stereo bus — its name and layout are set from its own strip
 mix-add-dca-hint = Add a DCA — a fader that carries no signal, only the strips assigned to it
-# What a mixer nobody has named is called. Numbered only once there is more than
-# one of them: "Mixer 1" on its own invites you to go looking for the second.
+# What a mixer nobody has named is called. Not numbered: an identifier is drawn
+# rather than counted, so there is no order to number by that would not rename a
+# tab because a different one was opened.
 mix-untitled = Mixer
-mix-untitled-numbered = Mixer { $position }
 # A mixer opened onto one bus's or DCA's sends, which is a panel beside the
 # surface rather than another view of it.
 window-mix-sends = Sends · { $name }
@@ -126,10 +126,8 @@ strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
-strip-sources-show = Send to fader — put what each input sends to this bus in place of the inputs
-strip-rides-show = Put the strips this DCA is riding in place of the inputs
-strip-rides-hide = Show the inputs again in place of these strips
-strip-sources-hide = Show the inputs again in place of these sends
+strip-sources-show = Send to fader — open a mixer of what each input sends to this bus
+strip-rides-show = Open a mixer of the strips this DCA is riding
 strip-fx = Plugin chain — { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
@@ -469,11 +467,12 @@ window-dock = Dock
 window-float = Pop out
 window-maximize = Fill the workspace
 window-restore = Put it back where it was
-window-minimize = Minimize
-window-expand = Expand
 window-close = Close
 window-resize-dock = Resize dock
-window-resize-height = Drag to change this panel's height
+# The divider between two boxes down one side of the workspace. What it moves is
+# the seam the two of them share, so it is described as dividing rather than as
+# resizing either one.
+window-resize-stack = Drag to divide the dock between these panels
 
 ## Routing and graph windows (routing.rs, graph_links.rs)
 

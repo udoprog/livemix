@@ -70,12 +70,12 @@ impl ConfigKey {
         self.push_const(ConfigSegment::Id(id))
     }
 
-    /// The same key with one member addressed by position — `mix[2]`.
+    /// The same key with one member addressed by position — `band[0]`.
     ///
     /// A position rather than an identifier, for the things that *are* numbered
-    /// rather than named: a mixer is the second tab of a session and nothing
-    /// else, and a key spelling that as an opaque identifier would be inventing
-    /// one to store.
+    /// rather than named: an equalizer's third band is the third band and
+    /// nothing else, and a key spelling that as an opaque identifier would be
+    /// inventing one to store.
     #[inline]
     pub const fn with_index(self, index: usize) -> Self {
         self.push_const(ConfigSegment::Index(index))

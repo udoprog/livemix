@@ -1,5 +1,8 @@
 mod popover;
 
+mod random;
+pub(crate) use self::random::random_u64;
+
 mod portal;
 pub(crate) use self::portal::PortalHost;
 
