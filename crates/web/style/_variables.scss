@@ -175,6 +175,17 @@ $meter-marker-width: 2px;
 // ellipsis, at the end away from the column, so what is left is the beginning
 // of the name.
 $vertical-header-max: 12em;
+// How wide a band standing on its own will grow. A band in a run is sized by the
+// run — the column of names in a matrix, the width of a strip — and this is for
+// the one that is not: a matrix's title has nothing beside it setting its width,
+// so a long name draws a band across the whole window and the meter ruled along
+// its foot becomes a line across the page. Past this the name is clipped, as
+// every band's is.
+//
+// In `em` like the header cap above it, so what it says is how many characters
+// of a name are worth showing rather than how many pixels: the title is set at a
+// heading's size and a strip's name is not.
+$channel-max: 16em;
 $strip-width: 64px;
 $knob-width: $strip-width - $padding;
 

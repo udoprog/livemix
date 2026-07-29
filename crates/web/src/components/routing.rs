@@ -1,10 +1,10 @@
-use api::{BusId, ChannelMap, Direction, PortId, SampleTarget};
+use api::{BusId, ChannelMap, Direction, PortId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{LineMeter, Meter, PortLink, SampleSource, Toggle};
+use crate::components::{Channel, SampleSource, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, RoutingFilter};
@@ -179,13 +179,13 @@ impl Component for Routing {
 
                         {for bus.channels().map(|bus_channel| html! {
                             <section class="matrix-cell matrix-col">
-                                <port class="vertical" style={bus.style.port_style()}>
+                                <Channel
+                                    vertical=true
+                                    style={bus.style}
+                                    source={SampleSource::Bus(bus_id)}
+                                    channel={bus_channel}>
                                     <span class="name">{bus.channel_label(bus_channel)}</span>
-
-                                    <Meter
-                                        sample_source={SampleSource::Bus(bus_id)}
-                                        channel={bus_channel} />
-                                </port>
+                                </Channel>
                             </section>
                         })}
                     </section>
@@ -197,18 +197,16 @@ impl Component for Routing {
                         html! {
                             <section class="matrix-row">
                                 <section class="matrix-cell matrix-side">
-                                    <PortLink
+                                    <Channel
                                         onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
                                             RoutingFilter::port(Direction::Input, from_id)
                                         ))}
-                                        style={from.style.port_style()}
+                                        style={from.style}
+                                        source={SampleSource::Port(from_id)}
+                                        channel={from_channel}
                                         title={self.l10n.msg("routing-only", &args([("name", from.name.as_str())]))}>
                                         {from.channel_label(from_channel)}
-
-                                        <LineMeter
-                                            target={SampleTarget::Port { id: from_id }}
-                                            channel={from_channel} />
-                                    </PortLink>
+                                    </Channel>
                                 </section>
 
                                 {for bus.channels().map(|bus_channel| {
@@ -246,19 +244,17 @@ impl Component for Routing {
 
                             html! {
                             <section class="matrix-cell matrix-col">
-                                <PortLink
-                                    class="vertical"
+                                <Channel
+                                    vertical=true
                                     onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
                                         RoutingFilter::port(Direction::Output, to_id)
                                     ))}
-                                    style={to.style.port_style()}
+                                    style={to.style}
+                                    source={SampleSource::Port(to_id)}
+                                    channel={to_channel}
                                     title={self.l10n.msg("routing-only", &args([("name", to.name.as_str())]))}>
                                     <span class="name">{to.channel_label(to_channel)}</span>
-
-                                    <Meter
-                                        sample_source={SampleSource::Port(to_id)}
-                                        channel={to_channel} />
-                                </PortLink>
+                                </Channel>
                             </section>
                             }
                         })}
@@ -267,13 +263,12 @@ impl Component for Routing {
                     {for bus.channels().map(|bus_channel| html! {
                         <section class="matrix-row">
                             <section class="matrix-cell matrix-side">
-                                <port style={bus.style.port_style()}>
+                                <Channel
+                                    style={bus.style}
+                                    source={SampleSource::Bus(bus_id)}
+                                    channel={bus_channel}>
                                     {bus.channel_label(bus_channel)}
-
-                                    <LineMeter
-                                        target={SampleTarget::Bus { id: bus_id }}
-                                        channel={bus_channel} />
-                                </port>
+                                </Channel>
                             </section>
 
                             {for outputs.iter().map(|&(to, to_channel)| {
@@ -299,13 +294,17 @@ impl Component for Routing {
 
             let content = html! {
                 <div class="rows">
-                    <h4>
-                        <PortLink
+                    <h4 class="matrix-title">
+                        // The whole bus rather than one channel of it: what this
+                        // names is the bus the two matrices below are about, so
+                        // its meter is the loudest of whatever it carries.
+                        <Channel
                             onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
                                 RoutingFilter::bus(bus_id)
                             ))}
+                            source={SampleSource::Bus(bus_id)}
                             title={self.l10n.text("routing-only-bus")}
-                        >{bus.name.clone()}</PortLink>
+                        >{bus.name.clone()}</Channel>
 
                         {bus.kind.is_stereo().then(|| html! {
                             <span class="btn btn-input disabled" title={self.l10n.text("routing-stereo-hint")}>{self.l10n.text("routing-stereo")}</span>

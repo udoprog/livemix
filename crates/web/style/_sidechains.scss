@@ -18,7 +18,7 @@
 // A column names a detector by what it is and which strip it runs on. The kind
 // alone will not do: several strips have a compressor on them.
 //
-// The one column head in the application that is not a `port.vertical` band,
+// The one column head in the application that is not a `channel.vertical` band,
 // and only because it is a *button*: pressing it is what aims the detail
 // beneath the grids. Everything about the band is shared all the same — the
 // same turn (`vertical-text`), the same thickness (a control's height, worn as

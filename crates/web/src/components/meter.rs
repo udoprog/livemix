@@ -115,8 +115,13 @@ pub(crate) enum SampleSource {
 
 impl SampleSource {
     /// The metering target this source reads, if any.
+    ///
+    /// `None` is a channel with nothing passing through it, which is what
+    /// decides whether a band gets a meter at all — see [`Channel`].
+    ///
+    /// [`Channel`]: crate::components::Channel
     #[inline]
-    fn target(self) -> Option<SampleTarget> {
+    pub(crate) fn target(self) -> Option<SampleTarget> {
         match self {
             SampleSource::None => None,
             SampleSource::Port(id) => Some(SampleTarget::Port { id }),
@@ -221,8 +226,12 @@ pub(crate) struct MeterProps {
     pub(crate) sample_source: SampleSource,
     /// Which channel of the target to show. A stereo target draws one of these
     /// per side, beside the fader they share.
-    #[prop_or(0)]
-    pub(crate) channel: usize,
+    ///
+    /// The whole target when unsaid, summarized by its loudest channel exactly
+    /// as [`LineMeter`] summarizes one: a band naming a port rather than one
+    /// channel of it has one bar for however many channels there are.
+    #[prop_or_default]
+    pub(crate) channel: Option<usize>,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
@@ -248,7 +257,13 @@ impl Component for Meter {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let levels = self.core.levels(ctx.props().sample_source.target());
-        let (bar, peak) = self.core.advance(levels.channel(ctx.props().channel));
+
+        let level = match ctx.props().channel {
+            Some(channel) => levels.channel(channel),
+            None => levels.peak(),
+        };
+
+        let (bar, peak) = self.core.advance(level);
 
         // The cover masks the meter from the top down, so it is the inverse of
         // the bar.

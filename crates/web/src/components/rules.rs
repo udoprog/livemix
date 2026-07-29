@@ -24,7 +24,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Inspector;
+use crate::components::{Channel, Inspector, SampleSource};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
@@ -302,7 +302,7 @@ impl Rules {
             .link()
             .callback(move |_: MouseEvent| Msg::Add(port, channel));
 
-        let onfilter = ctx.link().callback(move |_: MouseEvent| Msg::Filter(port));
+        let onfilter = ctx.link().callback(move |()| Msg::Filter(port));
 
         // The channel is drawn as the strip draws it — its own colours, in the
         // element the whole application uses for a port — because which strip a
@@ -318,16 +318,18 @@ impl Rules {
         html! {
             <div class="rows rules-section">
                 <div class="columns columns-center">
-                    <port
+                    <Channel
                         class="rules-port"
-                        style={style.port_style()}
+                        {style}
+                        source={SampleSource::Port(port)}
+                        channel={channel as usize}
                         title={self.l10n.text("rules-filter-port")}
-                        data-test="rules-filter"
+                        data_test="rules-filter"
                         onclick={onfilter}
                     >
                         <span class={classes!("icon", arrow)} />
                         <span>{label.to_owned()}</span>
-                    </port>
+                    </Channel>
 
                     <span class="rules-direction fill">
                         {self.l10n.text(match direction {

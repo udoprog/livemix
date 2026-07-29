@@ -4,7 +4,7 @@
 use e2e::prelude::*;
 
 /// The name label on the one bus strip.
-const BUS_NAMES: &str = "strip[data-target-type='bus'] port span:not(.icon)";
+const BUS_NAMES: &str = "strip[data-target-type='bus'] channel span:not(.icon)";
 
 /// The config button on the one bus strip.
 const BUS_CONFIG: &str = "strip[data-target-type='bus'] [data-test='config']";

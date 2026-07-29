@@ -6,7 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Meter, PortLink, SampleSource, Toggle};
+use crate::components::{Channel, SampleSource, Toggle};
 use crate::l10n::L10n;
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowKind};
@@ -432,17 +432,15 @@ impl GraphLinks {
 
             head.push(html! {
                 <section class="matrix-cell matrix-col">
-                    <PortLink
-                        class="vertical"
+                    <Channel
+                        vertical=true
                         {onclick}
-                        style={style.port_style()}
+                        style={*style}
+                        source={SampleSource::Port(port)}
+                        channel={*channel as usize}
                         title={self.l10n.text("graph-filter-port")}>
                         <span class="name">{name.clone()}</span>
-
-                        <Meter
-                            sample_source={SampleSource::Port(port)}
-                            channel={*channel as usize} />
-                    </PortLink>
+                    </Channel>
                 </section>
             });
         }

@@ -23,8 +23,8 @@ pub(crate) use self::graph_links::GraphLinks;
 mod toggle;
 pub(crate) use self::toggle::Toggle;
 
-mod links;
-pub(crate) use self::links::PortLink;
+mod channel;
+pub(crate) use self::channel::Channel;
 
 mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};

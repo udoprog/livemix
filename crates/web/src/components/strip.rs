@@ -33,8 +33,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    ConfigTarget, Feeding, Landing, Meter, MixView, MixViewId, PluginPicker, Readout, Rotary,
-    SampleSource, StripKey, fader_toggle, insertion_toggle, tap_glyph,
+    Channel, ConfigTarget, Feeding, Landing, Meter, MixView, MixViewId, PluginPicker, Readout,
+    Rotary, SampleSource, StripKey, fader_toggle, insertion_toggle, tap_glyph,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -1891,7 +1891,7 @@ impl Component for Strip {
         // The name doubles as the strip's drag handle. It is the one part of a
         // strip that is not itself a control, so a drag started here cannot be
         // confused with a drag of the fader or a knob.
-        let ports = {
+        let name_band = {
             let name = look.name.clone();
 
             let mut title = match &look.feeds {
@@ -1909,8 +1909,6 @@ impl Component for Strip {
             if movable {
                 title.push_str(&self.l10n.text("strip-name-drag"));
             }
-
-            let draggable = movable.then_some("true");
 
             let ondragstart = {
                 let link = link.clone();
@@ -1933,13 +1931,25 @@ impl Component for Strip {
             let ondragend = link.callback(|_: DragEvent| Msg::DragEnd);
 
             html! {
-                <port {title} {draggable} {ondragstart} {ondragend} style={look.style.port_style()}>
+                // The whole strip rather than a channel of it: this names what
+                // the fader below moves, and a stereo strip's two meters are
+                // beside that fader. A DCA answers `SampleSource::None` here,
+                // which is the one band in the application with no meter — see
+                // `components::Channel`.
+                <Channel
+                    {title}
+                    draggable={movable}
+                    {ondragstart}
+                    {ondragend}
+                    style={look.style}
+                    source={target.sample()}
+                >
                     if look.feeds.is_some() {
                         <span class="icon arrow-down-circle" style={look.style.icon_style()} />
                     }
 
                     <span>{name}</span>
-                </port>
+                </Channel>
             }
         };
 
@@ -2160,7 +2170,7 @@ impl Component for Strip {
         html! {
             <>
             <strip data-test="strip" data-target-type={target.kind()} class={classes} {ondragover} {ondrop}>
-                {ports}
+                {name_band}
                 {row(polarity)}
                 {row(link_row)}
                 {row(visibility.into_iter().chain(remove))}

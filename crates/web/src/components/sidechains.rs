@@ -28,7 +28,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Toggle;
+use crate::components::{Channel, SampleSource, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 
@@ -460,7 +460,9 @@ impl Sidechains {
             html! {
                 <section class="matrix-row">
                     <section class="matrix-cell matrix-side">
-                        <port style={from.style.port_style()}>{from.name.clone()}</port>
+                        <Channel style={from.style} source={SampleSource::Port(from_id)}>
+                            {from.name.clone()}
+                        </Channel>
                     </section>
                     { for cells }
                 </section>
@@ -539,9 +541,12 @@ impl Sidechains {
                     // ruled along it is still ruled along it. A bare label here
                     // is a head that is the right shape and the wrong way round.
                     <section class="matrix-cell matrix-col">
-                        <port class="vertical" style={to.style.port_style()}>
+                        <Channel
+                            vertical=true
+                            style={to.style}
+                            source={SampleSource::Port(to.id)}>
                             <span class="name">{to.name.clone()}</span>
-                        </port>
+                        </Channel>
                     </section>
                 }
             })

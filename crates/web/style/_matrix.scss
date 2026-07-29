@@ -23,6 +23,7 @@
 // max-content)`, where `n` counts the widest row in it. Everything else here is
 // written against that.
 .matrix {
+    font-size: $font-size-sm;
     display: grid;
 
     // As wide as what is in it, and centred in whatever room it has been given
@@ -43,6 +44,27 @@
     // so it falls *between* the targets and not inside them, where it would
     // make each of them look bigger than it is.
     gap: $padding;
+}
+
+// What the matrix under it is about: the channel it is a matrix *of*, and
+// whatever is said about that channel beside it.
+//
+// Centred, over a matrix that is itself centred, rather than left against an
+// edge neither of them is at. The band is capped ($channel-max) because this is
+// the one band in the application standing on its own: everywhere else a run of
+// them, or the column they are in, decides how wide they are, and with nothing
+// deciding it here the band grows to whatever the name comes to and takes the
+// meter ruled along its foot with it.
+.matrix-title {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: $padding;
+
+    > channel {
+        max-width: $channel-max;
+    }
 }
 
 // A row is a grouping and not a box: its cells are the grid's own items, which
@@ -123,7 +145,7 @@
 // under it however the destinations are named.
 //
 // **The turn is on the label, never on the cell.** What goes in here is one of
-// three things, and each of them turns its own text: a `port.vertical` band
+// three things, and each of them turns its own text: a `channel.vertical` band
 // (whose `.name` is what is rotated — a bare label inside one is a head that is
 // the right shape and the wrong way round), a button shaped like one
 // (`.sidechain-column`), or a `.vertical-label` where there is no band to draw
@@ -139,6 +161,21 @@
     font-weight: bold;
     white-space: nowrap;
     user-select: none;
+
+    // **Every band in a header row is the same height**, which is the row's own:
+    // the head cells are as tall as the longest name among them, and bands left
+    // at their own lengths make a header of steps rather than a header. What is
+    // read off them is which column is which, and a run of ragged bands is read
+    // as a run of different things.
+    //
+    // It is said here rather than on the band because a band is not a thing that
+    // stretches — a strip's name does not, a row head does not — and it is the
+    // *header row* that has a height to give. `flex: 1 0 auto` and not `flex: 1`:
+    // the basis stays the band's own length, so the row is still sized by the
+    // longest name in it, and only the room left over is shared out.
+    > channel {
+        flex: 1 0 auto;
+    }
 }
 
 // A column head with nothing to draw but its name: a channel of a fold matrix,
@@ -158,6 +195,7 @@
 // so a long name still ends against the first column of ticks rather than
 // trailing off away from the row it names.
 .matrix-side {
+    padding: 0 $padding;
     font-weight: bold;
     text-align: right;
     user-select: none;

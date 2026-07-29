@@ -1,0 +1,111 @@
+//! One channel of the mixer, wherever it is named.
+//!
+//! A *channel* here is anything the surface carries a fader or a tick for: an
+//! input port, an output port, a bus, a send feeding one, a DCA. The element was
+//! `<port>` and the pressable one was a `PortLink`, which named the commonest of
+//! them and left the rest borrowing the word — a bus's band and a DCA's were
+//! ports as far as the stylesheet was concerned.
+//!
+//! **A channel carries its own meter.** That is the reason this is a component
+//! and not an element: a band is where a level is read, and a meter written out
+//! beside the name at each call site is a meter that is only there where somebody
+//! remembered it. Half of them had none — the row heads of the sidechain grids,
+//! the bus a routing window is titled after, every strip's own name — and there
+//! was nothing to notice, because each of those is one band drawn in one place.
+//!
+//! The exception is a channel with nothing to read: nothing passes through a
+//! DCA, so [`SampleSource::None`] is a band with no meter. It is the *only* way
+//! to have one, and it takes back the room the meter would have stood in rather
+//! than leaving a gap under the name.
+
+use api::Style;
+use yew::prelude::*;
+
+use crate::components::{LineMeter, Meter, SampleSource};
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct ChannelProps {
+    /// What this band names, and so what its meter reads.
+    #[prop_or_default]
+    pub(crate) source: SampleSource,
+    /// One channel of that source, or the whole of it. A band standing for a
+    /// single channel — a column of the patchbay, a row of the routing matrix —
+    /// meters that channel; a band naming a port or a bus outright meters its
+    /// loudest, since one bar cannot show two.
+    #[prop_or_default]
+    pub(crate) channel: Option<usize>,
+    /// Stood on its side, which is what a matrix column head is. It decides the
+    /// meter too: the bar is ruled along the foot of the band, and turned, the
+    /// foot is the right-hand edge.
+    #[prop_or_default]
+    pub(crate) vertical: bool,
+    /// The colours the thing being named is drawn in. Taken as the `Style`
+    /// rather than as the custom properties it produces, because turning one
+    /// into the other is a fact about how a band is drawn.
+    #[prop_or_default]
+    pub(crate) style: Style,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
+    /// A press. What this used to be a separate component for; a band that
+    /// answers one wears the same cursor every other pressable thing does.
+    #[prop_or_default]
+    pub(crate) onclick: Option<Callback<()>>,
+    /// The strip's name band doubles as its drag handle.
+    #[prop_or_default]
+    pub(crate) draggable: bool,
+    #[prop_or_default]
+    pub(crate) ondragstart: Option<Callback<DragEvent>>,
+    #[prop_or_default]
+    pub(crate) ondragend: Option<Callback<DragEvent>>,
+    /// What the browser tests read this band by; see [`crate::e2e`].
+    #[prop_or_default]
+    pub(crate) data_test: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) children: Html,
+}
+
+#[function_component]
+pub(crate) fn Channel(props: &ChannelProps) -> Html {
+    // Out of the flow in both shapes, so the name stays in the middle of the
+    // band rather than being shouldered aside by a bar sitting beside it.
+    let meter = props.source.target().map(|target| {
+        if props.vertical {
+            html! { <Meter sample_source={props.source} channel={props.channel} /> }
+        } else {
+            html! { <LineMeter {target} channel={props.channel} /> }
+        }
+    });
+
+    let class = classes!(
+        props.class.clone(),
+        props.vertical.then_some("vertical"),
+        props.onclick.is_some().then_some("clickable"),
+        // What the stylesheet takes the meter's room back with. Written here
+        // rather than asked of the caller, because the caller says what the band
+        // *reads*, and whether that comes to a meter is this component's answer.
+        meter.is_none().then_some("unmetered"),
+    );
+
+    let onclick = props
+        .onclick
+        .as_ref()
+        .map(|onclick| onclick.reform(|_: MouseEvent| ()));
+
+    html! {
+        <channel
+            {class}
+            style={props.style.port_style()}
+            title={props.title.clone()}
+            data-test={props.data_test.clone()}
+            draggable={props.draggable.then_some("true")}
+            ondragstart={props.ondragstart.clone()}
+            ondragend={props.ondragend.clone()}
+            {onclick}
+        >
+            {props.children.clone()}
+            {meter}
+        </channel>
+    }
+}

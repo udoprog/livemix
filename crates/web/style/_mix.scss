@@ -3,25 +3,27 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// One name per strip. It is the widest thing on a strip and the strips are
-// narrow, so a long name is clipped rather than allowed to set the width; the
-// whole of it is on the element's title.
-port {
-    display: flex;
+// One name per channel — a port, a bus, a send, a DCA — wherever it is named:
+// the band at the head of a strip, a row head in a matrix, a column head turned
+// on its side. It is the widest thing on a strip and the strips are narrow, so a
+// long name is clipped rather than allowed to set the width; the whole of it is
+// on the element's title.
+//
+// Only `components::Channel` draws one, which is what makes the meter in here
+// something a band always has rather than something each call site remembered.
+channel {
+    display: inline-flex;
     flex-direction: row;
     position: relative;
-    border-radius: $border-radius;
     align-items: center;
     justify-content: center;
     text-align: center;
     height: $input-height;
     gap: $text-gap-sm;
-    // A band that sizes itself to its name, anywhere the width is not already
-    // the strip's, would otherwise have the text against its edges.
-    padding: 0 $padding-sm;
-    // Both the name and the level indicator are kept to the band.
+
+    box-sizing: border-box;
+    padding: 0 $padding-lg;
     overflow: hidden;
-    padding-bottom: $border-radius;
 
     @include port-colour;
 
@@ -45,7 +47,7 @@ port {
         position: absolute;
         left: 0;
         right: 0;
-        bottom: $border-radius;
+        bottom: 0;
         width: auto;
     }
 
@@ -61,22 +63,12 @@ port {
     // the foot it no longer has.
     &.vertical {
         flex-direction: column;
-        // The name begins at the foot, against the column it names, whatever
-        // length the band is given. What keeps the *bands* on the foot of the
-        // header is the header itself: `align-items: flex-end` in the grid,
-        // `vertical-align: bottom` in a table cell.
         justify-content: flex-end;
-        // Turned, the thickness of the band is its width, and its length is
-        // whatever the name in it comes to. The auto margins are for a matrix's
-        // header cell, which is as wide as its column and would otherwise leave
-        // the band against one side of it.
         width: $input-height;
         height: auto;
         margin-left: auto;
         margin-right: auto;
-        padding: $padding-sm 0;
-        // What was the foot is now the right-hand edge; see `> .meter`.
-        padding-right: $border-radius;
+        padding: $padding-lg 0;
 
         > .name {
             @include vertical-text;
@@ -101,7 +93,7 @@ port {
             position: absolute;
             top: 0;
             bottom: 0;
-            right: $border-radius;
+            right: 0;
         }
     }
 }
