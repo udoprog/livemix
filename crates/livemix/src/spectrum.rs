@@ -1497,7 +1497,7 @@ mod tests {
 
         // A field name nothing answers to is now rejected by the key parser, so
         // it never reaches here at all.
-        assert!("window".parse::<ConfigKey>().is_err());
+        assert!("nonesuch".parse::<ConfigKey>().is_err());
 
         // A field that exists but is not one of the analyzer's does reach here,
         // and is refused.

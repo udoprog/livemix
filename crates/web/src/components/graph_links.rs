@@ -9,7 +9,7 @@ use crate::Global;
 use crate::components::{Meter, SampleSource, Toggle};
 use crate::l10n::L10n;
 use crate::state::{Change, GraphLink, Listener};
-use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowId};
+use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowKind};
 
 /// A row in the matrix: one port out in the graph, and the node that owns it.
 ///
@@ -216,7 +216,7 @@ impl Component for GraphLinks {
             }
             Msg::ShowRules(port) => {
                 self.open_windows
-                    .show(WindowId::Rules(RulesFilter::port(port)));
+                    .show(WindowKind::Rules(RulesFilter::port(port)));
                 false
             }
             Msg::RemoveLink(id) => {
@@ -230,8 +230,8 @@ impl Component for GraphLinks {
                 let direction = ctx.props().direction;
 
                 self.open_windows.retarget(
-                    WindowId::Graph(GraphFilter::port(direction, ctx.props().filter_port)),
-                    WindowId::Graph(GraphFilter::port(direction, port)),
+                    WindowKind::Graph(GraphFilter::port(direction, ctx.props().filter_port)),
+                    WindowKind::Graph(GraphFilter::port(direction, port)),
                 );
 
                 false

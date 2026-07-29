@@ -18,7 +18,7 @@ use crate::components::{PluginPicker, plugin_curve, plugin_icon};
 use crate::l10n::L10n;
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{Carry, ContextMenu, Over, WidthWatch, WindowId};
+use crate::ui::{Carry, ContextMenu, Over, WidthWatch, WindowKind};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -1347,7 +1347,7 @@ impl Plugins {
 
                 if self.sidechain_open {
                     <ContextMenu
-                        icon={WindowId::Sidechains.icon()}
+                        icon={WindowKind::Sidechains.icon()}
                         prompt={self.l10n.text("fx-sidechain-prompt")}
                         class="plugin-source-menu"
                         anchor={self.sidechain_anchor.clone()}

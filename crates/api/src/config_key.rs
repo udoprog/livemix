@@ -22,9 +22,13 @@ pub enum ConfigSegment {
     Field(ConfigField),
     Index(usize),
     /// A member named by identifier rather than by position, written with the
-    /// same indexing operator an index is: `port[port:AAAAAAAAAAA]`. A position
-    /// is only a name for as long as nothing before it is removed, so anything
-    /// keyed against a thing that outlives the run is keyed by its identifier.
+    /// same indexing operator an index is: `window[0x1f]`. A position is only a
+    /// name for as long as nothing before it is removed, so anything keyed
+    /// against a thing that outlives the run is keyed by its identifier.
+    ///
+    /// The identifier carries no kind. A key is only read by something that
+    /// already knows what it is a path into — everything under `window` is a
+    /// window — and `0x` is what tells it from the index beside it.
     Id(RawId),
 }
 
@@ -53,6 +57,46 @@ impl ConfigKey {
         let mut segments = [const { MaybeUninit::uninit() }; MAX_SEGMENTS];
         segments[0] = MaybeUninit::new(ConfigSegment::Field(field));
         Self { segments, len: 1 }
+    }
+
+    /// The same key with one member addressed by identifier — `window[0x1f]`.
+    ///
+    /// Silently answers the key unchanged when it is already full, which cannot
+    /// happen for any key livemix builds: the deepest is three segments and
+    /// nothing constructs one near the limit. A parsed key reports the overflow
+    /// instead, because there the text is the caller's rather than this crate's.
+    #[inline]
+    pub const fn with_id(self, id: RawId) -> Self {
+        self.push_const(ConfigSegment::Id(id))
+    }
+
+    /// The same key with one member addressed by position — `mix[2]`.
+    ///
+    /// A position rather than an identifier, for the things that *are* numbered
+    /// rather than named: a mixer is the second tab of a session and nothing
+    /// else, and a key spelling that as an opaque identifier would be inventing
+    /// one to store.
+    #[inline]
+    pub const fn with_index(self, index: usize) -> Self {
+        self.push_const(ConfigSegment::Index(index))
+    }
+
+    /// The same key with one field appended — `dock.left`.
+    #[inline]
+    pub const fn with_field(self, field: ConfigField) -> Self {
+        self.push_const(ConfigSegment::Field(field))
+    }
+
+    /// Append a segment, or answer the key unchanged if it is already full. See
+    /// [`Self::with_id`].
+    #[inline]
+    const fn push_const(mut self, segment: ConfigSegment) -> Self {
+        if self.len < MAX_SEGMENTS {
+            self.segments[self.len] = MaybeUninit::new(segment);
+            self.len += 1;
+        }
+
+        self
     }
 
     /// The segments this key is made of.
@@ -361,10 +405,9 @@ enum TokenKind {
 /// Characters a word is made of. `-` is not an operator here, so allowing it
 /// lets a key read as `text-color` rather than `text_color`.
 ///
-/// This is also exactly the URL-safe base64 alphabet livemix displays an
-/// identifier in, which is why the two halves of `port:AAAAAAAAAAA` are both
-/// words and the `:` between them is the only thing telling an identifier from a
-/// field.
+/// Hex digits and the `x` of the `0x` prefix are alphanumeric, so an identifier
+/// is one word like everything else and the lexer needs no separate mode for
+/// one.
 #[inline]
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
@@ -411,32 +454,19 @@ impl<'a> Lexer<'a> {
                 self.at += 1;
                 self.word();
 
-                // A word followed immediately by `:` is an identifier and not a
-                // field, so it is lexed whole — the kind, the colon and the
-                // base64 — and resolved here like everything else. That is what
-                // keeps every later stage from looking at the text again, and it
-                // is why whitespace is insignificant around an identifier but
-                // not inside one: `port:AAAAAAAAAAA` is one token, exactly as an
-                // index is.
-                if self.input.as_bytes().get(self.at) == Some(&b':') {
-                    self.at += 1;
-                    self.word();
+                let word = &self.input[start..self.at];
 
-                    let id = self.input[start..self.at].parse().map_err(|error| {
+                // Three things a word can be, told apart by how it begins and
+                // nothing else. `0x` is an identifier, all digits is an index,
+                // and anything else names a field — no field begins with a
+                // digit, so none of the three can be read as another.
+                if word.starts_with("0x") {
+                    let id = word.parse().map_err(|error| {
                         ParseConfigKeyError::new(start, ConfigKeyErrorKind::InvalidId(error))
                     })?;
 
-                    return Ok(Some(Token {
-                        kind: TokenKind::Id(id),
-                        start,
-                    }));
-                }
-
-                let word = &self.input[start..self.at];
-
-                // All digits is an index, anything else names a field. The two
-                // cannot be confused: no field begins with a digit.
-                if word.bytes().all(|byte| byte.is_ascii_digit()) {
+                    TokenKind::Id(id)
+                } else if word.bytes().all(|byte| byte.is_ascii_digit()) {
                     let index = word.parse().map_err(|_| {
                         ParseConfigKeyError::new(start, ConfigKeyErrorKind::IndexOverflow)
                     })?;
@@ -676,6 +706,8 @@ mod tests {
         let port = PortId::new(0x1122334455667788);
         let input = format!("band[{}].gain", RawId::from(port));
 
+        assert_eq!(input, "band[0x1122334455667788].gain");
+
         let key = input.parse::<ConfigKey>().unwrap();
 
         assert_eq!(key.to_string(), input);
@@ -684,36 +716,45 @@ mod tests {
             key.as_slice(),
             [
                 ConfigSegment::Field(ConfigField::Band),
-                ConfigSegment::Id(RawId::Port(port)),
+                ConfigSegment::Id(RawId::from(port)),
                 ConfigSegment::Field(ConfigField::Gain),
             ]
         );
+
+        // The kind is not part of the key, so the same number written against
+        // two kinds of thing is the same segment. What it names is decided by
+        // what the key is a path into.
+        assert_eq!(RawId::from(BusId::new(1)), RawId::from(PortId::new(1)));
     }
 
+    /// `0x` is the whole of what tells an identifier from the index beside it,
+    /// which is why it is required rather than merely allowed: `band[10]` and
+    /// `band[0x10]` name different members.
     #[test]
-    fn an_identifier_is_one_token() {
-        let id = RawId::from(BusId::new(7));
+    fn an_identifier_is_told_from_an_index_by_its_prefix() {
+        let index = "band[10]".parse::<ConfigKey>().unwrap();
+        let id = "band[0x10]".parse::<ConfigKey>().unwrap();
 
-        // Whitespace around it is insignificant, as it is around an index.
-        let key = format!(" band [ {id} ] ").parse::<ConfigKey>().unwrap();
-        assert_eq!(key.to_string(), format!("band[{id}]"));
+        assert_eq!(index.as_slice()[1], ConfigSegment::Index(10));
+        assert_eq!(id.as_slice()[1], ConfigSegment::Id(RawId::new(16)));
+        assert_ne!(index, id);
 
-        // Inside it, it is not: the kind and the base64 are lexed together, so
-        // the word before the space is read as the field it is not.
-        let error = format!("band[bus : {}]", BusId::new(7))
-            .parse::<ConfigKey>()
-            .unwrap_err();
-
-        assert_eq!(error.offset(), 5);
-        assert_eq!(error.kind(), ConfigKeyErrorKind::UnknownField);
+        // Whitespace around it is insignificant, as it is around an index; the
+        // prefix is part of the word, so inside it there is none to be
+        // insignificant.
+        let key = " band [ 0x2a ] ".parse::<ConfigKey>().unwrap();
+        assert_eq!(key.to_string(), "band[0x2a]");
     }
 
     #[test]
     fn reports_identifiers_it_cannot_read() {
         let cases = [
-            ("band[nonesuch:AAAAAAAAAAE]", ParseRawIdError::UnknownKind),
-            ("band[port:]", ParseRawIdError::InvalidId),
-            ("band[port:AAAAAAAAAAAAAAAA]", ParseRawIdError::InvalidId),
+            ("band[0x]", ParseRawIdError::InvalidId),
+            ("band[0xzz]", ParseRawIdError::InvalidId),
+            // Upper case would be a second spelling of one identifier, so two
+            // keys naming the same window would not compare equal as text.
+            ("band[0xAB]", ParseRawIdError::InvalidId),
+            ("band[0x11223344556677889]", ParseRawIdError::InvalidId),
         ];
 
         for (input, expected) in cases {
@@ -731,7 +772,8 @@ mod tests {
     fn an_identifier_is_addressed_only_through_the_indexing_operator() {
         let id = RawId::from(PortId::new(1));
 
-        // Not a field, so it cannot lead a key nor follow a dot.
+        // Lexed as the identifier it is, and then refused for standing where a
+        // field has to: it can neither lead a key nor follow a dot.
         let error = id.to_string().parse::<ConfigKey>().unwrap_err();
         assert_eq!(error.kind(), ConfigKeyErrorKind::ExpectedField);
 

@@ -54,6 +54,8 @@ mod spectrum;
 mod application;
 pub use self::application::Application;
 
+pub use self::db::session_settings;
+
 /// Putting livemix into the desktop's menu, and taking it back out.
 pub mod install;
 

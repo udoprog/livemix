@@ -13,7 +13,7 @@ use yew::prelude::*;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::state::{Global, Session};
-use crate::ui::{ContextMenu, OpenWindows, WindowId};
+use crate::ui::{ContextMenu, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     /// Something this component reads moved.
@@ -203,7 +203,7 @@ impl Component for SessionSelector {
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session))]))}
                         onclick={onconfigure}
                     >
-                        <span class={classes!("icon", WindowId::Session.icon())} />
+                        <span class={classes!("icon", WindowKind::Session.icon())} />
                     </button>
                 </div>
             }

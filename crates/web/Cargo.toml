@@ -11,6 +11,10 @@ api = { path = "../api", default-features = false, features = ["yew"] }
 dsp = { path = "../dsp" }
 
 wasm-bindgen = "0.2.100"
+# `Math.random`, which is where a new window's identifier comes from. The
+# browser already has a generator; pulling `rand` into a wasm build means
+# arranging a `getrandom` backend for it, to arrive at the same numbers.
+js-sys = "0.3.77"
 yew = { version = "0.23.0", features = ["csr"] }
 console_error_panic_hook = "0.1.7"
 tracing-wasm = "0.2.1"

@@ -18,7 +18,7 @@ use crate::components::ColorInput;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
-use crate::ui::{Help, OpenWindows, WindowId};
+use crate::ui::{Help, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     /// Something this component reads moved.
@@ -159,7 +159,7 @@ impl Component for SessionConfig {
                 // empty panel saying to press a cog. Whoever is in the session,
                 // possibly including us, is moved to the default one by the
                 // server, so there is nothing else to do here.
-                self.open_windows.close(WindowId::Session);
+                self.open_windows.close(WindowKind::Session);
                 false
             }
         }

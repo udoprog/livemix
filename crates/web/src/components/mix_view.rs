@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::ui::{GraphFilter, WindowId};
+use crate::ui::{GraphFilter, WindowKind};
 
 use crate::l10n::{L10n, args};
 
@@ -75,7 +75,7 @@ impl Group {
     /// The icon this run of strips is known by, wherever it is named.
     ///
     /// One answer rather than one per surface, for the same reason
-    /// [`WindowId::icon`] is one: a run of strips and the window that shows the
+    /// [`WindowKind::icon`] is one: a run of strips and the window that shows the
     /// same thing wearing different pictures is two names for one idea.
     ///
     /// A port's is asked of the links window rather than repeated here, so that
@@ -83,7 +83,7 @@ impl Group {
     /// of the graph cannot drift apart.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            Group::Ports(direction) => WindowId::Graph(GraphFilter::side(direction)).icon(),
+            Group::Ports(direction) => WindowKind::Graph(GraphFilter::side(direction)).icon(),
             // Sources summed into one signal, which is the whole of what a bus
             // is.
             Group::Buses => "square-3-stack-3d",
@@ -340,6 +340,7 @@ fn shown() -> bool {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct StoredView {
+    version: u32,
     #[serde(default)]
     name: String,
     #[serde(default = "shown")]
@@ -364,15 +365,6 @@ struct StoredView {
     /// never written this reads and what turning back to the first page writes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pages: BTreeMap<String, usize>,
-}
-
-/// JSON envelope for the whole set.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct StoredMix {
-    version: u32,
-    #[serde(default)]
-    views: BTreeMap<MixViewId, StoredView>,
 }
 
 /// Which groups of strips one mixer is showing, which of them it hides, and how
@@ -551,6 +543,7 @@ impl MixConfig {
 
     fn to_stored(&self) -> StoredView {
         StoredView {
+            version: MIX_VERSION,
             name: self.name.clone(),
             show_inputs: self.show_inputs,
             show_outputs: self.show_outputs,
@@ -606,8 +599,8 @@ impl Default for MixConfigs {
 }
 
 impl MixConfigs {
-    /// The configuration key these settings are stored under.
-    pub(crate) const KEY: &'static str = "mix";
+    // There is no one key these are stored under: each view is `mix[<id>]`, and
+    // `api::mix_key` is where that is spelled. See `MixConfigs::encode`.
 
     /// Which strips are on show is the whole of what a session is for, so it is
     /// stored per session rather than once for the machine: two people on the
@@ -651,35 +644,46 @@ impl MixConfigs {
         next
     }
 
-    /// Read the settings back, or `None` if the payload is not a version this
-    /// build understands.
-    pub(crate) fn decode(payload: &str) -> Option<Self> {
-        let stored: StoredMix = serde_json::from_str(payload).ok()?;
+    /// Read one view's settings back, or `None` if the payload is not a version
+    /// this build understands.
+    ///
+    /// One view rather than all of them: each is stored under `mix[<id>]`, so a
+    /// page turned or a strip hidden in one mixer writes that mixer's row and
+    /// announces that mixer. Held together, every one of those restated the
+    /// arrangement of every tab the session had and handed all of it to every
+    /// other screen — and a mixer this build could not read cost the session all
+    /// of its mixers rather than the one.
+    pub(crate) fn decode(payload: &str) -> Option<MixConfig> {
+        let stored: StoredView = serde_json::from_str(payload).ok()?;
 
         if stored.version != MIX_VERSION {
             return None;
         }
 
-        let views = stored
-            .views
-            .into_iter()
-            .map(|(id, view)| (id, MixConfig::from_stored(view)))
-            .collect::<BTreeMap<_, _>>();
-
-        // No view is inserted to stand in for a missing one: a session that was
-        // left with every mixer closed comes back with every mixer closed.
-        Some(Self { views })
+        Some(MixConfig::from_stored(stored))
     }
 
-    pub(crate) fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&StoredMix {
-            version: MIX_VERSION,
-            views: self
-                .views
-                .iter()
-                .map(|(&id, view)| (id, view.to_stored()))
-                .collect(),
-        })
+    pub(crate) fn encode(&self, id: MixViewId) -> Option<Result<String, serde_json::Error>> {
+        Some(serde_json::to_string(&self.views.get(&id)?.to_stored()))
+    }
+
+    /// The same set built from whatever rows arrived.
+    ///
+    /// No view is invented to stand in for a missing one — a mixer whose row has
+    /// not arrived reads its defaults through [`Self::get`] — but *no rows at
+    /// all* is the shipped set rather than the empty one. Empty is not a
+    /// workspace with no mixers in it: which mixers are on screen is what the
+    /// windows say, and this only holds what each of them is showing. What
+    /// empty would cost is [`Self::next_id`], which would hand the next mixer
+    /// the number the first one is already using.
+    pub(crate) fn from_rows(rows: impl IntoIterator<Item = (MixViewId, MixConfig)>) -> Self {
+        let views = rows.into_iter().collect::<BTreeMap<_, _>>();
+
+        if views.is_empty() {
+            return Self::default();
+        }
+
+        Self { views }
     }
 }
 
@@ -1016,13 +1020,19 @@ mod tests {
                 },
             );
 
-        let payload = configs.encode().expect("encodes");
-        let read = MixConfigs::decode(&payload).expect("decodes");
+        // A row each, so this is a round trip per view rather than one for the
+        // set. A mixer this build cannot read costs that mixer and not the rest
+        // of them, which is the point of the split.
+        let read = MixConfigs::from_rows(configs.ids().into_iter().map(|id| {
+            let payload = configs.encode(id).expect("a stored view").expect("encodes");
+            (id, MixConfigs::decode(&payload).expect("decodes"))
+        }));
 
         assert_eq!(read, configs);
         assert_eq!(read.get(FIRST_VIEW).hidden, hidden);
         assert_eq!(read.ids(), vec![FIRST_VIEW, 4]);
         assert_eq!(MixConfigs::decode("{\"version\":999}"), None);
+        assert!(configs.encode(9).is_none(), "a view that is not stored");
     }
 
     /// Every key is kebab-case, which is the one thing about the payload that
@@ -1041,7 +1051,8 @@ mod tests {
                     ..MixConfig::default()
                 },
             )
-            .encode()
+            .encode(FIRST_VIEW)
+            .expect("a stored view")
             .expect("encodes");
 
         for key in [
@@ -1077,10 +1088,13 @@ mod tests {
                 },
             );
 
-            let payload = configs.encode().expect("encodes");
+            let payload = configs
+                .encode(FIRST_VIEW)
+                .expect("a stored view")
+                .expect("encodes");
             let read = MixConfigs::decode(&payload).expect("decodes");
 
-            assert_eq!(read.get(FIRST_VIEW).feeding, Some(feeding));
+            assert_eq!(read.feeding, Some(feeding));
         }
     }
 
@@ -1097,20 +1111,24 @@ mod tests {
         assert_eq!(config.page(Group::Buses), 0, "a run nobody has turned");
 
         let configs = MixConfigs::default().with(FIRST_VIEW, config);
-        let payload = configs.encode().expect("encodes");
+        let payload = configs
+            .encode(FIRST_VIEW)
+            .expect("a stored view")
+            .expect("encodes");
         let read = MixConfigs::decode(&payload).expect("decodes");
 
-        assert_eq!(read.get(FIRST_VIEW).page(group), 2);
+        assert_eq!(read.page(group), 2);
 
         // The first page is stored as nothing at all, since that is already
         // what a run nobody has turned reads as. Two spellings of one page
         // would be two payloads for one arrangement.
-        let back = read.get(FIRST_VIEW).with_page(group, 0);
+        let back = read.with_page(group, 0);
         assert!(back.pages.is_empty());
 
         let payload = MixConfigs::default()
             .with(FIRST_VIEW, back)
-            .encode()
+            .encode(FIRST_VIEW)
+            .expect("a stored view")
             .expect("encodes");
 
         assert!(
@@ -1145,9 +1163,8 @@ mod tests {
     /// arrangement, and a run nothing has turned is simply on its first page.
     #[test]
     fn an_unknown_group_is_dropped_rather_than_refused() {
-        let payload = r#"{"version":3,"views":{"1":{"pages":{"pi":2,"zz":9}}}}"#;
-        let read = MixConfigs::decode(payload).expect("decodes");
-        let view = read.get(FIRST_VIEW);
+        let payload = r#"{"version":3,"pages":{"pi":2,"zz":9}}"#;
+        let view = MixConfigs::decode(payload).expect("decodes");
 
         assert_eq!(view.page(Group::Ports(Direction::Input)), 2);
         assert_eq!(view.pages.len(), 1);
@@ -1164,9 +1181,10 @@ mod tests {
         assert_eq!(configs.without(2).ids(), vec![FIRST_VIEW]);
         assert!(configs.without(FIRST_VIEW).without(2).ids().is_empty());
 
-        let payload = r#"{"version":3,"views":{"5":{}}}"#;
-        let read = MixConfigs::decode(payload).expect("decodes");
-        assert_eq!(read.ids(), vec![5]);
+        // A row that says nothing but its version is a mixer showing
+        // everything, which is what a tab nobody has narrowed is.
+        let read = MixConfigs::decode(r#"{"version":3}"#).expect("decodes");
+        assert_eq!(read, MixConfig::default());
     }
 
     /// A strip hidden in one view is untouched in every other: hiding is how one

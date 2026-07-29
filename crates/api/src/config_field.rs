@@ -108,6 +108,31 @@ fields! {
     // is — so the key is a closed set that compares as integers and a stored row
     // this build has no name for is skipped at load rather than carried around.
     Timings = "timings",
+
+    // The application-level settings, one row of `config` or `session_config`
+    // each. These are keys rather than fields *within* a key: what livemix
+    // stores against one of them is a JSON payload the component that owns it
+    // decodes, and this is the name it is stored under.
+    // `mix` is not among them: it is already here as the reverb's dry/wet, and
+    // one word is one field, exactly as `freq` is the equalizer's and the
+    // generator's. What a name means is decided by what it is a key *into*.
+    Meters = "meters",
+    Graph = "graph",
+    Solo = "solo",
+    Layout = "layout",
+    // One side dock's share of the viewport — `dock.left`. A key each rather
+    // than a pair inside `layout`, because a resize is a *drag*: it writes as
+    // fast as the pointer moves, and what moves is one side. Packed together,
+    // every frame of it restated the other side as well and announced both to
+    // every other screen.
+    Dock = "dock",
+    Left = "left",
+    Right = "right",
+    // One window of the workspace, addressed by its identifier —
+    // `window[0x1f]`. A row per window rather than a list inside `layout`, so
+    // moving one window writes one small row and tells the other screens about
+    // that window rather than about the whole arrangement.
+    Window = "window",
 }
 
 /// A field name no [`ConfigField`] answers to.
@@ -182,6 +207,76 @@ impl ConfigField {
     }
 }
 
+/// The key one window's state is stored under.
+///
+/// One place rather than one per caller: the client writes it, the server keys a
+/// row by it and every other client reads it back, and a key spelled twice is
+/// two rows for one window the first time the two spellings drift.
+#[inline]
+pub fn window_key(id: crate::WindowId) -> ConfigKey {
+    ConfigKey::field(ConfigField::Window).with_id(id.into())
+}
+
+/// Which window a key names, if it names one at all.
+///
+/// The inverse of [`window_key`], and the only way anything reads one back:
+/// a key of some other shape is not a window's, which is what lets every
+/// session-scoped key arrive by one door and be sorted here.
+#[inline]
+pub fn window_of(key: &ConfigKey) -> Option<crate::WindowId> {
+    match key.as_slice() {
+        [
+            ConfigSegment::Field(ConfigField::Window),
+            ConfigSegment::Id(id),
+        ] => Some((*id).into()),
+        _ => None,
+    }
+}
+
+/// The key one side dock's share of the viewport is stored under.
+///
+/// `side` is [`ConfigField::Left`] or [`ConfigField::Right`]; the centre has no
+/// share of its own, being what the two of them leave over, so there is no key
+/// for it to have.
+#[inline]
+pub const fn dock_key(side: ConfigField) -> ConfigKey {
+    ConfigKey::field(ConfigField::Dock).with_field(side)
+}
+
+/// Which dock a key names, if it names one at all. The inverse of [`dock_key`].
+#[inline]
+pub fn dock_of(key: &ConfigKey) -> Option<ConfigField> {
+    match key.as_slice() {
+        [
+            ConfigSegment::Field(ConfigField::Dock),
+            ConfigSegment::Field(side @ (ConfigField::Left | ConfigField::Right)),
+        ] => Some(*side),
+        _ => None,
+    }
+}
+
+/// The key one mixer view's settings are stored under — `mix[2]`.
+///
+/// A key per view rather than one holding all of them, for the reason a window
+/// has a key: turning a page or hiding a strip in one mixer used to rewrite
+/// every mixer the session had, and hand all of them to every other screen.
+#[inline]
+pub const fn mix_key(view: u32) -> ConfigKey {
+    ConfigKey::field(ConfigField::Mix).with_index(view as usize)
+}
+
+/// Which mixer view a key names, if it names one at all.
+#[inline]
+pub fn mix_of(key: &ConfigKey) -> Option<u32> {
+    match key.as_slice() {
+        [
+            ConfigSegment::Field(ConfigField::Mix),
+            ConfigSegment::Index(view),
+        ] => u32::try_from(*view).ok(),
+        _ => None,
+    }
+}
+
 impl fmt::Display for ConfigField {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -219,7 +314,35 @@ pub fn as_color(value: &ConfigValue) -> Option<Color> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigField, UnknownConfigField};
+    use super::{ConfigField, UnknownConfigField, window_key, window_of};
+    use crate::{ConfigKey, WindowId};
+
+    /// One window's key, and the only way it is read back. A second spelling
+    /// anywhere is two rows for one window the first time the two drift.
+    #[test]
+    fn a_window_key_round_trips_through_its_text() {
+        let id = WindowId::new(0x1f);
+        let key = window_key(id);
+
+        assert_eq!(key.to_string(), "window[0x1f]");
+        assert_eq!(key.to_string().parse::<ConfigKey>(), Ok(key));
+        assert_eq!(window_of(&key), Some(id));
+    }
+
+    /// Every session-scoped setting arrives by one door, so what tells a
+    /// window's key from the rest is that it answers here and they do not.
+    #[test]
+    fn only_a_window_key_names_a_window() {
+        for key in [
+            ConfigField::Layout.key(),
+            ConfigField::Window.key(),
+            "band[0x1f]".parse().unwrap(),
+            "window[0]".parse().unwrap(),
+            "window[0x1f].gain".parse().unwrap(),
+        ] {
+            assert_eq!(window_of(&key), None, "{key}");
+        }
+    }
 
     #[test]
     fn every_field_round_trips_through_its_text() {

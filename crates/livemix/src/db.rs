@@ -52,12 +52,25 @@ const TARGET_PORT: i64 = 0;
 /// A bus. Uses the `bus_id` column, with the port column left null.
 const TARGET_BUS: i64 = 2;
 
+/// Everything one session is set to, read straight out of a database file.
+///
+/// The way in from outside this crate, and deliberately the only one: it opens
+/// the database, answers the rows and closes it again, so it can be asked of a
+/// machine where livemix is not running. What comes back is the rows rather
+/// than the model built from them — see [`Db::session_settings`].
+pub async fn session_settings(
+    path: &Path,
+    session_id: SessionId,
+) -> Result<Vec<(ConfigKey, ConfigValue)>> {
+    Db::open(path)?.session_settings(session_id).await
+}
+
 /// Read-only prepared statements.
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
     #[sql = "SELECT key, payload FROM config"]
-    select_config: TypedStatement<(), (String, String)>,
+    select_config: TypedStatement<(), (ConfigKey, String)>,
     // Keyed like every other keyed table here, so a row whose key this build has
     // no `ConfigField` for does not parse and is skipped rather than loaded as
     // something nothing can read.
@@ -68,7 +81,40 @@ struct Read {
     #[sql = "SELECT session_id, key, value FROM sessions_config"]
     select_sessions_config: TypedStatement<(), (SessionId, ConfigKey, ConfigValue)>,
     #[sql = "SELECT session_id, key, payload FROM session_config"]
-    select_session_config: TypedStatement<(), (SessionId, String, String)>,
+    select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
+    // Everything one session holds, from both of the tables that hold it.
+    //
+    // A session's configuration is spread across two on purpose — what a
+    // session *is* is keyed values, what it is *showing* is JSON payloads — and
+    // since the workspace became a row per window and a row per dock there are
+    // as many rows as there are things on screen. That is what makes it quick
+    // to write and slow to read: answering "what is this session set to" is two
+    // queries and a mental join, against keys like `window[0x1f]` that only
+    // mean something beside each other.
+    //
+    // One row per setting, and nothing saying which table it came from, because
+    // the key already says. The two halves draw on one closed set of
+    // `ConfigField`s and take disjoint parts of it: `name`, `color` and
+    // `text-color` are what a session *is*, and everything else is what it
+    // shows. A column restating that is a second copy to keep in step, and
+    // whoever reads this back has to know the keys anyway to know what a value
+    // means.
+    //
+    // That leans on the keys being unique across the two tables, which nothing
+    // enforces — so it is worth saying: a setting added to one half under a key
+    // the other half already uses comes back here as two rows that cannot be
+    // told apart. Pick another name.
+    // Nothing is cast on the way out. `sessions_config.value` is `ANY` and the
+    // whole chain carries a dynamic value — `ConfigValue` here, `ANY` in the
+    // column, and the same on the wire — so an integer arrives as an integer
+    // and whoever reads it converts if it wants to. Flattening it to text would
+    // be this query deciding, once, that nothing downstream is allowed to know
+    // what a value *is*.
+    #[sql = "SELECT key, value FROM sessions_config WHERE session_id = ?1"]
+    #[sql = "UNION ALL"]
+    #[sql = "SELECT key, payload FROM session_config WHERE session_id = ?1"]
+    #[sql = "ORDER BY 1"]
+    select_session_settings: TypedStatement<(SessionId,), (ConfigKey, ConfigValue)>,
     #[sql = "SELECT id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor FROM ports"]
     select_ports: TypedStatement<
         (),
@@ -247,7 +293,7 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
 struct Write {
     #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
-    upsert_config: TypedStatement<(String, String), ()>,
+    upsert_config: TypedStatement<(ConfigKey, String), ()>,
 
     #[sql = "INSERT INTO cache (key, value) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET value = excluded.value"]
@@ -264,7 +310,11 @@ struct Write {
     upsert_session_config: TypedStatement<(SessionId, ConfigKey, ConfigValue), ()>,
     #[sql = "INSERT INTO session_config (session_id, key, payload) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET payload = excluded.payload"]
-    upsert_session_setting: TypedStatement<(SessionId, String, String), ()>,
+    upsert_session_setting: TypedStatement<(SessionId, ConfigKey, String), ()>,
+    #[sql = "DELETE FROM config WHERE key = ?"]
+    delete_config: TypedStatement<(ConfigKey,), ()>,
+    #[sql = "DELETE FROM session_config WHERE session_id = ? AND key = ?"]
+    delete_session_setting: TypedStatement<(SessionId, ConfigKey), ()>,
 
     #[sql = "INSERT INTO ports (id, direction, ord, kind, gain, trim, polarity, balance, mute, solo, solo_safe, analyze, meter, monitor)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"]
@@ -452,7 +502,7 @@ struct Write {
 /// the write connection in one batch.
 enum Op {
     UpsertConfig {
-        key: String,
+        key: ConfigKey,
         payload: String,
     },
     /// One row of the `cache` table: something worked out that is worth not
@@ -473,8 +523,17 @@ enum Op {
     /// One of a session's application-level JSON settings.
     UpsertSessionSetting {
         id: SessionId,
-        key: String,
+        key: ConfigKey,
         payload: String,
+    },
+    /// A setting that is gone rather than changed — a window nothing can open
+    /// again, whose row would otherwise be read back on the next join.
+    RemoveConfig {
+        key: ConfigKey,
+    },
+    RemoveSessionSetting {
+        id: SessionId,
+        key: ConfigKey,
     },
     RemoveSession(SessionId),
     UpsertPort {
@@ -698,6 +757,35 @@ impl Db {
         .await??;
 
         Ok(found)
+    }
+
+    /// Everything one session holds, in key order, each value as the type it is
+    /// stored as.
+    ///
+    /// Read rather than loaded: this is not part of building the model — the
+    /// model is assembled once at startup by [`Db::load`] and kept in shared
+    /// state from then on — it is for looking at what a session is actually set
+    /// to, which is otherwise spread over two tables and as many rows as the
+    /// session has things on screen. See `select_session_settings`.
+    pub(crate) async fn session_settings(
+        &self,
+        session_id: SessionId,
+    ) -> Result<Vec<(ConfigKey, ConfigValue)>> {
+        let mut r = self.pool.clone().shared().await?;
+
+        let rows = blocking::spawn("db-session-settings", move || {
+            let mut q = r.select_session_settings.bind((session_id,))?;
+            let mut rows = Vec::new();
+
+            while let Some(row) = q.next()? {
+                rows.push(row);
+            }
+
+            Ok::<_, anyhow::Error>(rows)
+        })
+        .await??;
+
+        Ok(rows)
     }
 
     /// Write one cached value.
@@ -944,6 +1032,12 @@ impl Db {
                             payload: payload.clone(),
                         });
                     }
+                }
+                ClientEvent::ConfigRemoved(key) => {
+                    ops.push(Op::RemoveConfig { key });
+                }
+                ClientEvent::SessionSettingRemoved(id, key) => {
+                    ops.push(Op::RemoveSessionSetting { id, key });
                 }
                 ClientEvent::SessionUpdated(id) => {
                     // A session has no columns, so this is the whole row. Its
@@ -1240,6 +1334,12 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             }
             Op::UpsertSessionSetting { id, key, payload } => {
                 w.upsert_session_setting.execute((id, key, payload))?;
+            }
+            Op::RemoveConfig { key } => {
+                w.delete_config.execute((key,))?;
+            }
+            Op::RemoveSessionSetting { id, key } => {
+                w.delete_session_setting.execute((id, key))?;
             }
             Op::RemoveSession(id) => {
                 // Both of a session's tables reference it, so the schema's
@@ -1597,7 +1697,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         session.set_config(key, &value);
     }
 
-    let mut session_config: BTreeMap<SessionId, BTreeMap<String, String>> = BTreeMap::new();
+    let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, String>> = BTreeMap::new();
     let mut q = r.select_session_config.query()?;
 
     while let Some((id, key, payload)) = q.next()? {
@@ -1960,7 +2060,7 @@ mod tests {
             apply_ops(
                 &mut w,
                 vec![Op::UpsertConfig {
-                    key: "layout".to_owned(),
+                    key: api::ConfigField::Layout.key(),
                     payload: payload.to_owned(),
                 }],
             )?;
@@ -1968,7 +2068,10 @@ mod tests {
 
         let config = db.load().await?;
         assert_eq!(
-            config.config.get("layout").map(String::as_str),
+            config
+                .config
+                .get(&api::ConfigField::Layout.key())
+                .map(String::as_str),
             Some(payload)
         );
         Ok(())
@@ -2069,6 +2172,108 @@ mod tests {
         // anything about the two routes being different.
         assert!(Migrations::iter().count() > 1);
         Ok(())
+    }
+
+    /// Everything one session holds, from both of the tables that hold it, in
+    /// one place and in a readable order.
+    #[tokio::test]
+    async fn session_settings_lists_both_halves_of_a_sessions_configuration() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        let db = Db::open(&path)?;
+        db.load().await?;
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertSessionConfig {
+                        id: SessionId::DEFAULT,
+                        key: api::ConfigField::Color.key(),
+                        value: ConfigValue::Text("#ff0000".to_owned()),
+                    },
+                    Op::UpsertSessionSetting {
+                        id: SessionId::DEFAULT,
+                        key: api::ConfigField::Layout.key(),
+                        payload: r#"{"version":6}"#.to_owned(),
+                    },
+                    Op::UpsertSessionSetting {
+                        id: SessionId::DEFAULT,
+                        key: api::window_key(api::WindowId::new(0x1f)),
+                        payload: r#"{"version":1}"#.to_owned(),
+                    },
+                    Op::UpsertSessionSetting {
+                        id: SessionId::DEFAULT,
+                        key: api::dock_key(api::ConfigField::Left),
+                        payload: "30.0".to_owned(),
+                    },
+                    Op::UpsertSessionSetting {
+                        id: SessionId::DEFAULT,
+                        key: api::mix_key(2),
+                        payload: r#"{"version":3}"#.to_owned(),
+                    },
+                ],
+            )?;
+        }
+
+        let rows = db
+            .session_settings(SessionId::DEFAULT)
+            .await?
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect::<Vec<_>>();
+
+        // Both halves, in one keyspace and in key order. Which table a row came
+        // from is not said, because the key says it: the two take disjoint parts
+        // of one closed set of fields.
+        assert_eq!(
+            rows,
+            vec![
+                ("color".to_owned(), text("#ff0000")),
+                ("dock.left".to_owned(), text("30.0")),
+                ("layout".to_owned(), text(r#"{"version":6}"#)),
+                ("mix[2]".to_owned(), text(r#"{"version":3}"#)),
+                ("name".to_owned(), text("default")),
+                ("text-color".to_owned(), text("#00000000")),
+                ("window[0x1f]".to_owned(), text(r#"{"version":1}"#)),
+            ]
+        );
+
+        // Nothing is flattened on the way out: `sessions_config.value` is `ANY`,
+        // so a value stored as a number comes back as one and whoever reads it
+        // decides what to do about that.
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertSessionConfig {
+                    id: SessionId::DEFAULT,
+                    key: api::ConfigField::Level.key(),
+                    value: ConfigValue::Int(7),
+                }],
+            )?;
+        }
+
+        let rows = db.session_settings(SessionId::DEFAULT).await?;
+
+        assert!(
+            rows.iter()
+                .any(|(key, value)| key.matches("level") && *value == ConfigValue::Int(7)),
+            "a stored integer came back as something else: {rows:?}"
+        );
+
+        // A session that holds nothing answers nothing rather than failing.
+        assert!(db.session_settings(SessionId::new(9)).await?.is_empty());
+
+        Ok(())
+    }
+
+    fn text(value: &str) -> ConfigValue {
+        ConfigValue::Text(value.to_owned())
     }
 
     /// Which route a database takes is decided by whether it holds anything at

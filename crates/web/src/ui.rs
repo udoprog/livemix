@@ -26,5 +26,5 @@ pub(crate) use self::carry::{Carried, Carry, Over};
 
 mod window;
 pub(crate) use self::window::{
-    GraphFilter, OpenWindows, Press, RoutingFilter, RulesFilter, WindowId, WindowManager,
+    GraphFilter, OpenWindows, Press, RoutingFilter, RulesFilter, WindowKind, WindowManager,
 };

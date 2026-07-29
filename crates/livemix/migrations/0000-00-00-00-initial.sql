@@ -63,15 +63,22 @@ VALUES (0, 'name', 'default');
 
 -- The application-level JSON settings a session keeps to itself: the same shape
 -- as `config`, one set per session.
+--
+-- The key is a `ConfigKey` in its canonical text, which is what lets one of
+-- these name a member rather than only a setting: `layout` is the workspace, and
+-- `window[0x1f]` is one window of it. A row per window is what keeps moving one
+-- window from rewriting the arrangement of all of them.
+--
+-- Nothing is seeded here. A session with no `layout` row has never been
+-- arranged, and comes up showing what livemix ships; a session with one and no
+-- `window[…]` rows was arranged into an empty workspace, which is a different
+-- thing and has to stay tellable from it.
 CREATE TABLE session_config (
     session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
     payload TEXT NOT NULL CHECK (json_valid(payload)),
     PRIMARY KEY (session_id, key)
 ) STRICT;
-
-INSERT INTO session_config (session_id, key, payload)
-VALUES (0, 'layout', '{"version":1,"windows":[]}');
 
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY,

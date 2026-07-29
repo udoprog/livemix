@@ -63,7 +63,7 @@ pub(crate) struct MeterConfig {
 
 impl MeterConfig {
     /// The configuration key these settings are stored under.
-    pub(crate) const KEY: &'static str = "meters";
+    pub(crate) const KEY: api::ConfigKey = api::ConfigField::Meters.key();
 
     /// Ballistics are global for the same reason they are not per-target: a
     /// meter is read by comparison, and two sessions reading the same signal

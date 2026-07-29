@@ -297,6 +297,24 @@ layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
 
+## Raw settings (settings.rs)
+
+raw-title = Raw
+raw-hint = Every setting exactly as it is stored: the key it is keyed by, and the payload kept against it. This is what the pages beside this one write, and what a session comes back to. Editing one here writes it the same way they do.
+raw-scope-global = Machine
+raw-scope-session = Session { $name }
+raw-global-hint = Settings for this machine, shared by everyone connected whichever session they are in.
+raw-session-hint = Settings for the session this browser is looking through. Everyone else in it sees these; everyone in another session has their own.
+raw-key = Key
+raw-value = Value
+raw-empty = Nothing stored.
+raw-save = Save
+raw-save-hint = Store { $key }
+raw-revert = Revert
+raw-revert-hint = Give up the edit and show what is stored
+raw-remove-hint = Forget { $key } entirely
+raw-invalid = Not JSON, so it would be refused
+
 ## Realtime analyzer (rta.rs)
 
 rta-waiting = Waiting for audio…

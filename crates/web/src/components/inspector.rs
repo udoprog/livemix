@@ -31,7 +31,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{OpenWindows, WindowId};
+use crate::ui::{OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -509,7 +509,7 @@ impl Inspector {
                     data-test="inspector-whole"
                     {onclick}
                 >
-                    <span class={classes!("icon", WindowId::Inspector.icon())} />
+                    <span class={classes!("icon", WindowKind::Inspector.icon())} />
                 </span>
             }
         });

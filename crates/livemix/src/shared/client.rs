@@ -40,7 +40,13 @@ impl ClientNotify {
 #[non_exhaustive]
 pub enum ClientEvent {
     /// An application-level JSON configuration value changed.
-    ConfigChanged(String),
+    ConfigChanged(ConfigKey),
+    /// An application-level JSON configuration value is gone.
+    ConfigRemoved(ConfigKey),
+    /// One of a session's application-level JSON settings is gone. Like
+    /// [`ClientEvent::SessionSettingChanged`], only a client in that session has
+    /// any use for it.
+    SessionSettingRemoved(SessionId, ConfigKey),
     /// A session was created, or already existed.
     SessionUpdated(SessionId),
     /// One of a session's configuration values changed: its name or a colour.
@@ -50,7 +56,7 @@ pub enum ClientEvent {
     SessionRemoved(SessionId),
     /// One of a session's application-level JSON settings changed. Only a
     /// client that has joined that session has any use for it.
-    SessionSettingChanged(SessionId, String),
+    SessionSettingChanged(SessionId, ConfigKey),
     /// A client joined or left a session, so the count beside each of them has
     /// moved. Carries nothing: the population is counted from the live client
     /// set rather than carried around as a tally.

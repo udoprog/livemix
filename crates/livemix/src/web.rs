@@ -141,6 +141,24 @@ async fn handler(
                         ))?;
                     }
                 }
+                ClientEvent::ConfigRemoved(key) => {
+                    server.broadcast(api::StateEvent::ConfigRemoved(api::ConfigRemovedEvent {
+                        key,
+                        scope: api::ConfigScope::Global,
+                    }))?;
+                }
+                // Only of interest to a client looking through that session,
+                // exactly as the write is.
+                ClientEvent::SessionSettingRemoved(session_id, key) => {
+                    if client.session() != Some(session_id) {
+                        continue;
+                    }
+
+                    server.broadcast(api::StateEvent::ConfigRemoved(api::ConfigRemovedEvent {
+                        key,
+                        scope: api::ConfigScope::Session,
+                    }))?;
+                }
                 ClientEvent::SessionUpdated(session_id) => {
                     let sessions = shared.sessions().lock();
 
@@ -614,7 +632,11 @@ async fn handler(
     }
 
     /// One application-level setting, whichever set it belongs to.
-    fn config_event(key: String, payload: String, scope: api::ConfigScope) -> api::StateEvent {
+    fn config_event(
+        key: api::ConfigKey,
+        payload: String,
+        scope: api::ConfigScope,
+    ) -> api::StateEvent {
         api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
             key,
             payload,
@@ -665,7 +687,7 @@ async fn handler(
         if let Some(settings) = config.get(&session_id) {
             for (key, payload) in settings {
                 server.broadcast(config_event(
-                    key.clone(),
+                    *key,
                     payload.clone(),
                     api::ConfigScope::Session,
                 ))?;
@@ -1467,6 +1489,26 @@ impl ws::Handler for MyHandler {
                                     request.payload,
                                 );
                             }
+                        }
+                    }
+                }
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveConfig => {
+                let Some(request) = incoming.read::<api::RemoveConfigRequest>() else {
+                    return Ok(());
+                };
+
+                match request.scope {
+                    api::ConfigScope::Global => {
+                        shared.remove_config(request.key);
+                    }
+                    // The session this socket is in, exactly as a write is; see
+                    // `SetConfig`.
+                    api::ConfigScope::Session => {
+                        if let Some(session_id) = self.client.session() {
+                            shared.remove_session_setting(session_id, request.key);
                         }
                     }
                 }

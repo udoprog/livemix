@@ -27,7 +27,7 @@ use crate::Global;
 use crate::components::Inspector;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
-use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowId};
+use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -130,8 +130,8 @@ impl Component for Rules {
                 // rather than a second one beside it — the same act as
                 // narrowing a links window to one strip.
                 self.open_windows.retarget(
-                    WindowId::Rules(RulesFilter::port(ctx.props().filter_port)),
-                    WindowId::Rules(RulesFilter::port(port)),
+                    WindowKind::Rules(RulesFilter::port(ctx.props().filter_port)),
+                    WindowKind::Rules(RulesFilter::port(port)),
                 );
 
                 false
@@ -313,7 +313,7 @@ impl Rules {
         // is said in words beside it: a rule on an input reaches graph
         // *outputs*, and getting that backwards is the mistake this window
         // exists to prevent.
-        let arrow = WindowId::Graph(GraphFilter::side(direction)).icon();
+        let arrow = WindowKind::Graph(GraphFilter::side(direction)).icon();
 
         html! {
             <div class="rows rules-section">

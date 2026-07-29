@@ -17,13 +17,13 @@ use crate::shared;
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Application-level JSON configuration values.
-    pub(crate) config: BTreeMap<String, String>,
+    pub(crate) config: BTreeMap<ConfigKey, String>,
     /// The saved ways of looking at the mixer. Always holds at least
     /// [`SessionId::DEFAULT`].
     pub(crate) sessions: BTreeMap<SessionId, Session>,
     /// The application-level JSON configuration each session keeps to itself,
     /// keyed the same way [`Config::config`] is.
-    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<String, String>>,
+    pub(crate) session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, String>>,
     /// Ports.
     pub(crate) ports: Vec<Port>,
     /// Buses.
@@ -45,16 +45,11 @@ impl Config {
         let mut config = Self {
             config: BTreeMap::new(),
             sessions: BTreeMap::from([(SessionId::DEFAULT, Session::default_session())]),
-            // The layout belongs to whoever is looking, so a fresh database
-            // starts the default session on an empty surface rather than
-            // storing one arrangement for everyone.
-            session_config: BTreeMap::from([(
-                SessionId::DEFAULT,
-                BTreeMap::from([(
-                    "layout".to_owned(),
-                    r#"{"version":1,"windows":[]}"#.to_owned(),
-                )]),
-            )]),
+            // Nothing, which is what "never arranged" is: the surface a session
+            // comes up with is the one livemix ships, and it is the client that
+            // knows what that is. A seeded `layout` row would say the opposite —
+            // arranged, into an empty workspace.
+            session_config: BTreeMap::new(),
             ports: Vec::new(),
             buses: BTreeMap::new(),
             dcas: BTreeMap::new(),

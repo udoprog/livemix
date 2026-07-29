@@ -19,6 +19,7 @@
 //! startup settings can change just as readily, so what was asked for and what
 //! is true are not the same thing until the platform has agreed.
 
+use std::collections::BTreeMap;
 use std::mem;
 
 use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
@@ -59,15 +60,24 @@ pub(crate) enum SettingsTab {
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
     Layout,
+    /// Every setting as it is actually stored, key and payload.
+    ///
+    /// A page rather than a window because it is read the way the pages beside
+    /// it are read — one screenful, looked at and left — and because what it
+    /// shows is the same settings those pages set, said in the form they are
+    /// stored in. Last in the rail: it is the one page nobody needs in order to
+    /// use livemix.
+    Raw,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Meters,
         Self::Solo,
         Self::Graph,
         Self::Startup,
         Self::Layout,
+        Self::Raw,
     ];
 
     /// The message this page is named by. A key rather than the name itself:
@@ -79,6 +89,23 @@ impl SettingsTab {
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
             Self::Layout => "layout-title",
+            Self::Raw => "raw-title",
+        }
+    }
+
+    /// What a browser test presses this tab by.
+    ///
+    /// The variant rather than the label: a label is read off the page in
+    /// whatever language the surface is in, and a test that pressed a tab by
+    /// its English name would be a test that only passes in English.
+    fn test_name(self) -> &'static str {
+        match self {
+            Self::Meters => "meters",
+            Self::Solo => "solo",
+            Self::Graph => "graph",
+            Self::Startup => "startup",
+            Self::Layout => "layout",
+            Self::Raw => "raw",
         }
     }
 
@@ -91,7 +118,23 @@ impl SettingsTab {
             Self::Graph => "clock",
             Self::Startup => "power",
             Self::Layout => "squares-2x2",
+            // The same list the inspector draws, which is the other place
+            // livemix shows what something is actually set to.
+            Self::Raw => "list-bullet",
         }
+    }
+}
+
+/// Which set of settings a raw row belongs to.
+///
+/// The flag rather than the scope itself, because it is a map key and a
+/// `ConfigScope` is not ordered. One place turns it back, so the two cannot come
+/// to disagree about which way round it is.
+fn scope_of(session: bool) -> api::ConfigScope {
+    if session {
+        api::ConfigScope::Session
+    } else {
+        api::ConfigScope::Global
     }
 }
 
@@ -140,6 +183,17 @@ pub(crate) enum Msg {
     /// Put the surface back the way it ships. Nothing happens here: the layout
     /// belongs to the window manager, and this only asks.
     ResetLayout,
+    /// A stored payload is being typed. Held as a draft rather than written, so
+    /// that the states a payload passes through on the way to being valid JSON
+    /// are not each sent and dropped. The flag is which scope, since the two
+    /// keyspaces are only disjoint by convention.
+    RawEdit(bool, api::ConfigKey, String),
+    /// Write the draft.
+    RawCommit(bool, api::ConfigKey),
+    /// Give the draft up and show what is stored.
+    RawRevert(bool, api::ConfigKey),
+    /// Forget the setting entirely.
+    RawRemove(bool, api::ConfigKey),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -152,6 +206,9 @@ pub(crate) struct Props {
     pub(crate) graph: GraphConfig,
     /// How soloing listens, as stored.
     pub(crate) solo: SoloConfig,
+    /// The session this browser is looking through, which the raw page names so
+    /// that a session setting cannot be mistaken for everybody's.
+    pub(crate) session: api::SessionId,
     pub(crate) ontab: Callback<SettingsTab>,
     /// Ask for the whole arrangement of windows to be put back to what it ships
     /// as. Owned by the window manager, like the page on show is.
@@ -186,6 +243,16 @@ pub(crate) struct Settings {
     root: NodeRef,
     width: WidthWatch,
     narrow: bool,
+    /// Stored payloads part-way through being typed on the raw page, by scope
+    /// and key.
+    ///
+    /// Transient, like `Rules::drafts` and for the same reason: this is what is
+    /// being typed rather than what is set, and a half-written payload that
+    /// outlived the window it was typed in would come back looking like a
+    /// setting. A row with no draft shows what is stored, so a change arriving
+    /// from another browser is seen — except on the one row being worked on,
+    /// which is the one place it must not be.
+    raw: BTreeMap<(bool, api::ConfigKey), String>,
 }
 
 impl Component for Settings {
@@ -229,6 +296,7 @@ impl Component for Settings {
             root: NodeRef::default(),
             width: WidthWatch::new(),
             narrow: false,
+            raw: BTreeMap::new(),
         }
     }
 
@@ -371,6 +439,42 @@ impl Component for Settings {
                 props.onresetlayout.emit(());
                 false
             }
+            Msg::RawEdit(session, key, value) => {
+                self.raw.insert((session, key), value);
+                // Uncontrolled while it is being typed in, exactly as the name
+                // field in the session window is: a render here re-asserts
+                // `value` on an input somebody has their caret in, which moves
+                // the caret — and undoes anything that set the field's text
+                // without this having heard about it.
+                false
+            }
+            // Written the way every page beside this one writes: through
+            // `set_config`, which applies it here, announces it and sends it.
+            // The draft goes at the same moment, so the row goes back to
+            // showing what is stored — which is now this.
+            Msg::RawCommit(session, key) => {
+                let Some(payload) = self.raw.remove(&(session, key)) else {
+                    return false;
+                };
+
+                // A payload that is not JSON is dropped by the server without a
+                // word, so it is refused here where there is somewhere to say
+                // so. The draft is kept: it is what somebody is in the middle
+                // of typing, and taking it away is losing their work.
+                if serde_json::from_str::<serde_json::Value>(&payload).is_err() {
+                    self.raw.insert((session, key), payload);
+                    return true;
+                }
+
+                self.global.set_config(key, payload, scope_of(session));
+                true
+            }
+            Msg::RawRevert(session, key) => self.raw.remove(&(session, key)).is_some(),
+            Msg::RawRemove(session, key) => {
+                self.raw.remove(&(session, key));
+                self.global.remove_config(key, scope_of(session));
+                true
+            }
         }
     }
 
@@ -388,6 +492,7 @@ impl Component for Settings {
                         type="button"
                         class={classes!("tab", active.then_some("active"))}
                         aria-pressed={active.to_string()}
+                        data-test={format!("settings-tab-{}", tab.test_name())}
                         {onclick}
                     >
                         <span class={classes!("icon", tab.icon())} aria-hidden="true" />
@@ -403,6 +508,7 @@ impl Component for Settings {
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
+            SettingsTab::Raw => self.raw_page(ctx),
         };
 
         html! {
@@ -830,6 +936,147 @@ impl Settings {
                         <span>{self.l10n.text("layout-reset-action")}</span>
                     </button>
                 })}
+            </div>
+        }
+    }
+
+    /// Every setting as it is actually stored, and editable there.
+    ///
+    /// The two scopes are kept apart, because which one a key is in decides who
+    /// sees a change: a machine setting reaches everyone connected, a session
+    /// setting only the browsers looking through this session. They are two
+    /// tables and two writes, and a page that ran them together would be hiding
+    /// the one thing somebody editing by hand has to know.
+    ///
+    /// A `data-table` like the inspector's, for the same reason: this is a list
+    /// of names against values, read down.
+    fn raw_page(&self, ctx: &Context<Self>) -> Html {
+        let session = self.global.sessions_ordered();
+
+        let name = session
+            .iter()
+            .find(|s| s.id == ctx.props().session)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("raw-hint")}</span>
+
+                <header class="raw-scope">
+                    <h3>{self.l10n.text("raw-scope-global")}</h3>
+                    <span class="form-hint">{self.l10n.text("raw-global-hint")}</span>
+                </header>
+                {self.raw_table(ctx, api::ConfigScope::Global)}
+
+                <header class="raw-scope">
+                    <h3>{self.l10n.msg("raw-scope-session", &args([("name", name)]))}</h3>
+                    <span class="form-hint">{self.l10n.text("raw-session-hint")}</span>
+                </header>
+                {self.raw_table(ctx, api::ConfigScope::Session)}
+            </div>
+        }
+    }
+
+    /// One scope's rows.
+    fn raw_table(&self, ctx: &Context<Self>, scope: api::ConfigScope) -> Html {
+        let stored = match scope {
+            api::ConfigScope::Global => self.global.configs(),
+            api::ConfigScope::Session => self.global.session_configs(),
+        };
+
+        let stored = stored.borrow();
+
+        if stored.is_empty() {
+            return html! { <p class="form-hint">{self.l10n.text("raw-empty")}</p> };
+        }
+
+        let rows = stored
+            .iter()
+            .map(|(&key, payload)| self.raw_row(ctx, scope, key, payload));
+
+        html! {
+            <div class="data-table actionable" data-test="raw-table">
+                { for rows }
+            </div>
+        }
+    }
+
+    /// One stored setting: what it is keyed by, what is kept against it, and the
+    /// three things that can be done about it.
+    ///
+    /// What is in the field is the *draft* where one is being typed and the
+    /// stored payload otherwise. Typing does not write: a payload is edited a
+    /// character at a time and most of the intermediate states are not JSON at
+    /// all, so a write per keystroke would be a stream of values the server
+    /// drops, ending in one it keeps. Save is what writes.
+    fn raw_row(
+        &self,
+        ctx: &Context<Self>,
+        scope: api::ConfigScope,
+        key: api::ConfigKey,
+        payload: &str,
+    ) -> Html {
+        let session = matches!(scope, api::ConfigScope::Session);
+        let draft = self.raw.get(&(session, key));
+        let value = draft.map(String::as_str).unwrap_or(payload);
+
+        // Refused before it is sent rather than after. The server drops a
+        // payload that is not JSON without saying so, so the row would simply
+        // stay as it was — a field that quietly forgets what was typed into it.
+        // A draft that is still here after a commit is one that was refused,
+        // and this is what says so.
+        let valid = serde_json::from_str::<serde_json::Value>(value).is_ok();
+
+        let oninput = ctx.link().callback(move |e: InputEvent| {
+            let input = e.target_unchecked_into::<HtmlInputElement>();
+            Msg::RawEdit(session, key, input.value())
+        });
+
+        // The same two keys every field in the application commits and abandons
+        // with, and the same blur.
+        let onblur = ctx
+            .link()
+            .callback(move |_: FocusEvent| Msg::RawCommit(session, key));
+
+        let onkeydown = ctx
+            .link()
+            .batch_callback(move |e: KeyboardEvent| match e.key().as_str() {
+                "Enter" => Some(Msg::RawCommit(session, key)),
+                "Escape" => Some(Msg::RawRevert(session, key)),
+                _ => None,
+            });
+
+        html! {
+            <div class="data-row" key={key.to_string()}>
+                <div class="data-key" data-test="raw-key">{key.to_string()}</div>
+                <div class="data-value">
+                    <input
+                        type="text"
+                        class={classes!("data-input", (!valid).then_some("invalid"))}
+                        data-test="raw-value"
+                        title={(!valid).then(|| self.l10n.text("raw-invalid"))}
+                        value={value.to_owned()}
+                        {oninput}
+                        {onblur}
+                        {onkeydown}
+                    />
+                </div>
+                // One action, which is what this column holds: forget the
+                // setting. Storing one is Enter or leaving the field, the way
+                // every other text field in the application commits — a button
+                // for it would be a column that changes under the hand while
+                // being typed in, and it is exactly the render that does that
+                // which cannot happen here. See `Msg::RawEdit`.
+                <button
+                    type="button"
+                    class="data-action"
+                    data-test="raw-remove"
+                    title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
+                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::RawRemove(session, key))}
+                >
+                    <span class="icon trash" />
+                </button>
             </div>
         }
     }

@@ -13,7 +13,10 @@ use yew::html::IntoPropValue;
 use yew::virtual_dom::{Key, VNode};
 
 mod config_field;
-pub use self::config_field::{ConfigField, UnknownConfigField, as_channel, as_color, as_name};
+pub use self::config_field::{
+    ConfigField, UnknownConfigField, as_channel, as_color, as_name, dock_key, dock_of, mix_key,
+    mix_of, window_key, window_of,
+};
 
 mod config_key;
 pub use self::config_key::{
@@ -320,6 +323,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type RemoveConfig;
+    impl Endpoint for RemoveConfig {
+        impl Request for RemoveConfigRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type AddSession;
     impl Endpoint for AddSession {
         impl Request for AddSessionRequest;
@@ -376,103 +385,9 @@ macro_rules! id {
     (
         $(
             $(#[doc = $doc:literal])*
-            $vis:vis struct $name:ident as $variant:ident = $text:literal;
+            $vis:vis struct $name:ident;
         )*
     ) => {
-        /// Any identifier, carrying which kind of thing it names.
-        ///
-        /// A [`ConfigKey`] addresses a member by identifier — `port:AAAAAAAAAAA`
-        /// — and a key is parsed, compared and displayed without knowing what it
-        /// is a path *into*, so the kind has to travel with the number rather
-        /// than be supplied by whoever reads the key back.
-        ///
-        /// It is an enum over the identifier types rather than a `(kind, u64)`
-        /// pair so that adding an identifier above adds a variant here, and so
-        /// that a variant is the identifier it names rather than something that
-        /// has to be turned into one.
-        ///
-        /// Converting to a concrete identifier is [`From`] and never fails: the
-        /// kind says how the identifier was *written*, and the reader of a key
-        /// already knows what it is looking for. A key naming the wrong kind of
-        /// thing is a key that does not resolve, which is answered where the
-        /// lookup happens rather than here.
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum RawId {
-            $(
-                $(#[doc = $doc])*
-                $variant($name),
-            )*
-        }
-
-        impl RawId {
-            /// The text naming which kind of identifier this is — the part
-            /// before the `:`.
-            #[inline]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(RawId::$variant(..) => $text,)*
-                }
-            }
-
-            /// The raw `u64` representation of the identifier.
-            #[inline]
-            pub const fn get(self) -> u64 {
-                match self {
-                    $(RawId::$variant(id) => id.get(),)*
-                }
-            }
-
-            /// Test if this is the empty identifier.
-            #[inline]
-            pub const fn is_empty(self) -> bool {
-                self.get() == 0
-            }
-        }
-
-        impl fmt::Display for RawId {
-            #[inline]
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match self {
-                    $(RawId::$variant(id) => write!(f, concat!($text, ":{}"), id),)*
-                }
-            }
-        }
-
-        impl fmt::Debug for RawId {
-            #[inline]
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                fmt::Display::fmt(self, f)
-            }
-        }
-
-        impl FromStr for RawId {
-            type Err = ParseRawIdError;
-
-            fn from_str(input: &str) -> Result<Self, Self::Err> {
-                let Some((kind, id)) = input.split_once(':') else {
-                    return Err(ParseRawIdError::MissingKind);
-                };
-
-                match kind {
-                    $(
-                        $text => {
-                            // base64 decodes nothing at all quite happily, so an
-                            // absent identifier would come back as the empty one
-                            // rather than as an error. It is a typo, not an
-                            // abbreviation.
-                            if id.is_empty() {
-                                return Err(ParseRawIdError::InvalidId);
-                            }
-
-                            let id = id.parse().map_err(|_| ParseRawIdError::InvalidId)?;
-                            Ok(RawId::$variant(id))
-                        }
-                    )*
-                    _ => Err(ParseRawIdError::UnknownKind),
-                }
-            }
-        }
-
         $(
             $(#[doc = $doc])*
             ///
@@ -544,7 +459,7 @@ macro_rules! id {
             impl From<$name> for RawId {
                 #[inline]
                 fn from(id: $name) -> Self {
-                    RawId::$variant(id)
+                    RawId::new(id.get())
                 }
             }
 
@@ -610,39 +525,119 @@ macro_rules! id {
 
 id! {
     /// The global identifier of a port.
-    pub struct PortId as Port = "port";
+    pub struct PortId;
     /// The global identifier of a bus.
-    pub struct BusId as Bus = "bus";
+    pub struct BusId;
     /// A persistent link between a livemix port and an external PipeWire port.
-    pub struct GraphLinkId as GraphLink = "graph-link";
+    pub struct GraphLinkId;
     /// One instantiated plugin in a chain.
     ///
     /// Plugins are stored one table per host kind, so an identifier is only
     /// unique within its own table. Everything that names a plugin names it as
     /// a [`ChainHost`] and a [`PluginId`] together, so uniqueness across tables
     /// is never relied on.
-    pub struct PluginId as Plugin = "plugin";
+    pub struct PluginId;
     /// One saved way of looking at the mixer.
-    pub struct SessionId as Session = "session";
+    pub struct SessionId;
     /// A fader that carries no signal of its own, only the strips assigned to
     /// it.
-    pub struct DcaId as Dca = "dca";
+    pub struct DcaId;
+    /// One window of the workspace.
+    ///
+    /// Opaque, like every identifier here, and for a reason worth stating: a
+    /// window used to be identified by *what it showed*, so its identity changed
+    /// shape every time a new kind of window was added, and no two windows
+    /// showing the same thing could exist. What a window shows is now something
+    /// it carries rather than something it is, and an invariant like "settings
+    /// opens in the window already showing settings" is a question asked of the
+    /// windows that exist rather than a property of the number naming one.
+    pub struct WindowId;
+}
+
+/// An identifier with the kind stripped off, as a [`ConfigKey`] segment carries
+/// one.
+///
+/// Written `0x` and lower-case hex, which is what tells it from the two other
+/// things that can stand between brackets: an index is decimal and a field
+/// cannot begin with a digit. It carries no kind, because a key is only ever
+/// read by something that already knows what it is a path *into* — `window[0x…]`
+/// is a window whatever else is in the database — and a kind travelling with the
+/// number was one more thing that had to agree for a key to resolve.
+///
+/// Converting to and from a concrete identifier is [`From`] and never fails.
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub struct RawId(u64);
+
+impl RawId {
+    /// An empty identifier.
+    pub const EMPTY: Self = Self(0);
+
+    /// Construct a raw identifier from a `u64`.
+    #[inline]
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// The raw `u64` representation of the identifier.
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// Test if this is the empty identifier.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl fmt::Display for RawId {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#x}", self.0)
+    }
+}
+
+impl fmt::Debug for RawId {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl FromStr for RawId {
+    type Err = ParseRawIdError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        // The prefix is required rather than merely allowed: without it a hex
+        // identifier of all digits would read as an index, and the two would
+        // name different members of the same key.
+        let Some(hex) = input.strip_prefix("0x") else {
+            return Err(ParseRawIdError::MissingPrefix);
+        };
+
+        // Lower case only, so one identifier has one spelling and two keys
+        // naming the same thing compare equal as text as well as as keys.
+        if hex.is_empty() || hex.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Err(ParseRawIdError::InvalidId);
+        }
+
+        let id = u64::from_str_radix(hex, 16).map_err(|_| ParseRawIdError::InvalidId)?;
+        Ok(Self(id))
+    }
 }
 
 /// Why a [`RawId`] could not be parsed.
 ///
-/// It carries no base64 detail, and is `Copy` for the same reason
+/// It carries no detail of the text, and is `Copy` for the same reason
 /// [`ConfigKeyErrorKind`] is: a key reports a kind and a byte offset, and one
-/// error in the chain that was not `Copy` would take that from all of them. What
-/// went wrong with the text is `InvalidId`; *where* is the offset the key
-/// reports.
+/// error in the chain that was not `Copy` would take that from all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseRawIdError {
-    /// Nothing separating the kind from the identifier.
-    MissingKind,
-    /// A kind no identifier answers to.
-    UnknownKind,
-    /// Not base64 that decodes to a 64-bit identifier.
+    /// No `0x` in front of it.
+    MissingPrefix,
+    /// Not lower-case hex that fits in a 64-bit identifier.
     InvalidId,
 }
 
@@ -650,9 +645,8 @@ impl fmt::Display for ParseRawIdError {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
-            ParseRawIdError::MissingKind => "expected `<kind>:<identifier>`",
-            ParseRawIdError::UnknownKind => "not a kind of identifier",
-            ParseRawIdError::InvalidId => "not a base64 identifier",
+            ParseRawIdError::MissingPrefix => "expected `0x` before an identifier",
+            ParseRawIdError::InvalidId => "not lower-case hex that fits in 64 bits",
         };
 
         f.write_str(message)
@@ -4000,13 +3994,30 @@ pub struct RemoveAnalyzerViewRequest {
 /// Store one application-level JSON configuration value.
 #[derive(Debug, Encode, Decode)]
 pub struct SetConfigRequest {
-    /// Stable configuration name, such as `layout`.
-    pub key: String,
+    /// Which setting is being stored — `layout`, or `window[0x1f]` for one
+    /// window of the workspace.
+    ///
+    /// A [`ConfigKey`] rather than a string, so the set of names is closed and a
+    /// key naming a window is *navigable*: the server keys a row by it and every
+    /// reader asks [`window_of`] what it names rather than matching on text.
+    pub key: ConfigKey,
     /// JSON payload interpreted by the component that owns this key.
     pub payload: String,
     /// Whether this is a setting for the machine or for the session the client
     /// has joined. A session setting sent by a client that has joined nothing
     /// is dropped: there is nowhere to put it.
+    pub scope: ConfigScope,
+}
+
+/// Forget one application-level configuration value.
+///
+/// Distinct from storing an empty one: what this says is that there is no such
+/// setting any more, which is what a window nobody can ever open again is. A
+/// row left behind instead would be read back on the next join and put the
+/// window on the workspace it was removed from.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveConfigRequest {
+    pub key: ConfigKey,
     pub scope: ConfigScope,
 }
 
@@ -4169,13 +4180,24 @@ pub struct PluginRemovedEvent {
 /// An application-level JSON configuration value was loaded or changed.
 #[derive(Debug, Encode, Decode)]
 pub struct ConfigUpdatedEvent {
-    /// Stable configuration name, such as `layout`.
-    pub key: String,
+    /// Which setting this is. See [`SetConfigRequest::key`].
+    pub key: ConfigKey,
     /// JSON payload interpreted by the component that owns this key.
     pub payload: String,
     /// Which set of settings this belongs to. A session value is only ever sent
     /// to clients that have joined the session it came from, so it names no
     /// session of its own.
+    pub scope: ConfigScope,
+}
+
+/// An application-level configuration value is gone.
+///
+/// The counterpart of [`ConfigUpdatedEvent`], and it has to be one: a client
+/// holds these decoded, so a value that is simply never mentioned again would go
+/// on being the last thing it was told.
+#[derive(Debug, Encode, Decode)]
+pub struct ConfigRemovedEvent {
+    pub key: ConfigKey,
     pub scope: ConfigScope,
 }
 
@@ -4437,6 +4459,9 @@ pub enum StateEvent {
     PluginRemoved(PluginRemovedEvent),
     /// An application-level configuration value was loaded or changed.
     ConfigUpdated(ConfigUpdatedEvent),
+    /// An application-level configuration value is gone.
+    #[musli(Text, name = "config-removed")]
+    ConfigRemoved(ConfigRemovedEvent),
     /// A session exists, or has been created.
     #[musli(Text, name = "session-updated")]
     SessionUpdated(SessionUpdatedEvent),
@@ -4494,6 +4519,7 @@ impl StateEvent {
             StateEvent::PluginUpdated(_) => "plugin-updated",
             StateEvent::PluginRemoved(_) => "plugin-removed",
             StateEvent::ConfigUpdated(_) => "config-updated",
+            StateEvent::ConfigRemoved(_) => "config-removed",
             StateEvent::SessionUpdated(_) => "session-updated",
             StateEvent::SessionConfigUpdated(_) => "session-config-updated",
             StateEvent::SessionRemoved(_) => "session-removed",
@@ -4608,67 +4634,61 @@ mod tests {
 
     use super::{
         BusId, ChannelMap, DEFAULT_SPECTRUM_BANDS, DcaId, GraphLinkId, Insertion, MAX_CHANNELS,
-        ParseRawIdError, PluginId, PortId, RawId, SessionId, spectrum_band,
+        ParseRawIdError, PluginId, PortId, RawId, SessionId, WindowId, spectrum_band,
     };
 
     #[test]
-    fn every_kind_of_identifier_round_trips_through_its_text() {
-        let ids = [
-            RawId::Port(PortId::new(1)),
-            RawId::Bus(BusId::new(2)),
-            RawId::GraphLink(GraphLinkId::new(3)),
-            RawId::Plugin(PluginId::new(4)),
-            RawId::Session(SessionId::new(5)),
-            RawId::Dca(DcaId::new(6)),
-        ];
-
-        for id in ids {
+    fn a_raw_identifier_round_trips_through_its_text() {
+        for id in [RawId::EMPTY, RawId::new(1), RawId::new(u64::MAX)] {
             assert_eq!(id.to_string().parse(), Ok(id));
         }
 
-        // Every kind is spelled differently, which is the whole of what the
-        // prefix is for.
-        for (index, id) in ids.iter().enumerate() {
-            assert!(
-                !ids[..index]
-                    .iter()
-                    .any(|other| other.as_str() == id.as_str()),
-                "{id:?} is spelled like an earlier kind"
-            );
-        }
+        assert_eq!(RawId::new(0x2a).to_string(), "0x2a");
+        assert_eq!(RawId::EMPTY.to_string(), "0x0");
+        assert!(RawId::EMPTY.is_empty());
     }
 
+    /// Every identifier is the same number underneath, and a raw one carries no
+    /// kind, so the conversion both ways is the number and nothing else. What a
+    /// key naming one *means* is decided by what the key is a path into.
     #[test]
     fn a_raw_id_converts_to_any_identifier() {
         let port = PortId::new(0x1122334455667788);
         let raw = RawId::from(port);
 
-        assert_eq!(raw.to_string(), format!("port:{port}"));
-        assert_eq!(raw.as_str(), "port");
+        assert_eq!(raw.to_string(), "0x1122334455667788");
         assert_eq!(raw.get(), port.get());
         assert!(!raw.is_empty());
 
-        // The kind says how it was written; the conversion is the number, so
-        // whoever reads a key back gets the identifier it is looking for.
         assert_eq!(PortId::from(raw), port);
         assert_eq!(BusId::from(raw).get(), port.get());
+        assert_eq!(WindowId::from(raw).get(), port.get());
+
+        for id in [
+            RawId::from(BusId::new(7)),
+            RawId::from(GraphLinkId::new(7)),
+            RawId::from(PluginId::new(7)),
+            RawId::from(SessionId::new(7)),
+            RawId::from(DcaId::new(7)),
+            RawId::from(WindowId::new(7)),
+        ] {
+            assert_eq!(id, RawId::new(7));
+        }
     }
 
     #[test]
     fn reports_identifiers_it_cannot_read() {
+        assert_eq!("2a".parse::<RawId>(), Err(ParseRawIdError::MissingPrefix));
+        assert_eq!("".parse::<RawId>(), Err(ParseRawIdError::MissingPrefix));
+        // `0x` decodes nothing at all, so it is turned away rather than read as
+        // the empty identifier.
+        assert_eq!("0x".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
+        assert_eq!("0xzz".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
+        // One identifier, one spelling: two keys naming the same window have to
+        // compare equal as text as well as as keys.
+        assert_eq!("0x2A".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
         assert_eq!(
-            "AAAAAAAAAAE".parse::<RawId>(),
-            Err(ParseRawIdError::MissingKind)
-        );
-        assert_eq!(
-            "nonesuch:AAAAAAAAAAE".parse::<RawId>(),
-            Err(ParseRawIdError::UnknownKind)
-        );
-        // base64 decodes nothing at all quite happily, so this has to be turned
-        // away rather than read as the empty identifier.
-        assert_eq!("port:".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
-        assert_eq!(
-            "port:AAAAAAAAAAAAAAAA".parse::<RawId>(),
+            "0x11223344556677889".parse::<RawId>(),
             Err(ParseRawIdError::InvalidId)
         );
     }

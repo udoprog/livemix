@@ -1,0 +1,17 @@
+-- A workspace is stored as one row per window rather than as one row holding
+-- all of them.
+--
+-- `layout` keeps the settings that belong to the workspace itself — the dock
+-- widths — and every window is a `window[0x…]` row of its own, keyed by an
+-- identifier the window now carries. Moving one window used to rewrite the
+-- arrangement of all of them and tell every other screen about all of them;
+-- now it writes and announces the one that moved.
+--
+-- Nothing is rewritten into the new shape. A stored `layout` from before this
+-- describes windows identified by *what they showed*, and there is no
+-- identifier in it to key a row by — one would have to be invented per window,
+-- which is a new arrangement wearing the old one's name. The payload is a
+-- version this build does not read, so it would be ignored and then written
+-- over; deleting it says so honestly and leaves every session showing what
+-- livemix ships, once.
+DELETE FROM session_config WHERE key = 'layout';

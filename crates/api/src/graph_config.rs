@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ConfigScope;
+use crate::{ConfigField, ConfigKey, ConfigScope};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults rather than to a half-read setting, which for this
@@ -47,7 +47,7 @@ pub struct GraphConfig {
 
 impl GraphConfig {
     /// The configuration key these settings are stored under.
-    pub const KEY: &'static str = "graph";
+    pub const KEY: ConfigKey = ConfigField::Graph.key();
 
     /// The graph is the machine's, not one viewer's: a client that moves the
     /// quantum moves it for everyone, whichever session it is in.

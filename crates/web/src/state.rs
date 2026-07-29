@@ -1262,11 +1262,11 @@ impl GlobalTimings {
 /// Deliberately not `Debug`: it now holds the socket and the requests in flight
 /// over it, neither of which has a useful rendering or wants one.
 struct GlobalState {
-    configs: RefCell<BTreeMap<String, String>>,
+    configs: RefCell<BTreeMap<ConfigKey, String>>,
     /// The settings of the session this client has joined, kept apart from the
     /// machine's own so that leaving a session can drop all of them at once
     /// without having to know which is which.
-    session_configs: RefCell<BTreeMap<String, String>>,
+    session_configs: RefCell<BTreeMap<ConfigKey, String>>,
     sessions: RefCell<BTreeMap<SessionId, Session>>,
     /// How many clients each session is holding. A session nobody is in is
     /// absent rather than zero.
@@ -1339,7 +1339,7 @@ struct GlobalState {
     graph_changed: Rc<Topic<()>>,
     sessions_changed: Rc<Topic<()>>,
     /// One application-level setting, named so a reader can ignore the rest.
-    config_changed: Rc<Topic<Change<String>>>,
+    config_changed: Rc<Topic<Change<ConfigKey>>>,
     clock_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
@@ -1563,7 +1563,10 @@ impl Global {
     /// Watch application-level settings. The key is carried so a reader waiting
     /// on one of them can ignore the rest.
     #[inline]
-    pub(crate) fn on_config(&self, callback: Callback<Change<String>>) -> Listener<Change<String>> {
+    pub(crate) fn on_config(
+        &self,
+        callback: Callback<Change<ConfigKey>>,
+    ) -> Listener<Change<ConfigKey>> {
         self.state.config_changed.listen(callback)
     }
 
@@ -1636,7 +1639,7 @@ impl Global {
 
     /// Report that one application-level setting moved.
     #[inline]
-    pub(crate) fn config_changed(&self, change: Change<String>) {
+    pub(crate) fn config_changed(&self, change: Change<ConfigKey>) {
         self.state.config_changed.emit(change);
     }
 
@@ -2136,7 +2139,7 @@ impl Global {
     pub(crate) fn solo_config(&self) -> api::SoloConfig {
         self.configs()
             .borrow()
-            .get(api::SoloConfig::KEY)
+            .get(&api::SoloConfig::KEY)
             .and_then(|payload| api::SoloConfig::decode(payload))
             .unwrap_or_default()
     }
@@ -2834,27 +2837,49 @@ impl Global {
     /// Applied here as it goes, because the server does not report a change back
     /// to whoever made it: this copy is the only one that will ever hold it
     /// until something else writes the same key or the connection is remade.
-    pub(crate) fn set_config(&self, key: &str, payload: String, scope: api::ConfigScope) {
+    pub(crate) fn set_config(&self, key: ConfigKey, payload: String, scope: api::ConfigScope) {
         let stored = match scope {
             api::ConfigScope::Global => self.configs(),
             api::ConfigScope::Session => self.session_configs(),
         };
 
-        stored.borrow_mut().insert(key.to_owned(), payload.clone());
+        stored.borrow_mut().insert(key, payload.clone());
 
         // Announced as well as stored, for the same reason it is stored at all:
         // nothing is coming back to announce it. Whoever keeps one of these
         // settings decoded is watching this topic, so leaving it out is the
         // surface that made the change being the one place it does not reach.
-        self.config_changed(Change::One(key.to_owned()));
+        self.config_changed(Change::One(key));
 
         self.send(
             Message::UpdatingConfig,
             api::SetConfigRequest {
-                key: key.to_owned(),
+                key,
                 payload,
                 scope,
             },
+        );
+    }
+
+    /// Forget one application-level setting.
+    ///
+    /// The three jobs a mutator has, like every other: applied here, announced
+    /// on the same topic a write is, and then sent. A removal that only *sent*
+    /// would leave the browser that asked for it holding the one copy of a
+    /// setting that no longer exists anywhere.
+    pub(crate) fn remove_config(&self, key: ConfigKey, scope: api::ConfigScope) {
+        let stored = match scope {
+            api::ConfigScope::Global => self.configs(),
+            api::ConfigScope::Session => self.session_configs(),
+        };
+
+        if stored.borrow_mut().remove(&key).is_some() {
+            self.config_changed(Change::One(key));
+        }
+
+        self.send(
+            Message::UpdatingConfig,
+            api::RemoveConfigRequest { key, scope },
         );
     }
 
@@ -3075,12 +3100,12 @@ impl Global {
     }
 
     #[inline]
-    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<String, String>> {
+    pub(crate) fn configs(&self) -> &RefCell<BTreeMap<ConfigKey, String>> {
         &self.state.configs
     }
 
     #[inline]
-    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<String, String>> {
+    pub(crate) fn session_configs(&self) -> &RefCell<BTreeMap<ConfigKey, String>> {
         &self.state.session_configs
     }
 

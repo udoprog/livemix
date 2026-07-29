@@ -16,7 +16,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConfigScope, Insertion};
+use crate::{ConfigField, ConfigKey, ConfigScope, Insertion};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the default tap rather than to a half-read setting.
@@ -230,7 +230,7 @@ impl Default for SoloConfig {
 
 impl SoloConfig {
     /// The configuration key these settings are stored under.
-    pub const KEY: &'static str = "solo";
+    pub const KEY: ConfigKey = ConfigField::Solo.key();
 
     /// How soloing listens belongs to the machine: the monitor is a physical
     /// output that one person is wearing, so two sessions cannot each have their

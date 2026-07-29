@@ -36,6 +36,14 @@ struct Args {
     /// Remove the desktop entry and icon installed by `--install`, then exit.
     #[clap(long)]
     uninstall: bool,
+    /// Print everything one session is set to, then exit.
+    ///
+    /// What a session holds is spread over two tables and, since the workspace
+    /// became a row per window and a row per dock, over as many rows as it has
+    /// things on screen. This is those rows, in key order, without livemix
+    /// having to be running: `--dump-session 0` for the default session.
+    #[clap(long, value_name = "SESSION")]
+    dump_session: Option<u64>,
 }
 
 /// The runtime is built here rather than by `#[tokio::main]` because shutting
@@ -101,14 +109,6 @@ fn install(install: bool) -> Result<()> {
 }
 
 async fn run(args: Args) -> Result<()> {
-    let bind = &args.bind;
-
-    let listener = TcpListener::bind(bind)
-        .await
-        .with_context(|| anyhow!("Binding {bind}"))?;
-
-    let url = web_url(listener.local_addr().context("Resolving bound address")?);
-
     let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")
         .ok_or_else(|| anyhow!("Failed to determine configuration directory"))?;
 
@@ -116,6 +116,21 @@ async fn run(args: Args) -> Result<()> {
         Some(db) => db.clone(),
         None => dirs.config_dir().join("livemix.db"),
     };
+
+    // Before the socket is bound: this reads and prints, and a port taken by
+    // the copy of livemix that is already running is no reason not to be able
+    // to look at what it is set to.
+    if let Some(session_id) = args.dump_session {
+        return dump_session(&db, api::SessionId::new(session_id)).await;
+    }
+
+    let bind = &args.bind;
+
+    let listener = TcpListener::bind(bind)
+        .await
+        .with_context(|| anyhow!("Binding {bind}"))?;
+
+    let url = web_url(listener.local_addr().context("Resolving bound address")?);
 
     let mut app = Application::new(listener).with_config_path(&db);
 
@@ -158,6 +173,27 @@ async fn run(args: Args) -> Result<()> {
 /// the arguments cannot be written into an entry at all, in which case autostart
 /// is not offered: silently starting a *different* mixer is worse than not
 /// offering to start one.
+/// Print what one session is set to, one setting per line.
+///
+/// Read straight out of the database rather than asked of a running livemix,
+/// which is what makes it answerable when there is not one — and what makes it
+/// the raw rows rather than the model built from them.
+///
+/// Each value is printed as the type it is stored as. Nothing here flattens an
+/// integer into text: `ConfigValue` is dynamic the whole way down, and a reader
+/// working out what to send back needs to know which it is looking at.
+async fn dump_session(path: &PathBuf, session_id: api::SessionId) -> Result<()> {
+    let settings = livemix::session_settings(path, session_id)
+        .await
+        .with_context(|| anyhow!("Reading {}", path.display()))?;
+
+    for (key, value) in settings {
+        println!("{key} = {value:?}");
+    }
+
+    Ok(())
+}
+
 fn autostart_args(args: &Args) -> Option<Vec<String>> {
     let mut out = vec![String::from("--bind"), args.bind.clone()];
 

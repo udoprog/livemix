@@ -80,3 +80,24 @@
         }
     }
 }
+
+// A heading over one set of raw settings, saying who a change to what is under
+// it would reach. Two of them on the page — the machine's, then this session's
+// — because that is the one thing somebody editing a stored payload by hand has
+// to know and cannot read off the key.
+.raw-scope {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xs;
+    margin-top: $padding-lg;
+
+    &:first-of-type {
+        margin-top: 0;
+    }
+
+    h3 {
+        color: $heading-color;
+        font-size: $font-size-sm;
+        font-weight: bold;
+    }
+}

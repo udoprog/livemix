@@ -40,7 +40,7 @@ use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
-use crate::ui::{Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, WindowId};
+use crate::ui::{Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, WindowKind};
 use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";
@@ -147,15 +147,15 @@ impl StripTarget {
     /// that port's — the same window its strip in the inputs column opens, since
     /// it is the same port.
     #[inline]
-    fn routes(self) -> Option<WindowId> {
+    fn routes(self) -> Option<WindowKind> {
         match self {
             StripTarget::Port(direction, id) => {
-                Some(WindowId::Graph(GraphFilter::port(direction, id)))
+                Some(WindowKind::Graph(GraphFilter::port(direction, id)))
             }
             StripTarget::Send(_, port) => {
-                Some(WindowId::Graph(GraphFilter::port(Direction::Input, port)))
+                Some(WindowKind::Graph(GraphFilter::port(Direction::Input, port)))
             }
-            StripTarget::Bus(id) => Some(WindowId::Routing(RoutingFilter::bus(id))),
+            StripTarget::Bus(id) => Some(WindowKind::Routing(RoutingFilter::bus(id))),
             StripTarget::Dca(_) => None,
         }
     }

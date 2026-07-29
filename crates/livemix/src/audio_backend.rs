@@ -1202,18 +1202,20 @@ impl Bridge {
                 // The wanted quantum is the one application setting the graph
                 // cares about. Enforcement is re-evaluated rather than applied:
                 // the setting may just as well have been switched off.
-                ClientEvent::ConfigChanged(key) if key.as_str() == api::GraphConfig::KEY => {
+                ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
                 }
                 // Where a soloed strip is tapped, what happens to everything
                 // else, and how loud the cue is. Read on the control plane so
                 // the process path finds it already decided, exactly as it finds
                 // every fader already polled.
-                ClientEvent::ConfigChanged(key) if key.as_str() == api::SoloConfig::KEY => {
+                ClientEvent::ConfigChanged(key) if key == api::SoloConfig::KEY => {
                     // Acted on after the loop, with everything else this pass
                     // brought in; see the end of this method.
                 }
-                ClientEvent::ConfigChanged(_) => { /* not interested */ }
+                ClientEvent::ConfigChanged(_)
+                | ClientEvent::ConfigRemoved(_)
+                | ClientEvent::SessionSettingRemoved(..) => { /* not interested */ }
                 ClientEvent::ForceQuantum(quantum) => {
                     if !stream.force_graph_quantum(quantum)? {
                         tracing::warn!(

@@ -4,7 +4,7 @@
 //! This is the whole of the surface below the status bar. There is no router
 //! and no page beneath it: everything livemix shows is a window here, which is
 //! why what an address used to name a window's own identity names instead —
-//! [`WindowId::Routing`] carries its filter, so two of them can be open on
+//! [`WindowKind::Routing`] carries its filter, so two of them can be open on
 //! different parts of the graph at once, and both are remembered.
 //!
 //! [`WindowManager`] hosts a set of panels that live *docked* in one of three
@@ -62,7 +62,7 @@ use crate::ui::ContextMenu;
 /// path, and why two of them can be open on different parts of the graph at
 /// once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum WindowId {
+pub(crate) enum WindowKind {
     /// One mixing surface. There may be several, each a saved arrangement of
     /// the same mixer, so which one is part of the window's identity.
     Mix(MixViewId),
@@ -114,7 +114,7 @@ pub(crate) enum WindowId {
     /// What one session *is*: its name, the colours the picker draws it in, who
     /// is in it, and the button that unmakes it.
     ///
-    /// Aimed rather than identified, exactly like [`WindowId::Config`] and for
+    /// Aimed rather than identified, exactly like [`WindowKind::Config`] and for
     /// the same reason: the session it is showing is something it is handed by
     /// a press, and two of them would be two answers to which session is being
     /// named.
@@ -264,6 +264,25 @@ impl DockSide {
         }
     }
 
+    /// What this dock is called in the key its width is stored under, and the
+    /// same answer read back. `None` for the centre, for the reason
+    /// [`Self::width_index`] answers `None`: it has no width of its own to key.
+    fn field(self) -> Option<api::ConfigField> {
+        match self {
+            DockSide::Left => Some(api::ConfigField::Left),
+            DockSide::Center => None,
+            DockSide::Right => Some(api::ConfigField::Right),
+        }
+    }
+
+    fn from_field(field: api::ConfigField) -> Option<Self> {
+        match field {
+            api::ConfigField::Left => Some(DockSide::Left),
+            api::ConfigField::Right => Some(DockSide::Right),
+            _ => None,
+        }
+    }
+
     /// Whether a drag at this point over the workspace is asking to be docked
     /// here, given how far in from this dock's edges the drop region reaches.
     ///
@@ -307,7 +326,9 @@ impl DockSide {
     }
 }
 
-const LAYOUT_KEY: &str = "layout";
+/// What the workspace itself is stored under. Each window is a key of its own
+/// beside this one; see [`api::window_key`].
+const LAYOUT_KEY: api::ConfigKey = api::ConfigField::Layout.key();
 
 /// Where the windows are is the clearest thing a session owns: joining one is
 /// meant to put the surface back the way that session left it.
@@ -330,7 +351,18 @@ const LAYOUT_SCOPE: api::ConfigScope = api::ConfigScope::Session;
 /// multi-word field renames. Read as-is, an older payload has none of them and
 /// each falls back to its default — a surface that came up in the shipped
 /// arrangement while claiming to be the one that was stored.
-const LAYOUT_VERSION: u32 = 5;
+///
+/// Version 6 is the windows leaving this payload for a row each. What is left
+/// here does not overlap with what version 5 held at all, so an older payload is
+/// not merely read incompletely: it describes an arrangement that is no longer
+/// stored in one place. Databases from before it have the row deleted outright;
+/// see `2026-07-29-00-window-rows.sql`.
+const LAYOUT_VERSION: u32 = 6;
+
+/// Bumped when one window's stored row would be read wrongly. It is versioned
+/// separately from the workspace holding it, because the two are separate rows
+/// now and a change to one is not a change to the other.
+const WINDOW_VERSION: u32 = 1;
 
 /// What a press is asking of a window.
 ///
@@ -367,7 +399,7 @@ pub(crate) enum Press {
     /// is nonetheless done *in place*: the old one goes, the new one takes the
     /// box it was occupying, and what the eye sees is one panel that changed
     /// what it is showing.
-    Retarget(WindowId),
+    Retarget(WindowKind),
 }
 
 /// Which of the deliberately-opened windows are open, and how to open one.
@@ -380,7 +412,7 @@ pub(crate) enum Press {
 /// reach it.
 #[derive(Clone, PartialEq)]
 pub(crate) struct OpenWindows {
-    open: Rc<BTreeSet<WindowId>>,
+    open: Rc<BTreeSet<WindowKind>>,
     /// Changes only when an open/close action should be persisted.
     revision: u64,
     /// The strip the edit window was last asked to work on.
@@ -402,7 +434,7 @@ pub(crate) struct OpenWindows {
     /// The window a press just replaced, and what replaced it, so the manager
     /// can hand the new one the box the old one was in. Read once, by the one
     /// thing that acts on it, like `config`.
-    retarget: Option<(WindowId, WindowId)>,
+    retarget: Option<(WindowKind, WindowKind)>,
     /// The window the last press asked to *see*, whether or not that press was
     /// what opened it.
     ///
@@ -410,22 +442,22 @@ pub(crate) struct OpenWindows {
     /// take turns and only the front one is drawn, so a press naming one that is
     /// already open behind another did nothing at all until this said which one
     /// had been asked for.
-    shown: Option<WindowId>,
-    press: Callback<(WindowId, Press)>,
-    set: Callback<Rc<BTreeSet<WindowId>>>,
+    shown: Option<WindowKind>,
+    press: Callback<(WindowKind, Press)>,
+    set: Callback<Rc<BTreeSet<WindowKind>>>,
 }
 
 impl OpenWindows {
     pub(crate) fn new(
-        open: Rc<BTreeSet<WindowId>>,
+        open: Rc<BTreeSet<WindowKind>>,
         revision: u64,
         config: Option<ConfigTarget>,
         session: Option<SessionId>,
         inspect: Option<(GlobalId, u64)>,
-        retarget: Option<(WindowId, WindowId)>,
-        shown: Option<WindowId>,
-        press: Callback<(WindowId, Press)>,
-        set: Callback<Rc<BTreeSet<WindowId>>>,
+        retarget: Option<(WindowKind, WindowKind)>,
+        shown: Option<WindowKind>,
+        press: Callback<(WindowKind, Press)>,
+        set: Callback<Rc<BTreeSet<WindowKind>>>,
     ) -> Self {
         Self {
             open,
@@ -442,19 +474,19 @@ impl OpenWindows {
 
     /// The window the last press asked to see. See [`Self::shown`].
     #[inline]
-    fn asked_for(&self) -> Option<WindowId> {
+    fn asked_for(&self) -> Option<WindowKind> {
         self.shown
     }
 
     /// Make any press on a window, for a caller that already knows which.
     #[inline]
-    fn press(&self, id: WindowId, press: Press) {
+    fn press(&self, id: WindowKind, press: Press) {
         self.press.emit((id, press));
     }
 
     /// Replace one window with another, in its place. See [`Press::Retarget`].
     #[inline]
-    pub(crate) fn retarget(&self, from: WindowId, to: WindowId) {
+    pub(crate) fn retarget(&self, from: WindowKind, to: WindowKind) {
         if from != to {
             self.press.emit((from, Press::Retarget(to)));
         }
@@ -462,45 +494,45 @@ impl OpenWindows {
 
     /// What the last press replaced, for whoever has to move the box.
     #[inline]
-    fn retargeted(&self) -> Option<(WindowId, WindowId)> {
+    fn retargeted(&self) -> Option<(WindowKind, WindowKind)> {
         self.retarget
     }
 
     /// Open a window, or close it if it is already open.
     #[inline]
-    pub(crate) fn toggle_window(&self, id: WindowId) {
+    pub(crate) fn toggle_window(&self, id: WindowKind) {
         self.press.emit((id, Press::Toggle));
     }
 
     /// Open a window, whatever it was doing.
     #[inline]
-    pub(crate) fn show(&self, id: WindowId) {
+    pub(crate) fn show(&self, id: WindowKind) {
         self.press.emit((id, Press::Show));
     }
 
     /// Put a window away. See [`Press::Close`].
     #[inline]
-    pub(crate) fn close(&self, id: WindowId) {
+    pub(crate) fn close(&self, id: WindowKind) {
         self.press.emit((id, Press::Close));
     }
 
     /// Open the window for a host, or close it if it is already open.
     #[inline]
     pub(crate) fn toggle(&self, host: ChainHost) {
-        self.toggle_window(WindowId::Plugins(host));
+        self.toggle_window(WindowKind::Plugins(host));
     }
 
     /// Open the window for a host on one particular effect.
     #[inline]
     pub(crate) fn open_at(&self, host: ChainHost, plugin_id: PluginId) {
         self.press
-            .emit((WindowId::Plugins(host), Press::ShowPlugin(plugin_id)));
+            .emit((WindowKind::Plugins(host), Press::ShowPlugin(plugin_id)));
     }
 
     /// Show the routes through one part of the graph.
     #[inline]
     pub(crate) fn show_routing(&self, filter: RoutingFilter) {
-        self.show(WindowId::Routing(filter));
+        self.show(WindowKind::Routing(filter));
     }
 
     /// Aim the edit window at one strip, opening it if it is not up.
@@ -511,7 +543,7 @@ impl OpenWindows {
     #[inline]
     pub(crate) fn edit(&self, target: ConfigTarget) {
         self.press
-            .emit((WindowId::Config, Press::ShowConfig(target)));
+            .emit((WindowKind::Config, Press::ShowConfig(target)));
     }
 
     /// The strip the edit window was last asked to work on.
@@ -527,7 +559,7 @@ impl OpenWindows {
     #[inline]
     pub(crate) fn edit_session(&self, session_id: SessionId) {
         self.press
-            .emit((WindowId::Session, Press::ShowSession(session_id)));
+            .emit((WindowKind::Session, Press::ShowSession(session_id)));
     }
 
     /// The session the session window was last asked to name.
@@ -543,7 +575,7 @@ impl OpenWindows {
     /// button standing for this one.
     #[inline]
     pub(crate) fn inspect(&self, id: GlobalId) {
-        self.press(WindowId::Inspector, Press::Inspect(id));
+        self.press(WindowKind::Inspector, Press::Inspect(id));
     }
 
     /// What the inspector was last asked to show.
@@ -554,16 +586,16 @@ impl OpenWindows {
 
     #[inline]
     pub(crate) fn is_open(&self, host: ChainHost) -> bool {
-        self.open.contains(&WindowId::Plugins(host))
+        self.open.contains(&WindowKind::Plugins(host))
     }
 
     #[inline]
-    pub(crate) fn contains(&self, id: WindowId) -> bool {
+    pub(crate) fn contains(&self, id: WindowKind) -> bool {
         self.open.contains(&id)
     }
 
     /// Make the open windows match a saved layout exactly.
-    fn set_open(&self, open: BTreeSet<WindowId>) {
+    fn set_open(&self, open: BTreeSet<WindowKind>) {
         if *self.open != open {
             self.set.emit(Rc::new(open));
         }
@@ -575,36 +607,33 @@ impl OpenWindows {
     }
 
     #[inline]
-    fn open_windows(&self) -> &BTreeSet<WindowId> {
+    fn open_windows(&self) -> &BTreeSet<WindowKind> {
         &self.open
-    }
-
-    #[inline]
-    fn iter(&self) -> impl Iterator<Item = WindowId> + '_ {
-        self.open.iter().copied()
     }
 }
 
-impl WindowId {
+impl WindowKind {
     /// Where a window starts life, and the box it is given the first time it is
     /// popped out. A settings page is paragraphs of explanation where an
     /// analyzer is a graph, so one size for all of them is wrong for at least
     /// one of them.
     fn default_ui(self) -> WinUi {
         let (width, height) = match self {
-            WindowId::Settings => (768.0, 672.0),
-            WindowId::Config => (520.0, 640.0),
-            WindowId::Session => (480.0, 560.0),
-            WindowId::Dsp => (480.0, 640.0),
-            WindowId::Mix(_) => (1024.0, 720.0),
-            WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => (1024.0, 640.0),
+            WindowKind::Settings => (768.0, 672.0),
+            WindowKind::Config => (520.0, 640.0),
+            WindowKind::Session => (480.0, 560.0),
+            WindowKind::Dsp => (480.0, 640.0),
+            WindowKind::Mix(_) => (1024.0, 720.0),
+            WindowKind::Routing(_) | WindowKind::Graph(_) | WindowKind::Sidechains => {
+                (1024.0, 640.0)
+            }
             // Wide enough for a rule and the ports it matches without either
             // wrapping: a rule is read as one line, and so is a match.
-            WindowId::Rules(_) => (640.0, 640.0),
+            WindowKind::Rules(_) => (640.0, 640.0),
             // Taller than it is wide: it is a list read down, and a property
             // value is a line of text that would rather wrap than be cut.
-            WindowId::Inspector => (560.0, 720.0),
-            WindowId::Rta | WindowId::Plugins(_) => (672.0, 608.0),
+            WindowKind::Inspector => (560.0, 720.0),
+            WindowKind::Rta | WindowKind::Plugins(_) => (672.0, 608.0),
         };
 
         WinUi {
@@ -631,16 +660,16 @@ impl WindowId {
     /// reconciled against each other.
     fn key(self) -> String {
         match self {
-            WindowId::Mix(view) => format!("mix:{view}"),
-            WindowId::Rta => "rta".to_owned(),
-            WindowId::Sidechains => "sidechains".to_owned(),
-            WindowId::Settings => "settings".to_owned(),
-            WindowId::Config => "config".to_owned(),
-            WindowId::Session => "session".to_owned(),
-            WindowId::Rules(rules) => format!("rules:{}", rules.port),
-            WindowId::Inspector => "inspector".to_owned(),
-            WindowId::Dsp => "dsp".to_owned(),
-            WindowId::Graph(graph) => format!(
+            WindowKind::Mix(view) => format!("mix:{view}"),
+            WindowKind::Rta => "rta".to_owned(),
+            WindowKind::Sidechains => "sidechains".to_owned(),
+            WindowKind::Settings => "settings".to_owned(),
+            WindowKind::Config => "config".to_owned(),
+            WindowKind::Session => "session".to_owned(),
+            WindowKind::Rules(rules) => format!("rules:{}", rules.port),
+            WindowKind::Inspector => "inspector".to_owned(),
+            WindowKind::Dsp => "dsp".to_owned(),
+            WindowKind::Graph(graph) => format!(
                 "graph:{}:{}",
                 match graph.direction {
                     Direction::Input => "in",
@@ -648,7 +677,7 @@ impl WindowId {
                 },
                 graph.port,
             ),
-            WindowId::Routing(filter) => format!(
+            WindowKind::Routing(filter) => format!(
                 "routing:{}:{}:{}",
                 filter.from,
                 filter.to,
@@ -657,8 +686,8 @@ impl WindowId {
                     None => String::new(),
                 },
             ),
-            WindowId::Plugins(ChainHost::Port { id }) => format!("plugins:port:{id}"),
-            WindowId::Plugins(ChainHost::Bus { id }) => format!("plugins:bus:{id}"),
+            WindowKind::Plugins(ChainHost::Port { id }) => format!("plugins:port:{id}"),
+            WindowKind::Plugins(ChainHost::Bus { id }) => format!("plugins:bus:{id}"),
         }
     }
 
@@ -668,14 +697,14 @@ impl WindowId {
     /// shows all of what it is about, or because it has nothing to filter.
     fn unfiltered(self) -> Option<Self> {
         match self {
-            WindowId::Routing(filter) if filter != RoutingFilter::default() => {
-                Some(WindowId::Routing(RoutingFilter::default()))
+            WindowKind::Routing(filter) if filter != RoutingFilter::default() => {
+                Some(WindowKind::Routing(RoutingFilter::default()))
             }
-            WindowId::Rules(rules) if !rules.port.is_empty() => {
-                Some(WindowId::Rules(RulesFilter::default()))
+            WindowKind::Rules(rules) if !rules.port.is_empty() => {
+                Some(WindowKind::Rules(RulesFilter::default()))
             }
-            WindowId::Graph(graph) if !graph.port.is_empty() => {
-                Some(WindowId::Graph(GraphFilter::side(graph.direction)))
+            WindowKind::Graph(graph) if !graph.port.is_empty() => {
+                Some(WindowKind::Graph(GraphFilter::side(graph.direction)))
             }
             _ => None,
         }
@@ -696,9 +725,10 @@ impl WindowId {
     /// a position it was dropped at with nothing to dock it against.
     fn default_dock(self) -> DockSide {
         match self {
-            WindowId::Mix(_) | WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => {
-                DockSide::Center
-            }
+            WindowKind::Mix(_)
+            | WindowKind::Routing(_)
+            | WindowKind::Graph(_)
+            | WindowKind::Sidechains => DockSide::Center,
             _ => DockSide::Right,
         }
     }
@@ -711,20 +741,20 @@ impl WindowId {
     /// `None`: it is the surface, and in the centre it takes the room.
     fn dock_height_hint(self) -> Option<f64> {
         match self {
-            WindowId::Mix(_) => None,
-            WindowId::Settings => Some(560.0),
-            WindowId::Config => Some(560.0),
-            WindowId::Session => Some(440.0),
-            WindowId::Rules(_) => Some(560.0),
-            WindowId::Inspector => Some(560.0),
+            WindowKind::Mix(_) => None,
+            WindowKind::Settings => Some(560.0),
+            WindowKind::Config => Some(560.0),
+            WindowKind::Session => Some(440.0),
+            WindowKind::Rules(_) => Some(560.0),
+            WindowKind::Inspector => Some(560.0),
             // Tall enough for the headroom bar, the cycle times and the
             // counters at once: it is read as one reading, and a panel that
             // showed two thirds of it would be scrolled every time it is
             // glanced at.
-            WindowId::Dsp => Some(560.0),
-            WindowId::Rta => Some(440.0),
-            WindowId::Plugins(_) => Some(520.0),
-            WindowId::Routing(_) | WindowId::Graph(_) | WindowId::Sidechains => Some(560.0),
+            WindowKind::Dsp => Some(560.0),
+            WindowKind::Rta => Some(440.0),
+            WindowKind::Plugins(_) => Some(520.0),
+            WindowKind::Routing(_) | WindowKind::Graph(_) | WindowKind::Sidechains => Some(560.0),
         }
     }
 
@@ -735,29 +765,29 @@ impl WindowId {
     /// appears cannot come to wear different pictures.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            WindowId::Mix(_) => "adjustments-vertical",
-            WindowId::Rta => "chart-bar",
-            WindowId::Config => "adjustments-vertical",
+            WindowKind::Mix(_) => "adjustments-vertical",
+            WindowKind::Rta => "chart-bar",
+            WindowKind::Config => "adjustments-vertical",
             // The same chip the status bar's indicator wears, which is the
             // button that opens this.
-            WindowId::Dsp => "cpu-chip",
+            WindowKind::Dsp => "cpu-chip",
             // A session is a name and a pair of colours before it is anything
             // else, which is what an identity card says.
-            WindowId::Session => "identification",
+            WindowKind::Session => "identification",
             // A rule is what makes the connection, which is what the cells it
             // holds in the patchbay wear too.
-            WindowId::Rules(_) => "bolt",
+            WindowKind::Rules(_) => "bolt",
             // What this is *for* is reading a graph object's properties, and a
             // list is what it draws.
-            WindowId::Inspector => "list-bullet",
-            WindowId::Plugins(_) => "puzzle-piece",
-            WindowId::Routing(_) => "arrows-right-left",
-            WindowId::Sidechains => "arrow-turn-down-right",
-            WindowId::Graph(graph) => match graph.direction {
+            WindowKind::Inspector => "list-bullet",
+            WindowKind::Plugins(_) => "puzzle-piece",
+            WindowKind::Routing(_) => "arrows-right-left",
+            WindowKind::Sidechains => "arrow-turn-down-right",
+            WindowKind::Graph(graph) => match graph.direction {
                 Direction::Input => "arrow-right-end-on-rectangle",
                 Direction::Output => "arrow-right-start-on-rectangle",
             },
-            WindowId::Settings => "cog-6-tooth",
+            WindowKind::Settings => "cog-6-tooth",
         }
     }
 
@@ -780,17 +810,17 @@ impl WindowId {
     /// to say and now nothing else does.
     fn title(self, global: &Global, l10n: &L10n) -> String {
         match self {
-            WindowId::Mix(_) => l10n.text("window-mix"),
-            WindowId::Rta => l10n.text("window-rta"),
-            WindowId::Sidechains => l10n.text("window-sidechains"),
-            WindowId::Settings => l10n.text("window-settings"),
-            WindowId::Config => l10n.text("window-config"),
-            WindowId::Dsp => l10n.text("window-dsp"),
-            WindowId::Session => l10n.text("window-session"),
-            WindowId::Inspector => l10n.text("window-inspector"),
+            WindowKind::Mix(_) => l10n.text("window-mix"),
+            WindowKind::Rta => l10n.text("window-rta"),
+            WindowKind::Sidechains => l10n.text("window-sidechains"),
+            WindowKind::Settings => l10n.text("window-settings"),
+            WindowKind::Config => l10n.text("window-config"),
+            WindowKind::Dsp => l10n.text("window-dsp"),
+            WindowKind::Session => l10n.text("window-session"),
+            WindowKind::Inspector => l10n.text("window-inspector"),
             // Named after the port it is showing, the way the links window is:
             // that is what tells two of them apart.
-            WindowId::Rules(rules) => {
+            WindowKind::Rules(rules) => {
                 if rules.port.is_empty() {
                     return l10n.text("window-rules");
                 }
@@ -806,7 +836,7 @@ impl WindowId {
             }
             // Named after the port when it is showing one, the same way a
             // routing window is: that is what tells two of them apart.
-            WindowId::Graph(graph) => {
+            WindowKind::Graph(graph) => {
                 let side = match graph.direction {
                     Direction::Input => "window-graph-inputs",
                     Direction::Output => "window-graph-outputs",
@@ -827,7 +857,7 @@ impl WindowId {
                     &args([("side", l10n.text(side).as_str()), ("name", name)]),
                 )
             }
-            WindowId::Routing(filter) => {
+            WindowKind::Routing(filter) => {
                 if let Some(bus_id) = filter.bus {
                     let buses = global.buses().borrow();
                     let name = buses.get(&bus_id).map(|b| b.name.as_str()).unwrap_or("?");
@@ -854,7 +884,7 @@ impl WindowId {
                     &args([("direction", direction.port_name()), ("name", name)]),
                 )
             }
-            WindowId::Plugins(ChainHost::Port { id }) => {
+            WindowKind::Plugins(ChainHost::Port { id }) => {
                 let ports = global.ports().borrow();
                 let direction = ports.get(&id).map(|p| p.direction.long()).unwrap_or("?");
                 let name = ports.get(&id).map(|p| p.name.as_str()).unwrap_or("?");
@@ -864,7 +894,7 @@ impl WindowId {
                     &args([("direction", direction), ("name", name)]),
                 )
             }
-            WindowId::Plugins(ChainHost::Bus { id }) => {
+            WindowKind::Plugins(ChainHost::Bus { id }) => {
                 let buses = global.buses().borrow();
                 let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
 
@@ -944,6 +974,30 @@ struct WinUi {
     /// nothing, which is how these windows come up anyway.
     toggled: BTreeSet<GlobalId>,
     expanded: Option<GlobalId>,
+    /// Which settings page is showing, for the window that has pages.
+    ///
+    /// These next few used to be fields of the *layout*, on the grounds that
+    /// there is one of each of those windows so there is one answer. That is
+    /// still true, but it is no longer a fact about identity — a window is
+    /// identified by a number now and "there is one settings window" is a rule
+    /// the manager keeps by looking (see [`WindowManager::find`]). So what a
+    /// window is aimed at belongs to the window, like everything else about it,
+    /// and changing it writes that window's row rather than the arrangement of
+    /// all of them.
+    settings_tab: SettingsTab,
+    /// The strip the edit window is aimed at.
+    config_target: Option<ConfigTarget>,
+    /// The session the session window is naming.
+    session_target: Option<SessionId>,
+    /// The detector whose keying the sidechain window is showing beneath its
+    /// grid.
+    sidechain_target: Option<(ChainHost, PluginId)>,
+    /// What stretch of its history the DSP chart is showing, and how much of it
+    /// at a time.
+    dsp_view: DspView,
+    /// How the analyzer's bars rise and fall.
+    rta_attack: Attack,
+    rta_release: Release,
 }
 
 impl Default for WinUi {
@@ -965,58 +1019,89 @@ impl Default for WinUi {
             section: None,
             toggled: BTreeSet::new(),
             expanded: None,
+            settings_tab: SettingsTab::default(),
+            config_target: None,
+            session_target: None,
+            sidechain_target: None,
+            dsp_view: DspView::default(),
+            rta_attack: Attack::default(),
+            rta_release: Release::default(),
         }
     }
 }
 
-/// JSON envelope stored under the database's `layout` config key.
+/// One window of the workspace: what it shows, and everything about how it is
+/// shown.
 ///
-/// Kebab-case, like every key livemix stores and every enum already spelled that
-/// way here. Declared on the type rather than field by field so that a field
-/// added later is spelled the same as the ones beside it without anybody having
-/// to remember.
+/// What a window *is* used to be its identity — the manager was a map keyed by
+/// `WindowKind` — which meant the identity of every window changed shape
+/// whenever a new kind was added, two windows could never show the same thing,
+/// and "there is one settings window" was true by construction rather than by
+/// intent. A window is a number now, and what it shows is something it carries.
+#[derive(Debug, Clone, PartialEq)]
+struct Window {
+    /// What this window shows.
+    kind: WindowKind,
+    /// Where it is and what it is aimed at.
+    ui: WinUi,
+    /// Whether it is on the workspace at all.
+    ///
+    /// A closed window keeps its record, so reopening one puts it back exactly
+    /// where it was left rather than positioning it afresh. That is the whole
+    /// reason this is a flag rather than the record simply being gone — and it
+    /// is why [`WindowManager::prune`] exists, since a record whose subject has
+    /// been removed is one nothing will ever open again.
+    open: bool,
+}
+
+impl Window {
+    /// A new window showing `kind`, placed where that kind asks to be placed,
+    /// and **closed**.
+    ///
+    /// Closed because most of what makes a window is not a press: the settings
+    /// page, the analyzer's ballistics and the DSP chart's zoom all arrive as
+    /// values to record, and each has to find the window that holds it or make
+    /// one. A window conjured *open* by one of those is a panel appearing
+    /// because something was remembered about it. Opening is [`Press`], and it
+    /// is what says so.
+    fn new(kind: WindowKind) -> Self {
+        Self {
+            ui: kind.default_ui(),
+            kind,
+            open: false,
+        }
+    }
+
+    /// The same, on the workspace.
+    fn opened(kind: WindowKind) -> Self {
+        Self {
+            open: true,
+            ..Self::new(kind)
+        }
+    }
+}
+
+/// That this session has been arranged at all.
+///
+/// Nothing else. The windows are a `window[0x…]` row each and the dock widths a
+/// `dock.left` / `dock.right` row each, so what is left here is a fact with no
+/// value attached: no row means a session nobody has touched, which comes up
+/// showing what livemix ships, and a row with nothing beside it means a
+/// workspace somebody emptied. Those are different, and both have to be
+/// storable — which is the whole of why this row still exists.
+///
+/// It is written once, and only ever again on a version bump. That is the point
+/// of it holding nothing that moves: everything that a hand can drag lives in a
+/// row of its own, so the row that says "arranged" is not rewritten by the
+/// dragging.
+///
+/// Kebab-case, like every key livemix stores. Declared on the type rather than
+/// field by field so that a field added later is spelled like the ones beside
+/// it without anybody having to remember.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct StoredLayout {
     version: u32,
-    #[serde(default)]
-    rta_attack: Attack,
-    #[serde(default)]
-    rta_release: Release,
-    /// What stretch of its history the DSP chart is showing, and how much of it
-    /// at a time. Here for the same reason the analyzer's ballistics are: it is
-    /// how a panel has been set up to be read, and two people in one session
-    /// looking into the same stumble should be looking at the same minute of it.
-    #[serde(default)]
-    dsp_view: DspView,
-    /// Each side dock's share of the viewport, as a percentage. Independent of
-    /// each other: the centre is what they leave over, so neither side is ever
-    /// defined in terms of the other.
-    #[serde(default = "default_dock_percent")]
-    left_dock_percent: f64,
-    #[serde(default = "default_dock_percent")]
-    right_dock_percent: f64,
-    /// The settings page on show. Here rather than in the settings window
-    /// itself because a session is meant to put the surface back exactly as it
-    /// was left, and because two clients in one session should be reading the
-    /// same page as each other.
-    #[serde(default)]
-    settings_tab: SettingsTab,
-    /// The strip the edit window is aimed at. A layout-level field rather than
-    /// one on the window, because there is one edit window — the same reason
-    /// `settings_tab` is here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    config_target: Option<StoredConfigTarget>,
-    /// The session the session window is naming. Beside `config_target` for the
-    /// same reason it is here: one window, so one field, and a session puts back
-    /// what it was showing. A plain identifier, since a session is named by one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    session_target: Option<String>,
-    /// The sidechain link the keying window is showing the settings of. Beside
-    /// the other two for the same reason: there is one of that window as well.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sidechain_target: Option<StoredSidechainTarget>,
-    windows: Vec<StoredWindow>,
 }
 
 /// The edit window's aim, as stored.
@@ -1173,12 +1258,25 @@ impl StoredFilter {
     }
 }
 
+/// One window, as stored under its own `window[0x…]` key.
+///
+/// This was an entry in a list inside the layout. It is a row of its own now,
+/// which is the whole point of the change: what a window is, where it is and
+/// what it is aimed at all move together, and moving one window is one write and
+/// one announcement rather than a restatement of the workspace.
+///
+/// It carries no identifier of its own — the key it is stored under is the
+/// identifier, so a payload cannot disagree with the row holding it.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct StoredWindow {
+    version: u32,
     kind: StoredWindowKind,
+    /// Which mixer a mix window is showing. Not an identity any more — the
+    /// window's key is — but still what it shows, so it is stored like the
+    /// filters below it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
+    view: Option<String>,
     /// Which part of the graph a routing window is showing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     filter: Option<StoredFilter>,
@@ -1227,6 +1325,23 @@ struct StoredWindow {
     toggled: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expanded: Option<u32>,
+    /// What the window is aimed at. Each of these belonged to the layout while
+    /// "there is one of that window" was a fact about identity; see
+    /// [`WinUi::settings_tab`].
+    #[serde(default)]
+    settings_tab: SettingsTab,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    config_target: Option<StoredConfigTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidechain_target: Option<StoredSidechainTarget>,
+    #[serde(default)]
+    dsp_view: DspView,
+    #[serde(default)]
+    rta_attack: Attack,
+    #[serde(default)]
+    rta_release: Release,
 }
 
 /// An equalizer's section, as stored.
@@ -1265,24 +1380,27 @@ impl StoredSection {
 }
 
 impl StoredWindow {
-    fn from_ui(id: WindowId, ui: WinUi, open: bool) -> Self {
+    fn from_window(window: &Window) -> Self {
+        let Window { kind, ui, open } = window;
+        let (ui, open) = (ui.clone(), *open);
+
         let mut filter = None;
         let mut port = None;
 
-        let (kind, id) = match id {
-            WindowId::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
-            WindowId::Rta => (StoredWindowKind::Rta, None),
-            WindowId::Sidechains => (StoredWindowKind::Sidechains, None),
-            WindowId::Settings => (StoredWindowKind::Settings, None),
-            WindowId::Config => (StoredWindowKind::Config, None),
-            WindowId::Dsp => (StoredWindowKind::Dsp, None),
-            WindowId::Session => (StoredWindowKind::Session, None),
-            WindowId::Inspector => (StoredWindowKind::Inspector, None),
-            WindowId::Rules(rules) => {
+        let (kind, view) = match *kind {
+            WindowKind::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
+            WindowKind::Rta => (StoredWindowKind::Rta, None),
+            WindowKind::Sidechains => (StoredWindowKind::Sidechains, None),
+            WindowKind::Settings => (StoredWindowKind::Settings, None),
+            WindowKind::Config => (StoredWindowKind::Config, None),
+            WindowKind::Dsp => (StoredWindowKind::Dsp, None),
+            WindowKind::Session => (StoredWindowKind::Session, None),
+            WindowKind::Inspector => (StoredWindowKind::Inspector, None),
+            WindowKind::Rules(rules) => {
                 port = (!rules.port.is_empty()).then(|| rules.port.to_string());
                 (StoredWindowKind::Rules, None)
             }
-            WindowId::Graph(graph) => {
+            WindowKind::Graph(graph) => {
                 port = (!graph.port.is_empty()).then(|| graph.port.to_string());
 
                 match graph.direction {
@@ -1290,21 +1408,22 @@ impl StoredWindow {
                     Direction::Output => (StoredWindowKind::GraphOutputs, None),
                 }
             }
-            WindowId::Routing(routing) => {
+            WindowKind::Routing(routing) => {
                 filter = Some(StoredFilter::from_filter(routing));
                 (StoredWindowKind::Routing, None)
             }
-            WindowId::Plugins(ChainHost::Port { id }) => {
+            WindowKind::Plugins(ChainHost::Port { id }) => {
                 (StoredWindowKind::PortPlugins, Some(id.to_string()))
             }
-            WindowId::Plugins(ChainHost::Bus { id }) => {
+            WindowKind::Plugins(ChainHost::Bus { id }) => {
                 (StoredWindowKind::BusPlugins, Some(id.to_string()))
             }
         };
 
         Self {
+            version: WINDOW_VERSION,
             kind,
-            id,
+            view,
             filter,
             port,
             open,
@@ -1324,59 +1443,70 @@ impl StoredWindow {
             section: ui.section.map(StoredSection::from_section),
             toggled: ui.toggled.iter().map(|id| id.get()).collect(),
             expanded: ui.expanded.map(|id| id.get()),
+            settings_tab: ui.settings_tab,
+            config_target: ui.config_target.map(StoredConfigTarget::from_target),
+            session_target: ui.session_target.map(|id| id.to_string()),
+            sidechain_target: ui.sidechain_target.map(StoredSidechainTarget::from_target),
+            dsp_view: ui.dsp_view,
+            rta_attack: ui.rta_attack,
+            rta_release: ui.rta_release,
         }
     }
 
-    fn into_ui(self) -> Option<(WindowId, WinUi, bool)> {
+    fn into_window(self) -> Option<Window> {
+        if self.version != WINDOW_VERSION {
+            return None;
+        }
+
         let open = self.open;
         let id = match self.kind {
             // A stored mixer whose number does not parse is the default one,
             // which always exists, rather than a window that fails the load.
-            StoredWindowKind::Mix => WindowId::Mix(
-                self.id
+            StoredWindowKind::Mix => WindowKind::Mix(
+                self.view
                     .as_deref()
                     .and_then(|id| id.parse().ok())
                     .unwrap_or(FIRST_VIEW),
             ),
-            StoredWindowKind::Rta => WindowId::Rta,
-            StoredWindowKind::Sidechains => WindowId::Sidechains,
-            StoredWindowKind::Settings => WindowId::Settings,
-            StoredWindowKind::Config => WindowId::Config,
-            StoredWindowKind::Dsp => WindowId::Dsp,
-            StoredWindowKind::Session => WindowId::Session,
-            StoredWindowKind::Inspector => WindowId::Inspector,
-            StoredWindowKind::Rules => WindowId::Rules(RulesFilter {
+            StoredWindowKind::Rta => WindowKind::Rta,
+            StoredWindowKind::Sidechains => WindowKind::Sidechains,
+            StoredWindowKind::Settings => WindowKind::Settings,
+            StoredWindowKind::Config => WindowKind::Config,
+            StoredWindowKind::Dsp => WindowKind::Dsp,
+            StoredWindowKind::Session => WindowKind::Session,
+            StoredWindowKind::Inspector => WindowKind::Inspector,
+            StoredWindowKind::Rules => WindowKind::Rules(RulesFilter {
                 port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
             }),
             // An identifier that no longer parses leaves the window showing the
             // whole side rather than failing the load; see `StoredFilter`.
-            StoredWindowKind::GraphInputs => WindowId::Graph(GraphFilter {
+            StoredWindowKind::GraphInputs => WindowKind::Graph(GraphFilter {
                 direction: Direction::Input,
                 port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
             }),
-            StoredWindowKind::GraphOutputs => WindowId::Graph(GraphFilter {
+            StoredWindowKind::GraphOutputs => WindowKind::Graph(GraphFilter {
                 direction: Direction::Output,
                 port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
             }),
             StoredWindowKind::Routing => {
-                WindowId::Routing(self.filter.unwrap_or_default().into_filter())
+                WindowKind::Routing(self.filter.unwrap_or_default().into_filter())
             }
             StoredWindowKind::PortPlugins => {
-                let id = self.id?.parse().ok()?;
-                WindowId::Plugins(ChainHost::Port { id })
+                let id = self.view?.parse().ok()?;
+                WindowKind::Plugins(ChainHost::Port { id })
             }
             StoredWindowKind::BusPlugins => {
-                let id = self.id?.parse().ok()?;
-                WindowId::Plugins(ChainHost::Bus { id })
+                let id = self.view?.parse().ok()?;
+                WindowKind::Plugins(ChainHost::Bus { id })
             }
         };
 
         let default = id.default_ui();
         let viewport = viewport_size();
 
-        Some((
-            id,
-            contained(
+        Some(Window {
+            kind: id,
+            ui: contained(
                 WinUi {
                     floating: self.floating,
                     dock: self.dock,
@@ -1400,49 +1530,48 @@ impl StoredWindow {
                     section: self.section.map(StoredSection::into_section),
                     toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
                     expanded: self.expanded.map(GlobalId::new),
+                    settings_tab: self.settings_tab,
+                    config_target: self.config_target.and_then(StoredConfigTarget::into_target),
+                    session_target: self.session_target.and_then(|id| id.parse().ok()),
+                    sidechain_target: self
+                        .sidechain_target
+                        .and_then(StoredSidechainTarget::into_target),
+                    dsp_view: self.dsp_view,
+                    rta_attack: self.rta_attack,
+                    rta_release: self.rta_release,
                 },
                 viewport,
             ),
             open,
-        ))
+        })
     }
 }
 
-/// A layout as it is applied. Its default is the surface as it ships, which is
-/// what a session that has never been arranged is showing, and what the reset
-/// button puts back.
+/// The workspace as it is applied: every window it holds, and what belongs to
+/// the room rather than to anything in it.
+///
+/// Assembled from a `layout` row and however many `window[0x…]` rows arrived
+/// with it, rather than decoded from one payload. Its default is the surface as
+/// it ships, which is what a session that has never been arranged shows and what
+/// the reset button puts back.
 #[derive(Debug, PartialEq)]
 struct DecodedLayout {
-    windows: HashMap<WindowId, WinUi>,
-    open: BTreeSet<WindowId>,
-    rta_attack: Attack,
-    rta_release: Release,
-    dsp_view: DspView,
+    windows: HashMap<api::WindowId, Window>,
     /// The share of the viewport each side dock has, indexed by
     /// [`DockSide::width_index`].
     dock_widths: [f64; 2],
-    settings_tab: SettingsTab,
-    config_target: Option<ConfigTarget>,
-    session_target: Option<SessionId>,
-    sidechain_target: Option<(ChainHost, PluginId)>,
 }
 
 impl Default for DecodedLayout {
     fn default() -> Self {
+        // One mixer, which is what a surface nobody has arranged yet should be.
+        // It is a window like any other and can be closed; the status bar is
+        // where another comes from.
+        let mix = Window::opened(WindowKind::Mix(FIRST_VIEW));
+
         Self {
-            windows: HashMap::new(),
-            // One mixer, which is what a surface nobody has arranged yet should
-            // be. It is opened rather than assumed, because it can be closed
-            // like any other window; the status bar is where another comes from.
-            open: BTreeSet::from([WindowId::Mix(FIRST_VIEW)]),
-            rta_attack: Attack::default(),
-            rta_release: Release::default(),
-            dsp_view: DspView::default(),
+            windows: HashMap::from([(api::WindowId::new(1), mix)]),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
-            settings_tab: SettingsTab::default(),
-            config_target: None,
-            session_target: None,
-            sidechain_target: None,
         }
     }
 }
@@ -1462,7 +1591,7 @@ pub(crate) enum DragFrom {
 /// An in-progress titlebar drag.
 #[derive(Debug, Clone, Copy)]
 struct Drag {
-    id: WindowId,
+    id: api::WindowId,
     /// Pointer offset from the window's top-left when the drag began, so the
     /// window tracks the cursor without jumping.
     dx: f64,
@@ -1513,7 +1642,7 @@ impl ResizeEdges {
 /// An in-progress resize, measured from the geometry at pointer-down.
 #[derive(Debug, Clone)]
 struct Resize {
-    id: WindowId,
+    id: api::WindowId,
     edges: ResizeEdges,
     start_x: f64,
     start_y: f64,
@@ -1533,7 +1662,7 @@ struct DockResize {
 /// An in-progress drag of a docked window's bottom edge.
 #[derive(Debug, Clone, Copy)]
 struct DockHeightResize {
-    id: WindowId,
+    id: api::WindowId,
     start_y: f64,
     start_height: f64,
 }
@@ -1553,10 +1682,6 @@ const MIDDLE_BUTTON: i16 = 1;
 /// content sizing means opening a second panel moves the first one's edge, and
 /// the surface beside it, for no reason the person opening it asked for.
 const DEFAULT_DOCK_PERCENT: f64 = 20.0;
-
-fn default_dock_percent() -> f64 {
-    DEFAULT_DOCK_PERCENT
-}
 
 /// How far in from its edge the centre offers itself as a drop, and the floor
 /// under a side dock's own strip. See [`DockSide::contains_pointer`].
@@ -1703,145 +1828,116 @@ fn viewport_size() -> (f64, f64) {
     (1920.0, 1080.0)
 }
 
-fn decode_layout(payload: &str) -> Option<DecodedLayout> {
-    let layout: StoredLayout = serde_json::from_str(payload).ok()?;
+/// Whether this session has been arranged. Nothing else is in the row; see
+/// [`StoredLayout`].
+fn decode_layout(payload: &str) -> bool {
+    serde_json::from_str::<StoredLayout>(payload)
+        .is_ok_and(|layout| layout.version == LAYOUT_VERSION)
+}
 
-    if layout.version != LAYOUT_VERSION {
-        return None;
-    }
-
-    let mut windows = HashMap::new();
-    let mut open = BTreeSet::new();
-
-    for (id, ui, is_open) in layout.windows.into_iter().filter_map(StoredWindow::into_ui) {
-        if is_open {
-            open.insert(id);
-        }
-
-        windows.insert(id, ui);
-    }
-
-    let viewport_width = viewport_size().0;
-    let dock_widths = [
-        (DockSide::Left, layout.left_dock_percent),
-        (DockSide::Right, layout.right_dock_percent),
-    ]
-    .map(|(side, percent)| {
-        let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
-        resized_dock(side, percent, 0.0, viewport_width)
-    });
-
-    Some(DecodedLayout {
-        windows,
-        open,
-        rta_attack: layout.rta_attack,
-        rta_release: layout.rta_release,
-        dsp_view: layout.dsp_view,
-        dock_widths,
-        settings_tab: layout.settings_tab,
-        config_target: layout
-            .config_target
-            .and_then(StoredConfigTarget::into_target),
-        // An identifier that no longer parses leaves the window aimed at
-        // nothing, which it already knows how to say; see `StoredFilter`.
-        session_target: layout
-            .session_target
-            .and_then(|id| id.parse::<SessionId>().ok()),
-        sidechain_target: layout
-            .sidechain_target
-            .and_then(StoredSidechainTarget::into_target),
+fn encode_layout() -> Result<String, serde_json::Error> {
+    serde_json::to_string(&StoredLayout {
+        version: LAYOUT_VERSION,
     })
 }
 
-fn encode_layout(
-    windows: &HashMap<WindowId, WinUi>,
-    open: &BTreeSet<WindowId>,
-    rta_attack: Attack,
-    rta_release: Release,
-    dsp_view: DspView,
-    dock_widths: [f64; 2],
-    settings_tab: SettingsTab,
-    config_target: Option<ConfigTarget>,
-    session_target: Option<SessionId>,
-    sidechain_target: Option<(ChainHost, PluginId)>,
-) -> Result<String, serde_json::Error> {
-    let mut entries = windows
-        .iter()
-        .map(|(&id, ui)| (id, ui.clone()))
-        .collect::<Vec<_>>();
+/// One side dock's share of the viewport, as its own row.
+///
+/// A bare number rather than an envelope around one. It is a single value with
+/// no shape to version — what could change about it is the *meaning* of the
+/// number, and that already discards the whole arrangement through
+/// [`LAYOUT_VERSION`], which is what happened when it stopped being a pixel
+/// count. The `config` tables check `json_valid`, and a number is valid JSON.
+fn encode_dock(percent: f64) -> Result<String, serde_json::Error> {
+    serde_json::to_string(&finite_or(percent, DEFAULT_DOCK_PERCENT))
+}
 
-    // A newly opened window may not have geometry yet. Include it with the
-    // default docked geometry so one press of FX or Settings is enough to save
-    // it.
-    entries.extend(
-        open.iter()
-            .copied()
-            .filter(|id| !windows.contains_key(id))
-            .map(|id| (id, id.default_ui())),
-    );
-    entries.sort_by_key(|(id, _)| *id);
+fn decode_dock(side: DockSide, payload: &str) -> Option<f64> {
+    let percent = serde_json::from_str::<f64>(payload).ok()?;
+    let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
+    Some(resized_dock(side, percent, 0.0, viewport_size().0))
+}
 
-    serde_json::to_string(&StoredLayout {
-        version: LAYOUT_VERSION,
-        rta_attack,
-        rta_release,
-        dsp_view,
-        left_dock_percent: dock_widths[0],
-        right_dock_percent: dock_widths[1],
-        settings_tab,
-        config_target: config_target.map(StoredConfigTarget::from_target),
-        session_target: session_target.map(|id| id.to_string()),
-        sidechain_target: sidechain_target.map(StoredSidechainTarget::from_target),
-        windows: entries
-            .into_iter()
-            .map(|(id, ui)| {
-                // The analyzer and the mixer are the windows whose presence is
-                // not a matter of opening — one follows what is being analyzed
-                // and the other is simply always there — so neither is ever
-                // recorded as open however it was last left.
-                let is_open = !derived_presence(id) && open.contains(&id);
-                StoredWindow::from_ui(id, ui, is_open)
-            })
-            .collect(),
-    })
+/// One window's row.
+fn encode_window(window: &Window) -> Result<String, serde_json::Error> {
+    serde_json::to_string(&StoredWindow::from_window(window))
+}
+
+fn decode_window(payload: &str) -> Option<Window> {
+    serde_json::from_str::<StoredWindow>(payload)
+        .ok()?
+        .into_window()
 }
 
 /// Whether a window is on screen because something else says so, rather than
-/// because it was opened. Such a window's presence is never stored: the layout
-/// would be answering a question that is not its to answer.
+/// because it was opened.
 ///
 /// Only the analyzer, which follows whether anything is being analyzed. The
 /// mixer used to be here too, back when there was exactly one of it and it was
 /// simply always on screen. Now that there are several and any of them can be
-/// closed, which mixers are up is precisely what the layout is for.
-fn derived_presence(id: WindowId) -> bool {
-    matches!(id, WindowId::Rta)
+/// closed, which mixers are up is precisely what the workspace is for.
+///
+/// Such a window's `open` flag is written like any other window's, and simply
+/// not read: what is stored is one window's own row, and a row with a hole in it
+/// where every other row says something would be a shape to explain rather than
+/// a fact to leave alone. [`WindowManager::present_windows`] is where the
+/// question is actually answered.
+fn derived_presence(kind: WindowKind) -> bool {
+    matches!(kind, WindowKind::Rta)
+}
+
+/// Every window there is, by identifier. The manager's own map, and the shape
+/// every helper below works on.
+type Windows = HashMap<api::WindowId, Window>;
+
+/// An identifier for a window that does not exist yet.
+///
+/// Random rather than one past the highest, because a session is looked at from
+/// more than one screen: two browsers opening a window at the same moment would
+/// otherwise pick the same number, and each would take the other's row for its
+/// own. The browser's own generator rather than `rand`, which in a wasm build
+/// means arranging a `getrandom` backend to arrive at the same numbers.
+///
+/// The empty identifier is never handed out, so `0x0` can go on meaning
+/// "nothing" here as it does everywhere else. A collision with a window that
+/// already exists is drawn again — at 64 bits it will not happen, and the loop
+/// is cheaper than reasoning about what would happen if it did.
+fn new_window_id(windows: &Windows) -> api::WindowId {
+    loop {
+        // Two draws: `Math.random` yields a double, whose mantissa is 53 bits.
+        let hi = (js_sys::Math::random() * (1u64 << 32) as f64) as u64;
+        let lo = (js_sys::Math::random() * (1u64 << 32) as f64) as u64;
+        let id = api::WindowId::new((hi << 32) | lo);
+
+        if !id.is_empty() && !windows.contains_key(&id) {
+            return id;
+        }
+    }
 }
 
 /// Put `id` after every known window and compact existing z values so repeated
 /// clicks cannot grow the CSS z-index without bound.
-fn bring_to_front(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> bool {
+fn bring_to_front(windows: &mut Windows, id: api::WindowId) -> bool {
     let before = windows.clone();
-    let selected = windows.remove(&id).unwrap_or_else(|| id.default_ui());
+
+    let Some(mut selected) = windows.remove(&id) else {
+        return false;
+    };
+
     let mut ordered = windows
         .iter()
-        .map(|(&window_id, ui)| (window_id, ui.z))
+        .map(|(&window_id, window)| (window_id, window.ui.z))
         .collect::<Vec<_>>();
     ordered.sort_by_key(|(window_id, z)| (*z, *window_id));
 
     for (z, (window_id, _)) in ordered.into_iter().enumerate() {
-        if let Some(ui) = windows.get_mut(&window_id) {
-            ui.z = z as u32;
+        if let Some(window) = windows.get_mut(&window_id) {
+            window.ui.z = z as u32;
         }
     }
 
-    windows.insert(
-        id,
-        WinUi {
-            z: windows.len() as u32,
-            ..selected
-        },
-    );
+    selected.ui.z = windows.len() as u32;
+    windows.insert(id, selected);
 
     *windows != before
 }
@@ -1850,26 +1946,18 @@ fn bring_to_front(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> bool 
 /// so moving a focused one in the DOM would put a different panel under the
 /// pointer mid-click. Their explicit dock order changes only after a drop,
 /// while floating windows use their inline `z-index`.
-fn sort_for_render(windows: &mut [(WindowId, WinUi)]) {
-    windows.sort_by_key(|(id, ui)| (ui.dock_order, *id));
-}
-
-/// The entry for `id`, created from the window's own defaults rather than from
-/// one shared default: which dock a window belongs in and how big it wants to
-/// be are properties of the window, and a map entry conjured without them would
-/// put the mixer in the panel dock.
-fn entry(windows: &mut HashMap<WindowId, WinUi>, id: WindowId) -> &mut WinUi {
-    windows.entry(id).or_insert_with(|| id.default_ui())
+fn sort_for_render(windows: &mut [(api::WindowId, Window)]) {
+    windows.sort_by_key(|(id, window)| (window.ui.dock_order, *id));
 }
 
 /// Put `id` at `index` in `side` and compact the order of every window
 /// represented in that dock. `docked` must contain the other residents of that
 /// dock in their current order.
 fn order_in_dock(
-    windows: &mut HashMap<WindowId, WinUi>,
+    windows: &mut Windows,
     side: DockSide,
-    mut docked: Vec<WindowId>,
-    id: WindowId,
+    mut docked: Vec<api::WindowId>,
+    id: api::WindowId,
     index: usize,
 ) {
     docked.retain(|window_id| *window_id != id);
@@ -1877,24 +1965,42 @@ fn order_in_dock(
     docked.insert(index, id);
 
     for (dock_order, window_id) in docked.into_iter().enumerate() {
-        let ui = entry(windows, window_id);
-        ui.dock = side;
-        ui.dock_order = dock_order as u32;
+        let Some(window) = windows.get_mut(&window_id) else {
+            continue;
+        };
+
+        window.ui.dock = side;
+        window.ui.dock_order = dock_order as u32;
     }
+}
+
+/// Every window belonging to one dock, whatever it is doing on screen.
+///
+/// Used to say which rows a renumbering touched, which is why it asks the map
+/// rather than what is drawn: a renumber writes every window in the dock, and
+/// one left out is a row that disagrees with the others about its order.
+fn docked_ids(windows: &Windows, side: DockSide) -> Vec<api::WindowId> {
+    windows
+        .iter()
+        .filter(|(_, window)| window.ui.dock == side)
+        .map(|(&id, _)| id)
+        .collect()
 }
 
 /// Dock `id` at `index` in `side` and expand it there.
 fn dock_window_at(
-    windows: &mut HashMap<WindowId, WinUi>,
+    windows: &mut Windows,
     side: DockSide,
-    docked: Vec<WindowId>,
-    id: WindowId,
+    docked: Vec<api::WindowId>,
+    id: api::WindowId,
     index: usize,
 ) {
     order_in_dock(windows, side, docked, id, index);
-    let ui = entry(windows, id);
-    ui.floating = false;
-    ui.minimized = false;
+
+    if let Some(window) = windows.get_mut(&id) {
+        window.ui.floating = false;
+        window.ui.minimized = false;
+    }
 }
 
 /// Select an insertion position from the midpoints of what is already in a
@@ -1960,14 +2066,14 @@ pub(crate) enum Msg {
     SelectSection(ChainHost, Option<Section>),
     /// Remember what an inspecting window has open: which rows are toggled out
     /// of their default, and which node group has its links expanded.
-    SetToggled(WindowId, Rc<BTreeSet<GlobalId>>),
-    SetExpanded(WindowId, Option<GlobalId>),
+    SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
+    SetExpanded(api::WindowId, Option<GlobalId>),
     /// Remember which sidechain link the keying window is showing.
     SelectSidechain(Option<(ChainHost, PluginId)>),
     /// Replace one window with another, in its place. See [`Press::Retarget`].
-    Retarget(WindowId, WindowId),
+    Retarget(WindowKind, WindowKind),
     /// Any press this manager makes on a window, forwarded as-is.
-    Press(WindowId, Press),
+    Press(WindowKind, Press),
     /// Open or dismiss the confirmation for deleting what the edit window is
     /// aimed at.
     ArmRemove(bool),
@@ -1977,15 +2083,20 @@ pub(crate) enum Msg {
     /// which must not become a drag.
     Nothing,
     /// Toggle a window between docked and floating.
-    ToggleFloat(WindowId),
+    ///
+    /// These name a window that is on screen, so they carry its identifier. Only
+    /// a press arriving from *outside* names a window by what it shows, since
+    /// nothing out there knows which window that is — resolving one to the other
+    /// is [`WindowManager::find_or_create`].
+    ToggleFloat(api::WindowId),
     /// Put a window above the other floating windows.
-    Focus(WindowId),
+    Focus(api::WindowId),
     /// Fill the workspace with one window, or put it back where it was.
-    ToggleMaximize(WindowId),
+    ToggleMaximize(api::WindowId),
     /// Collapse a window into a title at its position in the dock.
-    Minimize(WindowId),
+    Minimize(api::WindowId),
     /// Expand a window from its title in the dock.
-    Restore(WindowId),
+    Restore(api::WindowId),
     /// Persist the main analyzer's rising-bar speed.
     SetRtaAttack(Attack),
     /// Persist the main analyzer's falling-bar speed.
@@ -1994,14 +2105,14 @@ pub(crate) enum Msg {
     SetDspView(DspView),
     /// Begin dragging a window from its titlebar or its tab. Docked windows pop
     /// out first.
-    DragStart(WindowId, DragFrom, MouseEvent),
+    DragStart(api::WindowId, DragFrom, MouseEvent),
     /// Update the dragged window's position.
     DragMove(MouseEvent),
     /// Finish the current drag. `true` allows dropping into the active dock
     /// position; leaving the viewport passes `false`.
     DragEnd(bool),
     /// Begin resizing a floating window from an edge or corner.
-    ResizeStart(WindowId, ResizeEdges, MouseEvent),
+    ResizeStart(api::WindowId, ResizeEdges, MouseEvent),
     /// Update the active resize.
     ResizeMove(MouseEvent),
     /// Finish the active resize.
@@ -2015,14 +2126,14 @@ pub(crate) enum Msg {
     /// Finish resizing the dock and persist its width.
     DockResizeEnd,
     /// Begin resizing a docked window from its bottom edge.
-    DockHeightStart(WindowId, MouseEvent),
+    DockHeightStart(api::WindowId, MouseEvent),
     /// Update the docked window's height during an edge drag.
     DockHeightMove(MouseEvent),
     /// Finish resizing a docked window and persist its height.
     DockHeightEnd,
     /// Close a window. For the RTA this disables analysis on every target,
     /// which is what makes the (auto-shown) window go away.
-    Close(WindowId),
+    Close(WindowKind),
     WebSocketError(ws::Error),
 }
 
@@ -2078,7 +2189,7 @@ pub(crate) struct WindowManager {
     /// The session window is aimed the same way the edit window is, so its title
     /// and whether it still has anything to show follow the sessions.
     _sessions: Listener<()>,
-    _config: Listener<Change<String>>,
+    _config: Listener<Change<api::ConfigKey>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     errors: ErrorSink,
@@ -2090,21 +2201,6 @@ pub(crate) struct WindowManager {
     /// manager, and this is one of the buttons on it.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
-    /// Which settings page is on show, stored in the layout so that it is the
-    /// session's choice rather than this browser's.
-    settings_tab: SettingsTab,
-    /// Which strip the one edit window is aimed at. Stored in the layout for the
-    /// same reason as the settings page: it is what that window is *showing*,
-    /// and a session is meant to put the surface back as it was left.
-    config_target: Option<ConfigTarget>,
-    /// Which session the one session window is naming, stored for the reason
-    /// `config_target` is.
-    session_target: Option<SessionId>,
-    /// Which sidechain link the one keying window is showing beneath its grid,
-    /// stored for the reason the other two are. It is chosen inside that window
-    /// rather than by a press elsewhere, so it arrives back here through a
-    /// callback, exactly as an effects window reports which slot it is editing.
-    sidechain_target: Option<(ChainHost, PluginId)>,
     /// Whether the edit window is asking whether to delete what it is aimed at.
     /// Never stored: a question in flight is not part of an arrangement.
     confirm_remove: bool,
@@ -2112,12 +2208,17 @@ pub(crate) struct WindowManager {
     remove_anchor: NodeRef,
     /// Held for as long as the manager is on screen; see [`ViewportListener`].
     viewport_listener: Option<ViewportListener>,
-    /// Placement state per window, created lazily on first interaction.
-    windows: HashMap<WindowId, WinUi>,
+    /// Every window this session has, by identifier.
+    ///
+    /// The one place a window exists. It used to be keyed by what a window
+    /// *showed*, which made two windows on the same thing impossible and made
+    /// "there is one settings window" true by accident of the map rather than by
+    /// intent. Both are decided by [`Self::find`] now.
+    windows: Windows,
     /// DOM roots used to measure a window's docked box.
-    window_refs: RefCell<HashMap<WindowId, NodeRef>>,
+    window_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     /// The centre's tabs, used to measure where across the row a drop lands.
-    tab_refs: RefCell<HashMap<WindowId, NodeRef>>,
+    tab_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     /// Callbacks handed down to window bodies, made once and reused.
     ///
     /// A `Callback` compares by pointer identity, so one built fresh in `view`
@@ -2136,8 +2237,8 @@ pub(crate) struct WindowManager {
     /// The same again, for what an inspecting window has open. Keyed by window
     /// rather than by host: there is one inspector, but a links window per part
     /// of the graph, and each has its own answer.
-    window_toggled: RefCell<HashMap<WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
-    window_expanded: RefCell<HashMap<WindowId, Callback<Option<GlobalId>>>>,
+    window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
+    window_expanded: RefCell<HashMap<api::WindowId, Callback<Option<GlobalId>>>>,
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
     on_dsp_view: Callback<DspView>,
@@ -2155,17 +2256,21 @@ pub(crate) struct WindowManager {
     dock_widths: [f64; 2],
     /// Last layout payload loaded or sent, to avoid replaying our own update.
     layout_payload: Option<String>,
+    /// The payload last written or read for each window's row, so a report of
+    /// our own write can be told from somebody else's and dropped.
+    ///
+    /// The same job the layout payload did for the whole arrangement, per
+    /// window: a change is never reported back to the client that made it, but
+    /// the *rows* are re-sent wholesale on a join, so a browser mid-drag has to
+    /// be able to recognise its own.
+    stored: RefCell<HashMap<api::WindowId, String>>,
+    /// Windows whose row has moved and has yet to be written. A drop renumbers
+    /// a whole dock, so one gesture can move several rows.
+    dirty: RefCell<BTreeSet<api::WindowId>>,
     /// The current titlebar drag, if any.
     drag: Option<Drag>,
     /// Dock and insertion position offered during the current drag.
     dock_target: Option<(DockSide, usize)>,
-    /// Display ballistics shared with the main RTA and stored in the layout.
-    rta_attack: Attack,
-    rta_release: Release,
-    /// What the DSP chart is showing, stored in the layout for the same reason
-    /// those are: it is how the panel has been set up to be read, and a session
-    /// is what two people looking at one machine have in common.
-    dsp_view: DspView,
     /// Whether the analyzer panel is on show. It opens when something starts
     /// being analyzed and stays open until it is closed, so dropping its last
     /// source leaves the panel standing, with its own list of sources, which is
@@ -2197,19 +2302,92 @@ impl WindowManager {
                 .any(|b| b.analyze || b.inputs.values().any(|i| i.enabled && i.analyze))
     }
 
-    /// The placement for a window, or the window's own default if untouched.
-    fn ui(&self, id: WindowId) -> WinUi {
+    /// The placement for a window, or one window's own defaults if there is no
+    /// such window.
+    fn ui(&self, id: api::WindowId) -> WinUi {
         self.windows
             .get(&id)
-            .cloned()
-            .unwrap_or_else(|| id.default_ui())
+            .map(|window| window.ui.clone())
+            .unwrap_or_default()
     }
 
-    fn window_ref(&self, id: WindowId) -> NodeRef {
+    /// What one window shows.
+    fn kind(&self, id: api::WindowId) -> Option<WindowKind> {
+        self.windows.get(&id).map(|window| window.kind)
+    }
+
+    /// One window's placement, to be written to.
+    ///
+    /// Marks the row as needing to be written as it hands it out, because every
+    /// caller is about to change it and a change that is not written is a window
+    /// that jumps back on the next reload. `None` for a window that does not
+    /// exist, which callers reached through a press cannot be.
+    fn ui_mut(&mut self, id: api::WindowId) -> Option<&mut WinUi> {
+        let window = self.windows.get_mut(&id)?;
+        self.dirty.borrow_mut().insert(id);
+        Some(&mut window.ui)
+    }
+
+    /// What the window showing `kind` is aimed at, if there is one.
+    ///
+    /// The aims are read from the window that holds them rather than from a
+    /// field of the manager. There is still exactly one of each of these
+    /// windows, but that is now a rule [`Self::find`] keeps rather than a
+    /// property of how they are stored.
+    fn aim_of<T>(&self, kind: WindowKind, get: impl FnOnce(&WinUi) -> Option<T>) -> Option<T> {
+        get(&self.windows.get(&self.find(kind)?)?.ui)
+    }
+
+    /// Put a window's placement back, having worked on a copy of it.
+    fn set_ui(&mut self, id: api::WindowId, ui: WinUi) {
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.ui = ui;
+            self.dirty.borrow_mut().insert(id);
+        }
+    }
+
+    /// The window showing `kind`, if there is one.
+    ///
+    /// **This is where every "there is one of that window" rule now lives.**
+    /// Identity used to say it: a map keyed by what a window showed could not
+    /// hold two settings windows, so the invariant held whether or not anybody
+    /// meant it. A window is a number now, so the rule has to be *kept* — by
+    /// looking for a window already showing this before making another.
+    ///
+    /// Closed windows count. A record is kept when a window is closed so that
+    /// reopening puts it back where it was left, and a press that found nothing
+    /// would leave that record behind and open a second window on top of it.
+    ///
+    /// The lowest identifier wins where somehow there are two, so the answer
+    /// does not depend on the order a `HashMap` happens to iterate in.
+    fn find(&self, kind: WindowKind) -> Option<api::WindowId> {
+        self.windows
+            .iter()
+            .filter(|(_, window)| window.kind == kind)
+            .map(|(&id, _)| id)
+            .min()
+    }
+
+    /// The window showing `kind`, making one if there is none.
+    ///
+    /// The other half of [`Self::find`]: everything outside this manager asks
+    /// for a window by naming what it wants to see, and this is what turns that
+    /// into a window that exists.
+    fn find_or_create(&mut self, kind: WindowKind) -> api::WindowId {
+        if let Some(id) = self.find(kind) {
+            return id;
+        }
+
+        let id = new_window_id(&self.windows);
+        self.windows.insert(id, Window::new(kind));
+        id
+    }
+
+    fn window_ref(&self, id: api::WindowId) -> NodeRef {
         self.window_refs.borrow_mut().entry(id).or_default().clone()
     }
 
-    fn tab_ref(&self, id: WindowId) -> NodeRef {
+    fn tab_ref(&self, id: api::WindowId) -> NodeRef {
         self.tab_refs.borrow_mut().entry(id).or_default().clone()
     }
 
@@ -2246,7 +2424,7 @@ impl WindowManager {
     fn window_toggled(
         &self,
         ctx: &Context<Self>,
-        id: WindowId,
+        id: api::WindowId,
     ) -> Callback<Rc<BTreeSet<GlobalId>>> {
         self.window_toggled
             .borrow_mut()
@@ -2258,7 +2436,11 @@ impl WindowManager {
             .clone()
     }
 
-    fn window_expanded(&self, ctx: &Context<Self>, id: WindowId) -> Callback<Option<GlobalId>> {
+    fn window_expanded(
+        &self,
+        ctx: &Context<Self>,
+        id: api::WindowId,
+    ) -> Callback<Option<GlobalId>> {
         self.window_expanded
             .borrow_mut()
             .entry(id)
@@ -2277,19 +2459,27 @@ impl WindowManager {
     /// Every window currently represented by application state, in stable dock
     /// order. Floating windows retain that order for when they are docked
     /// again.
-    fn present_windows(&self) -> Vec<(WindowId, WinUi)> {
+    fn present_windows(&self) -> Vec<(api::WindowId, Window)> {
         // Nothing is here unconditionally. The mixer used to be, and while it
         // was, closing the last one did nothing whatsoever: the close button
         // took it out of the open set and this put it straight back. A mixer is
         // opened by a press like everything else — from the status bar — and the
         // analyzer is derived from whether anything is being analyzed.
-        let present = self
-            .rta_open
-            .then_some(WindowId::Rta)
-            .into_iter()
-            .chain(self.open_windows.iter());
+        let mut present = self
+            .windows
+            .iter()
+            .filter(|(_, window)| {
+                // The analyzer's presence is not a matter of having been
+                // opened: it follows whether anything is being analyzed.
+                if derived_presence(window.kind) {
+                    return self.rta_open;
+                }
 
-        let mut present = present.map(|id| (id, self.ui(id))).collect::<Vec<_>>();
+                window.open
+            })
+            .map(|(&id, window)| (id, window.clone()))
+            .collect::<Vec<_>>();
+
         sort_for_render(&mut present);
         present
     }
@@ -2297,10 +2487,14 @@ impl WindowManager {
     /// Windows currently represented in one dock, optionally omitting the
     /// window being dragged. A minimized floating window lives here until it is
     /// restored to its saved floating geometry.
-    fn docked_window_ids(&self, side: DockSide, exclude: Option<WindowId>) -> Vec<WindowId> {
+    fn docked_window_ids(
+        &self,
+        side: DockSide,
+        exclude: Option<api::WindowId>,
+    ) -> Vec<api::WindowId> {
         self.present_windows()
             .into_iter()
-            .filter_map(|(id, ui)| {
+            .filter_map(|(id, Window { ui, .. })| {
                 // The same three buckets `view` sorts them into, and it has to
                 // stay the same three: a window that is drawn somewhere else
                 // still remembers the dock it belongs to, so asking only where
@@ -2329,7 +2523,7 @@ impl WindowManager {
     }
 
     /// Return the dock and insertion position under the viewport point, if any.
-    fn dock_target_at(&self, dragged: WindowId, x: f64, y: f64) -> Option<(DockSide, usize)> {
+    fn dock_target_at(&self, dragged: api::WindowId, x: f64, y: f64) -> Option<(DockSide, usize)> {
         let row = self.row_ref.cast::<HtmlElement>()?;
         let rect = row.get_bounding_client_rect();
 
@@ -2425,8 +2619,11 @@ impl WindowManager {
     /// a panel that has been given room in the dock keeps it, but only ever as a
     /// floor — the dock decides that width and clips that height, so it is not
     /// an answer on its own.
-    fn float_size_hint(&self, id: WindowId) -> (f64, f64) {
-        let default = id.default_ui();
+    fn float_size_hint(&self, id: api::WindowId) -> (f64, f64) {
+        let default = self
+            .kind(id)
+            .map(|kind| kind.default_ui())
+            .unwrap_or_default();
 
         let Some(el) = self.window_ref(id).cast::<HtmlElement>() else {
             return (default.width, default.height);
@@ -2441,19 +2638,20 @@ impl WindowManager {
     }
 
     /// Pop a window out into the middle of the screen at the size it asks for.
-    fn float_geometry(&self, id: WindowId, ui: WinUi) -> WinUi {
+    fn float_geometry(&self, id: api::WindowId, ui: WinUi) -> WinUi {
         centered(ui, self.float_size_hint(id), viewport_size())
     }
 
     /// Give a previously untouched docked window an entry of its own before
     /// another interaction (focus or minimize) makes it a persisted one.
-    fn remember_docked_geometry(&mut self, id: WindowId) -> bool {
-        if self.windows.contains_key(&id) {
-            return false;
-        }
-
-        self.windows.insert(id, id.default_ui());
-        true
+    ///
+    /// Nothing to do now: a window *is* its entry, so one that can be named
+    /// already has one. Kept as the one place that says so, since the callers
+    /// are asking a real question — whether this window is known — and the
+    /// answer moving from "sometimes" to "always" is the change rather than an
+    /// accident.
+    fn remember_docked_geometry(&mut self, _: api::WindowId) -> bool {
+        false
     }
 
     /// Bring every floating window back inside the viewport, reporting whether
@@ -2462,16 +2660,17 @@ impl WindowManager {
         let viewport = viewport_size();
         let mut moved = false;
 
-        for ui in self.windows.values_mut() {
-            if !ui.floating {
+        for (&id, window) in self.windows.iter_mut() {
+            if !window.ui.floating {
                 continue;
             }
 
-            let contained = contained(ui.clone(), viewport);
+            let contained = contained(window.ui.clone(), viewport);
 
-            if contained != *ui {
-                *ui = contained;
+            if contained != window.ui {
+                window.ui = contained;
                 moved = true;
+                self.dirty.borrow_mut().insert(id);
             }
         }
 
@@ -2480,76 +2679,223 @@ impl WindowManager {
 
     fn apply_layout(&mut self, layout: DecodedLayout) {
         self.windows = layout.windows;
-        self.rta_attack = layout.rta_attack;
-        self.rta_release = layout.rta_release;
-        self.dsp_view = layout.dsp_view;
         self.dock_widths = layout.dock_widths;
-        self.settings_tab = layout.settings_tab;
-        self.config_target = layout.config_target;
-        self.session_target = layout.session_target;
-        self.sidechain_target = layout.sidechain_target;
-        self.open_windows.set_open(layout.open);
+        self.publish_open();
     }
 
+    /// Read the workspace back out of the session's settings.
+    ///
+    /// Assembled from however many rows arrived rather than decoded from one
+    /// payload: the `layout` row is the room, and every `window[0x…]` row beside
+    /// it is one window in it.
     fn load_layout(&mut self) {
-        let payload = self
-            .global
-            .session_configs()
-            .borrow()
-            .get(LAYOUT_KEY)
-            .cloned();
+        let (layout, windows, docks) = {
+            let configs = self.global.session_configs().borrow();
 
-        // Nothing here is the surface being told nothing, not being told to put
-        // itself away. Everything a session is showing is dropped on a reconnect
-        // and re-announced behind it, and a session that has never been arranged
-        // has no layout to announce at all, so an absence is never an answer:
-        // acting on one closes whatever is open on no evidence. What it does
-        // mean is that the last payload no longer stands, so an identical one
-        // arriving next is applied rather than skipped as unchanged. Putting the
-        // surface back to what it ships as is a session change, and `changed` is
-        // where that is seen.
-        let Some(payload) = payload else {
+            let layout = configs.get(&LAYOUT_KEY).cloned();
+
+            let windows = configs
+                .iter()
+                .filter_map(|(key, payload)| Some((api::window_of(key)?, payload.clone())))
+                .collect::<Vec<_>>();
+
+            let docks = configs
+                .iter()
+                .filter_map(|(key, payload)| Some((api::dock_of(key)?, payload.clone())))
+                .collect::<Vec<_>>();
+
+            (layout, windows, docks)
+        };
+
+        // Nothing at all is the surface being told nothing, not being told to
+        // put itself away. Everything a session is showing is dropped on a
+        // reconnect and re-announced behind it, and a session that has never
+        // been arranged has no rows to announce, so an absence is never an
+        // answer: acting on one closes whatever is open on no evidence. Putting
+        // the surface back to what livemix ships is a session *change*, and
+        // `changed` is where that is seen.
+        let Some(layout) = layout else {
+            self.stored.borrow_mut().clear();
             self.layout_payload = None;
             return;
         };
 
-        // Already the surface. A layout written here was applied to the model as
-        // it went and never comes back, so reaching this with an unchanged
-        // payload means nothing has moved — not that our own write is in flight.
-        if self.layout_payload.as_deref() == Some(payload.as_str()) {
+        let mut next = HashMap::new();
+        let mut stored = HashMap::new();
+        let mut by_kind = HashMap::new();
+        let mut duplicates = Vec::new();
+
+        // Sorted, so which of two rows showing the same thing is kept does not
+        // depend on the order a `HashMap` happens to iterate in — the same
+        // reason `find` answers the lowest identifier.
+        let mut windows = windows;
+        windows.sort_by_key(|(id, _)| *id);
+
+        for (id, payload) in windows {
+            // A row this build cannot read is dropped rather than failing the
+            // whole workspace, which is the point of a row per window: one
+            // window livemix has no name for costs that window and not the
+            // arrangement around it.
+            let Some(window) = decode_window(&payload) else {
+                continue;
+            };
+
+            // The same invariant `find` keeps, kept against what arrives rather
+            // than against what this browser does. Two windows showing the same
+            // thing is exactly what identity used to make impossible, and a
+            // press cannot produce one — but two browsers pressing at the same
+            // moment each mint an identifier, and both rows are written. The
+            // second is dropped here rather than drawn, because a workspace with
+            // two identical panels in it is not something either of them asked
+            // for.
+            if let Some(&first) = by_kind.get(&window.kind) {
+                duplicates.push((id, first));
+                continue;
+            }
+
+            by_kind.insert(window.kind, id);
+            next.insert(id, window);
+            stored.insert(id, payload);
+        }
+
+        // Forgotten rather than merely ignored: left behind, the row is read
+        // again on the next join and the duplicate comes back.
+        for (id, first) in duplicates {
+            tracing::debug!(
+                ?id,
+                ?first,
+                "dropping a second window showing the same thing"
+            );
+            self.stored.borrow_mut().remove(&id);
+            self.global.remove_config(api::window_key(id), LAYOUT_SCOPE);
+        }
+
+        // A version this build does not read discards the arrangement, exactly
+        // as it did when the whole of it was one payload: what a version says is
+        // that the rows beside it mean something else.
+        if !decode_layout(&layout) {
             return;
         }
 
-        if let Some(layout) = decode_layout(&payload) {
-            self.apply_layout(layout);
+        for (side, payload) in docks {
+            let Some(side) = DockSide::from_field(side) else {
+                continue;
+            };
+
+            let Some(percent) = decode_dock(side, &payload) else {
+                continue;
+            };
+
+            let Some(index) = side.width_index() else {
+                continue;
+            };
+
+            self.dock_widths[index] = percent;
         }
 
-        self.layout_payload = Some(payload);
+        // Every row this browser wrote comes back byte for byte, so what is left
+        // after taking those out is what somebody else moved. Applying our own
+        // would drag a window backwards by a round trip on every drag.
+        let mine = self.stored.borrow();
+        let changed = next.iter().any(|(id, window)| {
+            mine.get(id) != stored.get(id) || self.windows.get(id) != Some(window)
+        }) || self.windows.keys().any(|id| !next.contains_key(id));
+        drop(mine);
+
+        if changed {
+            self.windows = next;
+            self.publish_open();
+        }
+
+        *self.stored.borrow_mut() = stored;
+        self.layout_payload = Some(layout);
     }
 
-    fn persist_layout(&mut self) {
-        let open = self.open_windows.open_windows().clone();
-        self.write_layout(&open);
-    }
-
-    /// Write the layout with an explicit set of open windows.
+    /// Forget every closed window whose subject is gone.
     ///
-    /// Only the reset needs to say which: closing every window is announced to
-    /// the app and comes back a moment later, so reading the set held here would
-    /// store the arrangement that is being discarded.
-    fn write_layout(&mut self, open: &BTreeSet<WindowId>) {
-        let payload = match encode_layout(
-            &self.windows,
-            open,
-            self.rta_attack,
-            self.rta_release,
-            self.dsp_view,
-            self.dock_widths,
-            self.settings_tab,
-            self.config_target,
-            self.session_target,
-            self.sidechain_target,
-        ) {
+    /// A closed window keeps its record so that reopening puts it back where it
+    /// was left. That is worth having for the windows somebody will open again —
+    /// the settings, the analyzer — and is a leak for the ones named after
+    /// something in the model: a plugin editor per port ever opened, a links
+    /// window per port ever narrowed to. Those accumulate for the life of the
+    /// session and can never be reopened, because there is nothing left to press.
+    ///
+    /// Only *closed* ones. A window still on screen showing something that has
+    /// just been removed is closed by whoever noticed, which is a different act
+    /// with a different answer — see `close_plugin_window`.
+    fn prune(&mut self) -> bool {
+        let ports = self.global.ports().borrow();
+        let buses = self.global.buses().borrow();
+
+        let gone = self
+            .windows
+            .iter()
+            .filter(|(_, window)| !window.open)
+            .filter(|(_, window)| match window.kind {
+                WindowKind::Plugins(ChainHost::Port { id }) => ports.get(&id).is_none(),
+                WindowKind::Plugins(ChainHost::Bus { id }) => buses.get(&id).is_none(),
+                WindowKind::Graph(graph) => {
+                    !graph.port.is_empty() && ports.get(&graph.port).is_none()
+                }
+                WindowKind::Rules(rules) => {
+                    !rules.port.is_empty() && ports.get(&rules.port).is_none()
+                }
+                WindowKind::Routing(filter) => {
+                    filter.bus.is_some_and(|bus| buses.get(&bus).is_none())
+                }
+                _ => false,
+            })
+            .map(|(&id, _)| id)
+            .collect::<Vec<_>>();
+
+        drop(ports);
+        drop(buses);
+
+        if gone.is_empty() {
+            return false;
+        }
+
+        for id in gone {
+            self.windows.remove(&id);
+            self.stored.borrow_mut().remove(&id);
+            self.global.remove_config(api::window_key(id), LAYOUT_SCOPE);
+        }
+
+        true
+    }
+
+    /// Tell the app which kinds of window are open, which is what everything
+    /// outside this manager reads.
+    ///
+    /// Derived rather than stored: what is open is a fact about the windows that
+    /// exist, and the manager is the only thing that holds those now.
+    fn publish_open(&self) {
+        let open = self
+            .windows
+            .values()
+            .filter(|window| window.open)
+            .map(|window| window.kind)
+            .collect::<BTreeSet<_>>();
+
+        self.open_windows.set_open(open);
+    }
+
+    /// Write one window's row, and nothing else.
+    ///
+    /// This is the whole point of the change. Moving a window used to re-encode
+    /// every window in the session and send the lot, so a drag was a stream of
+    /// payloads restating the arrangement of everything on screen, and every
+    /// other browser was handed all of it to apply. Now a drag writes the row of
+    /// the window being dragged.
+    fn persist_window(&mut self, id: api::WindowId) {
+        let Some(window) = self.windows.get(&id) else {
+            // Nothing left to write. The row is left where it is rather than
+            // deleted: a window is closed by flag so that reopening puts it back
+            // where it was left, and what removes a row is `prune`.
+            return;
+        };
+
+        let payload = match encode_window(window) {
             Ok(payload) => payload,
             Err(error) => {
                 self.errors.emit(Error::new(Message::SavingLayout, error));
@@ -2557,38 +2903,125 @@ impl WindowManager {
             }
         };
 
+        if self.stored.borrow().get(&id) == Some(&payload) {
+            return;
+        }
+
+        self.stored.borrow_mut().insert(id, payload.clone());
+        self.global
+            .set_config(api::window_key(id), payload, LAYOUT_SCOPE);
+    }
+
+    /// Write every window whose row has moved since it was last written.
+    ///
+    /// A drag moves one window, but a *drop* renumbers the dock it landed in, so
+    /// there is more than one row to write and no single one of them is the
+    /// edit. Each is still its own row: what this avoids is one payload standing
+    /// for all of them.
+    fn persist_dirty(&mut self) {
+        let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+
+        if dirty.is_empty() {
+            return;
+        }
+
+        // Arranging anything at all is what makes a session arranged, and the
+        // `layout` row is what says so — a session with window rows and no
+        // layout row reads as one nobody has touched, and comes back showing
+        // what livemix ships instead of what it was left showing. It writes
+        // once: the payload is compared before it is sent.
+        self.persist_layout();
+
+        for id in dirty {
+            self.persist_window(id);
+        }
+    }
+
+    /// Mark every window as needing its row written.
+    fn dirty_all(&mut self) {
+        let ids = self.windows.keys().copied().collect::<Vec<_>>();
+        self.dirty.borrow_mut().extend(ids);
+    }
+
+    fn persist_layout(&mut self) {
+        let payload = match encode_layout() {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.errors.emit(Error::new(Message::SavingLayout, error));
+                return;
+            }
+        };
+
+        if self.layout_payload.as_deref() == Some(payload.as_str()) {
+            return;
+        }
+
         self.layout_payload = Some(payload.clone());
         self.global.set_config(LAYOUT_KEY, payload, LAYOUT_SCOPE);
     }
 
+    /// Write one side dock's share, and only that side's.
+    ///
+    /// A resize is a drag: it writes as fast as the pointer moves. Packed with
+    /// the other side, every frame of it restated a number nothing had touched
+    /// and handed both to every other screen; alone, the frame says the one
+    /// thing that changed.
+    fn persist_dock(&mut self, side: DockSide) {
+        let (Some(field), Some(index)) = (side.field(), side.width_index()) else {
+            return;
+        };
+
+        let payload = match encode_dock(self.dock_widths[index]) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.errors.emit(Error::new(Message::SavingLayout, error));
+                return;
+            }
+        };
+
+        // Arranging anything is what makes a session arranged; see
+        // `persist_dirty`.
+        self.persist_layout();
+
+        self.global
+            .set_config(api::dock_key(field), payload, LAYOUT_SCOPE);
+    }
+
     /// Render one window (docked or floating) with its chrome and body.
-    fn render_window(&self, ctx: &Context<Self>, id: WindowId, ui: WinUi) -> Html {
+    ///
+    /// Both the identifier and what it shows: the chrome acts on the window and
+    /// so names it by identifier, while the body is chosen by what the window is
+    /// showing. Keeping the two apart is the whole change — a window used to be
+    /// nothing but the second.
+    fn render_window(&self, ctx: &Context<Self>, id: api::WindowId, window: &Window) -> Html {
         let link = ctx.link();
+        let Window { kind, ui, .. } = window;
+        let (kind, ui) = (*kind, ui.clone());
 
         let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
         let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
         let on_minimize = link.callback(move |_| Msg::Minimize(id));
         let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
-        let on_close = link.callback(move |_| Msg::Close(id));
+        let on_close = link.callback(move |_| Msg::Close(kind));
         let on_drag_start =
             link.callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
 
-        let body = match id {
-            WindowId::Mix(view) => html! {
+        let body = match kind {
+            WindowKind::Mix(view) => html! {
                 <Mix
                     {view}
                     ready={ctx.props().ready}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
-            WindowId::Sidechains => html! {
+            WindowKind::Sidechains => html! {
                 <SidechainsWindow
                     ready={ctx.props().ready}
-                    focus={self.sidechain_target}
+                    focus={ui.sidechain_target}
                     onselect={link.callback(Msg::SelectSidechain)}
                 />
             },
-            WindowId::Routing(filter) => html! {
+            WindowKind::Routing(filter) => html! {
                 <Routing
                     ready={ctx.props().ready}
                     filter_from={filter.from}
@@ -2597,7 +3030,7 @@ impl WindowManager {
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
             },
-            WindowId::Graph(graph) => html! {
+            WindowKind::Graph(graph) => html! {
                 <GraphLinks
                     ready={ctx.props().ready}
                     direction={graph.direction}
@@ -2609,25 +3042,26 @@ impl WindowManager {
             },
             // Every callback below is cloned rather than made: see
             // `plugin_selects` for what building one here costs.
-            WindowId::Rta => html! {
+            WindowKind::Rta => html! {
                 <Rta
-                    attack={Some(self.rta_attack)}
-                    release={Some(self.rta_release)}
+                    attack={Some(ui.rta_attack)}
+                    release={Some(ui.rta_release)}
                     onattack={self.on_rta_attack.clone()}
                     onrelease={self.on_rta_release.clone()}
                 />
             },
-            WindowId::Settings => html! {
+            WindowKind::Settings => html! {
                 <Settings
-                    tab={self.settings_tab}
+                    tab={ui.settings_tab}
                     meters={ctx.props().meters}
                     graph={ctx.props().graph}
                     solo={ctx.props().solo}
+                    session={ctx.props().session}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
                 />
             },
-            WindowId::Plugins(host) => {
+            WindowKind::Plugins(host) => {
                 // What this window was left showing, whether it was named by a
                 // press on a strip or picked inside the panel — both write here,
                 // so there is one answer rather than a transient one shadowing a
@@ -2643,7 +3077,7 @@ impl WindowManager {
             // been pressed, and whatever it was aimed at may since have been
             // removed — so it says so rather than rendering a form over
             // nothing.
-            WindowId::Config => match self.config_aim() {
+            WindowKind::Config => match self.config_aim() {
                 Some(target) => {
                     html! { <Config {target} /> }
                 }
@@ -2651,11 +3085,11 @@ impl WindowManager {
                     <p class="config-empty">{self.l10n.text("config-empty")}</p>
                 },
             },
-            WindowId::Dsp => html! {
-                <Dsp view={self.dsp_view} onview={self.on_dsp_view.clone()} />
+            WindowKind::Dsp => html! {
+                <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
-            WindowId::Rules(rules) => html! { <Rules filter_port={rules.port} /> },
-            WindowId::Inspector => {
+            WindowKind::Rules(rules) => html! { <Rules filter_port={rules.port} /> },
+            WindowKind::Inspector => {
                 let toggled = Rc::new(ui.toggled.clone());
                 let ontoggle = self.window_toggled(ctx, id);
 
@@ -2670,7 +3104,7 @@ impl WindowManager {
             // Aimed at one session at a time, and empty for the same reasons the
             // edit window is: the layout puts it back before anything has been
             // pressed, and the session it was naming can be removed under it.
-            WindowId::Session => match self.session_aim() {
+            WindowKind::Session => match self.session_aim() {
                 Some(session_id) => html! { <SessionConfig {session_id} /> },
                 None => html! {
                     <p class="config-empty">{self.l10n.text("session-empty")}</p>
@@ -2755,7 +3189,7 @@ impl WindowManager {
             "window-float"
         });
 
-        let close = id.closable().then(|| {
+        let close = kind.closable().then(|| {
             html! {
                 <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
                     <span class="icon x-mark" />
@@ -2765,24 +3199,31 @@ impl WindowManager {
 
         html! {
             // `data-window` is what the browser tests read to say which windows
-            // are up; see `crate::e2e`. The same string the key is derived from,
-            // because they answer the same question — which window this is.
+            // are up; see `crate::e2e`. It names what the window *shows* rather
+            // than the identifier it now carries, because that is the question
+            // being asked of it — a test looking for the settings wants the
+            // settings, whichever window happens to be holding them.
+            //
+            // The vdom key is the identifier, which is what has to be stable
+            // across renders: keying on what a window shows would reconcile a
+            // window against a different one the moment two showed the same
+            // thing.
             <div
-                key={id.key()}
-                data-window={id.key()}
+                key={id.get() as u128}
+                data-window={kind.key()}
                 {class}
                 style={style}
                 ref={self.window_ref(id)}
                 onmousedown={on_focus}
             >
                 <div class="window-title" onmousedown={on_drag_start}>
-                    <span class={classes!("icon", id.icon())} aria-hidden="true" />
-                    <span class="window-title-text">{self.window_title(id)}</span>
+                    <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                    <span class="window-title-text">{self.window_title(kind)}</span>
                     <span
                         class="window-actions"
                         onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                     >
-                        {self.window_tools(ctx, id)}
+                        {self.window_tools(ctx, kind)}
                         <span
                             class="window-btn"
                             title={toggle_title}
@@ -2834,7 +3275,7 @@ impl WindowManager {
     /// One answer for the titlebar and the body alike; asking differently is how
     /// the buttons came to be missing from a panel plainly showing a strip.
     fn config_aim(&self) -> Option<ConfigTarget> {
-        let target = self.config_target?;
+        let target = self.aim_of(WindowKind::Config, |ui| ui.config_target)?;
         self.config_exists(target).then_some(target)
     }
 
@@ -2867,7 +3308,7 @@ impl WindowManager {
     /// browser, so the aim outliving what it named is the ordinary case rather
     /// than an odd one; see [`Self::config_exists`].
     fn session_aim(&self) -> Option<SessionId> {
-        let session_id = self.session_target?;
+        let session_id = self.aim_of(WindowKind::Session, |ui| ui.session_target)?;
 
         self.global
             .sessions()
@@ -2878,23 +3319,23 @@ impl WindowManager {
 
     /// What a window is called in its titlebar and on its tab.
     ///
-    /// [`WindowId::title`] for everything whose name is a property of the window
+    /// [`WindowKind::title`] for everything whose name is a property of the window
     /// itself. The edit window is the exception: what it is called depends on
     /// what it is *aimed at*, which is not part of its identity the way a
     /// routing window's filter is — so the answer lives here, where the aim is,
     /// rather than being reached for from inside the id.
-    fn window_title(&self, id: WindowId) -> String {
+    fn window_title(&self, id: WindowKind) -> String {
         // A mixer is titled after the view it is showing, which is what tells
         // two of them apart on a row of tabs. The name is the view's rather than
         // the window's: renaming a tab is a change to the arrangement it holds.
-        if let WindowId::Mix(view) = id {
+        if let WindowKind::Mix(view) = id {
             return self.view.name_of(view, &self.l10n);
         }
 
         // Named after the session it is showing, the same way the edit window
         // is named after the strip: one window, so the name is what tells you
         // which of them you are looking at.
-        if let WindowId::Session = id {
+        if let WindowKind::Session = id {
             let Some(name) = self.session_aim().and_then(|id| self.session_name(id)) else {
                 return self.l10n.text("window-session");
             };
@@ -2904,7 +3345,7 @@ impl WindowManager {
                 .msg("window-session-target", &args([("name", name.as_str())]));
         }
 
-        let WindowId::Config = id else {
+        let WindowKind::Config = id else {
             return id.title(&self.global, &self.l10n);
         };
 
@@ -2988,16 +3429,16 @@ impl WindowManager {
                 title={self.l10n.text("window-inspector-open")}
                 data-test="show-inspector"
                 onclick={ctx.link().callback(|_: MouseEvent| {
-                    Msg::Press(WindowId::Inspector, Press::Show)
+                    Msg::Press(WindowKind::Inspector, Press::Show)
                 })}
             >
-                <span class={classes!("icon", WindowId::Inspector.icon())} />
+                <span class={classes!("icon", WindowKind::Inspector.icon())} />
             </span>
         }
     }
 
     /// The button that widens a filtered window back to all of what it shows.
-    fn clear_filter(&self, ctx: &Context<Self>, id: WindowId, whole: WindowId) -> Html {
+    fn clear_filter(&self, ctx: &Context<Self>, id: WindowKind, whole: WindowKind) -> Html {
         html! {
             <span
                 class="window-btn"
@@ -3010,15 +3451,15 @@ impl WindowManager {
         }
     }
 
-    fn window_tools(&self, ctx: &Context<Self>, id: WindowId) -> Html {
+    fn window_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Html {
         let link = ctx.link();
 
         // A links window says what is connected; the rules window says what asked
         // for it. Reached from here because the matrix is where somebody
         // notices that a cell is held by a rule, and because a matrix has no row
         // of its height to spare for a toolbar of its own.
-        if let WindowId::Graph(graph) = id {
-            let rules = WindowId::Rules(RulesFilter::port(graph.port));
+        if let WindowKind::Graph(graph) = id {
+            let rules = WindowKind::Rules(RulesFilter::port(graph.port));
             let clear = id
                 .unfiltered()
                 .map(|whole| self.clear_filter(ctx, id, whole));
@@ -3043,7 +3484,7 @@ impl WindowManager {
         // The rules window is where properties are named, and the inspector is
         // the only place they can be read. Nothing else would tell you that
         // `object.path` exists.
-        if let WindowId::Rules(_) = id {
+        if let WindowKind::Rules(_) = id {
             let clear = id
                 .unfiltered()
                 .map(|whole| self.clear_filter(ctx, id, whole));
@@ -3069,7 +3510,7 @@ impl WindowManager {
         // its routes, and deleting it. Neither changes a field, and both end
         // what the window is doing, so they belong with the window's own buttons
         // rather than in the form among the settings they are not.
-        if id == WindowId::Config
+        if id == WindowKind::Config
             && let Some(target) = self.config_aim()
             && let Some((routes, noun)) = self.config_actions(target)
         {
@@ -3109,10 +3550,10 @@ impl WindowManager {
                         )}
                         data-test="config-routes"
                         onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Press(WindowId::Routing(routes), Press::Show)
+                            Msg::Press(WindowKind::Routing(routes), Press::Show)
                         })}
                     >
-                        <span class={classes!("icon", WindowId::Routing(routes).icon())} />
+                        <span class={classes!("icon", WindowKind::Routing(routes).icon())} />
                     </span>
                     <span
                         ref={self.remove_anchor.clone()}
@@ -3133,7 +3574,7 @@ impl WindowManager {
 
         // The lock is this mixer's, not the mixers': the pencil is in one
         // titlebar and what it unlocks is the arrangement under it.
-        let WindowId::Mix(view) = id else {
+        let WindowKind::Mix(view) = id else {
             return html!();
         };
 
@@ -3156,11 +3597,11 @@ impl WindowManager {
     }
 
     /// Render a minimized window as one title in the dock.
-    fn render_minimized(&self, ctx: &Context<Self>, id: WindowId) -> Html {
+    fn render_minimized(&self, ctx: &Context<Self>, id: api::WindowId, kind: WindowKind) -> Html {
         let on_restore = ctx.link().callback(move |_| Msg::Restore(id));
-        let on_close = ctx.link().callback(move |_| Msg::Close(id));
+        let on_close = ctx.link().callback(move |_| Msg::Close(kind));
 
-        let close = id.closable().then(|| {
+        let close = kind.closable().then(|| {
             html! {
                 <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
                     <span class="icon x-mark" />
@@ -3170,14 +3611,14 @@ impl WindowManager {
 
         html! {
             <div
-                key={id.key()}
-                data-window={id.key()}
+                key={id.get() as u128}
+                data-window={kind.key()}
                 class="window window-minimized"
                 ref={self.window_ref(id)}
             >
                 <div class="window-title" onclick={on_restore} title={self.l10n.text("window-expand")}>
-                    <span class={classes!("icon", id.icon())} aria-hidden="true" />
-                    <span class="window-title-text">{self.window_title(id)}</span>
+                    <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                    <span class="window-title-text">{self.window_title(kind)}</span>
                     <span
                         class="window-actions"
                         onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
@@ -3288,10 +3729,6 @@ impl Component for WindowManager {
             _open_windows_handle,
             view,
             _view_handle,
-            settings_tab: SettingsTab::default(),
-            config_target: None,
-            session_target: None,
-            sidechain_target: None,
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             viewport_listener: None,
@@ -3311,11 +3748,10 @@ impl Component for WindowManager {
             row_ref: NodeRef::default(),
             dock_widths: [DEFAULT_DOCK_PERCENT; 2],
             layout_payload: None,
+            stored: RefCell::new(HashMap::new()),
+            dirty: RefCell::new(BTreeSet::new()),
             drag: None,
             dock_target: None,
-            rta_attack: Attack::default(),
-            rta_release: Release::default(),
-            dsp_view: DspView::default(),
             rta_open: false,
             rta_was_active: false,
             resize: None,
@@ -3439,6 +3875,11 @@ impl Component for WindowManager {
                 self.rta_was_active = active;
 
                 self.load_layout();
+
+                // A closed window whose subject has been removed is one nothing
+                // can ever open again, so its row goes. Here because this is
+                // where the model having moved is noticed at all.
+                self.prune();
                 true
             }
             Msg::SetOpenWindows(open_windows) => {
@@ -3453,49 +3894,97 @@ impl Component for WindowManager {
                     .difference(self.open_windows.open_windows())
                     .copied()
                     .collect::<Vec<_>>();
+
+                let closed = self
+                    .open_windows
+                    .open_windows()
+                    .difference(open_windows.open_windows())
+                    .copied()
+                    .collect::<Vec<_>>();
+
                 self.open_windows = open_windows;
 
-                // A window replaced in place hands its box to what replaced it,
-                // which is the whole of what "in place" means: same dock, same
-                // size, same position in it. Done before the placement below, so
-                // the new one is already placed and is not given defaults.
+                // A window replaced in place *is* the same window now, showing
+                // something else — which is what "in place" always meant and
+                // what identity keyed on content could not say. Same window,
+                // same box, same position in its dock, and the one row it is
+                // stored in changes what it says the window shows.
                 if let Some((from, to)) = self.open_windows.retargeted()
-                    && let Some(ui) = self.windows.remove(&from)
+                    && let Some(id) = self.find(from)
+                    && let Some(window) = self.windows.get_mut(&id)
                 {
-                    self.windows.insert(to, ui);
+                    window.kind = to;
+                    self.dirty.borrow_mut().insert(id);
                 }
 
-                // A press that named a strip to edit is adopted, so that it is
-                // what the layout stores and what the window still shows once
-                // the press itself has been superseded. Before the persist
-                // below, or the write would carry the previous aim.
-                if let Some(target) = self.open_windows.config_of()
-                    && self.config_target != Some(target)
-                {
-                    self.config_target = Some(target);
+                // Closed windows keep their record, so reopening one puts it
+                // back where it was left rather than positioning it afresh.
+                for kind in closed {
+                    if let Some(id) = self.find(kind)
+                        && let Some(window) = self.windows.get_mut(&id)
+                        && window.open
+                    {
+                        window.open = false;
+                        self.dirty.borrow_mut().insert(id);
+                    }
                 }
 
-                if let Some(session_id) = self.open_windows.session_of()
-                    && self.session_target != Some(session_id)
-                {
-                    self.session_target = Some(session_id);
+                // A press that named a strip to edit is adopted onto the window
+                // that will show it, so it is what that window's row stores and
+                // what the panel still shows once the press itself has been
+                // superseded. Before the persist below, or the write would carry
+                // the previous aim.
+                if let Some(target) = self.open_windows.config_of() {
+                    let id = self.find_or_create(WindowKind::Config);
+
+                    if let Some(ui) = self.ui_mut(id)
+                        && ui.config_target != Some(target)
+                    {
+                        ui.config_target = Some(target);
+                    }
+                }
+
+                if let Some(session_id) = self.open_windows.session_of() {
+                    let id = self.find_or_create(WindowKind::Session);
+
+                    if let Some(ui) = self.ui_mut(id)
+                        && ui.session_target != Some(session_id)
+                    {
+                        ui.session_target = Some(session_id);
+                    }
                 }
 
                 if should_persist {
-                    for id in opened {
-                        // Placed only if it has never been placed. A window that
-                        // has been moved since keeps where it was left.
-                        //
+                    for kind in opened {
+                        // The query that keeps every "there is one of that
+                        // window" rule: a press asks to see something, and this
+                        // takes over the window already showing it rather than
+                        // making a second one. Only when there is none is a
+                        // window made, and only then is it placed — one that has
+                        // been moved since keeps where it was left, and one that
+                        // was merely closed keeps its box.
+                        let fresh = self.find(kind).is_none();
+                        let id = self.find_or_create(kind);
+
+                        if let Some(window) = self.windows.get_mut(&id) {
+                            window.open = true;
+                        }
+
+                        self.dirty.borrow_mut().insert(id);
+
                         // First in its dock rather than last: a window is placed
                         // at the moment it is asked for, and the dock it lands
                         // in already holds whatever was asked for before it, so
                         // appending puts the one thing the hand is reaching for
                         // furthest from the top and, in a dock that is already
                         // full, off the bottom of it.
-                        if !self.windows.contains_key(&id) {
-                            let side = id.default_dock();
+                        if fresh {
+                            let side = kind.default_dock();
                             let docked = self.docked_window_ids(side, Some(id));
                             dock_window_at(&mut self.windows, side, docked, id, 0);
+                            self.dirty
+                                .borrow_mut()
+                                .extend(docked_ids(&self.windows, side));
                         }
 
                         // And it is given the dock to itself. A side dock is one
@@ -3508,16 +3997,21 @@ impl Component for WindowManager {
                         // this: what is in it takes the whole of the room and
                         // the windows take turns as tabs, so there is nothing
                         // for a minimize to win back there.
-                        let Some(ui) = self.windows.get(&id) else {
+                        let Some(window) = self.windows.get(&id) else {
                             continue;
                         };
 
-                        if ui.floating || ui.dock == DockSide::Center {
+                        let (floating, dock) = (window.ui.floating, window.ui.dock);
+
+                        if floating || dock == DockSide::Center {
                             continue;
                         }
 
-                        for other in self.docked_window_ids(ui.dock, Some(id)) {
-                            entry(&mut self.windows, other).minimized = true;
+                        for other in self.docked_window_ids(dock, Some(id)) {
+                            if let Some(window) = self.windows.get_mut(&other) {
+                                window.ui.minimized = true;
+                                self.dirty.borrow_mut().insert(other);
+                            }
                         }
                     }
 
@@ -3531,13 +4025,18 @@ impl Component for WindowManager {
                     // Right everywhere else too, and cheap: docked panels do not
                     // overlap, so all this decides is which tab is up and which
                     // floating window is on top.
-                    if let Some(id) = self.open_windows.asked_for() {
-                        let ui = entry(&mut self.windows, id);
-                        ui.minimized = false;
+                    if let Some(kind) = self.open_windows.asked_for()
+                        && let Some(id) = self.find(kind)
+                    {
+                        if let Some(window) = self.windows.get_mut(&id) {
+                            window.ui.minimized = false;
+                        }
+
                         bring_to_front(&mut self.windows, id);
+                        self.dirty_all();
                     }
 
-                    self.persist_layout();
+                    self.persist_dirty();
                 }
 
                 true
@@ -3554,12 +4053,17 @@ impl Component for WindowManager {
             // has asked to see it, and a settings window already up on another
             // page is not an answer to that.
             Msg::SetSettingsTab(tab) => {
-                if self.settings_tab == tab {
+                let id = self.find_or_create(WindowKind::Settings);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.settings_tab == tab {
                     return false;
                 }
 
-                self.settings_tab = tab;
-                self.persist_layout();
+                ui.settings_tab = tab;
+                self.persist_dirty();
                 true
             }
             Msg::Nothing => false,
@@ -3570,12 +4074,14 @@ impl Component for WindowManager {
                 // stored nowhere — so the panel was showing an effect no part of
                 // the arrangement knew about, and the first thing to rebuild the
                 // panel had nothing to rebuild it from.
-                if let (WindowId::Plugins(host), Press::ShowPlugin(plugin_id)) = (id, press) {
-                    let ui = entry(&mut self.windows, WindowId::Plugins(host));
+                if let (WindowKind::Plugins(host), Press::ShowPlugin(plugin_id)) = (id, press) {
+                    let window = self.find_or_create(WindowKind::Plugins(host));
 
-                    if ui.selected != Some(plugin_id) {
+                    if let Some(ui) = self.ui_mut(window)
+                        && ui.selected != Some(plugin_id)
+                    {
                         ui.selected = Some(plugin_id);
-                        self.persist_layout();
+                        self.persist_dirty();
                     }
                 }
 
@@ -3591,7 +4097,12 @@ impl Component for WindowManager {
 
                 // Gone, so the window stops being aimed at it — and says so, as
                 // it does whenever it is aimed at nothing.
-                if let Some(target) = self.config_target.take() {
+                let taken = self
+                    .find(WindowKind::Config)
+                    .and_then(|id| self.ui_mut(id))
+                    .and_then(|ui| ui.config_target.take());
+
+                if let Some(target) = taken {
                     match target {
                         ConfigTarget::Port(port_id) => {
                             let direction = self
@@ -3615,10 +4126,10 @@ impl Component for WindowManager {
                     // panel saying to press a cog. Removing the *strip* from its
                     // own danger button leaves the window up, because there the
                     // window is not what the press was about.
-                    self.open_windows.close(WindowId::Config);
+                    self.open_windows.close(WindowKind::Config);
                 }
 
-                self.persist_layout();
+                self.persist_dirty();
                 true
             }
             Msg::Retarget(from, to) => {
@@ -3632,14 +4143,17 @@ impl Component for WindowManager {
                 // been placed, which is exactly the case this has to survive:
                 // choosing an effect is often the first thing done to a panel
                 // that was only just opened.
-                let ui = entry(&mut self.windows, WindowId::Plugins(host));
+                let window = self.find_or_create(WindowKind::Plugins(host));
+                let Some(ui) = self.ui_mut(window) else {
+                    return false;
+                };
 
                 if ui.selected == plugin {
                     return false;
                 }
 
                 ui.selected = plugin;
-                self.persist_layout();
+                self.persist_dirty();
                 true
             }
             // The section beside the slot, written the same way and for the same
@@ -3647,51 +4161,63 @@ impl Component for WindowManager {
             // that came back on a different band of the same equalizer has
             // forgotten as much as one that came back on a different effect.
             Msg::SelectSection(host, section) => {
-                let ui = entry(&mut self.windows, WindowId::Plugins(host));
+                let window = self.find_or_create(WindowKind::Plugins(host));
+                let Some(ui) = self.ui_mut(window) else {
+                    return false;
+                };
 
                 if ui.section == section {
                     return false;
                 }
 
                 ui.section = section;
-                self.persist_layout();
+                self.persist_dirty();
                 true
             }
             // What an inspecting window has open, written where every other
-            // thing a window shows is. `entry` conjures the window's defaults if
-            // it has never been placed, which is the ordinary case here: opening
-            // a row is often the first thing done to a list just put up.
+            // thing a window shows is: on that window's own row.
             Msg::SetToggled(id, toggled) => {
-                let ui = entry(&mut self.windows, id);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
 
                 if ui.toggled == *toggled {
                     return false;
                 }
 
                 ui.toggled = (*toggled).clone();
-                self.persist_layout();
+                self.persist_dirty();
                 true
             }
             Msg::SetExpanded(id, expanded) => {
-                let ui = entry(&mut self.windows, id);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
 
                 if ui.expanded == expanded {
                     return false;
                 }
 
                 ui.expanded = expanded;
-                self.persist_layout();
+                self.persist_dirty();
                 true
             }
-            // A layout field rather than one on the window, unlike the effect
-            // above: there is one keying window, so there is one answer.
+            // On the keying window's own row, like every other aim. It was a
+            // field of the layout while "there is one of that window" was a fact
+            // about identity; it is a rule the manager keeps now, so the answer
+            // lives where the window does.
             Msg::SelectSidechain(target) => {
-                if self.sidechain_target == target {
+                let id = self.find_or_create(WindowKind::Sidechains);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.sidechain_target == target {
                     return false;
                 }
 
-                self.sidechain_target = target;
-                self.persist_layout();
+                ui.sidechain_target = target;
+                self.persist_dirty();
                 true
             }
             Msg::ToggleFloat(id) => {
@@ -3699,7 +4225,7 @@ impl Component for WindowManager {
 
                 if !ui.floating {
                     let ui = self.float_geometry(id, ui);
-                    self.windows.insert(id, ui);
+                    self.set_ui(id, ui);
                 } else {
                     // The dock button has no pointer position to target, so put
                     // the window after the existing expanded windows of the dock
@@ -3707,35 +4233,41 @@ impl Component for WindowManager {
                     let docked = self.docked_window_ids(ui.dock, Some(id));
                     let index = docked.len();
                     dock_window_at(&mut self.windows, ui.dock, docked, id, index);
+                    self.dirty
+                        .borrow_mut()
+                        .extend(docked_ids(&self.windows, ui.dock));
                 }
 
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout();
+                self.dirty_all();
+                self.persist_dirty();
                 true
             }
+            // Focusing renumbers every window's `z`, so every row moved.
             Msg::Focus(id) => {
-                let remembered = self.remember_docked_geometry(id);
-                let changed = bring_to_front(&mut self.windows, id) || remembered;
+                let changed = bring_to_front(&mut self.windows, id);
+
                 if changed {
-                    self.persist_layout();
+                    self.dirty_all();
+                    self.persist_dirty();
                 }
+
                 changed
             }
             // Maximizing does not move the window: it is still docked or
             // floating exactly where it was, and is simply being drawn over
             // everything until it is put back.
             Msg::ToggleMaximize(id) => {
-                self.remember_docked_geometry(id);
                 let mut ui = self.ui(id);
                 ui.maximized = !ui.maximized;
                 ui.minimized = false;
-                self.windows.insert(id, ui);
+                self.set_ui(id, ui);
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout();
+                self.dirty_all();
+                self.persist_dirty();
                 true
             }
             Msg::Minimize(id) => {
-                self.remember_docked_geometry(id);
                 let mut ui = self.ui(id);
 
                 // A floating window has no current dock position. Put its
@@ -3746,48 +4278,68 @@ impl Component for WindowManager {
                     let docked = self.docked_window_ids(ui.dock, Some(id));
                     let index = docked.len();
                     order_in_dock(&mut self.windows, ui.dock, docked, id, index);
+                    self.dirty
+                        .borrow_mut()
+                        .extend(docked_ids(&self.windows, ui.dock));
                     ui = self.ui(id);
                 }
 
                 ui.minimized = true;
-                self.windows.insert(id, ui);
+                self.set_ui(id, ui);
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout();
+                self.dirty_all();
+                self.persist_dirty();
                 true
             }
             Msg::Restore(id) => {
                 let mut ui = self.ui(id);
                 ui.minimized = false;
-                self.windows.insert(id, ui);
+                self.set_ui(id, ui);
                 bring_to_front(&mut self.windows, id);
-                self.persist_layout();
+                self.dirty_all();
+                self.persist_dirty();
                 true
             }
             Msg::SetRtaAttack(attack) => {
-                if self.rta_attack == attack {
+                let id = self.find_or_create(WindowKind::Rta);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.rta_attack == attack {
                     return false;
                 }
 
-                self.rta_attack = attack;
-                self.persist_layout();
+                ui.rta_attack = attack;
+                self.persist_dirty();
                 true
             }
             Msg::SetRtaRelease(release) => {
-                if self.rta_release == release {
+                let id = self.find_or_create(WindowKind::Rta);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.rta_release == release {
                     return false;
                 }
 
-                self.rta_release = release;
-                self.persist_layout();
+                ui.rta_release = release;
+                self.persist_dirty();
                 true
             }
             Msg::SetDspView(view) => {
-                if self.dsp_view == view {
+                let id = self.find_or_create(WindowKind::Dsp);
+                let Some(ui) = self.ui_mut(id) else {
+                    return false;
+                };
+
+                if ui.dsp_view == view {
                     return false;
                 }
 
-                self.dsp_view = view;
-                self.persist_layout();
+                ui.dsp_view = view;
+                self.persist_dirty();
                 true
             }
             Msg::DragStart(id, from, e) => {
@@ -3867,7 +4419,7 @@ impl Component for WindowManager {
                 ui.y = (e.client_y() as f64 - drag.dy)
                     .clamp(0.0, (viewport_height - ui.height).max(0.0));
                 let floating = ui.floating;
-                self.windows.insert(drag.id, ui);
+                self.set_ui(drag.id, ui);
 
                 self.dock_target = if floating {
                     self.dock_target_at(drag.id, e.client_x() as f64, e.client_y() as f64)
@@ -3884,9 +4436,13 @@ impl Component for WindowManager {
                     if allow_dock && let Some((side, index)) = dock_target {
                         let docked = self.docked_window_ids(side, Some(drag.id));
                         dock_window_at(&mut self.windows, side, docked, drag.id, index);
+                        self.dirty
+                            .borrow_mut()
+                            .extend(docked_ids(&self.windows, side));
                     }
 
-                    self.persist_layout();
+                    self.dirty.borrow_mut().insert(drag.id);
+                    self.persist_dirty();
                 }
 
                 drag.is_some()
@@ -3927,13 +4483,13 @@ impl Component for WindowManager {
                     e.client_y() as f64 - resize.start_y,
                     viewport_size(),
                 );
-                self.windows.insert(resize.id, ui);
+                self.set_ui(resize.id, ui);
                 true
             }
             Msg::ResizeEnd => {
                 let was = self.resize.take();
                 if was.is_some() {
-                    self.persist_layout();
+                    self.persist_dirty();
                 }
                 was.is_some()
             }
@@ -3977,18 +4533,37 @@ impl Component for WindowManager {
             // back to its own height. The analyzer and the mixer survive it,
             // because neither is open by anybody's choice.
             Msg::ResetLayout => {
+                // Every window this session had is closed rather than deleted:
+                // the rows are the session's and a reset is an arrangement, not
+                // an erasure. What was there keeps its box, so a window reopened
+                // afterwards is where it was left.
+                for window in self.windows.values_mut() {
+                    window.open = false;
+                }
+
                 let layout = DecodedLayout::default();
-                let open = layout.open.clone();
-                self.apply_layout(layout);
-                self.write_layout(&open);
+
+                for (id, window) in layout.windows {
+                    self.windows.insert(id, window);
+                }
+
+                self.dock_widths = layout.dock_widths;
+                self.publish_open();
+                self.dirty_all();
+                self.persist_dirty();
+                self.persist_layout();
                 true
             }
             Msg::DockResizeEnd => {
-                let was = self.dock_resize.take();
-                if was.is_some() {
-                    self.persist_layout();
-                }
-                was.is_some()
+                let Some(resize) = self.dock_resize.take() else {
+                    return false;
+                };
+
+                // The side that was dragged, and nothing else. The other side is
+                // not defined in terms of it — the centre is what the two leave
+                // over — so there is nothing about it to write.
+                self.persist_dock(resize.side);
+                true
             }
             Msg::DockHeightStart(id, e) => {
                 let ui = self.ui(id);
@@ -4035,13 +4610,13 @@ impl Component for WindowManager {
                     e.client_y() as f64 - resize.start_y,
                     viewport_size().1,
                 ));
-                self.windows.insert(resize.id, ui);
+                self.set_ui(resize.id, ui);
                 true
             }
             Msg::DockHeightEnd => {
                 let was = self.dock_height_resize.take();
                 if was.is_some() {
-                    self.persist_layout();
+                    self.persist_dirty();
                 }
                 was.is_some()
             }
@@ -4051,7 +4626,7 @@ impl Component for WindowManager {
                     // sources on would have the backend computing spectra that
                     // nothing is drawing. The panel itself goes now rather than
                     // when the last of those requests comes back.
-                    WindowId::Rta => {
+                    WindowKind::Rta => {
                         self.rta_open = false;
                         self.close_rta();
                     }
@@ -4059,7 +4634,7 @@ impl Component for WindowManager {
                     // own: leaving it behind would mean the next mixer opened
                     // inherited a set of hidden strips nobody chose, and there
                     // would be no way to reach it to clear them.
-                    WindowId::Mix(view) => {
+                    WindowKind::Mix(view) => {
                         self.open_windows.close(id);
                         self.view.remove_view(view);
                     }
@@ -4083,28 +4658,28 @@ impl Component for WindowManager {
         // minimized title stays in the sequence of the dock it belongs to, at
         // its saved order. One bucket per dock, in the order `DockSide::ALL` is
         // written.
-        let mut docked: [Vec<(WindowId, WinUi)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut docked: [Vec<(api::WindowId, Window)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         let mut floating = Vec::new();
         let mut maximized = Vec::new();
 
-        for (id, ui) in self.present_windows() {
+        for (id, window) in self.present_windows() {
             // A maximized window is drawn over the whole workspace, so it leaves
             // the dock it is in rather than stretching it. Where it belongs is
             // untouched, which is what putting it back means.
-            if ui.maximized && !ui.minimized {
-                maximized.push(self.render_window(ctx, id, ui));
+            if window.ui.maximized && !window.ui.minimized {
+                maximized.push(self.render_window(ctx, id, &window));
                 continue;
             }
 
-            if ui.floating && !ui.minimized {
-                floating.push(self.render_window(ctx, id, ui));
+            if window.ui.floating && !window.ui.minimized {
+                floating.push(self.render_window(ctx, id, &window));
                 continue;
             }
 
-            match ui.dock {
-                DockSide::Left => docked[0].push((id, ui)),
-                DockSide::Center => docked[1].push((id, ui)),
-                DockSide::Right => docked[2].push((id, ui)),
+            match window.ui.dock {
+                DockSide::Left => docked[0].push((id, window)),
+                DockSide::Center => docked[1].push((id, window)),
+                DockSide::Right => docked[2].push((id, window)),
             }
         }
 
@@ -4185,14 +4760,15 @@ impl Component for WindowManager {
                         || self.drag.is_some_and(|drag| drag.moved));
 
                 let front = tabbed
-                    .then(|| present.iter().max_by_key(|(id, ui)| (ui.z, *id)))
+                    .then(|| present.iter().max_by_key(|(id, window)| (window.ui.z, *id)))
                     .flatten()
                     .map(|(id, _)| *id);
 
                 let tabs = tabbed.then(|| {
                     let mut tabs = Vec::with_capacity(present.len() + 1);
 
-                    for (index, &(id, _)) in present.iter().enumerate() {
+                    for (index, (id, window)) in present.iter().enumerate() {
+                        let (id, kind) = (*id, window.kind);
                         if dropping == Some(index) {
                             tabs.push(html! { <span class="tab tab-drop" /> });
                         }
@@ -4222,9 +4798,9 @@ impl Component for WindowManager {
                         });
 
                         let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
-                            (e.button() == MIDDLE_BUTTON && id.closable()).then(|| {
+                            (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
                                 e.prevent_default();
-                                Msg::Close(id)
+                                Msg::Close(kind)
                             })
                         });
 
@@ -4238,8 +4814,8 @@ impl Component for WindowManager {
                                 {onauxclick}
                                 {onclick}
                             >
-                                <span class={classes!("icon", id.icon())} aria-hidden="true" />
-                                <span class="tab-text">{self.window_title(id)}</span>
+                                <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                                <span class="tab-text">{self.window_title(kind)}</span>
                             </button>
                         });
                     }
@@ -4254,11 +4830,11 @@ impl Component for WindowManager {
                 let nodes = present
                     .into_iter()
                     .filter(|(id, _)| front.is_none_or(|front| front == *id))
-                    .map(|(id, ui)| {
-                        if ui.minimized {
-                            self.render_minimized(ctx, id)
+                    .map(|(id, window)| {
+                        if window.ui.minimized {
+                            self.render_minimized(ctx, id, window.kind)
                         } else {
-                            self.render_window(ctx, id, ui)
+                            self.render_window(ctx, id, &window)
                         }
                     })
                     .collect::<Vec<_>>();
@@ -4422,9 +4998,10 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
-        ResizeEdges, RoutingFilter, Section, SettingsTab, WinUi, WindowId, bring_to_front,
-        centered, contained, decode_layout, dock_insertion_index, dock_window_at, docked_height,
-        encode_layout, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
+        ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, WinUi, Window, WindowKind,
+        bring_to_front, centered, contained, decode_dock, decode_layout, decode_window,
+        dock_insertion_index, dock_window_at, docked_height, encode_dock, encode_layout,
+        encode_window, order_in_dock, resized, resized_dock, resized_dock_height, sort_for_render,
     };
 
     fn window() -> WinUi {
@@ -4438,131 +5015,163 @@ mod tests {
         }
     }
 
-    /// A graph window filtered to one port is a *different window* from the one
+    /// One window in the shape it is stored in: a `Window` with everything
+    /// about it, through its own row and back.
+    fn roundtrip(window: &Window) -> Window {
+        decode_window(&encode_window(window).unwrap()).unwrap()
+    }
+
+    /// A graph window filtered to one port shows something different from one
     /// showing the whole of that side, so the port it is narrowed to has to
-    /// survive the round trip — otherwise a layout holding both restores two
-    /// copies of the same one.
+    /// survive its row — otherwise a workspace holding both restores two copies
+    /// of the same one.
     #[test]
-    fn layout_roundtrips_which_port_a_graph_window_is_showing() {
-        let side = WindowId::Graph(GraphFilter::side(Direction::Input));
-        let one = WindowId::Graph(GraphFilter::port(Direction::Input, PortId::new(4)));
+    fn a_window_row_keeps_which_port_a_graph_window_is_showing() {
+        for kind in [
+            WindowKind::Graph(GraphFilter::side(Direction::Input)),
+            WindowKind::Graph(GraphFilter::port(Direction::Input, PortId::new(4))),
+        ] {
+            let stored = roundtrip(&Window {
+                kind,
+                ui: window(),
+                open: true,
+            });
 
-        let open = BTreeSet::from([side, one]);
+            assert_eq!(stored.kind, kind);
+        }
+    }
 
-        let payload = encode_layout(
-            &HashMap::from([(side, window()), (one, window())]),
-            &open,
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+    /// Which part of the graph a routing window shows, and which mixer a mix
+    /// window shows: both are what the window *is showing* rather than what it
+    /// is, and both have to come back whole. A filter read back wrong is a
+    /// window showing somebody else's routes.
+    #[test]
+    fn a_window_row_keeps_what_it_is_showing() {
+        for kind in [
+            WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Mix(9),
+            WindowKind::Rta,
+            WindowKind::Settings,
+            WindowKind::Config,
+            WindowKind::Session,
+            WindowKind::Dsp,
+            WindowKind::Inspector,
+            WindowKind::Sidechains,
+            WindowKind::Rules(RulesFilter {
+                port: PortId::new(3),
+            }),
+            WindowKind::Routing(RoutingFilter {
+                from: PortId::new(1),
+                to: PortId::new(2),
+                bus: Some(BusId::new(3)),
+            }),
+            WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+            WindowKind::Plugins(ChainHost::Bus { id: BusId::new(8) }),
+        ] {
+            let stored = roundtrip(&Window {
+                kind,
+                ui: window(),
+                open: true,
+            });
 
-        assert_eq!(decode_layout(&payload).unwrap().open, open);
+            assert_eq!(stored.kind, kind, "{kind:?}");
+        }
     }
 
     #[test]
-    fn layout_roundtrips_geometry_placement_minimize_and_order() {
-        let host = ChainHost::Port { id: PortId::new(7) };
-        let plugin = WindowId::Plugins(host);
-        let mut windows = HashMap::new();
-        windows.insert(WindowId::Rta, window());
-        windows.insert(
-            plugin,
-            WinUi {
+    fn a_window_row_keeps_geometry_placement_and_order() {
+        let stored = roundtrip(&Window {
+            kind: WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+            ui: WinUi {
                 floating: false,
                 minimized: true,
+                dock: DockSide::Left,
+                dock_height: Some(420.0),
+                sized: true,
                 dock_order: 4,
                 z: 8,
-                // Which effect a panel is editing is part of the arrangement a
-                // session puts back, not something it works out again — and so
-                // is which of that effect's sections is being worked on, one
-                // level finer.
+                ..window()
+            },
+            open: true,
+        });
+
+        assert!(!stored.ui.floating);
+        assert!(stored.ui.minimized);
+        assert!(stored.ui.sized);
+        assert_eq!(stored.ui.dock, DockSide::Left);
+        assert_eq!(stored.ui.dock_height, Some(420.0));
+        assert_eq!(stored.ui.dock_order, 4);
+        assert_eq!(stored.ui.z, 8);
+        assert_eq!(stored.ui.width, 600.0);
+        assert_eq!(stored.ui.height, 400.0);
+    }
+
+    /// Everything a window is *aimed* at, which used to be fields of the layout
+    /// on the grounds that there is one of each of those windows. There still
+    /// is, but that is a rule the manager keeps by looking rather than a
+    /// property of how they are stored — so each answer lives on the window it
+    /// belongs to and is written when that window's row is.
+    #[test]
+    fn a_window_row_keeps_what_it_is_aimed_at() {
+        let stored = roundtrip(&Window {
+            kind: WindowKind::Settings,
+            ui: WinUi {
+                settings_tab: SettingsTab::Graph,
+                config_target: Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9))),
+                session_target: Some(SessionId::new(7)),
+                sidechain_target: Some((ChainHost::Bus { id: BusId::new(2) }, PluginId::new(21))),
+                dsp_view: DspView {
+                    span: 900,
+                    end: Some(4_321),
+                },
+                rta_attack: Attack::Slow,
+                rta_release: Release::Fast,
                 selected: Some(PluginId::new(21)),
                 section: Some(Section::Band(2)),
                 ..window()
             },
+            open: true,
+        });
+
+        assert_eq!(stored.ui.settings_tab, SettingsTab::Graph);
+        assert_eq!(
+            stored.ui.config_target,
+            Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9)))
         );
-        let open = BTreeSet::from([plugin]);
-
-        // Frozen on a stretch of the past rather than following the live edge,
-        // which is the case worth pinning down: a chart two people are looking
-        // into together is no use if one of them reopens it on a different
-        // minute.
-        let dsp_view = DspView {
-            span: 900,
-            end: Some(4_321),
-        };
-
-        let payload = encode_layout(
-            &windows,
-            &open,
-            Attack::Slow,
-            Release::Fast,
-            dsp_view,
-            [32.0, 18.0],
-            SettingsTab::Graph,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let decoded = decode_layout(&payload).unwrap();
-
-        assert_eq!(decoded.windows, windows);
-        assert_eq!(decoded.open, open);
-        assert_eq!(decoded.rta_attack, Attack::Slow);
-        assert_eq!(decoded.rta_release, Release::Fast);
-        assert_eq!(decoded.dsp_view, dsp_view);
-        assert_eq!(decoded.dock_widths, [32.0, 18.0]);
-        assert_eq!(decoded.settings_tab, SettingsTab::Graph);
+        assert_eq!(stored.ui.session_target, Some(SessionId::new(7)));
+        assert_eq!(
+            stored.ui.sidechain_target,
+            Some((ChainHost::Bus { id: BusId::new(2) }, PluginId::new(21)))
+        );
+        assert_eq!(
+            stored.ui.dsp_view,
+            DspView {
+                span: 900,
+                end: Some(4_321)
+            }
+        );
+        assert_eq!(stored.ui.rta_attack, Attack::Slow);
+        assert_eq!(stored.ui.rta_release, Release::Fast);
+        assert_eq!(stored.ui.selected, Some(PluginId::new(21)));
+        assert_eq!(stored.ui.section, Some(Section::Band(2)));
     }
 
-    /// What an inspecting window has open belongs to that window, so it comes
-    /// back with it — and, the layout being the session's, reaches whichever
-    /// other screen is looking through the same one.
-    ///
-    /// These name PipeWire globals rather than anything livemix hands out, so
-    /// they are written as the plain numbers they print as everywhere else.
+    /// What an inspecting window has open. These name PipeWire globals rather
+    /// than anything livemix hands out, so they are written as the plain numbers
+    /// they print as everywhere else.
     #[test]
-    fn layout_roundtrips_what_an_inspecting_window_has_open() {
-        let inspector = WindowId::Inspector;
-        let graph = WindowId::Graph(GraphFilter::side(Direction::Input));
+    fn a_window_row_keeps_what_an_inspecting_window_has_open() {
+        let ui = WinUi {
+            toggled: BTreeSet::from([GlobalId::new(42), GlobalId::new(7)]),
+            expanded: Some(GlobalId::new(91)),
+            ..window()
+        };
 
-        let windows = HashMap::from([
-            (
-                inspector,
-                WinUi {
-                    toggled: BTreeSet::from([GlobalId::new(42), GlobalId::new(7)]),
-                    ..window()
-                },
-            ),
-            (
-                graph,
-                WinUi {
-                    expanded: Some(GlobalId::new(91)),
-                    ..window()
-                },
-            ),
-        ]);
-
-        let payload = encode_layout(
-            &windows,
-            &BTreeSet::from([inspector, graph]),
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
+        let payload = encode_window(&Window {
+            kind: WindowKind::Inspector,
+            ui: ui.clone(),
+            open: true,
+        })
         .unwrap();
 
         assert!(
@@ -4570,229 +5179,122 @@ mod tests {
             "a global is written as anything but the number it prints as: {payload}"
         );
 
-        assert_eq!(decode_layout(&payload).unwrap().windows, windows);
+        let stored = decode_window(&payload).unwrap();
+        assert_eq!(stored.ui.toggled, ui.toggled);
+        assert_eq!(stored.ui.expanded, ui.expanded);
     }
 
-    /// There is one edit window, so what it is aimed at is the layout's to
-    /// remember — a session that put it up on a strip should find it there.
+    /// A closed window keeps its row, which is what lets reopening one put it
+    /// back where it was left rather than positioning it afresh.
     #[test]
-    fn layout_roundtrips_what_the_edit_window_is_aimed_at() {
-        let target = ConfigTarget::BusInput(BusId::new(3), PortId::new(9));
+    fn a_closed_window_is_stored_as_closed_rather_than_forgotten() {
+        let stored = roundtrip(&Window {
+            kind: WindowKind::Settings,
+            ui: window(),
+            open: false,
+        });
 
-        let payload = encode_layout(
-            &HashMap::new(),
-            &BTreeSet::from([WindowId::Config]),
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            Some(target),
-            None,
-            None,
-        )
+        assert!(!stored.open);
+        assert_eq!(stored.ui.x, 100.0);
+    }
+
+    /// A row this build would read wrongly is not read at all — and, being one
+    /// row of many, that costs the window it describes rather than the
+    /// arrangement around it.
+    #[test]
+    fn a_window_row_this_build_would_read_wrongly_is_not_read_at_all() {
+        let payload = encode_window(&Window {
+            kind: WindowKind::Settings,
+            ui: window(),
+            open: true,
+        })
         .unwrap();
 
-        let decoded = decode_layout(&payload).unwrap();
-
-        assert_eq!(decoded.config_target, Some(target));
-        assert!(decoded.open.contains(&WindowId::Config));
+        assert!(decode_window(&payload).is_some());
+        assert!(decode_window(&payload.replace("\"version\":1", "\"version\":2")).is_none());
+        assert!(decode_window("{}").is_none());
     }
 
-    /// The same holds for the session window, which is aimed the same way and
-    /// for the same reason.
+    /// Once the windows and the dock widths have rows of their own, `layout`
+    /// holds one fact and no values: that this session has been arranged.
     #[test]
-    fn layout_roundtrips_what_the_session_window_is_naming() {
-        let session_id = SessionId::new(7);
+    fn the_layout_says_only_that_the_session_has_been_arranged() {
+        let payload = encode_layout().unwrap();
 
-        let payload = encode_layout(
-            &HashMap::new(),
-            &BTreeSet::from([WindowId::Session]),
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            Some(session_id),
-            None,
-        )
-        .unwrap();
+        assert!(decode_layout(&payload));
 
-        let decoded = decode_layout(&payload).unwrap();
-
-        assert_eq!(decoded.session_target, Some(session_id));
-        assert!(decoded.open.contains(&WindowId::Session));
-    }
-
-    /// And for the keying window, which is the third of the singletons and is
-    /// aimed from inside itself rather than by a press elsewhere. Which link its
-    /// settings are showing is a thing to come back to — a detector is set up
-    /// against the strip keying it, which is not one sitting.
-    #[test]
-    fn layout_roundtrips_which_sidechain_link_is_being_looked_at() {
-        for host in [
-            ChainHost::Port { id: PortId::new(4) },
-            ChainHost::Bus { id: BusId::new(9) },
-        ] {
-            let target = (host, PluginId::new(21));
-
-            let payload = encode_layout(
-                &HashMap::new(),
-                &BTreeSet::from([WindowId::Sidechains]),
-                Attack::default(),
-                Release::default(),
-                DspView::default(),
-                [super::DEFAULT_DOCK_PERCENT; 2],
-                SettingsTab::default(),
-                None,
-                None,
-                Some(target),
-            )
-            .unwrap();
-
-            let decoded = decode_layout(&payload).unwrap();
-
-            assert_eq!(decoded.sidechain_target, Some(target));
-            assert!(decoded.open.contains(&WindowId::Sidechains));
+        for absent in ["windows", "dock", "percent"] {
+            assert!(
+                !payload.contains(absent),
+                "{absent} is a row of its own now: {payload}"
+            );
         }
     }
 
-    /// Which dock a window is in, an explicit docked height, and a size that was
-    /// chosen by hand are all things the surface would be putting back wrongly
-    /// rather than merely incompletely if they did not survive a round trip.
+    /// A side dock's share, as its own row: a bare number rather than an
+    /// envelope around one, and clamped on the way back in against the viewport
+    /// it is being read into.
     #[test]
-    fn layout_roundtrips_dock_side_docked_height_and_a_hand_set_size() {
-        let windows = HashMap::from([(
-            WindowId::Mix(FIRST_VIEW),
-            WinUi {
-                floating: false,
-                dock: DockSide::Left,
-                dock_height: Some(420.0),
-                sized: true,
-                ..window()
-            },
-        )]);
+    fn a_dock_row_is_the_number_and_nothing_else() {
+        let payload = encode_dock(30.0).unwrap();
 
-        let payload = encode_layout(
-            &windows,
-            &BTreeSet::new(),
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+        assert_eq!(payload, "30.0");
+        assert_eq!(decode_dock(DockSide::Left, &payload), Some(30.0));
 
-        assert_eq!(decode_layout(&payload).unwrap().windows, windows);
-    }
-
-    #[test]
-    fn opening_a_window_alone_adds_it_to_the_saved_layout() {
-        let host = ChainHost::Port { id: PortId::new(7) };
-        let open = BTreeSet::from([WindowId::Plugins(host), WindowId::Settings]);
-
-        let payload = encode_layout(
-            &HashMap::new(),
-            &open,
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let decoded = decode_layout(&payload).unwrap();
-
+        // Nothing usable is the shipped share rather than a refusal: one dock
+        // read wrongly is not a reason to give up the arrangement around it.
         assert_eq!(
-            decoded.windows[&WindowId::Plugins(host)],
-            WindowId::Plugins(host).default_ui()
+            decode_dock(DockSide::Left, &encode_dock(f64::NAN).unwrap()),
+            Some(super::DEFAULT_DOCK_PERCENT)
         );
-        assert_eq!(
-            decoded.windows[&WindowId::Settings],
-            WindowId::Settings.default_ui()
-        );
-        assert_eq!(decoded.open, open);
+        assert_eq!(decode_dock(DockSide::Left, "\"wide\""), None);
     }
 
-    /// A mixer is an ordinary window now: it can be closed, so which ones are
-    /// up is exactly what the layout has to remember. Only the analyzer is
-    /// derived, following whether anything is being analyzed.
+    /// A dock width stored in pixels would read as a percentage, and a `600`
+    /// read that way is the whole screen. Version 6 is a different shape again:
+    /// it no longer holds the windows at all, so an older payload describes an
+    /// arrangement that is not stored in one place any more.
     #[test]
-    fn a_mixer_is_recorded_as_open_and_the_analyzer_is_not() {
-        let open = BTreeSet::from([WindowId::Mix(FIRST_VIEW), WindowId::Rta]);
-
-        let payload = encode_layout(
-            &HashMap::from([
-                (WindowId::Mix(FIRST_VIEW), window()),
-                (WindowId::Rta, window()),
-            ]),
-            &open,
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(
-            decode_layout(&payload).unwrap().open,
-            BTreeSet::from([WindowId::Mix(FIRST_VIEW)])
-        );
+    fn a_layout_this_build_would_read_wrongly_is_not_read_at_all() {
+        assert!(!decode_layout(
+            r#"{"version":1,"windows":[],"dock_width":600.0}"#
+        ));
+        assert!(!decode_layout(r#"{"version":2,"windows":[]}"#));
+        assert!(!decode_layout(r#"{"version":3,"windows":[]}"#));
+        assert!(!decode_layout(
+            r#"{"version":4,"windows":[],"rta_release":"fast"}"#
+        ));
+        assert!(!decode_layout(r#"{"version":5,"windows":[]}"#));
     }
 
-    /// Which part of the graph a routing window shows is its identity, so it has
-    /// to survive a round trip whole — a filter read back wrong is a window
-    /// showing somebody else's routes.
+    /// A workspace nobody has arranged holds one mixer, which is what a session
+    /// that has never been looked at comes up showing. A *stored* layout with no
+    /// window rows beside it is a workspace somebody emptied, which is a
+    /// different thing.
     #[test]
-    fn a_routing_window_is_stored_by_what_it_is_filtered_to() {
-        let filters = [
-            RoutingFilter::default(),
-            RoutingFilter::port(Direction::Input, PortId::new(3)),
-            RoutingFilter::port(Direction::Output, PortId::new(4)),
-            RoutingFilter::bus(BusId::new(9)),
-        ];
+    fn a_workspace_nobody_has_arranged_holds_one_mixer() {
+        let default = DecodedLayout::default();
 
-        let open = filters.map(WindowId::Routing).into_iter().collect();
+        assert_eq!(default.dock_widths, [super::DEFAULT_DOCK_PERCENT; 2]);
 
-        let payload = encode_layout(
-            &HashMap::new(),
-            &open,
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+        let kinds = default
+            .windows
+            .values()
+            .map(|window| window.kind)
+            .collect::<Vec<_>>();
 
-        assert_eq!(decode_layout(&payload).unwrap().open, open);
+        assert_eq!(kinds, vec![WindowKind::Mix(FIRST_VIEW)]);
+        assert!(default.windows.values().all(|window| window.open));
     }
 
-    /// Nothing opens floating. A window floats by being dragged out, so where
-    /// one opens is always somewhere it can be put back to.
     #[test]
     fn every_window_opens_docked() {
         for id in [
-            WindowId::Mix(FIRST_VIEW),
-            WindowId::Rta,
-            WindowId::Settings,
-            WindowId::Routing(RoutingFilter::default()),
-            WindowId::Graph(GraphFilter::side(Direction::Input)),
+            WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Rta,
+            WindowKind::Settings,
+            WindowKind::Routing(RoutingFilter::default()),
+            WindowKind::Graph(GraphFilter::side(Direction::Input)),
         ] {
             assert!(!id.default_ui().floating);
         }
@@ -4805,17 +5307,17 @@ mod tests {
     #[test]
     fn the_centre_takes_the_surface_and_the_matrices() {
         for id in [
-            WindowId::Mix(FIRST_VIEW),
-            WindowId::Routing(RoutingFilter::default()),
-            WindowId::Graph(GraphFilter::side(Direction::Input)),
-            WindowId::Graph(GraphFilter::side(Direction::Output)),
+            WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Routing(RoutingFilter::default()),
+            WindowKind::Graph(GraphFilter::side(Direction::Input)),
+            WindowKind::Graph(GraphFilter::side(Direction::Output)),
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        assert_eq!(WindowId::Mix(FIRST_VIEW).default_ui().dock_height, None);
+        assert_eq!(WindowKind::Mix(FIRST_VIEW).default_ui().dock_height, None);
 
-        for id in [WindowId::Rta, WindowId::Settings] {
+        for id in [WindowKind::Rta, WindowKind::Settings] {
             assert_eq!(id.default_ui().dock, DockSide::Right);
             assert!(
                 id.default_ui().dock_height.is_some(),
@@ -4825,66 +5327,20 @@ mod tests {
         }
     }
 
-    /// The analyzer is up whenever something is being analyzed, so a layout
-    /// that recorded it as open would be answering a question that is not
-    /// stored's to answer.
+    /// The analyzer is up whenever something is being analyzed, so its `open`
+    /// flag is written like every other window's and simply never read; see
+    /// `derived_presence`.
     #[test]
-    fn the_analyzer_is_never_recorded_as_open() {
-        let open = BTreeSet::from([WindowId::Rta]);
+    fn the_analyzer_is_the_one_window_whose_presence_is_derived() {
+        assert!(super::derived_presence(WindowKind::Rta));
 
-        let payload = encode_layout(
-            &HashMap::from([(WindowId::Rta, window())]),
-            &open,
-            Attack::default(),
-            Release::default(),
-            DspView::default(),
-            [super::DEFAULT_DOCK_PERCENT; 2],
-            SettingsTab::default(),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-
-        assert!(decode_layout(&payload).unwrap().open.is_empty());
-    }
-
-    /// A dock that has never been dragged is a fixed share of the screen rather
-    /// than one sized by what it holds, so opening a second panel into it never
-    /// moves the surface beside it.
-    #[test]
-    fn layouts_without_the_extras_use_the_defaults_for_everything_they_omit() {
-        let decoded = decode_layout(r#"{"version":5,"windows":[]}"#).unwrap();
-
-        assert_eq!(decoded.rta_attack, Attack::Fast);
-        assert_eq!(decoded.rta_release, Release::Slow);
-        assert_eq!(decoded.dock_widths, [super::DEFAULT_DOCK_PERCENT; 2]);
-        assert_eq!(decoded.settings_tab, SettingsTab::Meters);
-
-        // A *stored* layout with no windows in it is a workspace somebody
-        // emptied, which is not the same as never having arranged one. The
-        // default is what the latter gets, and it holds a mixer.
-        assert!(decoded.open.is_empty());
-        assert_eq!(
-            DecodedLayout::default().open,
-            BTreeSet::from([WindowId::Mix(FIRST_VIEW)])
-        );
-    }
-
-    /// A dock width stored in pixels would read as a percentage, and a `600`
-    /// read that way is the whole screen; a layout from before the centre dock
-    /// existed puts the mixer in a twenty-percent side dock. Neither is a
-    /// slightly different arrangement of the same thing, so neither is read.
-    #[test]
-    fn a_layout_this_build_would_read_wrongly_is_not_read_at_all() {
-        assert!(decode_layout(r#"{"version":1,"windows":[],"dock_width":600.0}"#).is_none());
-        assert!(decode_layout(r#"{"version":2,"windows":[]}"#).is_none());
-        // Version 3 never recorded a mixer as open, so read as a version 4 it
-        // is a workspace with no surface in it at all.
-        assert!(decode_layout(r#"{"version":3,"windows":[]}"#).is_none());
-        // Version 4 spelled every key in snake_case, so read as a version 5
-        // every one of them is missing and falls back to its default.
-        assert!(decode_layout(r#"{"version":4,"windows":[],"rta_release":"fast"}"#).is_none());
+        for kind in [
+            WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Settings,
+            WindowKind::Dsp,
+        ] {
+            assert!(!super::derived_presence(kind), "{kind:?}");
+        }
     }
 
     /// Every key in the payload is kebab-case, which is the one thing about it
@@ -4892,29 +5348,27 @@ mod tests {
     /// field added without the rename on the container would go out in Rust's
     /// spelling and be read back by nothing.
     #[test]
-    fn a_stored_layout_spells_its_keys_in_kebab_case() {
-        let payload = encode_layout(
-            &HashMap::from([(WindowId::Settings, WindowId::Settings.default_ui())]),
-            &BTreeSet::from([WindowId::Settings]),
-            Attack::Medium,
-            Release::Medium,
-            DspView::default(),
-            [30.0, 40.0],
-            SettingsTab::Graph,
-            None,
-            None,
-            None,
-        )
+    fn a_stored_window_spells_its_keys_in_kebab_case() {
+        let payload = encode_window(&Window {
+            kind: WindowKind::Settings,
+            ui: WinUi {
+                settings_tab: SettingsTab::Graph,
+                dock_order: 2,
+                rta_attack: Attack::Medium,
+                rta_release: Release::Medium,
+                ..WindowKind::Settings.default_ui()
+            },
+            open: true,
+        })
         .unwrap();
 
         for key in [
             "rta-attack",
             "rta-release",
             "dsp-view",
-            "left-dock-percent",
-            "right-dock-percent",
             "settings-tab",
             "dock-order",
+            "dock-height",
         ] {
             assert!(payload.contains(&format!("\"{key}\"")), "missing {key}");
         }
@@ -5083,26 +5537,54 @@ mod tests {
         assert_eq!((ui.width, ui.height), (1900.0, 1000.0));
     }
 
+    /// A window in the map, showing something, with a placement.
+    fn placed(id: u64, kind: WindowKind, ui: WinUi) -> (api::WindowId, Window) {
+        (
+            api::WindowId::new(id),
+            Window {
+                kind,
+                ui,
+                open: true,
+            },
+        )
+    }
+
     #[test]
     fn focusing_compacts_order_and_places_selected_window_last() {
-        let plugin = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
+        let rta = api::WindowId::new(1);
+        let plugin = api::WindowId::new(2);
+
         let mut windows = HashMap::from([
-            (WindowId::Rta, WinUi { z: 100, ..window() }),
-            (plugin, WinUi { z: 200, ..window() }),
+            placed(1, WindowKind::Rta, WinUi { z: 100, ..window() }),
+            placed(
+                2,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WinUi { z: 200, ..window() },
+            ),
         ]);
 
-        bring_to_front(&mut windows, WindowId::Rta);
+        bring_to_front(&mut windows, rta);
 
-        assert_eq!(windows[&plugin].z, 0);
-        assert_eq!(windows[&WindowId::Rta].z, 1);
+        assert_eq!(windows[&plugin].ui.z, 0);
+        assert_eq!(windows[&rta].ui.z, 1);
+    }
+
+    /// A window that is not there cannot be brought forward. It used to be
+    /// conjured with its defaults, which is a window appearing out of a focus.
+    #[test]
+    fn focusing_a_window_that_is_not_there_does_nothing() {
+        let mut windows = HashMap::from([placed(1, WindowKind::Rta, window())]);
+
+        assert!(!bring_to_front(&mut windows, api::WindowId::new(9)));
+        assert_eq!(windows.len(), 1);
     }
 
     #[test]
     fn stacking_changes_do_not_reorder_docked_windows() {
-        let plugin = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
         let mut present = vec![
-            (
-                plugin,
+            placed(
+                2,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
                 WinUi {
                     dock_order: 0,
                     minimized: true,
@@ -5110,8 +5592,9 @@ mod tests {
                     ..window()
                 },
             ),
-            (
-                WindowId::Rta,
+            placed(
+                1,
+                WindowKind::Rta,
                 WinUi {
                     dock_order: 1,
                     z: 0,
@@ -5124,14 +5607,14 @@ mod tests {
 
         assert_eq!(
             present.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
-            vec![plugin, WindowId::Rta]
+            vec![api::WindowId::new(2), api::WindowId::new(1)]
         );
     }
 
     #[test]
     fn minimizing_a_floating_window_appends_without_losing_its_geometry() {
-        let first = WindowId::Rta;
-        let minimized = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
+        let first = api::WindowId::new(1);
+        let minimized = api::WindowId::new(2);
         let floating = WinUi {
             floating: true,
             x: 321.0,
@@ -5141,24 +5624,30 @@ mod tests {
             dock_order: 0,
             ..WinUi::default()
         };
+
         let mut windows = HashMap::from([
-            (
-                first,
+            placed(
+                1,
+                WindowKind::Rta,
                 WinUi {
                     floating: false,
                     dock_order: 4,
                     ..window()
                 },
             ),
-            (minimized, floating.clone()),
+            placed(
+                2,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                floating.clone(),
+            ),
         ]);
 
         order_in_dock(&mut windows, DockSide::Right, vec![first], minimized, 1);
 
-        assert_eq!(windows[&first].dock_order, 0);
-        assert_eq!(windows[&minimized].dock_order, 1);
+        assert_eq!(windows[&first].ui.dock_order, 0);
+        assert_eq!(windows[&minimized].ui.dock_order, 1);
         assert_eq!(
-            windows[&minimized],
+            windows[&minimized].ui,
             WinUi {
                 dock_order: 1,
                 ..floating
@@ -5168,28 +5657,32 @@ mod tests {
 
     #[test]
     fn docking_at_a_position_compacts_and_persists_dock_order() {
-        let first = WindowId::Rta;
-        let inserted = WindowId::Plugins(ChainHost::Port { id: PortId::new(7) });
-        let last = WindowId::Plugins(ChainHost::Port { id: PortId::new(8) });
+        let first = api::WindowId::new(1);
+        let inserted = api::WindowId::new(2);
+        let last = api::WindowId::new(3);
+
         let mut windows = HashMap::from([
-            (
-                first,
+            placed(
+                1,
+                WindowKind::Rta,
                 WinUi {
                     floating: false,
                     dock_order: 20,
                     ..window()
                 },
             ),
-            (
-                inserted,
+            placed(
+                2,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
                 WinUi {
                     floating: true,
                     dock_order: 30,
                     ..window()
                 },
             ),
-            (
-                last,
+            placed(
+                3,
+                WindowKind::Plugins(ChainHost::Port { id: PortId::new(8) }),
                 WinUi {
                     floating: false,
                     dock_order: 40,
@@ -5206,22 +5699,23 @@ mod tests {
             1,
         );
 
-        assert_eq!(windows[&first].dock_order, 0);
-        assert_eq!(windows[&inserted].dock_order, 1);
-        assert_eq!(windows[&last].dock_order, 2);
-        assert!(!windows[&inserted].floating);
+        assert_eq!(windows[&first].ui.dock_order, 0);
+        assert_eq!(windows[&inserted].ui.dock_order, 1);
+        assert_eq!(windows[&last].ui.dock_order, 2);
+        assert!(!windows[&inserted].ui.floating);
     }
 
     /// Dropping into the other dock is a move, not a copy: the window is what
     /// carries which dock it is in, so the drop has to write it.
     #[test]
     fn dropping_into_a_dock_moves_the_window_to_that_side() {
-        let mut windows = HashMap::from([(WindowId::Rta, window())]);
+        let rta = api::WindowId::new(1);
+        let mut windows = HashMap::from([placed(1, WindowKind::Rta, window())]);
 
-        dock_window_at(&mut windows, DockSide::Left, Vec::new(), WindowId::Rta, 0);
+        dock_window_at(&mut windows, DockSide::Left, Vec::new(), rta, 0);
 
-        assert_eq!(windows[&WindowId::Rta].dock, DockSide::Left);
-        assert!(!windows[&WindowId::Rta].floating);
+        assert_eq!(windows[&rta].ui.dock, DockSide::Left);
+        assert!(!windows[&rta].ui.floating);
     }
 
     #[test]

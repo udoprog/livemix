@@ -12,7 +12,7 @@ mod wheel;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, Direction, PortId, SessionId};
+use api::{BusId, ConfigKey, Direction, PortId, SessionId};
 use musli_web::web03::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -24,7 +24,7 @@ use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::ui::{
     Carried, Carry, ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost,
-    Press, RoutingFilter, SessionSelector, WindowId, WindowManager,
+    Press, RoutingFilter, SessionSelector, WindowKind, WindowManager,
 };
 
 use self::components::{
@@ -49,9 +49,9 @@ enum Msg {
     /// A press on something that stands for a window. What it asks for is the
     /// [`Press`]: a button standing for a window toggles it, while a press
     /// naming what to look at only ever opens.
-    PressWindow((WindowId, Press)),
+    PressWindow((WindowKind, Press)),
     /// Replace the open windows with the set restored from the layout.
-    SetOpenWindows(Rc<BTreeSet<WindowId>>),
+    SetOpenWindows(Rc<BTreeSet<WindowKind>>),
     /// An application-level setting moved, from wherever. Which one is not
     /// worth distinguishing: the three kept decoded here are read back out of
     /// the model together.
@@ -103,7 +103,7 @@ enum Changed {
     /// dropped, so every session-scoped setting has moved without any one of
     /// them being announced.
     Joined,
-    Config(Change<String>),
+    Config(Change<ConfigKey>),
     Clock,
     Autostart,
     Timings,
@@ -132,7 +132,8 @@ impl Changed {
             | api::StateEvent::DcasOrdered(..) => Changed::Order,
             api::StateEvent::PluginUpdated(e) => Changed::Plugins(Change::One(e.host)),
             api::StateEvent::PluginRemoved(e) => Changed::Plugins(Change::One(e.host)),
-            api::StateEvent::ConfigUpdated(e) => Changed::Config(Change::One(e.key.clone())),
+            api::StateEvent::ConfigUpdated(e) => Changed::Config(Change::One(e.key)),
+            api::StateEvent::ConfigRemoved(e) => Changed::Config(Change::One(e.key)),
             api::StateEvent::SessionUpdated(..)
             | api::StateEvent::SessionConfigUpdated(..)
             | api::StateEvent::SessionRemoved(..)
@@ -208,7 +209,7 @@ struct App {
     /// Watches the application settings this component keeps decoded. Held
     /// because dropping a listener is how you stop watching.
     #[allow(dead_code)]
-    config: Listener<Change<String>>,
+    config: Listener<Change<ConfigKey>>,
     open: bool,
     ready: bool,
     bump_when_ready: bool,
@@ -227,7 +228,7 @@ struct App {
     /// it lives here rather than in the shared model: the mixer and the status
     /// bar open them and the window manager renders them, and this is what all
     /// of them see.
-    open_windows: Rc<BTreeSet<WindowId>>,
+    open_windows: Rc<BTreeSet<WindowKind>>,
     /// Advances only for user-visible open/close actions. Layout restoration
     /// and reconnect synchronization replace `open_windows` without advancing
     /// it, so the window manager does not write transient state back.
@@ -249,10 +250,10 @@ struct App {
     inspect: Option<(api::GlobalId, u64)>,
     /// What the last press replaced with what, so the window manager can hand
     /// the replacement the box its predecessor was in.
-    retarget: Option<(WindowId, WindowId)>,
+    retarget: Option<(WindowKind, WindowKind)>,
     /// What the last press asked to see, so the manager can bring it forward
     /// whether or not that press is what opened it.
-    shown: Option<WindowId>,
+    shown: Option<WindowKind>,
     /// How every meter behaves, decoded once here rather than in each of the
     /// dozens of meters on screen, and handed down through context.
     meters: MeterConfig,
@@ -311,29 +312,28 @@ impl App {
 
             (
                 configs
-                    .get(MeterConfig::KEY)
+                    .get(&MeterConfig::KEY)
                     .and_then(|payload| MeterConfig::decode(payload))
                     .unwrap_or_default(),
                 configs
-                    .get(api::GraphConfig::KEY)
+                    .get(&api::GraphConfig::KEY)
                     .and_then(|payload| api::GraphConfig::decode(payload))
                     .unwrap_or_default(),
                 configs
-                    .get(api::SoloConfig::KEY)
+                    .get(&api::SoloConfig::KEY)
                     .and_then(|payload| api::SoloConfig::decode(payload))
                     .unwrap_or_default(),
             )
         };
 
         // Which strips are on show is one person's view of a mixer everyone is
-        // sharing, so it is the one of the three kept per session.
-        let mix = self
-            .global
-            .session_configs()
-            .borrow()
-            .get(MixConfigs::KEY)
-            .and_then(|payload| MixConfigs::decode(payload))
-            .unwrap_or_default();
+        // sharing, so it is the one of the three kept per session. Assembled
+        // from a row per mixer rather than decoded from one payload: a mixer
+        // this build cannot read costs that mixer and not the rest of them.
+        let mix =
+            MixConfigs::from_rows(self.global.session_configs().borrow().iter().filter_map(
+                |(key, payload)| Some((api::mix_of(key)?, MixConfigs::decode(payload)?)),
+            ));
 
         let changed =
             self.meters != meters || self.graph != graph || self.solo != solo || *self.mix != mix;
@@ -350,7 +350,7 @@ impl App {
     fn close_plugin_window(&mut self, host: api::ChainHost) -> bool {
         let mut open = (*self.open_windows).clone();
 
-        if !open.remove(&WindowId::Plugins(host)) {
+        if !open.remove(&WindowKind::Plugins(host)) {
             return false;
         }
 
@@ -952,6 +952,29 @@ impl Component for App {
                         // reached every decoded copy and none of the screens.
                         redraw |= self.reload_configs();
                     }
+                    // Gone rather than changed. Taken out of the same store it
+                    // would have been put into, and read back the same way, so a
+                    // removal reaches every decoded copy by the door a write
+                    // does.
+                    api::StateEvent::ConfigRemoved(api::ConfigRemovedEvent { key, scope }) => {
+                        let removed = match scope {
+                            api::ConfigScope::Global => {
+                                self.global.configs().borrow_mut().remove(&key).is_some()
+                            }
+                            api::ConfigScope::Session => self
+                                .global
+                                .session_configs()
+                                .borrow_mut()
+                                .remove(&key)
+                                .is_some(),
+                        };
+
+                        if !removed {
+                            return false;
+                        }
+
+                        redraw |= self.reload_configs();
+                    }
                     api::StateEvent::SessionUpdated(api::SessionUpdatedEvent { session_id }) => {
                         // Its name and colours follow as their own events, so a
                         // session starts out as nothing but its identifier.
@@ -1392,24 +1415,43 @@ impl Component for App {
                     return false;
                 }
 
-                self.mix = Rc::new(mix);
-                let encoded = self.mix.encode();
-
-                // Kept where the rest of the application's settings are, so the
-                // surface comes back the way it was left rather than the way it
-                // ships. Against the session rather than the machine: what is on
-                // show is one person's view of a mixer everyone is sharing.
-                match encoded {
-                    Ok(payload) => {
-                        self.global
-                            .set_config(MixConfigs::KEY, payload, MixConfigs::SCOPE);
+                // Only the mixers that actually moved. Kept where the rest of
+                // the application's settings are, so the surface comes back the
+                // way it was left rather than the way it ships; against the
+                // session rather than the machine, since what is on show is one
+                // person's view of a mixer everyone is sharing.
+                //
+                // A row each, so hiding a strip in one mixer writes that mixer.
+                // Written together, every such press restated every tab the
+                // session had and handed all of them to every other screen.
+                for id in mix.ids() {
+                    if self.mix.ids().contains(&id) && self.mix.get(id) == mix.get(id) {
+                        continue;
                     }
-                    Err(error) => {
-                        self.error =
-                            Some(RcError::from(Error::new(Message::UpdatingConfig, error)));
+
+                    match mix.encode(id) {
+                        Some(Ok(payload)) => {
+                            self.global
+                                .set_config(api::mix_key(id), payload, MixConfigs::SCOPE);
+                        }
+                        Some(Err(error)) => {
+                            self.error =
+                                Some(RcError::from(Error::new(Message::UpdatingConfig, error)));
+                        }
+                        None => {}
                     }
                 }
 
+                // A mixer that is gone is a row that is gone. Left behind, it is
+                // read back on the next join and the tab comes back.
+                for id in self.mix.ids() {
+                    if !mix.ids().contains(&id) {
+                        self.global
+                            .remove_config(api::mix_key(id), MixConfigs::SCOPE);
+                    }
+                }
+
+                self.mix = Rc::new(mix);
                 true
             }
             Msg::SetEditing(view, editing) => {
@@ -1601,7 +1643,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         let mix_view = mix_view.clone();
 
         Callback::from(move |_: MouseEvent| {
-            windows.show(WindowId::Mix(mix_view.add_view()));
+            windows.show(WindowKind::Mix(mix_view.add_view()));
         })
     };
 
@@ -1613,7 +1655,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // — a press that put the last one away would be spending the button on
     // undoing itself. A window is closed from its own titlebar, which is where
     // closing anything else lives too.
-    let window_button = |id: WindowId, hint: &'static str| {
+    let window_button = |id: WindowKind, hint: &'static str| {
         let open = windows.contains(id);
         let onclick = {
             let windows = windows.clone();
@@ -1697,7 +1739,7 @@ fn StatusBar(props: &StatusBarProps) -> Html {
         // go away. See the window buttons above, which open and never close.
         let ondsp = {
             let windows = windows.clone();
-            Callback::from(move |_: MouseEvent| windows.toggle_window(WindowId::Dsp))
+            Callback::from(move |_: MouseEvent| windows.toggle_window(WindowKind::Dsp))
         };
 
         // The glitch count is the one thing worth surfacing without opening
@@ -1707,10 +1749,10 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             <span
                 class={classes!("status-item", "clickable", color)}
                 {title}
-                aria-pressed={windows.contains(WindowId::Dsp).to_string()}
+                aria-pressed={windows.contains(WindowKind::Dsp).to_string()}
                 onclick={ondsp}
             >
-                <span class={classes!("icon", WindowId::Dsp.icon())} />
+                <span class={classes!("icon", WindowKind::Dsp.icon())} />
                 if total > 0 {
                     <span class="status-count">{total.to_string()}</span>
                 }
@@ -1757,22 +1799,22 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // for.
             <span class="status-windows">
                 <span
-                    class={classes!("icon", "clickable", WindowId::Mix(FIRST_VIEW).icon())}
+                    class={classes!("icon", "clickable", WindowKind::Mix(FIRST_VIEW).icon())}
                     title={l10n.text("status-add-mix")}
                     data-test="status-add-mix"
                     onclick={on_add_mix}
                 />
 
-                {window_button(WindowId::Settings, "status-settings")}
+                {window_button(WindowKind::Settings, "status-settings")}
                 {window_button(
-                    WindowId::Graph(GraphFilter::side(Direction::Input)),
+                    WindowKind::Graph(GraphFilter::side(Direction::Input)),
                     "status-graph-inputs",
                 )}
-                {window_button(WindowId::Routing(RoutingFilter::default()), "status-routing")}
-                {window_button(WindowId::Sidechains, "status-sidechains")}
-                {window_button(WindowId::Inspector, "status-inspector")}
+                {window_button(WindowKind::Routing(RoutingFilter::default()), "status-routing")}
+                {window_button(WindowKind::Sidechains, "status-sidechains")}
+                {window_button(WindowKind::Inspector, "status-inspector")}
                 {window_button(
-                    WindowId::Graph(GraphFilter::side(Direction::Output)),
+                    WindowKind::Graph(GraphFilter::side(Direction::Output)),
                     "status-graph-outputs",
                 )}
             </span>
