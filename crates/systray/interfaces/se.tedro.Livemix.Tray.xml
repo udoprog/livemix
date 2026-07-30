@@ -5,7 +5,7 @@
 
   It is not a second tray protocol. Everything an SNI host has to be told about
   itself - categories, window ids, whether the item is a menu - is a question our
-  own extension does not have to ask, so what is left is the status and the two
+  own extension does not have to ask, so what is left is the status and the three
   things a user does with it. In particular no icon crosses the bus: the
   extension ships the same drawing rendered per level, and picks one by name.
 
@@ -29,6 +29,8 @@
 
     <!-- Open the web UI. -->
     <method name="Open"/>
+    <!-- Ask the mixer to shut down and start again, reloading the executable. -->
+    <method name="Restart"/>
     <!-- Ask the mixer to shut down. -->
     <method name="Quit"/>
   </interface>

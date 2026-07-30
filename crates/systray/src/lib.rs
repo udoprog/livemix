@@ -44,15 +44,18 @@
 //!     glitches: 0,
 //! });
 //!
-//! // Resolves once the tray's "Quit" has been chosen.
-//! systray.shutdown().await;
+//! // Resolves once the tray's "Quit" or "Restart" has been chosen, saying which.
+//! match systray.shutdown().await {
+//!     systray::Shutdown::Quit => {}
+//!     systray::Shutdown::Restart => {}
+//! }
 //! # Ok(())
 //! # }
 //! ```
 
 use std::sync::Arc;
 
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 
 #[doc(inline)]
 pub use self::status::{Graph, Level, Load, Status};
@@ -63,6 +66,23 @@ pub use self::icon::{Icons, Pixmap};
 mod icon;
 
 mod platform;
+
+/// Why the tray asked the application to stop.
+///
+/// One signal rather than two, because the two are the same decision: the mixer
+/// is ending this run, and all that differs is whether anything takes its place.
+/// A caller which only wants to stop can ignore the value; one which can restart
+/// reads it and acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shutdown {
+    /// Stop the mixer.
+    Quit,
+    /// Stop the mixer and start it again, reloading the executable.
+    ///
+    /// What "again" means is the caller's to decide — this crate knows only that
+    /// it was asked.
+    Restart,
+}
 
 /// A tray icon which has not been started yet.
 pub struct Systray {
@@ -115,11 +135,11 @@ impl Systray {
     /// unwatched.
     pub fn spawn(self) -> Handle {
         let (sender, mut receiver) = watch::channel(Status::default());
-        let quit = Arc::new(Notify::new());
+        let shutdown = Arc::new(watch::Sender::new(None));
 
         let tray = Tray {
             config: self.config,
-            quit: quit.clone(),
+            shutdown: shutdown.clone(),
         };
 
         tokio::spawn(async move {
@@ -131,7 +151,7 @@ impl Systray {
 
         Handle {
             status: Arc::new(sender),
-            quit,
+            shutdown,
         }
     }
 }
@@ -143,7 +163,7 @@ impl Systray {
 #[derive(Clone)]
 pub struct Handle {
     status: Arc<watch::Sender<Status>>,
-    quit: Arc<Notify>,
+    shutdown: Arc<watch::Sender<Option<Shutdown>>>,
 }
 
 impl Handle {
@@ -163,13 +183,21 @@ impl Handle {
         });
     }
 
-    /// Resolves once the tray has been asked to quit.
+    /// Resolves once the tray has been asked to stop, saying which way.
     ///
-    /// Intended as an application's shutdown signal, and so woken with a stored
-    /// permit rather than a broadcast: a quit chosen before anyone is waiting
-    /// still has to be acted on.
-    pub async fn shutdown(&self) {
-        self.quit.notified().await;
+    /// Intended as an application's shutdown signal, and so a stored value rather
+    /// than a broadcast: a choice made before anyone is waiting still has to be
+    /// acted on, which is why this waits on what the channel *holds* rather than
+    /// on a change to it.
+    pub async fn shutdown(&self) -> Shutdown {
+        let mut receiver = self.shutdown.subscribe();
+
+        // The sender is owned here, so it outlives the wait and the only way this
+        // resolves is with a value.
+        match receiver.wait_for(Option::is_some).await.as_deref() {
+            Ok(Some(shutdown)) => *shutdown,
+            Ok(None) | Err(_) => Shutdown::Quit,
+        }
     }
 }
 
@@ -177,7 +205,7 @@ impl Handle {
 /// stopping the application are decided once rather than once per platform.
 pub(crate) struct Tray {
     pub(crate) config: Config,
-    quit: Arc<Notify>,
+    shutdown: Arc<watch::Sender<Option<Shutdown>>>,
 }
 
 impl Tray {
@@ -206,7 +234,28 @@ impl Tray {
 
     /// Ask the application to shut down.
     pub(crate) fn quit(&self) {
-        self.quit.notify_one();
+        self.signal(Shutdown::Quit);
+    }
+
+    /// Ask the application to shut down and start again.
+    pub(crate) fn restart(&self) {
+        self.signal(Shutdown::Restart);
+    }
+
+    /// The first choice wins.
+    ///
+    /// A menu whose quit has already been acted on is a menu belonging to a
+    /// process on its way out, and a restart arriving behind it must not put
+    /// something back in its place.
+    fn signal(&self, shutdown: Shutdown) {
+        self.shutdown.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+
+            *current = Some(shutdown);
+            true
+        });
     }
 }
 
@@ -215,4 +264,84 @@ pub(crate) struct Config {
     pub(crate) title: String,
     pub(crate) url: String,
     pub(crate) icons: Icons,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio::sync::watch;
+
+    use super::{Config, Handle, Icons, Shutdown, Status, Tray};
+
+    /// A tray and the handle listening to it, with no platform backend behind
+    /// them: the signal between the two is the whole of what is under test, and a
+    /// backend would only add a session bus to the list of things which have to
+    /// be present for it to run.
+    fn pair() -> (Tray, Handle) {
+        let shutdown = Arc::new(watch::Sender::new(None));
+
+        let tray = Tray {
+            config: Config {
+                id: String::from("livemix"),
+                title: String::from("livemix"),
+                url: String::from("http://localhost:8140"),
+                icons: Icons::new(),
+            },
+            shutdown: shutdown.clone(),
+        };
+
+        let handle = Handle {
+            status: Arc::new(watch::Sender::new(Status::default())),
+            shutdown,
+        };
+
+        (tray, handle)
+    }
+
+    /// The case the stored value exists for: a menu is clicked well before the
+    /// application gets around to asking what happened.
+    #[tokio::test]
+    async fn a_choice_made_before_anyone_waited_is_still_answered() {
+        let (tray, handle) = pair();
+
+        tray.restart();
+
+        assert_eq!(handle.shutdown().await, Shutdown::Restart);
+        assert_eq!(handle.shutdown().await, Shutdown::Restart);
+    }
+
+    #[tokio::test]
+    async fn a_choice_made_while_waiting_is_answered() {
+        let (tray, handle) = pair();
+
+        let waiting = tokio::spawn(async move { handle.shutdown().await });
+
+        // Whichever way this races, the answer is the same: a waiter which has
+        // not started yet reads the value on arrival, and one which has is woken
+        // by it.
+        tokio::task::yield_now().await;
+        tray.quit();
+
+        assert_eq!(waiting.await.unwrap(), Shutdown::Quit);
+    }
+
+    /// A process already on its way out must not have something put back in its
+    /// place by a second click landing behind the first.
+    #[tokio::test]
+    async fn the_first_choice_wins() {
+        let (tray, handle) = pair();
+
+        tray.quit();
+        tray.restart();
+
+        assert_eq!(handle.shutdown().await, Shutdown::Quit);
+
+        let (tray, handle) = pair();
+
+        tray.restart();
+        tray.quit();
+
+        assert_eq!(handle.shutdown().await, Shutdown::Restart);
+    }
 }

@@ -13,7 +13,10 @@ impl EventFd {
     pub fn new(init: u32) -> io::Result<Self> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
-            let fd = libc::eventfd(init, 0);
+            // Close-on-exec, like everything std hands out: this process both
+            // spawns helpers and replaces itself to restart, and neither has any
+            // use for a descriptor belonging to the mixer that was here before.
+            let fd = libc::eventfd(init, libc::EFD_CLOEXEC);
 
             if fd == -1 {
                 return Err(io::Error::last_os_error());

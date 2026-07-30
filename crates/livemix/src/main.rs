@@ -1,11 +1,12 @@
+use std::env;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use autostart::Autostart;
 use clap::Parser;
-use livemix::Application;
+use livemix::{Application, Exit};
 use systray::Systray;
 use tokio::net::TcpListener;
 
@@ -66,6 +67,14 @@ fn main() -> Result<()> {
         return install(args.install);
     }
 
+    // Resolved now rather than when a restart asks for it. `current_exe` reads
+    // `/proc/self/exe`, which names the *inode* this process started from: a
+    // binary replaced underneath a mixer that has been running for a while reads
+    // back as `... (deleted)` and is not a path anything can be launched from.
+    // Taken here it is still the plain path, and what sits at that path by the
+    // time it is used is exactly what a restart is meant to pick up.
+    let exe = env::current_exe().context("Resolving the executable")?;
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -81,7 +90,50 @@ fn main() -> Result<()> {
     // took too long to open is not one.
     blocking::shutdown(runtime, SHUTDOWN_TIMEOUT);
 
-    result
+    // A blocking task left behind by the deadline above is not a reason to refuse
+    // a restart. Nothing survives `execve`, so a backend which stopped answering
+    // is ended by the restart just as surely as it would have been by exiting —
+    // and the database was flushed before `run` returned either way.
+    match result? {
+        Exit::Quit => Ok(()),
+        Exit::Restart => restart(&exe),
+    }
+}
+
+/// Replace this process with a fresh copy of the executable.
+///
+/// After `blocking::shutdown` and never before: `exec` keeps the process id and
+/// every descriptor which is not close-on-exec, so a port, a database pool or a
+/// PipeWire connection still held here would be inherited by the mixer replacing
+/// this one — which would then fail to bind, or write over what this one wrote.
+///
+/// Only returns if it failed, in which case the mixer is already down and there
+/// is nothing left to report to but the caller.
+#[cfg(unix)]
+fn restart(exe: &Path) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    tracing::info!("Restarting {}", exe.display());
+
+    // The arguments this process was given, rather than `autostart_args`: that
+    // one is deliberately lossy — it leaves out the default database path so an
+    // entry written today still finds the right file if the default ever moves.
+    // A restart is not a fresh launch, it is this same mixer again.
+    let error = Command::new(exe).args(env::args_os().skip(1)).exec();
+
+    Err(error).with_context(|| anyhow!("Restarting {}", exe.display()))
+}
+
+/// Restarting needs `exec`, which replaces this process in place.
+///
+/// Spawning a replacement and exiting is not a stand-in: the two would overlap,
+/// and the second would ask for a port the first has not let go of yet — which
+/// [`TcpListener::bind`] refuses, with no retry. Unreachable today, since the
+/// platforms without `exec` are also the platforms with no tray to ask from.
+#[cfg(not(unix))]
+fn restart(_: &Path) -> Result<()> {
+    anyhow::bail!("Restarting is not supported on this platform")
 }
 
 /// Put livemix into the desktop's menu, or take it out.
@@ -114,7 +166,7 @@ fn install(install: bool) -> Result<()> {
     Ok(())
 }
 
-async fn run(args: Args) -> Result<()> {
+async fn run(args: Args) -> Result<Exit> {
     let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")
         .ok_or_else(|| anyhow!("Failed to determine configuration directory"))?;
 
@@ -127,7 +179,8 @@ async fn run(args: Args) -> Result<()> {
     // the copy of livemix that is already running is no reason not to be able
     // to look at what it is set to.
     if let Some(session_id) = args.dump_session {
-        return dump_session(&db, api::SessionId::new(session_id)).await;
+        dump_session(&db, api::SessionId::new(session_id)).await?;
+        return Ok(Exit::Quit);
     }
 
     let bind = &args.bind;
@@ -155,8 +208,7 @@ async fn run(args: Args) -> Result<()> {
     }
 
     if args.no_systray {
-        app.run().await?;
-        return Ok(());
+        return app.run().await;
     }
 
     let systray = Systray::new(&url)
@@ -164,11 +216,9 @@ async fn run(args: Args) -> Result<()> {
         .spawn();
 
     app.with_systray(systray.clone())
-        .with_shutdown(systray.shutdown())
+        .with_shutdown(async { systray.shutdown().await.into() })
         .run()
-        .await?;
-
-    Ok(())
+        .await
 }
 
 /// The arguments an autostart entry has to repeat so that logging in starts the

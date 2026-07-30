@@ -52,7 +52,7 @@ mod meter;
 mod spectrum;
 
 mod application;
-pub use self::application::Application;
+pub use self::application::{Application, Exit};
 
 pub use self::db::session_settings;
 
