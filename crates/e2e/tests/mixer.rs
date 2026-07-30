@@ -493,6 +493,23 @@ async fn the_status_bar_opens_another_mixer() -> Result<()> {
         // Two now, taking turns in the centre.
         driver.wait_count(".window-tabs .tab", 2).await?;
 
+        // And pressing the one that is not showing brings it forward.
+        //
+        // This is worth asserting because it broke *silently* and looked like
+        // nothing at all: the press raised the window its tab named and was
+        // then caught on the way up by the box the strip was drawn inside,
+        // which raised whatever was already in front and put it straight back.
+        // The tabs were there, they were tinted, and they did nothing.
+        let background = driver
+            .find_one_by(".window-tabs .tab:not(.active) .tab-text")
+            .await?;
+        let name = background.text().await?;
+        background.click().await?;
+
+        driver
+            .wait_texts(".window-tabs .tab.active .tab-text", [name.as_str()])
+            .await?;
+
         // And the surface can be closed like any other window, first one
         // included: back to a single tabless mixer.
         driver

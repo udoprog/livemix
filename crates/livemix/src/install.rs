@@ -478,10 +478,7 @@ mod tests {
     #[test]
     fn the_setting_is_read_as_the_extensions_it_names() {
         assert_eq!(parse_list("['livemix@tedro.se']"), list(&[EXTENSION_UUID]));
-        assert_eq!(
-            parse_list("['a@b.c', 'd@e.f']"),
-            list(&["a@b.c", "d@e.f"])
-        );
+        assert_eq!(parse_list("['a@b.c', 'd@e.f']"), list(&["a@b.c", "d@e.f"]));
     }
 
     /// Round tripped rather than compared against a literal, because what matters

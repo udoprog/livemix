@@ -357,28 +357,65 @@ status {
     gap: $text-gap;
 }
 
-// The tabs naming the windows taking turns in one box are one run rather than a
-// scatter of separate buttons, so only the ends of the row are rounded — which
-// is `.segmented`'s job, and all that is left here is what a tab row is that a
-// button group is not.
+// The tabs naming the windows taking turns in one box.
+//
+// **Above the panel and outside it.** The strip is the box's rather than the
+// showing window's: drawn inside the panel it was a row of tabs within the very
+// thing they name, and the one in front shared no edge with the page it was
+// showing. Standing on top of the panel, the active tab is the surface under it
+// come up and the rest stand behind — which is the only drawing that says a box
+// holds one of these at a time.
+//
+// It is a row of tabs rather than a segmented run of buttons, so each keeps its
+// own edges: what they are joined to is the panel below, not each other.
 .window-tabs {
-    @include segmented;
-
+    display: flex;
+    flex-direction: row;
     // Never squashed by what is under it: the strip is what a drop offering to
     // join this box is aimed at, so a row that gave up height to a tall panel
     // would be a target that shrank as the window it names grew.
     flex: 0 0 auto;
-    // Sits inside the box, under its titlebar, so the row is exactly as wide as
-    // the box wherever the box is — including one floating in the middle of the
-    // screen, which has no column to be laid out against.
-    margin: 0 $padding $padding;
-    // A row of tabs is read across; one that wrapped would push the window under
+    gap: $padding-xs;
+    // A row of tabs is read across; one that wrapped would push the panel under
     // it down every time another was added.
     overflow-x: auto;
 
-    // Dragged like the titlebar it stands in for, so it says so the same way.
     > .tab {
+        // Dragged like the titlebar it stands in for, so it says so the same
+        // way.
         cursor: grab;
+        min-width: 0;
+        padding: $padding-sm $padding;
+        // Rounded away from the panel and square against it: a tab stands *on*
+        // something, where a button sits in a row.
+        border-radius: $border-radius $border-radius 0 0;
+        background: color.scale($input-background-color, $lightness: -25%);
+        box-shadow: none;
+
+        &:hover {
+            background: color.scale($input-background-color, $lightness: -12%);
+        }
+
+        &.active {
+            background: $input-background-color;
+            color: $light-text-color;
+            box-shadow: none;
+        }
+
+        // The one being carried. It keeps its place in the row for the length of
+        // the drag, exactly as the box a dragged window came out of keeps its
+        // place in its dock.
+        &.tab-dragging {
+            opacity: 0.5;
+        }
+    }
+
+    // Restated after the run above, which would otherwise take the place's
+    // outline off it along with every tab's resting one.
+    > .tab-drop {
+        background: rgba($primary-color, 0.3);
+
+        @include dashed-ring($primary-color);
     }
 }
 

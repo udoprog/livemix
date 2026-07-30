@@ -1731,12 +1731,24 @@ struct Drag {
     /// Pointer-down position, used to distinguish a click from a drag.
     start_x: f64,
     start_y: f64,
-    /// A docked titlebar only pops out once the pointer actually moves.
+    /// Where the pointer is now.
+    ///
+    /// **A drag of a docked window moves nothing until it is dropped**, so this
+    /// is the only record of where it has been carried to: the box stays in its
+    /// dock at its own share for the whole gesture, and the drop is placed from
+    /// here. Undocking as the pointer moved is what made a sidebar reflow the
+    /// instant a window was picked up — every box left in it grew to take the
+    /// room, which moved the very gap the drag was being aimed at, under a
+    /// gesture that had not finished.
+    x: f64,
+    y: f64,
+    /// The window was in a dock when the drag began, so a drop that lands on
+    /// nothing is what takes it out of one.
     undock: bool,
     /// Whether this has become a drag rather than a press being held. What is
-    /// shown *for* a drag — the centre's tabs standing out as a target — must not
-    /// flash on every click of a titlebar, and a press that never moves is a
-    /// click.
+    /// shown *for* a drag — the ghost on the pointer, the box it came out of
+    /// dimmed, a mark where it would land — must not flash on every click of a
+    /// titlebar or a tab, and a press that never moves is a click.
     moved: bool,
 }
 
@@ -2958,8 +2970,15 @@ impl WindowManager {
         }
     }
 
-    /// Whether this dock is standing on screen holding the room the window being
-    /// dragged came out of, rather than anything it can see.
+    /// Whether this dock is standing on screen because of the window being
+    /// dragged out of it, rather than because of anything the drag can see.
+    ///
+    /// Usually it is holding the box itself — a drag moves nothing until the
+    /// drop, so the window is still exactly where it was — and this is then
+    /// simply the same answer said a second way. The one case it is not is a
+    /// *maximized* box, which is drawn over the workspace rather than in the
+    /// dock it belongs to, and so is invisible to
+    /// [`WindowManager::docked_stacks`].
     ///
     /// `undock` is what says the window was in a dock when the drag began: one
     /// that was already floating leaves no gap behind it, and reserving the dock
@@ -3232,6 +3251,32 @@ impl WindowManager {
     /// Pop a window out into the middle of the screen at the size it asks for.
     fn float_geometry(&self, id: api::WindowId, ui: WinUi) -> WinUi {
         centered(ui, self.float_size_hint(id), viewport_size())
+    }
+
+    /// Take a window out of the box it was in and leave it floating where the
+    /// drag let go of it.
+    ///
+    /// Dragged out rather than pressed out, so the pointer says where it goes
+    /// and only the size comes from the window — which is the one thing
+    /// [`Self::float_geometry`] is still asked for here.
+    fn float_at(&mut self, drag: Drag) {
+        // Out of the box it was taking turns in, before anything about where it
+        // is is written. Placement is carried across every window of a box, so a
+        // tab that floats while still naming its region takes the rest of the box
+        // into the middle of the screen with it — and a tab pulled out is
+        // precisely how a group is taken apart.
+        if let Some(window) = self.windows.get_mut(&drag.id) {
+            window.ui.region = None;
+            window.ui.share = None;
+            self.dirty.borrow_mut().insert(drag.id);
+        }
+
+        let mut ui = self.float_geometry(drag.id, self.ui(drag.id));
+
+        let (viewport_width, viewport_height) = viewport_size();
+        ui.x = (drag.x - drag.dx).clamp(0.0, (viewport_width - ui.width).max(0.0));
+        ui.y = (drag.y - drag.dy).clamp(0.0, (viewport_height - ui.height).max(0.0));
+        self.set_ui(drag.id, ui);
     }
 
     /// Give a previously untouched docked window an entry of its own before
@@ -3689,11 +3734,17 @@ impl WindowManager {
     /// nothing but the second.
     /// One box of the workspace, drawn as the window showing in it.
     ///
-    /// `tabs` is the row naming the others taking turns in the same box, when
-    /// there are others. It is drawn *inside* the box, under the titlebar,
-    /// rather than above it: the box is one element — fixed and positioned while
-    /// floating, a share of a column while docked — and a strip outside it would
-    /// have to be positioned all over again to sit against a box that moves.
+    /// **The box is the element and the panel is what it holds.** Everything
+    /// about *where* a box is — fixed and positioned while floating, a share of
+    /// a column while docked, over the whole workspace while maximized — is on
+    /// the outer element, so the tab strip is above the panel and outside its
+    /// frame while still being carried by whatever moves the box. A strip that
+    /// was a sibling of the box would have to be positioned all over again to
+    /// stay against one; a strip *inside* the panel is a row of tabs drawn
+    /// within the thing they name.
+    ///
+    /// `tabs` is that strip, naming the others taking turns in the same box,
+    /// when there are others.
     ///
     /// `share` is how much of its side dock this box takes, when it is in one.
     fn render_window(
@@ -3859,10 +3910,29 @@ impl WindowManager {
                 .collect::<Html>()
         });
 
-        let dragging = self.drag.is_some_and(|drag| drag.id == id) && ui.floating;
+        // What is being carried, said by dimming what it came out of. A docked
+        // box stays exactly where it is for the length of the drag, so this is
+        // the only thing on it that says it has been picked up.
+        let dragging = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
+
+        // A drop offering to make this box a group of two. Said on the box
+        // rather than by growing it a tab strip to put a ghost tab in: a strip
+        // that appears under the pointer is the panel below it changing height
+        // while a drop is being aimed at it.
+        let joining = matches!(
+            self.dock_target,
+            Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui)
+        ) && tabs.is_none();
 
         let (class, style) = if ui.maximized {
-            (classes!("window", "window-maximized"), None)
+            (
+                classes!(
+                    "window",
+                    "window-maximized",
+                    dragging.then_some("window-dragging"),
+                ),
+                None,
+            )
         } else if ui.floating {
             (
                 classes!(
@@ -3887,7 +3957,7 @@ impl WindowManager {
             // away from yet. The centre is given no share at all and takes the
             // room, which is what the centre is for.
             (
-                classes!("window"),
+                classes!("window", dragging.then_some("window-dragging")),
                 share.map(|share| format!("flex: 0 0 {share}%; min-height: 0;")),
             )
         };
@@ -3931,46 +4001,59 @@ impl WindowManager {
                 {class}
                 style={style}
                 ref={self.window_ref(id)}
-                onmousedown={on_focus}
             >
-                <div
-                    class="window-title"
-                    ref={self.title_ref(id)}
-                    onmousedown={on_drag_start}
-                >
-                    <span class={classes!("icon", kind.icon())} aria-hidden="true" />
-                    <span class="window-title-text">{self.window_title(kind)}</span>
-                    <span
-                        class="window-actions"
-                        onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                    >
-                        {self.window_tools(ctx, kind)}
-                        <span
-                            class="window-btn"
-                            title={toggle_title}
-                            onclick={on_toggle_float}
-                        ><span class={toggle_icon} /></span>
-                        <span
-                            class={classes!("window-btn", ui.maximized.then_some("active"))}
-                            title={self.l10n.text(if ui.maximized {
-                                "window-restore"
-                            } else {
-                                "window-maximize"
-                            })}
-                            onclick={on_maximize}
-                        >
-                            <span class={classes!("icon", if ui.maximized {
-                                "arrows-pointing-in"
-                            } else {
-                                "arrows-pointing-out"
-                            })} />
-                        </span>
-                        {close}
-                    </span>
-                </div>
                 {tabs}
-                <div class="window-body">{body}</div>
-                {resize_handles}
+                // The panel: the framed thing the box holds, which is what the
+                // tab strip above stands on and what a resize handle hugs.
+                //
+                // The press that raises a box is *here* rather than on the box,
+                // and that is the whole of why pressing a background tab used to
+                // do nothing: a tab raises the window it names, and a handler on
+                // the box would then catch the very same press on its way up and
+                // raise whatever was already showing — putting the window back
+                // in front of the one just asked for.
+                <div
+                    class={classes!("window-panel", joining.then_some("window-joining"))}
+                    onmousedown={on_focus}
+                >
+                    <div
+                        class="window-title"
+                        ref={self.title_ref(id)}
+                        onmousedown={on_drag_start}
+                    >
+                        <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                        <span class="window-title-text">{self.window_title(kind)}</span>
+                        <span
+                            class="window-actions"
+                            onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                        >
+                            {self.window_tools(ctx, kind)}
+                            <span
+                                class="window-btn"
+                                title={toggle_title}
+                                onclick={on_toggle_float}
+                            ><span class={toggle_icon} /></span>
+                            <span
+                                class={classes!("window-btn", ui.maximized.then_some("active"))}
+                                title={self.l10n.text(if ui.maximized {
+                                    "window-restore"
+                                } else {
+                                    "window-maximize"
+                                })}
+                                onclick={on_maximize}
+                            >
+                                <span class={classes!("icon", if ui.maximized {
+                                    "arrows-pointing-in"
+                                } else {
+                                    "arrows-pointing-out"
+                                })} />
+                            </span>
+                            {close}
+                        </span>
+                    </div>
+                    <div class="window-body">{body}</div>
+                    {resize_handles}
+                </div>
             </div>
         }
     }
@@ -4359,7 +4442,14 @@ impl WindowManager {
         front: Option<api::WindowId>,
         dropping: Option<usize>,
     ) -> Option<Html> {
-        if stack.len() < 2 && dropping.is_none() && !self.drag.is_some_and(|drag| drag.moved) {
+        // A box holding one window has no strip, and a drag does not give it
+        // one. Growing a strip on every box the moment a drag begins moves every
+        // panel in the workspace down by the height of a row of tabs — under a
+        // gesture being aimed at those very panels. A box with nothing to take
+        // turns with says it can be joined by lighting up instead; see
+        // `joining` in `render_window`, and `tab_target_at`, which measures the
+        // titlebar wherever there is no strip to measure.
+        if stack.len() < 2 {
             return None;
         }
 
@@ -4404,11 +4494,17 @@ impl WindowManager {
                 })
             });
 
+            let carried = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
+
             tabs.push(html! {
                 <button
                     type="button"
                     ref={self.tab_ref(id)}
-                    class={classes!("tab", (front == Some(id)).then_some("active"))}
+                    class={classes!(
+                        "tab",
+                        (front == Some(id)).then_some("active"),
+                        carried.then_some("tab-dragging"),
+                    )}
                     aria-pressed={(front == Some(id)).to_string()}
                     onmousedown={ondrag}
                     {onauxclick}
@@ -5169,6 +5265,8 @@ impl Component for WindowManager {
                     dy: e.client_y() as f64 - origin_y,
                     start_x: e.client_x() as f64,
                     start_y: e.client_y() as f64,
+                    x: e.client_x() as f64,
+                    y: e.client_y() as f64,
                     undock: !ui.floating,
                     moved: false,
                 });
@@ -5180,9 +5278,11 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                let mut ui = self.ui(drag.id);
-
-                if drag.undock && !ui.floating {
+                // Below the threshold the press is still a press: a click on a
+                // tab must not take the window out of the box it is a tab of,
+                // and a click on a titlebar must not light the workspace up
+                // with drop targets.
+                if !drag.moved {
                     let moved_x = (e.client_x() as f64 - drag.start_x).abs();
                     let moved_y = (e.client_y() as f64 - drag.start_y).abs();
 
@@ -5190,52 +5290,34 @@ impl Component for WindowManager {
                         return false;
                     }
 
-                    // Out of the box it was taking turns in, before anything
-                    // about where it is is written. Placement is carried across
-                    // every window of a box, so a tab that floats while still
-                    // naming its region takes the rest of the box into the
-                    // middle of the screen with it — and a tab pulled out is
-                    // precisely how a group is taken apart.
-                    //
-                    // Here rather than at the press, because a press that never
-                    // moved is a click on a tab, and a click must not dissolve
-                    // anything.
-                    if ui.region.is_some() {
-                        if let Some(window) = self.windows.get_mut(&drag.id) {
-                            window.ui.region = None;
-                            window.ui.share = None;
-                        }
-
-                        self.dirty.borrow_mut().insert(drag.id);
-                        ui = self.ui(drag.id);
-                    }
-
-                    // Dragged out rather than pressed out, so the pointer says
-                    // where it goes and only the size comes from the window.
-                    ui = self.float_geometry(drag.id, ui);
-                }
-
-                // Past here it is a drag: either the pointer cleared the
-                // threshold, or the window was already floating and has just
-                // been moved.
-                if !drag.moved {
                     drag.moved = true;
-                    self.drag = Some(drag);
                 }
 
-                let (viewport_width, viewport_height) = viewport_size();
-                ui.x = (e.client_x() as f64 - drag.dx)
-                    .clamp(0.0, (viewport_width - ui.width).max(0.0));
-                ui.y = (e.client_y() as f64 - drag.dy)
-                    .clamp(0.0, (viewport_height - ui.height).max(0.0));
-                let floating = ui.floating;
-                self.set_ui(drag.id, ui);
+                drag.x = e.client_x() as f64;
+                drag.y = e.client_y() as f64;
+                self.drag = Some(drag);
 
-                self.dock_target = if floating {
-                    self.dock_target_at(drag.id, e.client_x() as f64, e.client_y() as f64)
-                } else {
-                    None
-                };
+                // **A docked box is not touched until the drop.** It keeps its
+                // dock, its place in the column and its share for the whole
+                // gesture, and what follows the pointer is a ghost of it; see
+                // `Drag::x`. What is being carried is said by dimming the box
+                // it came out of rather than by moving it, because everything
+                // the drop is aimed at is measured off boxes that are on
+                // screen — including the ones this window is sharing a dock
+                // with.
+                //
+                // A window that is *already* floating is over the workspace
+                // rather than in it, so moving it displaces nothing and it
+                // follows the pointer as it always did.
+                if self.ui(drag.id).floating {
+                    let mut ui = self.ui(drag.id);
+                    let (viewport_width, viewport_height) = viewport_size();
+                    ui.x = (drag.x - drag.dx).clamp(0.0, (viewport_width - ui.width).max(0.0));
+                    ui.y = (drag.y - drag.dy).clamp(0.0, (viewport_height - ui.height).max(0.0));
+                    self.set_ui(drag.id, ui);
+                }
+
+                self.dock_target = self.dock_target_at(drag.id, drag.x, drag.y);
                 true
             }
             Msg::DragEnd(allow_dock) => {
@@ -5259,6 +5341,20 @@ impl Component for WindowManager {
                         // as its windows agree about where it is.
                         Some(DockTarget::Tab { group, index }) => {
                             self.join_group(drag.id, group, index);
+                        }
+                        // Carried out of its dock and let go over nothing, which
+                        // is the whole of how a window comes to float: nothing
+                        // opens floating, so where one floats is always
+                        // somewhere it was put.
+                        //
+                        // Here rather than as the pointer moved, because the
+                        // dock it is leaving has to stay exactly as it was until
+                        // the gesture is finished. `allow_dock` is false when
+                        // the pointer left the browser window instead of being
+                        // let go — that is a drag abandoned, and abandoning one
+                        // leaves everything where it was.
+                        None if allow_dock && drag.moved && drag.undock => {
+                            self.float_at(drag);
                         }
                         None => {}
                     }
@@ -5639,10 +5735,41 @@ impl Component for WindowManager {
                     .and_then(|target| target.side(self))
                     .is_some_and(|target| target == side);
 
+            // A drop is resolved against the column as it will be once the
+            // window being dragged has left it, and this is the column as it
+            // *is* — the box has not moved and will not until the drop. So the
+            // one is walked to find the place in the other, counting only the
+            // boxes that would still be there. Drawing the mark at the offered
+            // index directly puts it a place out for every box the drag is
+            // being carried past in its own dock, which is a preview that
+            // disagrees with the drop it is previewing.
+            let carried = self.drag.map(|drag| drag.id);
+
+            let mark = slots.map(|slot| {
+                let mut remaining = slot;
+
+                for (index, stack) in stacks.iter().enumerate() {
+                    if remaining == 0 {
+                        return index;
+                    }
+
+                    // A box that is nothing but the dragged window is a box
+                    // that would not be there; one it is merely a tab of stays,
+                    // and keeps its place.
+                    if carried.is_some_and(|id| stack.len() == 1 && stack[0] == id) {
+                        continue;
+                    }
+
+                    remaining -= 1;
+                }
+
+                stacks.len()
+            });
+
             let mut nodes = Vec::with_capacity(stacks.len() + 1);
 
             for (index, stack) in stacks.iter().enumerate() {
-                if slots == Some(index) {
+                if mark == Some(index) {
                     nodes.push(html! {
                         <div key="drop-slot" class="window-dock-drop-slot" />
                     });
@@ -5702,7 +5829,7 @@ impl Component for WindowManager {
                 }
             }
 
-            if slots.is_some_and(|index| index >= stacks.len()) {
+            if mark.is_some_and(|index| index >= stacks.len()) {
                 nodes.push(html! {
                     <div key="drop-slot" class="window-dock-drop-slot" />
                 });
@@ -5710,13 +5837,12 @@ impl Component for WindowManager {
 
             let occupied = !stacks.is_empty();
 
-            // The dock the window was lifted out of keeps its room for the
-            // length of the drag. Collapsing it the moment the window leaves
-            // is the surface jumping sideways under a gesture that has not
-            // finished — and the room is only given back at all if the drop
-            // lands somewhere else, which is not known until it lands. So it
-            // is given back once, on the drop, rather than at the start and
-            // then taken again on every drag back over it.
+            // The dock the window is being dragged out of keeps its room for
+            // the length of the drag. It usually has it anyway — the box is
+            // still standing in it, since a drag moves nothing until it is
+            // dropped — but a *maximized* box is drawn over the workspace
+            // rather than in the dock it belongs to, so dragging one out of an
+            // otherwise empty dock would collapse the dock under the gesture.
             //
             // `dock_target_at` asks the same question of the same method, so
             // a dock standing here is a dock that can be aimed at over the
@@ -5807,6 +5933,27 @@ impl Component for WindowManager {
         let left_seam = seam(DockSide::Left, left.is_some());
         let right_seam = seam(DockSide::Right, right.is_some());
 
+        // What the drag is carrying. A docked box is left exactly where it is
+        // for the whole gesture, so without this there is nothing on screen
+        // following the pointer to say what a drop would put down. A window that
+        // is already floating *is* what follows the pointer, and a second
+        // picture of it would be one too many.
+        let ghost = self
+            .drag
+            .filter(|drag| drag.moved && !self.ui(drag.id).floating)
+            .and_then(|drag| Some((drag, self.kind(drag.id)?)))
+            .map(|(drag, kind)| {
+                html! {
+                    <div
+                        class="window-ghost"
+                        style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
+                    >
+                        <span class={classes!("icon", kind.icon())} aria-hidden="true" />
+                        <span class="tab-text">{self.window_title(kind)}</span>
+                    </div>
+                }
+            });
+
         html! {
             <div class="workspace-row" ref={self.row_ref.clone()}>
                 { left }
@@ -5826,6 +5973,7 @@ impl Component for WindowManager {
                 { right }
                 { for floating }
                 { for maximized }
+                { ghost }
                 { catcher }
             </div>
         }
