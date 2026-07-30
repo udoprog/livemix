@@ -48,13 +48,28 @@ written to `$XDG_CONFIG_HOME/autostart/`, and it is switched on from the
 settings window — or from the session's own startup settings, which livemix
 reads back rather than caching, because they are equally the truth.
 
+## The audio thread
+
+The mixer runs on a thread of its own, and it asks the system to let that thread
+interrupt other work so a cycle meets its deadline while the machine is busy —
+`SCHED_FIFO` where the kernel allows it, and through `rtkit` where it does not.
+
+Being refused is an ordinary outcome, not an error: an unprivileged process only
+gets realtime scheduling where the machine has been set up for it, usually by the
+PAM limits drop-in that ships with PipeWire. Livemix logs what it got, reports it
+on the graph clock page of the settings window, and mixes either way.
+
+`--no-realtime` starts it at ordinary priority instead, which trades the deadline
+for staying out of everything else's way. That is only the default: the switch on
+the same settings page overrules it in either direction, and takes effect without
+a restart.
+
 ## Feature flags
 
 | Feature | What it does |
 | --- | --- |
 | `bundle` | Embeds the compiled frontend into the binary. |
 | `timings` | Logs per-cycle timings from the audio backend. |
-| `spawn-blocking` | Runs the audio backend on the blocking thread pool. |
 
 ## Tests
 

@@ -4237,12 +4237,53 @@ pub struct AutostartEvent {
     pub enabled: bool,
 }
 
+/// How livemix's audio thread came by the priority it is running at.
+///
+/// Reported rather than stored, for the same reason [`AutostartEvent`] is: what a
+/// thread is actually scheduled as depends on how the machine was set up, so it is
+/// something to read back rather than something a browser can know from what it
+/// asked for.
+///
+/// The two grants are told apart because they are different facts about the
+/// machine — one says the kernel was willing, the other says it was not and
+/// something else vouched for us — and that is the first thing worth knowing when
+/// a cycle is late on one desk and not another.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, tag = "type")]
+pub enum Realtime {
+    /// Ordinary scheduling, because nothing asked for anything else.
+    #[default]
+    #[musli(Text, name = "normal")]
+    Normal,
+    /// The kernel granted it outright, which is what a machine with `rtprio` in
+    /// its limits does.
+    #[musli(Text, name = "direct")]
+    Direct,
+    /// rtkit granted it on livemix's behalf, which is the route left when the
+    /// kernel refuses.
+    #[musli(Text, name = "rtkit")]
+    Rtkit,
+    /// It was asked for and nothing would grant it, so the audio thread is
+    /// running at ordinary priority after all.
+    ///
+    /// Deliberately not [`Normal`][Self::Normal]: the two sound identical and are
+    /// opposite answers to whether this is how it was meant to be, which is the
+    /// whole of what a client draws here.
+    #[musli(Text, name = "denied")]
+    Denied,
+}
+
 /// What the graph clock is doing, and what the daemon's settings say it may do.
 ///
 /// Every field is optional because every one of them is something we were told
 /// rather than something we know: livemix has run no cycle before its first
 /// one, and the daemon's settings are unknown until its `settings` object has
 /// been bound.
+///
+/// Livemix's own audio thread is reported here too. It is not the daemon's
+/// business, but it is read in exactly the same breath — the buffer size and
+/// whether the thread can hold it are one question asked twice — and it moves as
+/// rarely, which is what makes this the message to carry it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphClockEvent {
     /// Frames per cycle the graph is actually running, as of the last cycle.
@@ -4269,6 +4310,22 @@ pub struct GraphClockEvent {
     /// Whether the daemon's settings can be written: false until its `settings`
     /// object has been bound, and while it cannot be, nothing can be enforced.
     pub writable: bool,
+    /// Whether this platform has any way to raise the audio thread's priority.
+    /// False is worth *hiding* the switch rather than disabling it, exactly as
+    /// [`AutostartEvent::supported`] is.
+    pub realtime_supported: bool,
+    /// Whether livemix is currently asking for realtime, which is the stored
+    /// setting resolved against how the server was launched.
+    ///
+    /// This is what a switch draws from, not [`GraphConfig::realtime`]: the stored
+    /// value has a third state meaning "whatever the process was started as", and
+    /// resolving it is the server's job rather than something every client has to
+    /// be told the launch arguments in order to do.
+    pub realtime_wanted: bool,
+    /// How the audio thread's priority was actually come by, which is not the
+    /// same question as what was asked for. A mixer on a machine with no realtime
+    /// to give reports [`Realtime::Denied`] while still wanting it.
+    pub realtime: Realtime,
 }
 
 /// A plugin has been added, moved, or otherwise changed structurally.

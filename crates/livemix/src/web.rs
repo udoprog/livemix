@@ -776,6 +776,11 @@ async fn handler(
     /// The live quantum and rate are what the last cycle saw; everything else is
     /// what the daemon says it will allow. Zero reads as "no cycle yet" rather
     /// than as a quantum of nothing.
+    ///
+    /// The audio thread's own priority rides along, which is livemix's rather than
+    /// the daemon's, because it is read in the same breath and moves as rarely.
+    /// Whether it can be raised *at all* is a fact about the platform and so is a
+    /// constant here, not something the shared state has to carry.
     fn graph_clock_event(client: &SharedClient) -> api::GraphClockEvent {
         let shared = client.shared();
         let clock = shared.graph_clock();
@@ -793,6 +798,9 @@ async fn handler(
             max_quantum: settings.max_quantum,
             quantum_limit: settings.quantum_limit,
             writable: clock.writable,
+            realtime_supported: realtime::SUPPORTED,
+            realtime_wanted: clock.realtime_wanted,
+            realtime: clock.realtime,
         }
     }
 

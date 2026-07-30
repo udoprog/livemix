@@ -239,6 +239,16 @@ clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
 clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits — pick Auto and apply to hand the graph back.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
+clock-realtime = Realtime audio thread
+clock-realtime-off = Off
+clock-realtime-on = On
+clock-realtime-hint = Ask the system to let livemix's audio thread interrupt other work so that a cycle meets its deadline even while the machine is busy. Turn it off to give up that guarantee in exchange for staying out of everything else's way, which is worth doing where the audio matters less than what the machine is otherwise doing. Whether it can be granted at all depends on how the system is set up.
+clock-realtime-state = Scheduling
+clock-realtime-normal = Ordinary priority
+clock-realtime-direct = Realtime priority
+clock-realtime-rtkit = Realtime priority, granted by rtkit
+clock-realtime-denied = Ordinary priority — realtime was refused
+clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. Usually this means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
 
 ## Startup (settings.rs)
 

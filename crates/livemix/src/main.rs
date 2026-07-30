@@ -28,6 +28,18 @@ struct Args {
     /// Do not show a system tray icon.
     #[clap(long)]
     no_systray: bool,
+    /// Run the audio thread at ordinary priority.
+    ///
+    /// Realtime scheduling is what lets a cycle meet its deadline while the rest
+    /// of the machine is busy, and livemix asks for it by default. Passing this
+    /// gives that up in exchange for staying out of everything else's way, which
+    /// is the right trade where the audio is incidental to what the machine is
+    /// for.
+    ///
+    /// Only the default: the setting can be changed from the settings window and
+    /// what is stored there overrules this, in either direction.
+    #[clap(long)]
+    no_realtime: bool,
     /// Install a desktop entry and icon for the current user, then exit.
     ///
     /// The entry launches whatever binary installed it, so running this from a
@@ -193,6 +205,10 @@ async fn run(args: Args) -> Result<Exit> {
 
     let mut app = Application::new(listener).with_config_path(&db);
 
+    if args.no_realtime {
+        app = app.without_realtime();
+    }
+
     if let Some(args) = autostart_args(&args) {
         // The icon is asked for when an entry is written, not now: `--install`
         // may be run, or undone, while this is running. The two entries are
@@ -265,6 +281,14 @@ fn autostart_args(args: &Args) -> Option<Vec<String>> {
 
     if args.no_systray {
         out.push(String::from("--no-systray"));
+    }
+
+    // Repeated, unlike the default database path: this one is a decision about how
+    // the mixer runs rather than about where it lives, so a livemix that logging in
+    // starts has to make the same one. Left out, a user who deliberately kept
+    // livemix out of the scheduler's way would find it back in there tomorrow.
+    if args.no_realtime {
+        out.push(String::from("--no-realtime"));
     }
 
     Some(out)

@@ -55,10 +55,6 @@ Logging timings:
 cargo run --bin livemix --features timings --release
 ```
 
-Feature variants:
-
-* `spawn-blocking` - runs the audio backend in the blocking thread pool.
-
 ## Misc
 
 * [First ever recorded sample](docs/sample.ogg).

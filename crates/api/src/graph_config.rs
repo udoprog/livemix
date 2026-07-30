@@ -1,10 +1,15 @@
-//! What livemix wants of the PipeWire graph clock.
+//! What livemix wants of the PipeWire graph, and how it means to run in it.
 //!
 //! Unlike the other application-level settings, this one is not a preference
 //! about how something is drawn: the server acts on it, so it is defined here
 //! rather than in the web crate. Both ends read the same envelope out of the
 //! `graph` config row, and the server is the one that turns it into a write on
 //! the daemon's `settings` metadata.
+//!
+//! The audio thread's priority sits here beside the quantum because it is the
+//! same trade said the other way round — how little latency to ask the machine
+//! for, and how much of the machine to take in order to hold it — and because
+//! both are acted on by the server rather than drawn by a client.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +38,17 @@ struct Stored {
     quantum: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     enforce: bool,
+    /// Absent is livemix having no opinion, which for this field means deferring
+    /// to how the process was launched. That is what a payload written before
+    /// anybody touched the switch says by saying nothing, which is why adding it
+    /// is not a version bump: an older row gives this field up and keeps the
+    /// rest, exactly as a row from before it existed does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    realtime: Option<bool>,
 }
 
-/// The quantum livemix wants the graph to run at, and whether it insists.
+/// The quantum livemix wants the graph to run at, whether it insists, and
+/// whether its own audio thread runs at realtime priority.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GraphConfig {
     /// The wanted quantum in frames, or `None` for no opinion, which leaves the
@@ -47,6 +60,19 @@ pub struct GraphConfig {
     /// With this off, the quantum is only written when explicitly applied, and
     /// whatever changes it afterwards is left alone.
     pub enforce: bool,
+    /// Whether livemix's audio thread asks to preempt the rest of the machine.
+    ///
+    /// `None` is no opinion, and defers to whatever the server was launched as —
+    /// which is realtime unless it was told otherwise. That is deliberately not
+    /// the same as `Some(true)`: whether realtime is available at all is a fact
+    /// about the machine and its limits, so how livemix was *started* is the
+    /// better default than anything a browser could have stored, and a stored
+    /// value is only ever somebody having overruled it since.
+    ///
+    /// Read back through `GraphClockEvent::realtime_wanted` rather than drawn
+    /// from directly, so that no client has to know the launch default in order
+    /// to show the switch.
+    pub realtime: Option<bool>,
 }
 
 impl GraphConfig {
@@ -87,6 +113,7 @@ impl GraphConfig {
         Some(Self {
             quantum: stored.quantum.map(clamp),
             enforce: stored.enforce,
+            realtime: stored.realtime,
         })
     }
 
@@ -95,6 +122,7 @@ impl GraphConfig {
             version: VERSION,
             quantum: self.quantum.map(clamp),
             enforce: self.enforce,
+            realtime: self.realtime,
         })
     }
 }
@@ -113,10 +141,28 @@ mod tests {
         let config = GraphConfig {
             quantum: Some(256),
             enforce: true,
+            realtime: Some(false),
         };
 
         let payload = config.encode().unwrap();
         assert_eq!(GraphConfig::decode(&payload), Some(config));
+    }
+
+    /// The switch is the one field whose absence is not the same as `false`: it
+    /// means the launch default stands, so a row written before it existed has to
+    /// read back as no opinion rather than as realtime having been turned off.
+    #[test]
+    fn a_row_written_before_the_switch_existed_has_no_opinion() {
+        let payload = format!(r#"{{"version":{VERSION},"quantum":128,"enforce":true}}"#);
+
+        assert_eq!(
+            GraphConfig::decode(&payload),
+            Some(GraphConfig {
+                quantum: Some(128),
+                enforce: true,
+                realtime: None,
+            })
+        );
     }
 
     #[test]
@@ -139,6 +185,7 @@ mod tests {
             Some(GraphConfig {
                 quantum: Some(GraphConfig::MAX_QUANTUM),
                 enforce: true,
+                realtime: None,
             })
         );
 
@@ -149,6 +196,7 @@ mod tests {
             Some(GraphConfig {
                 quantum: Some(GraphConfig::MIN_QUANTUM),
                 enforce: false,
+                realtime: None,
             })
         );
     }

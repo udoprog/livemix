@@ -4,9 +4,7 @@ edition = "2024"
 publish = false
 
 [features]
-default = ["spawn-blocking"]
 test-pipewire-sys = []
-spawn-blocking = []
 timings = []
 bundle = ["dep:mime_guess"]
 # Exposes the synthetic transport so `benches/`, which links this crate
@@ -24,6 +22,7 @@ api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 dsp = { path = "../dsp" }
 systray = { path = "../systray" }
 autostart = { path = "../autostart" }
+realtime = { path = "../realtime" }
 blocking = { path = "../blocking" }
 sqll = { version = "0.14.3", features = ["bundled", "pool"] }
 

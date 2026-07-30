@@ -2,6 +2,7 @@ use std::future::Pending;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -9,6 +10,7 @@ use async_fuse::Fuse;
 use system::EventFd;
 use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
+use tokio::sync::oneshot;
 use tokio::time;
 
 use crate::{AudioBackend, Config, Db, GainSampler, Shared, SharedClient, SpectrumSampler};
@@ -18,13 +20,20 @@ use crate::{AudioBackend, Config, Db, GainSampler, Shared, SharedClient, Spectru
 /// lagged the strip beside it would look like a fault of its own.
 const SYSTRAY_INTERVAL: Duration = Duration::from_secs(1);
 
-/// How long the audio backend gets to notice that it has been asked to stop.
+/// What the audio thread is called.
 ///
-/// Under the `spawn-blocking` feature it is a blocking task, which nothing here
-/// can cancel: waiting for it is all there is, and waiting without a deadline is
-/// the hang this bounds. Giving up on it is what lets `run` return, and only a
-/// `run` that has returned can reach `blocking::shutdown`, which is what gives
-/// the task a final deadline and then names it.
+/// Not just a label: it is what `top -H`, a profiler and the kernel's own
+/// accounting all show, and the priority this thread runs at makes it the first
+/// one anybody looks for.
+const AUDIO_THREAD: &str = "audio-backend";
+
+/// How long the audio thread gets to notice that it has been asked to stop.
+///
+/// It is a thread of its own and nothing here can cancel it: waiting for it is
+/// all there is, and waiting without a deadline is the hang this bounds. Giving
+/// up on it costs nothing but the log line below — the process ends every thread
+/// it has when `main` returns — where the database flush after it is worth more
+/// than a backend that has stopped answering.
 const AUDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How a run of the mixer ended.
@@ -55,6 +64,7 @@ pub struct Application<F = Pending<Exit>> {
     config_path: Option<PathBuf>,
     listener: TcpListener,
     without_audio: bool,
+    realtime: bool,
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
     shutdown: F,
@@ -67,6 +77,11 @@ impl Application {
         Self {
             config_path: None,
             listener,
+            // A mixer is asked for because low latency is wanted, so this is the
+            // default and not turning it on is the choice worth making
+            // deliberately. A stored setting may still overrule it either way;
+            // this is only what livemix does before anybody has said.
+            realtime: true,
             without_audio: false,
             systray: None,
             autostart: None,
@@ -106,6 +121,19 @@ impl Application {
         self.without_audio = true;
         self
     }
+
+    /// Run the audio thread at ordinary priority rather than asking to preempt
+    /// the rest of the machine.
+    ///
+    /// Only the *default*: what is stored overrules it, in either direction, and
+    /// the switch can be moved while livemix runs. Worth passing where the audio
+    /// is incidental to what the machine is for — a mixer that never has to hold
+    /// a deadline gives up nothing by staying out of everything else's way.
+    #[inline]
+    pub fn without_realtime(mut self) -> Self {
+        self.realtime = false;
+        self
+    }
 }
 
 impl<F> Application<F>
@@ -127,6 +155,7 @@ where
             config_path: self.config_path,
             listener: self.listener,
             without_audio: self.without_audio,
+            realtime: self.realtime,
             systray: self.systray,
             autostart: self.autostart,
             shutdown,
@@ -195,47 +224,82 @@ where
         audio_shutdown.set_nonblocking()?;
         let audio_client = shared.event_fd_client(audio_notify.clone());
 
-        #[cfg(feature = "spawn-blocking")]
-        macro_rules! audio_backend {
-            () => {{
-                let audio = blocking::spawn("audio-backend", {
+        let mut audio = pin!(Fuse::empty());
+
+        // The audio thread, once it has said what it is called, and what its
+        // priority was last set to. Both stay `None` where there is no audio at
+        // all: there is nothing to schedule, and nothing to report about it.
+        let mut audio_thread = None;
+        let mut realtime_applied = None;
+
+        // Read out before the loop because `self` is taken apart on the way into
+        // it — and because this is only the *default*, which is a different thing
+        // from what is wanted: see `sync_realtime`.
+        let realtime_default = self.realtime;
+
+        if !self.without_audio {
+            // Reported in two parts because they are wanted at two different
+            // times: what the thread is called is wanted immediately, so that its
+            // priority can be set while it is still connecting, and what became of
+            // it is wanted at the very end.
+            let (started, has_started) = oneshot::channel();
+            let (finished, has_finished) = oneshot::channel();
+
+            // A thread of its own rather than a blocking task, which is what this
+            // was. A blocking task is a thread the runtime lends out and takes
+            // back, and neither half of that suits a mixer: the pool decides how
+            // many there are and reuses them for whatever asks next, so it is not
+            // something to hand a scheduling policy to — a priority raised on a
+            // borrowed thread outlives the borrow. Owning the thread is also what
+            // makes the deadline below the only wait there is, since the runtime
+            // never has to be shut down around it.
+            thread::Builder::new()
+                .name(AUDIO_THREAD.to_owned())
+                .spawn({
                     let audio_shutdown = audio_shutdown.clone();
 
                     move || {
-                        let mut audio_backend =
-                            AudioBackend::new(&audio_shutdown, &audio_notify, &audio_client)?;
+                        // Before anything else this thread does. Only a thread can
+                        // name itself to a scheduler, and everything below it here
+                        // waits on PipeWire — so a name sent after the connection
+                        // would be a mixer running at ordinary priority for as long
+                        // as the daemon took to answer.
+                        let _ = started.send(realtime::Thread::current());
 
-                        audio_backend.run()?;
-                        Ok::<_, anyhow::Error>(())
+                        let result = (|| -> Result<()> {
+                            let mut audio_backend =
+                                AudioBackend::new(&audio_shutdown, &audio_notify, &audio_client)?;
+
+                            audio_backend.run()
+                        })();
+
+                        // Nobody waiting is a shutdown that gave up on this thread
+                        // and has already said so, which is not a second thing to
+                        // report.
+                        let _ = finished.send(result);
                     }
-                });
+                })
+                .context("spawning the audio thread")?;
 
-                async move {
-                    audio.await.context("audio backend panicked")??;
-                    Ok::<_, anyhow::Error>(())
-                }
-            }};
-        }
+            audio_thread = Some(
+                has_started
+                    .await
+                    .context("audio thread went away before it started")?,
+            );
 
-        #[cfg(not(feature = "spawn-blocking"))]
-        macro_rules! audio_backend {
-            () => {{
-                async {
-                    let mut audio_backend =
-                        AudioBackend::new_async(&audio_shutdown, &audio_notify, &audio_client)?;
-
-                    audio_backend.run_async().await
-                }
-            }};
-        }
-
-        let mut audio = pin!(Fuse::empty());
-
-        if !self.without_audio {
-            audio.set(Fuse::new(audio_backend!()));
+            audio.set(Fuse::new(async move {
+                has_finished.await.context("audio thread panicked")??;
+                Ok::<_, anyhow::Error>(())
+            }));
         }
 
         let client = shared.notify_client();
+
+        // Before the loop, so that a mixer starts as it means to run rather than
+        // at ordinary priority until something happens to be changed.
+        if let Some(thread) = audio_thread {
+            sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
+        }
 
         let mut ctrl_f = pin!(ctrl_c());
         let mut shutdown = pin!(self.shutdown);
@@ -273,6 +337,15 @@ where
                             client.take_state_dirty();
                         }
                     }
+
+                    // Read back rather than picked out of the drain above, which
+                    // has already consumed it: the setting is one value, so what
+                    // it is *now* is the whole of what was asked for, however many
+                    // events went past on the way. `sync_realtime` answers nothing
+                    // when nothing moved, which is every other burst.
+                    if let Some(thread) = audio_thread {
+                        sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
+                    }
                 }
                 _ = resampler.work() => {
                 }
@@ -306,11 +379,13 @@ where
                 Ok(result) => result.context("waiting for audio backend to finish")?,
                 // Not an error to return: the rest of the shutdown, and the
                 // database flush below it in particular, is worth more than a
-                // backend which has stopped answering. The task is named, so
-                // whatever it is still doing is reported when the runtime gives
-                // up on it.
+                // backend which has stopped answering. This is the only report
+                // there is, unlike a blocking task, which `blocking::shutdown`
+                // would name again at the very end — and it is enough, because a
+                // thread of our own cannot hold the exit open. Returning from
+                // `main` ends every thread the process has.
                 Err(_) => tracing::error!(
-                    "Audio backend did not finish within {AUDIO_SHUTDOWN_TIMEOUT:?}, leaving it behind"
+                    "{AUDIO_THREAD} did not finish within {AUDIO_SHUTDOWN_TIMEOUT:?}, leaving it behind"
                 ),
             }
         }
@@ -345,6 +420,76 @@ where
         tracing::info!("Shutting down");
         Ok(exit)
     }
+}
+
+/// Bring the audio thread's priority to what is being asked of it, and publish
+/// what came of that.
+///
+/// `applied` is what was last asked for, which is what makes this cheap enough to
+/// call after every drain: the setting moves about as often as somebody opens the
+/// settings window, and everything below the comparison is a syscall or a bus
+/// round trip.
+///
+/// Nothing here fails. Being refused is the ordinary state of a machine that has
+/// not been set up for realtime audio, and a mixer that would not start over it
+/// would be useless on most desks — so it is said once, in a log line, and
+/// reported to every browser through the same [`api::Realtime`] the settings page
+/// draws.
+async fn sync_realtime(
+    thread: realtime::Thread,
+    client: &SharedClient,
+    default: bool,
+    applied: &mut Option<bool>,
+) {
+    let wanted = client.shared().graph_config().realtime.unwrap_or(default);
+
+    if *applied == Some(wanted) {
+        return;
+    }
+
+    *applied = Some(wanted);
+
+    let granted = if wanted {
+        realtime::promote(thread).await
+    } else {
+        if let Err(error) = realtime::demote(thread) {
+            tracing::warn!("Failed to return {AUDIO_THREAD} to ordinary priority: {error}");
+        }
+
+        realtime::Granted::Normal
+    };
+
+    // An exhaustive match rather than a `From`, so that a route added to the
+    // `realtime` crate has to be given a name on the wire before this compiles.
+    // The two are deliberately separate types: one is how a platform grants
+    // priority, the other is what a browser draws.
+    let report = match granted {
+        realtime::Granted::Normal => {
+            tracing::info!("{AUDIO_THREAD} is running at ordinary priority");
+            api::Realtime::Normal
+        }
+        realtime::Granted::Direct => {
+            tracing::info!("{AUDIO_THREAD} is running at realtime priority");
+            api::Realtime::Direct
+        }
+        realtime::Granted::Rtkit => {
+            tracing::info!("{AUDIO_THREAD} is running at realtime priority, granted by rtkit");
+            api::Realtime::Rtkit
+        }
+        realtime::Granted::Denied => {
+            tracing::warn!(
+                "{AUDIO_THREAD} could not be given realtime priority and is running at ordinary \
+                 priority; cycles may be late under load. Run with RUST_LOG=debug to see what \
+                 refused it"
+            );
+            api::Realtime::Denied
+        }
+    };
+
+    client.shared().update_graph_clock(|clock| {
+        clock.realtime_wanted = wanted;
+        clock.realtime = report;
+    });
 }
 
 /// What the tray is told, read from the same cells the web UI's DSP dialog is

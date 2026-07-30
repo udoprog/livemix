@@ -3861,6 +3861,17 @@ pub(crate) struct GraphClock {
     pub(crate) writable: bool,
     /// The sample format livemix's ports negotiated, once one has.
     pub(crate) format: Option<&'static str>,
+    /// Whether livemix is currently asking for a realtime audio thread, which is
+    /// the stored setting resolved against how the server was launched.
+    ///
+    /// Here rather than read back out of the config row, because the row has a
+    /// third state meaning "however the process was started" and only the process
+    /// can answer that. Written by the control plane, unlike everything above it,
+    /// which the audio backend publishes.
+    pub(crate) realtime_wanted: bool,
+    /// How the audio thread's priority was actually come by, which is not the
+    /// same question as what was asked for above.
+    pub(crate) realtime: api::Realtime,
 }
 
 /// How many published windows are kept.

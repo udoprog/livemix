@@ -1,0 +1,36 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  rtkit-daemon, which grants realtime scheduling to unprivileged processes that
+  the kernel would refuse outright.
+
+  Only what the fallback actually uses is declared. rtkit has more than this -
+  nice levels, resets, an Exit - and every method left out is one fewer generated
+  item to keep honest against a daemon we do not ship.
+
+  Note that this is on the *system* bus. rtkit arbitrates for the whole machine,
+  so it cannot live in one login session.
+-->
+<node>
+  <interface name="org.freedesktop.RealtimeKit1">
+    <!-- Grant a thread SCHED_RR at `priority`. The variant naming the process is
+         the one that works from another thread, which is what lets livemix's
+         control plane ask on the audio thread's behalf rather than making the
+         audio thread talk to a bus. -->
+    <method name="MakeThreadRealtimeWithPID">
+      <arg name="process" type="t" direction="in"/>
+      <arg name="thread" type="t" direction="in"/>
+      <arg name="priority" type="u" direction="in"/>
+    </method>
+
+    <!-- The highest priority it will hand out, which is usually far below what a
+         machine granting rtprio directly allows. Asking for more is refused
+         outright rather than clamped, so it has to be read first. -->
+    <property name="MaxRealtimePriority" type="i" access="read"/>
+    <!-- The RLIMIT_RTTIME it insists a client has bounded itself by before it
+         will grant anything, in microseconds. This is the watchdog that makes
+         granting realtime to an unprivileged process safe at all: a thread that
+         spins without blocking is killed rather than taking the machine with
+         it. -->
+    <property name="RTTimeUSecMax" type="x" access="read"/>
+  </interface>
+</node>

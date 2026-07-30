@@ -203,6 +203,14 @@ pub(crate) enum Msg {
     /// Want this quantum, or `None` to leave the graph to negotiate its own.
     SetQuantum(Option<u32>),
     SetEnforce(bool),
+    /// Whether the audio thread asks to preempt the rest of the machine, or
+    /// `None` to leave it to however the server was launched.
+    ///
+    /// The third state is what the reset lands on, and it is a real answer rather
+    /// than an absence: whether realtime is available at all depends on how the
+    /// machine is set up, so "as livemix was started" is a better default than
+    /// anything a browser could have stored.
+    SetRealtime(Option<bool>),
     /// Write the graph's forced quantum now, or release it with `None`.
     Force(Option<u32>),
     SetAutostart(bool),
@@ -494,6 +502,13 @@ impl Component for Settings {
                     ..props.graph
                 },
             ),
+            Msg::SetRealtime(realtime) => self.store_graph(
+                ctx,
+                GraphConfig {
+                    realtime,
+                    ..props.graph
+                },
+            ),
             Msg::Force(quantum) => {
                 self.global.force_quantum(quantum);
                 false
@@ -756,6 +771,57 @@ impl Settings {
             }
         });
 
+        // Livemix's own thread rather than the graph, and ruled off from it for
+        // that reason: the buffer size is the whole machine's, this is ours.
+        //
+        // The switch is drawn from what the server says it is asking for rather
+        // than from the stored setting, because the stored setting has a third
+        // state meaning "however livemix was launched" and only the server knows
+        // what that was. Exactly how autostart is drawn, and for the same reason.
+        // A platform with no mechanism gets no switch at all.
+        let realtime = clock.realtime_supported.then(|| {
+            // Not the `wanted` above, which is the quantum.
+            let asking = clock.realtime_wanted;
+
+            html! {
+                <>
+                    <div class="form-rule" />
+
+                    {self.setting("clock-realtime", "clock-realtime-hint", html! {
+                        <div class="segmented-column">
+                            {self.choice(
+                                self.l10n.text("clock-realtime-off"),
+                                !asking,
+                                link.callback(|()| Msg::SetRealtime(Some(false))),
+                            )}
+                            {self.choice(
+                                self.l10n.text("clock-realtime-on"),
+                                asking,
+                                link.callback(|()| Msg::SetRealtime(Some(true))),
+                            )}
+                        </div>
+                    }, Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))))}
+
+                    // What was actually granted, which is not what was asked for
+                    // on a machine with no realtime to give. Below the switch
+                    // rather than up among the graph's readings: it is the answer
+                    // to the control directly above it.
+                    {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
+                        api::Realtime::Normal => "clock-realtime-normal",
+                        api::Realtime::Direct => "clock-realtime-direct",
+                        api::Realtime::Rtkit => "clock-realtime-rtkit",
+                        api::Realtime::Denied => "clock-realtime-denied",
+                    }))}
+
+                    // Said only when it is the answer, and it is the one state
+                    // here nobody can do anything about from inside livemix.
+                    {(clock.realtime == api::Realtime::Denied).then(|| html! {
+                        <span class="form-hint">{self.l10n.text("clock-realtime-denied-hint")}</span>
+                    })}
+                </>
+            }
+        });
+
         html! {
             <div class="form">
                 <span class="form-hint">{self.l10n.text("clock-global-hint")}</span>
@@ -827,6 +893,8 @@ impl Settings {
 
                     {unavailable}
                 </div>
+
+                {realtime}
             </div>
         }
     }

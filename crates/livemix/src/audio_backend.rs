@@ -24,7 +24,6 @@ use protocol::param;
 use protocol::prop;
 use protocol::{Properties, id};
 use system::{EventFd, Interest, Poll, PollEvent, RecvBuf, Token};
-use tokio::io::unix::AsyncFd;
 
 use crate::SharedClient;
 use crate::mixer::{
@@ -164,7 +163,14 @@ fn audio_format(f: &object::AudioFormat) -> Option<Format> {
     Some(Format { rate: f.rate })
 }
 
-pub struct AudioBackend<'a, P> {
+/// The mixer as the audio thread runs it.
+///
+/// Blocking throughout, and it owns its thread for as long as livemix is up: a
+/// cycle has a deadline, so the loop below waits in `poll` and is woken by the
+/// graph rather than sharing a thread with anything that could be mid-await when
+/// a block arrives. See `Application::run`, which is what gives it that thread
+/// and what asks for it to be scheduled accordingly.
+pub struct AudioBackend<'a> {
     inner: Processor,
     bridge: Bridge,
     shutdown_token: Token,
@@ -176,42 +182,22 @@ pub struct AudioBackend<'a, P> {
     events: [PollEvent; 4],
     recv: RecvBuf,
     stream: Stream,
-    poll: P,
+    poll: Poll,
     n: usize,
 }
 
 // SAFETY: Sending the audio backend across threads is not an issue.
-unsafe impl<P> Send for AudioBackend<'_, P> {}
+unsafe impl Send for AudioBackend<'_> {}
 
-/// Trait for coercing something into a [`Poll`] reference.
-pub trait AsPoll {
-    fn as_poll(&self) -> &Poll;
-}
-
-impl AsPoll for AsyncFd<Poll> {
-    #[inline]
-    fn as_poll(&self) -> &Poll {
-        AsyncFd::get_ref(self)
-    }
-}
-
-impl AsPoll for Poll {
-    #[inline]
-    fn as_poll(&self) -> &Poll {
-        self
-    }
-}
-
-impl<'a, P> AudioBackend<'a, P>
-where
-    P: AsPoll,
-{
-    fn new_inner(
+impl<'a> AudioBackend<'a> {
+    /// Construct a new audio backend.
+    pub(crate) fn new(
         shutdown: &'a EventFd,
         notify: &'a EventFd,
         client: &'a SharedClient,
-        poll: P,
     ) -> Result<Self> {
+        let poll = Poll::new()?;
+
         let c = Connection::open()?;
         c.set_nonblocking(true)?;
 
@@ -221,12 +207,10 @@ where
         let mut stream = Stream::new(c, properties)?;
 
         let shutdown_token = stream.token()?;
-        poll.as_poll()
-            .add(shutdown.as_raw_fd(), shutdown_token, Interest::READ)?;
+        poll.add(shutdown.as_raw_fd(), shutdown_token, Interest::READ)?;
 
         let notify_token = stream.token()?;
-        poll.as_poll()
-            .add(notify.as_raw_fd(), notify_token, Interest::READ)?;
+        poll.add(notify.as_raw_fd(), notify_token, Interest::READ)?;
 
         let events = [PollEvent::EMPTY; 4];
         let recv = RecvBuf::new();
@@ -256,8 +240,24 @@ where
         })
     }
 
+    /// Run the audio backend, returning when it is asked to shut down.
+    pub(crate) fn run(&mut self) -> Result<()> {
+        // Provision the arena before PipeWire can invoke the process callback,
+        // so its normal cycle-local handle list never grows the system heap.
+        let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
+
+        loop {
+            self.run_stream(&mut alloc)?;
+            self.n = self.poll.poll(&mut self.events, -1)?;
+
+            if self.stream_drive()? {
+                return Ok(());
+            }
+        }
+    }
+
     fn run_stream(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
-        while let Some(ev) = self.stream.run(self.poll.as_poll(), &mut self.recv)? {
+        while let Some(ev) = self.stream.run(&self.poll, &mut self.recv)? {
             tracing::trace!(?ev, "Processing stream event");
 
             match ev {
@@ -476,74 +476,6 @@ where
         }
 
         Ok(false)
-    }
-}
-
-impl<'a> AudioBackend<'a, Poll> {
-    /// Construct a new synchronous audio backend.
-    #[allow(unused)]
-    pub(crate) fn new(
-        shutdown: &'a EventFd,
-        notify: &'a EventFd,
-        client: &'a SharedClient,
-    ) -> Result<Self> {
-        let poll = Poll::new()?;
-
-        Self::new_inner(shutdown, notify, client, poll)
-    }
-
-    /// Run the audio backend synchronously.
-    #[allow(unused)]
-    pub(crate) fn run(&mut self) -> Result<()> {
-        // Provision the arena before PipeWire can invoke the process callback,
-        // so its normal cycle-local handle list never grows the system heap.
-        let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
-
-        loop {
-            self.run_stream(&mut alloc)?;
-            self.n = self.poll.poll(&mut self.events, -1)?;
-
-            if self.stream_drive()? {
-                return Ok(());
-            }
-        }
-    }
-}
-
-impl<'a> AudioBackend<'a, AsyncFd<Poll>> {
-    /// Construct a new asynchronous audio backend.
-    #[allow(unused)]
-    pub(crate) fn new_async(
-        shutdown: &'a EventFd,
-        notify: &'a EventFd,
-        client: &'a SharedClient,
-    ) -> Result<Self> {
-        let poll = Poll::new()?;
-        poll.set_nonblocking(true)?;
-        let poll = AsyncFd::new(poll)?;
-
-        Self::new_inner(shutdown, notify, client, poll)
-    }
-
-    /// Run the audio backend asynchronously.
-    #[allow(unused)]
-    pub(crate) async fn run_async(&mut self) -> Result<()> {
-        let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
-
-        loop {
-            self.run_stream(&mut alloc)?;
-
-            let mut guard = self.poll.readable().await?;
-            self.n = guard.get_ref().get_ref().poll(&mut self.events, 0)?;
-
-            if self.n == 0 {
-                guard.clear_ready();
-            }
-
-            if self.stream_drive()? {
-                return Ok(());
-            }
-        }
     }
 }
 
