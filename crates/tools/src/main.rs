@@ -33,9 +33,11 @@ const FLAGS_SCSS: &str = "crates/web/style/_flags_generated.scss";
 const ICONS_SCSS: &str = "crates/web/style/_icons_generated.scss";
 const TAPS_SCSS: &str = "crates/web/style/_taps_generated.scss";
 
-// The three renderings of livemix's icon: markup for the frontend's favicon,
-// PNG for the tray, embedded into the binary by the module beside it, and the
-// same markup again for the desktop entry `livemix --install` writes.
+// The four renderings of livemix's icon: markup for the frontend's favicon, PNG
+// for the tray, embedded into the binary by the module beside it, the same
+// markup again for the desktop entry `livemix --install` writes, and one per
+// level for the GNOME extension, which draws its own panel icon rather than
+// being handed pixmaps over the bus.
 //
 // The desktop copy is written beside the tray's rather than shared with the
 // frontend's because it is embedded into a different binary: the server reaches
@@ -46,6 +48,7 @@ const FAVICON_SVG: &str = "crates/web/assets/favicon.svg";
 const DESKTOP_SVG: &str = "crates/livemix/assets/livemix.svg";
 const TRAY_ICON_DIR: &str = "crates/livemix/assets/tray";
 const TRAY_ICONS_RS: &str = "crates/livemix/src/tray_icons.rs";
+const GNOME_ICON_DIR: &str = "crates/livemix/assets/gnome-extension/icons";
 
 /// Refresh the bundled datasets and the source/style files generated from them. With no
 /// subcommand it regenerates everything from the committed inputs.
@@ -216,25 +219,31 @@ fn generate_locales(root: &Path) -> Result<()> {
 /// Redraw livemix's icon everywhere it is used.
 ///
 /// One drawing, two renderings. The tray gets a PNG per level per size, since a
-/// host wants a choice of sizes and the icon carries the level; the browser gets
-/// markup, which scales itself.
+/// host wants a choice of sizes and the icon carries the level; everything else
+/// gets markup, which scales itself.
 ///
 /// The favicon is drawn at `Level::Clear` rather than at whatever the DSP is
 /// doing. A tray icon is tinted because it is the only thing on screen saying
 /// so; a tab is not, and a tab going red while the page behind it already said
 /// as much would only be shouting. `Level::Clear` is the mixer's own colour, and
 /// matches `$success-color` in the stylesheet.
+///
+/// The GNOME extension is the tray, so it gets the whole set: its panel icon
+/// *is* the thing on screen saying how the DSP is doing.
 fn generate_icons(root: &Path) -> Result<()> {
     let svg = icon::svg(systray::Level::Clear);
     write_file(&root.join(FAVICON_SVG), &svg)?;
     write_file(&root.join(DESKTOP_SVG), &svg)?;
 
     let dir = root.join(TRAY_ICON_DIR);
+    let gnome = root.join(GNOME_ICON_DIR);
 
     for level in systray::Level::ALL {
         for (size, png) in icon::pngs(level)? {
             write_bytes(&dir.join(tray_icon_file(level, size)), &png)?;
         }
+
+        write_file(&gnome.join(gnome_icon_file(level)), &icon::svg(level))?;
     }
 
     write_file(&root.join(TRAY_ICONS_RS), &tray_icons_module())?;
@@ -244,6 +253,13 @@ fn generate_icons(root: &Path) -> Result<()> {
 /// Where one icon lands, relative to [`TRAY_ICON_DIR`].
 fn tray_icon_file(level: systray::Level, size: i32) -> String {
     format!("{}-{size}.png", icon::name(level))
+}
+
+/// Where one icon lands, relative to [`GNOME_ICON_DIR`]. `extension.js` builds
+/// the same name from the level it is handed over the bus, which is why the stem
+/// is `systray`'s word for the level and not one invented here.
+fn gnome_icon_file(level: systray::Level) -> String {
+    format!("livemix-{}.svg", icon::name(level))
 }
 
 /// The module which embeds those PNGs and hands them to `systray`.

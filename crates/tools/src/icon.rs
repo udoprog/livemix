@@ -94,15 +94,11 @@ fn rgb(level: Level) -> (u8, u8, u8) {
 
 /// The filename and identifier stem for a level.
 ///
-/// Exhaustive on purpose: a level added to `systray` has to be drawn here before
-/// this compiles again, which is the only thing keeping the two in step.
+/// `systray` spells it, because the same word is also what the tray interface
+/// puts on the wire for the GNOME extension to pick an icon by: a file named
+/// here and a level named there would be two words for one thing, free to drift.
 pub(crate) fn name(level: Level) -> &'static str {
-    match level {
-        Level::Unknown => "unknown",
-        Level::Clear => "clear",
-        Level::Tight => "tight",
-        Level::Over => "over",
-    }
+    level.name()
 }
 
 /// Every size of the icon for a level, as `(size, png)`. Icons are square, so

@@ -1,0 +1,35 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  What livemix's own GNOME Shell extension binds, because stock GNOME hosts no
+  StatusNotifierItem and there is nothing to publish one to.
+
+  It is not a second tray protocol. Everything an SNI host has to be told about
+  itself - categories, window ids, whether the item is a menu - is a question our
+  own extension does not have to ask, so what is left is the status and the two
+  things a user does with it. In particular no icon crosses the bus: the
+  extension ships the same drawing rendered per level, and picks one by name.
+
+  Changes arrive as the standard PropertiesChanged, which is what lets the
+  extension be a Gio.DBusProxy and almost no code of its own.
+-->
+<node>
+  <interface name="se.tedro.Livemix.Tray">
+    <!-- What the desktop calls this mixer. -->
+    <property name="Title" type="s" access="read"/>
+    <!-- Where the web UI is served, which is what Open goes to. -->
+    <property name="Url" type="s" access="read"/>
+    <!-- One of `unknown`, `clear`, `tight`, `over`; see `systray::Level::name`. -->
+    <property name="Level" type="s" access="read"/>
+    <!-- The three lines the tray menu carries, already rendered. Separate
+         properties rather than one string, so a change announces the line that
+         moved rather than all of them. -->
+    <property name="Summary" type="s" access="read"/>
+    <property name="Graph" type="s" access="read"/>
+    <property name="Glitches" type="s" access="read"/>
+
+    <!-- Open the web UI. -->
+    <method name="Open"/>
+    <!-- Ask the mixer to shut down. -->
+    <method name="Quit"/>
+  </interface>
+</node>

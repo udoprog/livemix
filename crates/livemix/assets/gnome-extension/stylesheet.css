@@ -1,0 +1,12 @@
+/*
+ * The three readouts are a block of numbers rather than three things to press,
+ * so they are drawn tighter and dimmer than the two items below them. The panel
+ * icon carries its own colour, which is the whole of what it is saying, so
+ * nothing here tints it.
+ */
+.livemix-readout {
+    font-feature-settings: "tnum";
+    opacity: 0.7;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}

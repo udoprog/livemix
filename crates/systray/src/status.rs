@@ -188,6 +188,21 @@ impl Level {
     /// there is what makes forgetting land you back in this file.
     pub const ALL: [Level; 4] = [Level::Unknown, Level::Clear, Level::Tight, Level::Over];
 
+    /// One word for a level.
+    ///
+    /// This is the level's name on the wire, the stem of the tray's PNGs and the
+    /// stem of the GNOME extension's SVGs — one match so that the picture a
+    /// panel draws cannot come to be named differently from the level it stands
+    /// for.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Level::Unknown => "unknown",
+            Level::Clear => "clear",
+            Level::Tight => "tight",
+            Level::Over => "over",
+        }
+    }
+
     /// Where this level sits in [`Level::ALL`], so that a set of icons can be an
     /// array rather than a search.
     pub(crate) const fn index(self) -> usize {

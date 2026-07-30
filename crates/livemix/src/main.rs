@@ -91,18 +91,24 @@ fn main() -> Result<()> {
 /// nothing is reported as such rather than silently succeeding — it is the
 /// difference between "it is gone" and "it was never there".
 fn install(install: bool) -> Result<()> {
-    let (files, verb) = match install {
+    let (report, verb) = match install {
         true => (livemix::install::install()?, "Installed"),
         false => (livemix::install::uninstall()?, "Removed"),
     };
 
-    if files.is_empty() {
+    if report.paths.is_empty() {
         println!("Nothing to remove");
         return Ok(());
     }
 
-    for path in files {
+    for path in report.paths {
         println!("{verb} {}", path.display());
+    }
+
+    // After the paths rather than among them: a note is about what is still left
+    // to do, and the files are what was done.
+    for note in report.notes {
+        println!("{note}");
     }
 
     Ok(())

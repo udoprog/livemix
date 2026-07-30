@@ -8,10 +8,19 @@
 //!
 //! # Desktop support
 //!
-//! KDE Plasma implements a host natively. GNOME Shell needs the "AppIndicator
-//! and KStatusNotifierItem Support" extension; without a host running there is
-//! nobody to register with, which is reported and then left alone in case one
-//! appears later.
+//! KDE Plasma implements a host natively. GNOME Shell implements none at all and
+//! has not since it dropped the XEmbed tray, so without something like the
+//! "AppIndicator and KStatusNotifierItem Support" extension there is nobody to
+//! register with — which is reported and then left alone, in case one appears
+//! later.
+//!
+//! Which is why this backend serves a *second*, much smaller interface beside
+//! the item: `se.tedro.Livemix.Tray`, which livemix's own GNOME Shell extension
+//! binds (`gnome-extension/`). It is not a second tray protocol. An SNI host has
+//! to be told what kind of thing it is drawing before it can draw it, and our
+//! own extension already knows; what is left is the status and the two things a
+//! user does with it, published as properties on one connection alongside
+//! everything above.
 
 use std::collections::HashMap;
 use std::mem;
@@ -20,7 +29,7 @@ use anyhow::Result as AnyResult;
 use tokio::sync::watch;
 use tokio_dbus::org_freedesktop_dbus::{self, NameFlag};
 use tokio_dbus::{ObjectPath, Signature};
-use tokio_dbus_runtime::{Connection, Error, Incoming, Result, Value};
+use tokio_dbus_runtime::{Arguments, Connection, Error, Incoming, Result, Value};
 
 use crate::status::{Level, Status};
 use crate::{Pixmap, Tray};
@@ -30,11 +39,21 @@ include!(concat!(env!("OUT_DIR"), "/systray.rs"));
 use self::dbusmenu::DbusmenuServer;
 use self::status_notifier_item::StatusNotifierItemServer;
 use self::status_notifier_watcher::StatusNotifierWatcher;
+use self::tray::TrayServer;
 
 /// The object serving `org.kde.StatusNotifierItem`.
 const ITEM_PATH: &ObjectPath = ObjectPath::new_const(b"/StatusNotifierItem");
 /// The object serving `com.canonical.dbusmenu`.
 const MENU_PATH: &ObjectPath = ObjectPath::new_const(b"/MenuBar");
+/// The object serving `se.tedro.Livemix.Tray`.
+const TRAY_PATH: &ObjectPath = ObjectPath::new_const(b"/se/tedro/Livemix");
+
+/// The name the GNOME extension looks livemix up by.
+const TRAY_NAME: &str = "se.tedro.Livemix";
+
+/// The body of a `PropertiesChanged`: the interface, the properties which
+/// changed, and the ones which merely became invalid.
+const PROPERTIES_CHANGED: &Signature = Signature::new_const(b"sa{sv}as");
 
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &ObjectPath = ObjectPath::new_const(b"/StatusNotifierWatcher");
@@ -57,6 +76,19 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
     // name, so the shape of it matters.
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
     conn.acquire_name(&name, NameFlag::DO_NOT_QUEUE).await?;
+
+    // The extension's name is well-known rather than per-process, since an
+    // extension has no process to name. So a second livemix does not get it, and
+    // is told rather than queued: a tray which appears the moment the mixer
+    // being looked at exits is a panel reporting on something nobody asked
+    // about. Not fatal, because everything above still works without it.
+    let tray_name = match conn.acquire_name(TRAY_NAME, NameFlag::DO_NOT_QUEUE).await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::debug!("Not serving {TRAY_NAME} ({error})");
+            false
+        }
+    };
 
     // So that the item can be registered again if the watcher restarts, which
     // is what happens every time the shell is reloaded.
@@ -95,6 +127,8 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
                     status_notifier_item::dispatch(&mut item, &mut conn, &call).await?
                 } else if call.path() == MENU_PATH {
                     dbusmenu::dispatch(&mut item, &mut conn, &call).await?
+                } else if call.path() == TRAY_PATH {
+                    tray::dispatch(&mut item, &mut conn, &call).await?
                 } else {
                     false
                 };
@@ -131,6 +165,10 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
         }
 
         item.flush(&mut conn)?;
+    }
+
+    if tray_name {
+        conn.release_name(TRAY_NAME).await?;
     }
 
     conn.release_name(&name).await?;
@@ -184,7 +222,39 @@ enum Emit {
     NewStatus,
     /// The menu entries whose labels now read differently.
     Updated(Vec<i32>),
+    /// The properties of `se.tedro.Livemix.Tray` which now read differently.
+    Properties(Vec<&'static str>),
 }
+
+/// One line of the status, which is a line of the menu *and* a property of the
+/// livemix interface at once.
+///
+/// The two are named together because they are announced together off the same
+/// comparison: a line which moved in one and not the other is a panel and a tray
+/// menu quoting the same mixer differently.
+struct Line {
+    id: i32,
+    property: &'static str,
+    read: fn(&Status) -> String,
+}
+
+static LINES: [Line; 3] = [
+    Line {
+        id: LOAD,
+        property: "Summary",
+        read: Status::summary,
+    },
+    Line {
+        id: BUFFER,
+        property: "Graph",
+        read: Status::graph_text,
+    },
+    Line {
+        id: GLITCHES,
+        property: "Glitches",
+        read: Status::glitches_text,
+    },
+];
 
 impl<'a> Item<'a> {
     fn new(tray: &'a Tray, status: Status) -> Self {
@@ -204,26 +274,24 @@ impl<'a> Item<'a> {
     fn set_status(&mut self, status: Status) {
         let previous = mem::replace(&mut self.status, status);
 
+        let mut properties = Vec::new();
+
         if previous.level() != self.status.level() {
             // The icon is tinted by the level and the host's own notion of an
             // item needing attention is driven off it, so the two are always
             // restated together.
             self.pending.push(Emit::NewIcon);
             self.pending.push(Emit::NewStatus);
+            properties.push("Level");
         }
 
         let mut updated = Vec::new();
 
-        if previous.summary() != self.status.summary() {
-            updated.push(LOAD);
-        }
-
-        if previous.graph_text() != self.status.graph_text() {
-            updated.push(BUFFER);
-        }
-
-        if previous.glitches_text() != self.status.glitches_text() {
-            updated.push(GLITCHES);
+        for line in &LINES {
+            if (line.read)(&previous) != (line.read)(&self.status) {
+                updated.push(line.id);
+                properties.push(line.property);
+            }
         }
 
         // The tooltip is those same lines, so it is out of date for exactly as
@@ -231,6 +299,31 @@ impl<'a> Item<'a> {
         if !updated.is_empty() {
             self.pending.push(Emit::NewToolTip);
             self.pending.push(Emit::Updated(updated));
+        }
+
+        // One signal per status rather than one per part of it: a proxy applies
+        // the lot before it redraws either way, and a panel is cheaper to leave
+        // alone than to tell twice.
+        if !properties.is_empty() {
+            self.pending.push(Emit::Properties(properties));
+        }
+    }
+
+    /// A property of the livemix interface, by the name it is published under.
+    ///
+    /// The same answer whether it was asked for or is being announced, which is
+    /// what stops a `PropertiesChanged` from carrying a value a `Get` would
+    /// disagree with.
+    fn property(&self, name: &str) -> String {
+        match name {
+            "Title" => self.tray.config.title.clone(),
+            "Url" => self.tray.config.url.clone(),
+            "Level" => self.status.level().name().to_owned(),
+            _ => LINES
+                .iter()
+                .find(|line| line.property == name)
+                .map(|line| (line.read)(&self.status))
+                .unwrap_or_default(),
         }
     }
 
@@ -262,6 +355,35 @@ impl<'a> Item<'a> {
                         removed_props: Vec::new(),
                     }
                     .emit(conn, MENU_PATH)?;
+                }
+                // `PropertiesChanged` belongs to `org.freedesktop.DBus.Properties`
+                // rather than to our interface, so codegen does not write it and
+                // it is encoded here. It is worth the one hand-rolled body: it
+                // is the signal a `Gio.DBusProxy` already listens for, which is
+                // most of why the extension is as small as it is.
+                Emit::Properties(names) => {
+                    let mut arguments = Arguments::new(PROPERTIES_CHANGED)?;
+                    arguments.store(tray::INTERFACE);
+
+                    let mut changed = arguments.store_variant_dict();
+
+                    for name in names {
+                        changed.entry(name, Signature::STRING, self.property(name).as_str());
+                    }
+
+                    changed.finish();
+
+                    // Nothing is ever merely invalidated: every property here is
+                    // a string this process is already holding, so there is
+                    // never a reason to make a reader come back and ask.
+                    arguments.store(Vec::<String>::new());
+
+                    conn.emit(
+                        TRAY_PATH,
+                        org_freedesktop_dbus::PROPERTIES_INTERFACE,
+                        "PropertiesChanged",
+                        &arguments,
+                    )?;
                 }
             }
         }
@@ -414,6 +536,46 @@ impl StatusNotifierItemServer for Item<'_> {
 
     async fn menu(&mut self) -> Result<tokio_dbus::ObjectPathBuf> {
         Ok(MENU_PATH.to_owned())
+    }
+}
+
+/// Every answer here goes through [`Item::property`], so that what is published
+/// on a change and what is handed back on a `Get` are the same sentence.
+impl TrayServer for Item<'_> {
+    async fn title(&mut self) -> Result<String> {
+        Ok(self.property("Title"))
+    }
+
+    async fn url(&mut self) -> Result<String> {
+        Ok(self.property("Url"))
+    }
+
+    async fn level(&mut self) -> Result<String> {
+        Ok(self.property("Level"))
+    }
+
+    async fn summary(&mut self) -> Result<String> {
+        Ok(self.property("Summary"))
+    }
+
+    async fn graph(&mut self) -> Result<String> {
+        Ok(self.property("Graph"))
+    }
+
+    async fn glitches(&mut self) -> Result<String> {
+        Ok(self.property("Glitches"))
+    }
+
+    /// The same two arms the menu's own entries reach, rather than a second copy
+    /// of what opening and quitting mean.
+    async fn open(&mut self) -> Result<()> {
+        self.clicked(OPEN);
+        Ok(())
+    }
+
+    async fn quit(&mut self) -> Result<()> {
+        self.clicked(QUIT);
+        Ok(())
     }
 }
 

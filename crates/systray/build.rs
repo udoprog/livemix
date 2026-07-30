@@ -16,8 +16,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio_dbus_codegen::Builder::new()
         .file("interfaces/org.kde.StatusNotifierItem.xml")
         .file("interfaces/com.canonical.dbusmenu.xml")
+        .file("interfaces/se.tedro.Livemix.Tray.xml")
         .server("org.kde.StatusNotifierItem")
         .server("com.canonical.dbusmenu")
+        .server("se.tedro.Livemix.Tray")
         .client("org.kde.StatusNotifierWatcher")
         .generate("systray.rs")?;
 

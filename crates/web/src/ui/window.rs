@@ -2946,7 +2946,7 @@ impl WindowManager {
         let members = self
             .windows
             .iter()
-            .filter(|(&other, window)| Group::of(other, &window.ui) == group)
+            .filter(|&(&other, window)| Group::of(other, &window.ui) == group)
             .map(|(&other, _)| other)
             .collect::<Vec<_>>();
 
