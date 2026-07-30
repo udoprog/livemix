@@ -14,7 +14,8 @@ impl TimerFd {
     pub fn new() -> io::Result<Self> {
         // SAFETY: We're just using c-apis as intended.
         unsafe {
-            let fd = libc::timerfd_create(libc::CLOCK_MONOTONIC, 0);
+            // See `EventFd::new`.
+            let fd = libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_CLOEXEC);
 
             if fd == -1 {
                 return Err(io::Error::last_os_error());

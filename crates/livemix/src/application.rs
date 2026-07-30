@@ -27,7 +27,31 @@ const SYSTRAY_INTERVAL: Duration = Duration::from_secs(1);
 /// the task a final deadline and then names it.
 const AUDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub struct Application<F = Pending<()>> {
+/// How a run of the mixer ended.
+///
+/// Every way out of [`Application::run`] takes the same road — the audio backend
+/// is stopped and the database flushed regardless — so this says only what should
+/// happen once that road has been walked, and is answered by whoever owns the
+/// process rather than here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    /// The mixer stopped and should stay stopped.
+    Quit,
+    /// The mixer stopped and should be started again from the executable on disk.
+    Restart,
+}
+
+impl From<systray::Shutdown> for Exit {
+    #[inline]
+    fn from(shutdown: systray::Shutdown) -> Self {
+        match shutdown {
+            systray::Shutdown::Quit => Exit::Quit,
+            systray::Shutdown::Restart => Exit::Restart,
+        }
+    }
+}
+
+pub struct Application<F = Pending<Exit>> {
     config_path: Option<PathBuf>,
     listener: TcpListener,
     without_audio: bool,
@@ -86,17 +110,18 @@ impl Application {
 
 impl<F> Application<F>
 where
-    F: Future,
+    F: Future<Output = Exit>,
 {
     /// Modify the application with a custom shutdown future.
     ///
-    /// Once the future is signaled, the application should shut down.
+    /// Once the future is signaled, the application should shut down, in the way
+    /// the future resolved to.
     ///
     /// By default, this future never completes.
     #[inline]
     pub fn with_shutdown<U>(self, shutdown: U) -> Application<U>
     where
-        U: Future,
+        U: Future<Output = Exit>,
     {
         Application {
             config_path: self.config_path,
@@ -108,7 +133,7 @@ where
         }
     }
 
-    pub async fn run(self) -> Result<()> {
+    pub async fn run(self) -> Result<Exit> {
         let systray = self.systray;
         let autostart = self.autostart;
 
@@ -223,14 +248,21 @@ where
         // else is sampling the timings.
         let mut systray_tick = time::interval(SYSTRAY_INTERVAL);
 
+        // What the caller is told this run ended as. Only the shutdown future can
+        // ask for anything but a plain stop: a backend that fell over is not a
+        // reason to put another one in its place.
+        let exit;
+
         loop {
             tokio::select! {
                 _ = ctrl_f.as_mut() => {
                     tracing::info!("Received Ctrl-C, shutting down");
+                    exit = Exit::Quit;
                     break;
                 }
-                _ = shutdown.as_mut() => {
+                signalled = shutdown.as_mut() => {
                     tracing::info!("Received shutdown signal, shutting down");
+                    exit = signalled;
                     break;
                 }
                 () = client.notified() => {
@@ -254,11 +286,13 @@ where
                 result = serve.as_mut() => {
                     tracing::info!("Web frontend shut down");
                     result?;
+                    exit = Exit::Quit;
                     break;
                 },
                 result = audio.as_mut() => {
                     tracing::info!("Audio backend shut down");
                     result?;
+                    exit = Exit::Quit;
                     break;
                 },
             }
@@ -309,7 +343,7 @@ where
         }
 
         tracing::info!("Shutting down");
-        Ok(())
+        Ok(exit)
     }
 }
 

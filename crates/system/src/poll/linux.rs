@@ -18,7 +18,9 @@ impl Poll {
     /// Construct a new poll wrapper.
     pub fn new() -> io::Result<Self> {
         unsafe {
-            let fd = epoll_create1(0);
+            // See `EventFd::new`: nothing this process launches, or becomes,
+            // inherits the epoll it was watching with.
+            let fd = epoll_create1(libc::EPOLL_CLOEXEC);
 
             if fd == -1 {
                 return Err(io::Error::last_os_error());

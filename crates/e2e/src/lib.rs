@@ -523,7 +523,7 @@ impl TestDriver {
 /// A handle to a livemix server running without an audio backend.
 pub struct Session {
     tx: oneshot::Sender<()>,
-    app: JoinHandle<Result<()>>,
+    app: JoinHandle<Result<livemix::Exit>>,
 }
 
 impl Session {
@@ -537,7 +537,12 @@ impl Session {
 
         let app = livemix::Application::new(listener)
             .without_audio()
-            .with_shutdown(rx);
+            // A test only ever ends a session, never restarts one, so the sender
+            // going away is the same answer as it being used.
+            .with_shutdown(async move {
+                let _ = rx.await;
+                livemix::Exit::Quit
+            });
 
         let app = tokio::spawn(async move { app.run().await });
 

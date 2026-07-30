@@ -64,7 +64,8 @@ const OPEN: i32 = 1;
 const LOAD: i32 = 3;
 const BUFFER: i32 = 4;
 const GLITCHES: i32 = 5;
-const QUIT: i32 = 7;
+const RESTART: i32 = 7;
+const QUIT: i32 = 8;
 
 pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> AnyResult<()> {
     let mut conn = Connection::session_bus().await?;
@@ -402,7 +403,7 @@ impl<'a> Item<'a> {
     }
 
     /// The menu, rebuilt from the status rather than kept as a tree and patched.
-    /// It is one level deep and seven lines long, and three of those lines are
+    /// It is one level deep and eight lines long, and three of those lines are
     /// nothing but a rendering of the status, so a tree would be a copy of the
     /// status that could disagree with it.
     fn entries(&self) -> Vec<Entry> {
@@ -416,6 +417,10 @@ impl<'a> Item<'a> {
             Entry::readout(BUFFER, self.status.graph_text()),
             Entry::readout(GLITCHES, self.status.glitches_text()),
             Entry::separator(6),
+            // Beside quit rather than in a group of its own: they are the two
+            // ways to end this run, and which one is wanted is read by comparing
+            // them against each other.
+            Entry::new(RESTART, String::from("Restart")),
             Entry::new(QUIT, String::from("Quit")),
         ]
     }
@@ -427,6 +432,13 @@ impl<'a> Item<'a> {
     fn clicked(&mut self, id: i32) {
         match id {
             OPEN => self.tray.open(),
+            // Both end the loop, which is what releases the bus names on the way
+            // out. A restart wants that even more than a quit does: the process
+            // replacing this one asks for the same two names.
+            RESTART => {
+                self.tray.restart();
+                self.running = false;
+            }
             QUIT => {
                 self.tray.quit();
                 self.running = false;
@@ -566,10 +578,15 @@ impl TrayServer for Item<'_> {
         Ok(self.property("Glitches"))
     }
 
-    /// The same two arms the menu's own entries reach, rather than a second copy
-    /// of what opening and quitting mean.
+    /// The same arms the menu's own entries reach, rather than a second copy of
+    /// what opening, restarting and quitting mean.
     async fn open(&mut self) -> Result<()> {
         self.clicked(OPEN);
+        Ok(())
+    }
+
+    async fn restart(&mut self) -> Result<()> {
+        self.clicked(RESTART);
         Ok(())
     }
 

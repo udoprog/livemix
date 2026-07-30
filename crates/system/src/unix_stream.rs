@@ -146,7 +146,16 @@ impl UnixStream {
                 msghdr.msg_control = &mut buf as *mut _ as *mut libc::c_void;
                 msghdr.msg_controllen = size;
 
-                let n = libc::recvmsg(self.socket.as_raw_fd(), &mut msghdr as *mut _, 0);
+                // `MSG_CMSG_CLOEXEC` covers the descriptors arriving in the
+                // control message, which is the whole reason this is a `recvmsg`
+                // at all: PipeWire passes memfds and activation eventfds this
+                // way, and without the flag every one of them would outlive the
+                // process image that received it.
+                let n = libc::recvmsg(
+                    self.socket.as_raw_fd(),
+                    &mut msghdr as *mut _,
+                    libc::MSG_CMSG_CLOEXEC,
+                );
 
                 if n < 0 {
                     match io::Error::last_os_error() {

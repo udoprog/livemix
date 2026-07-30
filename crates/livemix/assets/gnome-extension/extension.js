@@ -37,6 +37,7 @@ const IFACE = `
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
     <method name="Open"/>
+    <method name="Restart"/>
     <method name="Quit"/>
   </interface>
 </node>`;
@@ -77,6 +78,11 @@ class Indicator extends PanelMenu.Button {
         this._open = new PopupMenu.PopupMenuItem('Open livemix');
         this.menu.addMenuItem(this._open);
 
+        /* Beside quit rather than in a group of its own: they are the two ways to
+         * end this run, and which one is wanted is read by comparing them. */
+        this._restart = new PopupMenu.PopupMenuItem('Restart');
+        this.menu.addMenuItem(this._restart);
+
         this._quit = new PopupMenu.PopupMenuItem('Quit');
         this.menu.addMenuItem(this._quit);
 
@@ -96,8 +102,9 @@ class Indicator extends PanelMenu.Button {
         });
     }
 
-    connectActions(onOpen, onQuit) {
+    connectActions(onOpen, onRestart, onQuit) {
         this._open.connect('activate', onOpen);
+        this._restart.connect('activate', onRestart);
         this._quit.connect('activate', onQuit);
     }
 });
@@ -201,6 +208,7 @@ export default class LivemixExtension extends Extension {
             this._indicator = new Indicator(this._iconDir);
             this._indicator.connectActions(
                 () => this._proxy?.OpenRemote(report),
+                () => this._proxy?.RestartRemote(report),
                 () => this._proxy?.QuitRemote(report));
             Main.panel.addToStatusArea(this.uuid, this._indicator);
             this._draw();
