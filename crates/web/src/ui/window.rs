@@ -777,8 +777,14 @@ impl WindowKind {
     /// Nothing opens floating any more. Windows float by being dragged out, so
     /// that where a window opens is somewhere it can be put back to rather than
     /// a position it was dropped at with nothing to dock it against.
+    ///
+    /// The inputs are the exception among the matrices: they open on the left,
+    /// so that what the graph sends *in* reads into the surface from the side
+    /// the signal comes in on. That is the same reading a sends mixer is given;
+    /// see [`WindowManager::dock_for`].
     fn default_dock(self) -> DockSide {
         match self {
+            WindowKind::Graph(graph) if graph.direction == Direction::Input => DockSide::Left,
             WindowKind::Mix(_)
             | WindowKind::Routing(_)
             | WindowKind::Graph(_)
@@ -1724,6 +1730,10 @@ pub(crate) enum DragFrom {
 #[derive(Debug, Clone, Copy)]
 struct Drag {
     id: api::WindowId,
+    /// What the window is being held by, which is what says how much of the box
+    /// the gesture has hold of: a titlebar carries the box and everything taking
+    /// turns in it, a tab carries one window out of it.
+    from: DragFrom,
     /// Pointer offset from the window's top-left when the drag began, so the
     /// window tracks the cursor without jumping.
     dx: f64,
@@ -3036,23 +3046,18 @@ impl WindowManager {
         // drag is in progress.
         let stacks = self.docked_stacks(side, Some(dragged));
 
-        // The centre gives what is in it the whole of the room, which is what it
-        // is *for*: the mixer and the wide matrices go there because they need
-        // every pixel of it. So it holds one stack, and a drop through its band
-        // joins that stack rather than dividing the room the way a side does.
-        if side == DockSide::Center {
-            return Some(match stacks.first().and_then(|stack| stack.first()) {
-                Some(&id) => DockTarget::Tab {
-                    group: Group::of(id, &self.ui(id)),
-                    index: stacks.first().map_or(0, |stack| stack.len()),
-                },
-                None => DockTarget::Stack { side, index: 0 },
-            });
-        }
-
-        // Down the stacks, each half of one targeting the gap on that side, so a
-        // drop below the bottom stack stands a new one up under it — which is
-        // what dividing a side dock is.
+        // Down the stacks, each half of one targeting the gap on that side: the
+        // upper half of a box stands a new one up above it and the lower half
+        // below it, and a drop past the bottom one goes under the column. That
+        // is what dividing a dock is.
+        //
+        // The same question in the centre as at the sides. The centre gives what
+        // is in it the whole of the room — the mixer and the wide matrices go
+        // there because they need every pixel of it — but that is what a column
+        // holding one box does anyway, and a drop aimed at the half of a box was
+        // answered there with a tab whichever half it was. A window opened into
+        // the centre still becomes a tab of what is already there; it is only a
+        // drop deliberately aimed above or below one that divides it.
         let midpoints = stacks
             .iter()
             .filter_map(|stack| {
@@ -3078,10 +3083,20 @@ impl WindowManager {
     fn tab_target_at(&self, dragged: api::WindowId, x: f64, y: f64) -> Option<DockTarget> {
         let dragged_group = Group::of(dragged, &self.ui(dragged));
 
+        // Except when what is being dragged is one *tab* of that box, which is
+        // how a row of tabs is put in order: the drop that moves a tab to
+        // another box is the same drop that moves it along the row it is in, and
+        // a box that would not answer its own tab is a row that can only be
+        // taken apart. A box being carried by its titlebar is still not offered
+        // — that is the whole box moving, and there is nothing in it to reorder.
+        let reorder = self
+            .drag
+            .is_some_and(|drag| drag.id == dragged && drag.from == DragFrom::Tab);
+
         for (id, window) in self.present_windows() {
             let group = Group::of(id, &window.ui);
 
-            if group == dragged_group {
+            if group == dragged_group && !reorder {
                 continue;
             }
 
@@ -3113,7 +3128,18 @@ impl WindowManager {
                 continue;
             }
 
-            let stack = self.group_members(group);
+            // The box as it will be once the drop has been made, which is
+            // without the window being dragged: it is still standing in the row
+            // it came from — a drag moves nothing until it is dropped — and a
+            // place counted with its own tab still in it is a place out by one
+            // for every tab past it. See `mark` in `render_tabs`, which walks
+            // this back the other way to draw it.
+            let mut stack = self.group_members(group);
+            stack.retain(|id| *id != dragged);
+
+            if stack.is_empty() {
+                continue;
+            }
 
             // Across the tabs where there are tabs to read across; onto the end
             // where the box is one window, since there is one place to put a
@@ -3151,13 +3177,18 @@ impl WindowManager {
     /// claiming to be one, drawn wherever whichever of them is in front happens
     /// to be.
     fn join_group(&mut self, id: api::WindowId, group: Group, index: usize) {
-        let Some(&host) = self.group_members(group).first() else {
+        // Whatever else is in the box, since that is what says where the box is
+        // — never the window being put into it. A tab moved along the row it is
+        // already in joins the box it is already in, and taking the first member
+        // for the host would have such a drop measure the window against itself
+        // and then refuse it for being one and the same.
+        let Some(&host) = self
+            .group_members(group)
+            .iter()
+            .find(|&&member| member != id)
+        else {
             return;
         };
-
-        if host == id {
-            return;
-        }
 
         let region = group.region(&self.windows);
         let placement = self.ui(host);
@@ -4453,16 +4484,58 @@ impl WindowManager {
             return None;
         }
 
-        let mut tabs = Vec::with_capacity(stack.len() + 1);
+        // What the drag is carrying, which is still standing in this row: a tab
+        // is not moved until the drop any more than a box is.
+        let carried = self
+            .drag
+            .filter(|drag| drag.moved)
+            .map(|drag| drag.id)
+            .filter(|id| stack.contains(id));
+
+        // A drop is offered as a place in the row the tab being dragged has
+        // *left*, and this row is the one it is still in. So the one is walked
+        // to find the place in the other, counting only the tabs that would
+        // still be there. The same remapping the column does for a box being
+        // carried past its own dock; see `mark` in `view`.
+        let mark = dropping.map(|slot| {
+            let mut remaining = slot;
+
+            for (index, id) in stack.iter().enumerate() {
+                if carried == Some(*id) {
+                    continue;
+                }
+
+                if remaining == 0 {
+                    return index;
+                }
+
+                remaining -= 1;
+            }
+
+            stack.len()
+        });
+
+        let mut tabs = Vec::with_capacity(stack.len());
 
         for (index, id) in stack.iter().copied().enumerate() {
             let Some(kind) = self.kind(id) else {
                 continue;
             };
 
-            if dropping == Some(index) {
-                tabs.push(html! { <span class="tab tab-drop" /> });
-            }
+            // Where the window would land, drawn on the edge of the tab it
+            // would land beside rather than as an empty tab opened between two.
+            //
+            // A gap opened in the row moves every tab after it, and the tabs are
+            // what the drop is being read along: the one under the pointer
+            // slides out from under it, the answer changes, and the row shuffles
+            // again — which is what made reordering tabs a chase. A mark on an
+            // edge takes no room, exactly as the column's does; see
+            // `.window-dock-drop-slot`.
+            let drop = match mark {
+                Some(mark) if mark == index => Some("tab-drop-before"),
+                Some(mark) if mark > index && index + 1 == stack.len() => Some("tab-drop-after"),
+                _ => None,
+            };
 
             let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Focus(id));
 
@@ -4494,8 +4567,6 @@ impl WindowManager {
                 })
             });
 
-            let carried = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
-
             tabs.push(html! {
                 <button
                     type="button"
@@ -4503,7 +4574,8 @@ impl WindowManager {
                     class={classes!(
                         "tab",
                         (front == Some(id)).then_some("active"),
-                        carried.then_some("tab-dragging"),
+                        (carried == Some(id)).then_some("tab-dragging"),
+                        drop,
                     )}
                     aria-pressed={(front == Some(id)).to_string()}
                     onmousedown={ondrag}
@@ -4514,10 +4586,6 @@ impl WindowManager {
                     <span class="tab-text">{self.window_title(kind)}</span>
                 </button>
             });
-        }
-
-        if dropping.is_some_and(|index| index >= stack.len()) {
-            tabs.push(html! { <span class="tab tab-drop" /> });
         }
 
         Some(html! {
@@ -5239,28 +5307,32 @@ impl Component for WindowManager {
                     self.persist_dirty();
                 }
 
-                let (origin_x, origin_y) = if ui.floating {
-                    (ui.x, ui.y)
-                } else {
-                    // What was taken hold of, not what it names: a background
-                    // tab's window is not on screen at all, so measuring its
-                    // panel would be measuring a node that has been taken out of
-                    // the document and pinning the window to the corner.
-                    let held = match from {
-                        DragFrom::Titlebar => self.window_ref(id),
-                        DragFrom::Tab => self.tab_ref(id),
-                    };
-
-                    held.cast::<HtmlElement>()
-                        .map(|el| {
-                            let rect = el.get_bounding_client_rect();
-                            (rect.left(), rect.top())
-                        })
-                        .unwrap_or((ui.x, ui.y))
+                // What was taken hold of, not what it names: a background tab's
+                // window is not on screen at all, so measuring its panel would
+                // be measuring a node that has been taken out of the document
+                // and pinning the window to the corner.
+                //
+                // A tab is measured wherever its box is, floating included. The
+                // box is what a floating window's stored corner is the corner
+                // of, so a tab pulled off one would otherwise come away at that
+                // corner rather than under the pointer that took hold of it.
+                let held = match from {
+                    DragFrom::Tab => Some(self.tab_ref(id)),
+                    DragFrom::Titlebar if !ui.floating => Some(self.window_ref(id)),
+                    DragFrom::Titlebar => None,
                 };
+
+                let (origin_x, origin_y) = held
+                    .and_then(|held| held.cast::<HtmlElement>())
+                    .map(|el| {
+                        let rect = el.get_bounding_client_rect();
+                        (rect.left(), rect.top())
+                    })
+                    .unwrap_or((ui.x, ui.y));
 
                 self.drag = Some(Drag {
                     id,
+                    from,
                     dx: e.client_x() as f64 - origin_x,
                     dy: e.client_y() as f64 - origin_y,
                     start_x: e.client_x() as f64,
@@ -5309,7 +5381,14 @@ impl Component for WindowManager {
                 // A window that is *already* floating is over the workspace
                 // rather than in it, so moving it displaces nothing and it
                 // follows the pointer as it always did.
-                if self.ui(drag.id).floating {
+                //
+                // Unless it is being carried by a *tab*, which is one window out
+                // of that box rather than the box: everything about where a box
+                // is is carried by every window in it, so moving one would take
+                // the rest of the box along with the tab being pulled off it.
+                // That box stays put and the ghost does the moving, exactly as a
+                // docked one does.
+                if self.ui(drag.id).floating && drag.from == DragFrom::Titlebar {
                     let mut ui = self.ui(drag.id);
                     let (viewport_width, viewport_height) = viewport_size();
                     ui.x = (drag.x - drag.dx).clamp(0.0, (viewport_width - ui.width).max(0.0));
@@ -5353,7 +5432,17 @@ impl Component for WindowManager {
                         // the pointer left the browser window instead of being
                         // let go — that is a drag abandoned, and abandoning one
                         // leaves everything where it was.
-                        None if allow_dock && drag.moved && drag.undock => {
+                        //
+                        // A tab pulled off a box that is *already* floating
+                        // lands the same way: the box it was taking turns in is
+                        // not a place it is still in once it has been dropped
+                        // somewhere else, and a floating box is a box.
+                        None if allow_dock
+                            && drag.moved
+                            && (drag.undock
+                                || (drag.from == DragFrom::Tab
+                                    && self.ui(drag.id).region.is_some())) =>
+                        {
                             self.float_at(drag);
                         }
                         None => {}
@@ -5488,12 +5577,11 @@ impl Component for WindowManager {
                 true
             }
             Msg::StackResizeStart(side, index, e) => {
-                // The centre gives what is in it the whole of the room, so it is
-                // one stack and has no seam of its own.
-                if side == DockSide::Center {
-                    return false;
-                }
-
+                // Every dock, the centre included. A centre holding one box has
+                // no seam at all — there is nothing to draw one between — but
+                // one that has been divided is a column like any other, and a
+                // column whose boxes could not be resized would be one stuck at
+                // the halves the drop happened to leave.
                 let stacks = self.docked_stacks(side, None);
                 let shares = self.shares_in(&stacks);
 
@@ -5795,9 +5883,12 @@ impl Component for WindowManager {
 
                 let tabs = self.render_tabs(ctx, group, stack, Some(front), dropping);
 
-                // The centre is given no share and takes the room; a side is
-                // divided between the stacks in it. See `stack_shares`.
-                let share = (side != DockSide::Center)
+                // A dock divides its height between the stacks in it. A centre
+                // holding one box is given no share at all and lets it take the
+                // room, which is what the centre is *for* — but a centre that
+                // has been divided is a column like any other. See
+                // `stack_shares`.
+                let share = (side != DockSide::Center || stacks.len() > 1)
                     .then(|| shares.get(index).copied())
                     .flatten();
 
@@ -5808,7 +5899,7 @@ impl Component for WindowManager {
                 // the two share — a handle belonging to one of them would be
                 // two handles over one boundary, disagreeing about which way
                 // is bigger.
-                if side != DockSide::Center && index + 1 < stacks.len() {
+                if index + 1 < stacks.len() {
                     nodes.push(html! {
                         <div
                             key={format!("seam-{index}")}
@@ -5933,14 +6024,17 @@ impl Component for WindowManager {
         let left_seam = seam(DockSide::Left, left.is_some());
         let right_seam = seam(DockSide::Right, right.is_some());
 
-        // What the drag is carrying. A docked box is left exactly where it is
-        // for the whole gesture, so without this there is nothing on screen
-        // following the pointer to say what a drop would put down. A window that
-        // is already floating *is* what follows the pointer, and a second
-        // picture of it would be one too many.
+        // What the drag is carrying. A box is left exactly where it is for the
+        // whole gesture, so without this there is nothing on screen following
+        // the pointer to say what a drop would put down. A floating box being
+        // carried by its titlebar *is* what follows the pointer, and a second
+        // picture of it would be one too many — but a tab pulled off one is a
+        // window the box has not given up yet, and the box stays where it is.
         let ghost = self
             .drag
-            .filter(|drag| drag.moved && !self.ui(drag.id).floating)
+            .filter(|drag| {
+                drag.moved && !(self.ui(drag.id).floating && drag.from == DragFrom::Titlebar)
+            })
             .and_then(|drag| Some((drag, self.kind(drag.id)?)))
             .map(|(drag, kind)| {
                 html! {
@@ -6307,11 +6401,19 @@ mod tests {
         for id in [
             WindowKind::Mix(FIRST_VIEW),
             WindowKind::Routing(RoutingFilter::default()),
-            WindowKind::Graph(GraphFilter::side(Direction::Input)),
             WindowKind::Graph(GraphFilter::side(Direction::Output)),
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
+
+        // What the graph sends *in* reads from the side the signal comes in on,
+        // which is the same reading a sends mixer is given.
+        assert_eq!(
+            WindowKind::Graph(GraphFilter::side(Direction::Input))
+                .default_ui()
+                .dock,
+            DockSide::Left,
+        );
 
         for id in [WindowKind::Rta, WindowKind::Settings] {
             assert_eq!(id.default_ui().dock, DockSide::Right);

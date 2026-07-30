@@ -410,13 +410,6 @@ status {
         }
     }
 
-    // Restated after the run above, which would otherwise take the place's
-    // outline off it along with every tab's resting one.
-    > .tab-drop {
-        background: rgba($primary-color, 0.3);
-
-        @include dashed-ring($primary-color);
-    }
 }
 
 // One tab, wherever there are tabs: the row above the centre dock naming the
@@ -474,19 +467,42 @@ status {
     text-overflow: ellipsis;
 }
 
-// Where a window being dragged would land among the tabs. An empty tab rather
-// than a bar between the panels: a box shows one thing at a time, so what a drop
-// onto its tabs does is add a turn, and this is that turn about to exist.
-.tab-drop {
-    width: 4rem;
-    background: rgba($primary-color, 0.3);
-    pointer-events: none;
+// Where a window being dragged would land among the tabs: on the edge of the tab
+// it would land beside.
+//
+// **It takes no room of its own**, the same way the column's mark does; see
+// `.window-dock-drop-slot`. An empty tab opened between two moves every tab
+// after it, and the tabs are what the drop is being read along — the one under
+// the pointer slides away, the answer changes, and the row shuffles again, which
+// is what made putting a row of tabs in order a chase.
+.tab-drop-before,
+.tab-drop-after {
+    // The mark hangs off the tab's own edge rather than being laid out beside
+    // it.
+    position: relative;
 
-    @include dashed-ring($primary-color);
+    &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: $ring-width * 2;
+        border-radius: $border-radius-sm;
+        background: rgba($primary-color, 0.75);
+        box-shadow: 0 0 $padding rgba($primary-color, 0.75);
+        pointer-events: none;
+    }
+}
 
-    // A place, not a control: it drops the resting outline every other tab
-    // carries rather than wearing both at once.
-    box-shadow: none;
+// Inside the edge rather than centred on it: the strip scrolls what it holds, so
+// anything reaching past the first or last tab is clipped at exactly the edge it
+// reached past.
+.tab-drop-before::after {
+    left: 0;
+}
+
+.tab-drop-after::after {
+    right: 0;
 }
 
 .clickable {
