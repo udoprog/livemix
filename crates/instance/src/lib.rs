@@ -129,6 +129,40 @@ pub async fn acquire(id: &str) -> Claim {
     }
 }
 
+/// What came of asking the session bus to notice a service file.
+///
+/// Three answers rather than a success flag, for the reason installing the GNOME
+/// extension has three: "there is no bus here" and "the bus refused" want
+/// opposite things said about them, and one of those things is nothing at all.
+pub enum Reload {
+    /// The bus re-read its service directories, so what was just installed is
+    /// activatable now.
+    Done,
+    /// There is no session bus to tell. An install over SSH, or in a container:
+    /// there is nothing to say, and nothing went wrong.
+    NoBus,
+    /// There is a bus and it would not reload, so the service file is on disk
+    /// and will be found at the next login.
+    Refused(String),
+}
+
+/// Ask the session bus to re-read its service directories.
+///
+/// A service file that has just been written is not activatable until the bus
+/// has seen it, and the bus does not necessarily notice on its own: it watches
+/// the directories it *found* when it started, and `~/.local/share/dbus-1/services`
+/// is one that a first install creates. There is no watch on a directory that
+/// did not exist, so without this livemix is installed, correct, and refused by
+/// the desktop until the next login.
+///
+/// Cheap and safe to call whether or not anything changed — it re-reads
+/// configuration and nothing else — so it is called by both `--install` and
+/// `--uninstall`, the second so the bus stops offering to start a binary that
+/// has been taken away.
+pub async fn reload_services() -> Reload {
+    platform::reload_services().await
+}
+
 /// What being activated means, decided here rather than once per backend.
 ///
 /// livemix has no window of its own to raise: the whole of it is served over

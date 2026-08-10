@@ -2,12 +2,13 @@
 //!
 //! # Adding a platform
 //!
-//! A backend is one module exposing exactly one type and two items:
+//! A backend is one module exposing exactly one type and three items:
 //!
 //! ```ignore
 //! pub(crate) struct Primary;
 //! pub(crate) async fn acquire(id: &str) -> Option<Primary>;
 //! pub(crate) async fn serve(primary: Primary, url: String) -> anyhow::Result<()>;
+//! pub(crate) async fn reload_services() -> crate::Reload;
 //! ```
 //!
 //! `acquire` answers `None` only when another instance was found *and* was
@@ -22,8 +23,15 @@
 //! has gone away. That is logged and otherwise ignored, since the mixer is still
 //! a mixer without it.
 //!
+//! `reload_services` tells whatever registry the platform activates through that
+//! a service description has been written or removed. A platform with no such
+//! registry answers [`Reload::NoBus`], which is not a failure — it is what
+//! "nothing to tell" looks like.
+//!
 //! What an activation *does* is not a backend's to decide — [`crate::activated`]
 //! is — so a new platform is a new module here and no change anywhere else.
+//!
+//! [`Reload::NoBus`]: crate::Reload::NoBus
 
 #[cfg(target_os = "linux")]
 #[path = "platform/linux.rs"]
@@ -33,4 +41,4 @@ mod imp;
 #[path = "platform/unsupported.rs"]
 mod imp;
 
-pub(crate) use self::imp::{Primary, acquire, serve};
+pub(crate) use self::imp::{Primary, acquire, reload_services, serve};

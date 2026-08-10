@@ -99,11 +99,18 @@ fn main() -> Result<()> {
     // rather than as a failure, and there is nothing above this left to handle.
     let args = Args::parse();
 
-    // Before the runtime: these write two files and exit, and there is nothing
-    // for an async runtime to do that a runtime being built and torn down around
-    // them would not simply be overhead.
+    // A runtime of its own, and a small one: this writes a handful of files and
+    // then makes exactly one D-Bus call, which is the call that makes them take
+    // effect without a login. A current-thread runtime is nearly free, and the
+    // alternative — a service file the bus does not read until tomorrow — is an
+    // install that looks like it worked and did not.
     if args.install || args.uninstall {
-        return install(args.install);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("Building the async runtime")?;
+
+        return runtime.block_on(install(args.install));
     }
 
     // Resolved now rather than when a restart asks for it. `current_exe` reads
@@ -181,10 +188,10 @@ fn restart(_: &Path) -> Result<()> {
 /// run at a prompt, and its whole output is the answer to what it did. Removing
 /// nothing is reported as such rather than silently succeeding — it is the
 /// difference between "it is gone" and "it was never there".
-fn install(install: bool) -> Result<()> {
+async fn install(install: bool) -> Result<()> {
     let (report, verb) = match install {
-        true => (livemix::install::install()?, "Installed"),
-        false => (livemix::install::uninstall()?, "Removed"),
+        true => (livemix::install::install().await?, "Installed"),
+        false => (livemix::install::uninstall().await?, "Removed"),
     };
 
     if report.paths.is_empty() {

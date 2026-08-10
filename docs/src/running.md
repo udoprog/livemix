@@ -71,7 +71,11 @@ success, since the flag is a statement about the end state rather than an action
 
 The service file is what makes livemix **D-Bus activatable**, and the entry is
 named `se.tedro.Livemix.desktop` because the specification says an activatable
-application's bus name is its desktop file name. Together they mean a launcher, a
+application's bus name is its desktop file name. Installing also asks the session
+bus to re-read its services, so livemix is startable by name straight away rather
+than after the next login — the bus does not watch a service directory that did
+not exist when it started, and on a first install that directory is one livemix
+has just created. Together they mean a launcher, a
 keyboard shortcut bound to `livemix`, or `gapplication launch se.tedro.Livemix`
 all open the mixer's UI whether or not it is already running — starting it if it
 is not, and handing the request to the copy that is if it is. That is the answer

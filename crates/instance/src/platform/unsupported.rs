@@ -8,6 +8,8 @@
 
 use anyhow::Result;
 
+use crate::Reload;
+
 pub(crate) struct Primary;
 
 pub(crate) async fn acquire(_: &str) -> Option<Primary> {
@@ -17,4 +19,8 @@ pub(crate) async fn acquire(_: &str) -> Option<Primary> {
 
 pub(crate) async fn serve(_: Primary, _: String) -> Result<()> {
     Ok(())
+}
+
+pub(crate) async fn reload_services() -> Reload {
+    Reload::NoBus
 }

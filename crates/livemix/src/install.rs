@@ -140,7 +140,12 @@ pub struct Report {
 
 /// Install the desktop entry, its icon and the GNOME extension, reporting what
 /// was written.
-pub fn install() -> Result<Report> {
+///
+/// Asynchronous for one call and it is the one that makes the rest of this
+/// useful: the session bus has to be told that a service file appeared, or
+/// livemix is installed, correct, and not activatable until the next login. See
+/// [`instance::reload_services`].
+pub async fn install() -> Result<Report> {
     let data = data_home()?;
     let entry = entry_path(&data);
     let icon = icon_path(&data);
@@ -168,6 +173,10 @@ pub fn install() -> Result<Report> {
     // extension's file list rather than what happened.
     let paths = vec![entry, icon, service, extension];
     let mut notes = Vec::new();
+
+    if let Some(note) = reloaded().await {
+        notes.push(note);
+    }
 
     match set_enabled(true) {
         // Said whether or not the shell acts on it by itself, because which of
@@ -211,7 +220,7 @@ pub fn installed_icon() -> Option<String> {
 /// time. Disabling the extension is the same statement, so a shell which cannot
 /// be asked is not one either — the directory goes regardless, and an extension
 /// whose files are gone is not an extension.
-pub fn uninstall() -> Result<Report> {
+pub async fn uninstall() -> Result<Report> {
     let data = data_home()?;
     let mut paths = Vec::new();
 
@@ -245,10 +254,28 @@ pub fn uninstall() -> Result<Report> {
         }
     }
 
-    Ok(Report {
-        paths,
-        notes: Vec::new(),
-    })
+    // After the files are gone rather than before, so the bus re-reads a
+    // directory that no longer offers livemix: left alone it would go on
+    // offering to start a binary this has just disowned.
+    let notes = reloaded().await.into_iter().collect();
+
+    Ok(Report { paths, notes })
+}
+
+/// Tell the session bus about what was just written or removed, answering with
+/// what is left for the user to do about it.
+///
+/// `None` covers both the ordinary case and the one that only looks like a
+/// failure: a machine with no session bus has nothing to be told, and an install
+/// over SSH is not a broken install.
+async fn reloaded() -> Option<String> {
+    match instance::reload_services().await {
+        instance::Reload::Done | instance::Reload::NoBus => None,
+        instance::Reload::Refused(error) => Some(format!(
+            "The session bus would not re-read its services ({error}), so livemix cannot be \
+             started by name until you log in again"
+        )),
+    }
 }
 
 /// Ask GNOME to enable or disable the extension, answering with what to tell the

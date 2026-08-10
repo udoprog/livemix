@@ -24,9 +24,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Result as AnyResult;
-use tokio_dbus::org_freedesktop_dbus::NameFlag;
+use tokio_dbus::org_freedesktop_dbus::{self, NameFlag};
 use tokio_dbus::{ObjectPath, ObjectPathBuf};
-use tokio_dbus_runtime::{Connection, Incoming, Result, Value};
+use tokio_dbus_runtime::{Arguments, Connection, Incoming, Result, Value};
+
+use crate::Reload;
 
 include!(concat!(env!("OUT_DIR"), "/instance.rs"));
 
@@ -168,6 +170,35 @@ pub(crate) async fn serve(primary: Primary, url: String) -> AnyResult<()> {
             // arrives.
             conn.reply_unknown_method(&call)?;
         }
+    }
+}
+
+pub(crate) async fn reload_services() -> Reload {
+    let mut conn = match Connection::session_bus().await {
+        Ok(conn) => conn,
+        Err(error) => {
+            tracing::debug!("No session bus to tell about the service file ({error})");
+            return Reload::NoBus;
+        }
+    };
+
+    // `ReloadConfig` re-reads the bus configuration, which is what re-scans the
+    // service directories with it. It is the same call `systemctl --user reload
+    // dbus` makes, it disturbs nothing already connected, and it is answered by
+    // dbus-daemon and dbus-broker alike.
+    let result = conn
+        .call(
+            org_freedesktop_dbus::DESTINATION,
+            org_freedesktop_dbus::PATH,
+            org_freedesktop_dbus::INTERFACE,
+            "ReloadConfig",
+            &Arguments::empty(),
+        )
+        .await;
+
+    match result {
+        Ok(_) => Reload::Done,
+        Err(error) => Reload::Refused(error.to_string()),
     }
 }
 
