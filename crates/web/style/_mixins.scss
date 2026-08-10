@@ -14,7 +14,7 @@
 // only a row while they agree: a button, the field beside it and the toggle
 // after that are read across, and one of them an em shorter than its neighbours
 // reads as a mistake rather than as a smaller control. It is also the only way
-// the touch size cannot be forgotten — it used to be spelled out beside two of
+// the touch size cannot be forgotten: it used to be spelled out beside two of
 // these and omitted from the other nine.
 //
 // `min-height` for anything that has to be able to grow: a control holding two
@@ -34,8 +34,8 @@
 // element somewhere other than where it was laid out and leaves a box the size
 // it was *before* the turn: a header rotated that way cannot size the row it is
 // in, so every matrix had to reserve a height it guessed at and clip whatever
-// did not fit. A vertical writing mode is ordinary layout — the box really is
-// as long as the name — so the row is as tall as its longest label and no
+// did not fit. A vertical writing mode is ordinary layout (the box really is
+// as long as the name), so the row is as tall as its longest label and no
 // taller.
 //
 // The half turn is what makes it read *up* rather than down, so a name begins
@@ -68,7 +68,7 @@
 // costs no layout, and can be swapped for another colour without anything
 // moving.
 //
-// This is what a resting outline is drawn with as well, not only a highlight —
+// This is what a resting outline is drawn with as well, not only a highlight,
 // so that lighting one up is a change of colour rather than a change of
 // technique.
 @mixin ring($color, $width: $ring-width) {
@@ -77,8 +77,8 @@
 
 // The same line, dashed: somewhere a thing can be *put* rather than something
 // that is there. A shadow cannot be dashed, so this is an outline pulled back
-// inside its own edge — which is the one other stroke that follows a radius —
-// and the offset is what keeps it off the neighbours in a run.
+// inside its own edge (the one other stroke that follows a radius), and the
+// offset is what keeps it off the neighbours in a run.
 @mixin dashed-ring($color, $width: $ring-width) {
     outline: $width dashed $color;
     outline-offset: -$width;

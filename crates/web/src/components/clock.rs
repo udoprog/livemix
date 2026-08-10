@@ -2,8 +2,8 @@
 //! settings page describing it is written in.
 //!
 //! The quantum is the one setting livemix keeps that is not its own to keep. It
-//! belongs to the whole PipeWire graph — every node in it runs the same number
-//! of frames per cycle — so what the graph is doing and what livemix asks of it
+//! belongs to the whole PipeWire graph (every node in it runs the same number
+//! of frames per cycle), so what the graph is doing and what livemix asks of it
 //! are always reported apart: a wanted quantum that has not been applied must
 //! never look like the one in force.
 //!
@@ -13,7 +13,7 @@
 //! a buffer size are read together or not at all. Picking a size there both
 //! stores it and writes it to the graph, which is what "set the buffer size"
 //! means to someone who pressed a number in a toolbar. Everything else about
-//! the clock — whether the size is held, what the graph reports — is a page in
+//! the clock (whether the size is held, what the graph reports) is a page in
 //! the settings window.
 
 use api::{GraphClockEvent, GraphConfig};

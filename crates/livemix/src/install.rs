@@ -3,7 +3,7 @@
 //! Three files under the user's data directory: a desktop entry so the launcher
 //! lists livemix, the icon that entry names, and a D-Bus service file so the bus
 //! can *start* livemix when something asks for it. Per-user rather than
-//! system-wide, because this is a command the user runs as themselves — writing
+//! system-wide, because this is a command the user runs as themselves: writing
 //! into `/usr/share` would need privileges livemix has no business asking for,
 //! and would install it for everyone on the machine on one person's say-so.
 //!
@@ -19,21 +19,21 @@
 //! What it buys is the thing `--install` is for. A launcher, a keyboard shortcut
 //! or `gapplication launch se.tedro.Livemix` all reach the mixer whether or not
 //! it is running: the bus reads the service file, starts livemix if it has to,
-//! waits for the name, and calls `Activate` — which opens the web UI. A second
+//! waits for the name, and calls `Activate`, which opens the web UI. A second
 //! press does not start a second mixer, because the copy already running is the
 //! one holding the name. See the `instance` crate for the other half.
 //!
 //! This is *not* autostart, which is the `autostart` crate: that entry says
 //! "launch this with the session" and lives in `autostart/`; this one says "this
 //! program exists" and lives in `applications/`. They are the same file format,
-//! which is why the escaping for both comes from [`autostart::desktop`] — see
+//! which is why the escaping for both comes from [`autostart::desktop`]; see
 //! there for why a second copy of those rules would be a bug waiting to happen.
 //!
 //! There is a third thing under the same directory, and it is livemix's tray
 //! rather than livemix's entry: the GNOME Shell extension, because stock GNOME
 //! hosts no StatusNotifierItem and so draws nothing for the icon `systray`
 //! publishes. It is installed here rather than behind a flag of its own for the
-//! reason `--install` exists at all — this is the command which puts livemix
+//! reason `--install` exists at all: this is the command which puts livemix
 //! into the desktop, and on GNOME the extension *is* how it gets there. A
 //! machine not running GNOME is left with a directory nothing reads.
 //!
@@ -58,7 +58,7 @@ use autostart::desktop;
 /// The one name the three of them share. A desktop entry claiming
 /// `DBusActivatable=true` under some other file name is one the bus will never
 /// find the service for, and a service file naming a bus livemix does not claim
-/// is a launcher waiting for a name that never appears — so this is exported
+/// is a launcher waiting for a name that never appears, so this is exported
 /// rather than restated, and `main` claims exactly this.
 pub const APP_ID: &str = "se.tedro.Livemix";
 
@@ -87,7 +87,7 @@ const EXTENSION_UUID: &str = "livemix@tedro.se";
 
 /// Where the shell keeps which extensions are on. Reading it is also how this
 /// tells a GNOME machine from any other, since the schema is installed with the
-/// shell — see [`set_enabled`].
+/// shell; see [`set_enabled`].
 const SCHEMA: &str = "org.gnome.shell";
 const KEY: &str = "enabled-extensions";
 
@@ -164,7 +164,7 @@ pub async fn install() -> Result<Report> {
 
     // The entry livemix used to install, under the name it had before it was
     // named after its bus. Removed rather than left: it is the same entry, and
-    // two of them is livemix listed twice in the launcher — with the older one
+    // two of them is livemix listed twice in the launcher, with the older one
     // pointing at whatever binary installed it, which may be gone.
     remove(&legacy_entry_path(&data))?;
 
@@ -204,7 +204,7 @@ pub async fn install() -> Result<Report> {
 /// that was never installed is worse than naming none at all, since a desktop
 /// then draws the broken-image placeholder rather than its generic icon. So the
 /// question is asked of the file system, at the moment an entry is about to be
-/// written rather than once at startup — `livemix --install` may well have been
+/// written rather than once at startup: `livemix --install` may well have been
 /// run since, and this is a file anything outside the process can remove.
 ///
 /// Only this module can answer it: the name and the location are its.
@@ -218,7 +218,7 @@ pub fn installed_icon() -> Option<String> {
 /// A file that is already gone is not an error: `--uninstall` is a statement
 /// about the end state, and running it twice should not be a failure the second
 /// time. Disabling the extension is the same statement, so a shell which cannot
-/// be asked is not one either — the directory goes regardless, and an extension
+/// be asked is not one either: the directory goes regardless, and an extension
 /// whose files are gone is not an extension.
 pub async fn uninstall() -> Result<Report> {
     let data = data_home()?;
@@ -281,19 +281,19 @@ async fn reloaded() -> Option<String> {
 /// Ask GNOME to enable or disable the extension, answering with what to tell the
 /// user when it could not be done.
 ///
-/// An extension which is installed but not enabled draws nothing — which is
-/// precisely the silence this whole thing exists to end — so `--install` does
+/// An extension which is installed but not enabled draws nothing, which is
+/// precisely the silence this whole thing exists to end, so `--install` does
 /// both. Whether it is enabled is the shell's own setting rather than a file of
 /// ours, which is why it is written through `gsettings`.
 ///
 /// The setting rather than `gnome-extensions enable`, which is the obvious tool
 /// and the wrong one: it asks the *running* shell to enable an extension, and a
 /// shell only learns a directory holds an extension when it starts. On a first
-/// install the directory was written moments ago, so the tool refuses every time
-/// — the one case that matters most. The setting has no such opinion. A shell
-/// already holding the extension acts on the change immediately, one which has
-/// never seen it enables it at next startup, and a machine with no shell running
-/// at all still ends up configured.
+/// install the directory was written moments ago, so the tool refuses every
+/// time, which is the one case that matters most. The setting has no such
+/// opinion. A shell already holding the extension acts on the change
+/// immediately, one which has never seen it enables it at next startup, and a
+/// machine with no shell running at all still ends up configured.
 ///
 /// Never an error. Failing the install over this would take the desktop entry
 /// down with it, and the entry is the half that works on every desktop.
@@ -347,7 +347,7 @@ fn with_extension(mut list: Vec<String>, enabled: bool) -> Option<Vec<String>> {
 /// The UUIDs in what `gsettings get` answered for a list-of-strings key.
 ///
 /// Scanned for quoted runs rather than split on commas: the answer is GVariant's
-/// textual form — `@as []` for an empty list, `['a', 'b']` otherwise — and the
+/// textual form (`@as []` for an empty list, `['a', 'b']` otherwise), and the
 /// quoting is the only part of that this needs to understand. Everything outside
 /// a quoted run is punctuation, including the type annotation.
 ///
@@ -486,7 +486,7 @@ fn extension_path(data: &Path) -> PathBuf {
 /// The binary to launch, which is this one.
 ///
 /// An entry written from a build directory points *at that build directory*,
-/// which is the honest answer — it is the binary that was asked to install
+/// which is the honest answer: it is the binary that was asked to install
 /// itself.
 fn current_exe() -> Result<String> {
     let exe = env::current_exe().context("Resolving the executable to launch")?;
@@ -509,7 +509,7 @@ fn current_exe() -> Result<String> {
 /// not do that, and on GIO it is also the fallback when activation fails. It
 /// carries `--open` so that the two routes agree: an activation opens the web UI
 /// by calling `Activate`, and this has to open it too, or pressing the same icon
-/// would do different things on different desktops. Nothing else is passed — how
+/// would do different things on different desktops. Nothing else is passed: how
 /// the mixer runs is its own defaults, and what it is set to is in its database.
 fn desktop_entry(exe: &str) -> String {
     format!(
@@ -538,7 +538,7 @@ fn desktop_entry(exe: &str) -> String {
 /// for one press.
 ///
 /// The quoting is [`service_exec`] rather than [`desktop::exec`], for the reason
-/// that one exists at all — these are two file formats that merely look alike. A
+/// that one exists at all: these are two file formats that merely look alike. A
 /// service file's `Exec` is parsed as a shell word list and a desktop entry's is
 /// not, so the desktop entry's `%%` doubling and its second layer of backslashes
 /// would arrive here as part of the path.
@@ -603,7 +603,7 @@ fn write(path: &Path, body: &[u8]) -> Result<()> {
     fs::write(path, body).with_context(|| anyhow!("Writing {}", path.display()))
 }
 
-/// Remove a file that may not be there, which is not an error — see
+/// Remove a file that may not be there, which is not an error; see
 /// [`uninstall`].
 fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {

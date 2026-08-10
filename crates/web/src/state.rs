@@ -36,7 +36,7 @@ pub(crate) enum Change<T> {
 /// The listeners watching one part of the model.
 ///
 /// One implementation for every part of it: what differs between them is only
-/// what a notification carries — a port identifier, a host, or nothing at all
+/// what a notification carries: a port identifier, a host, or nothing at all
 /// where knowing that it moved is the whole of it. A component is told what
 /// changed and reads the change back out of the model, rather than being handed
 /// a copy, so nothing here has to know what anybody wanted it for.
@@ -217,7 +217,7 @@ pub(crate) struct Bus {
     ///
     /// Beside the fader rather than in it, on purpose. [`Global::update_state`]
     /// replaces the whole [`Fader`] as a knob moves, so a setting carried in
-    /// there would be wiped by the next drag — the same trap as
+    /// there would be wiped by the next drag, the same trap as
     /// [`api::UpdateStateRequest`] not carrying it either.
     pub(crate) solo_safe: bool,
     /// The sources feeding the bus, keyed by input port.
@@ -633,7 +633,7 @@ impl Plugins {
     /// server does it with. Reports whether the plugin was there to carry.
     ///
     /// Two chains are taken out of the map and put back rather than borrowed at
-    /// once, which `BTreeMap` will not do — and which is just as well, since a
+    /// once, which `BTreeMap` will not do, and which is just as well, since a
     /// drop onto the chain a plugin is already in is a *reorder*, and goes
     /// through `place` instead. That is not an optimization: `place_plugin`
     /// takes an index back when something travels toward the tail of its own
@@ -666,7 +666,7 @@ impl Plugins {
     /// Make room in a host's chain for a plugin the server has yet to name.
     ///
     /// By `api::open_chain_gap`, the same numbering the server will state.
-    /// Reports whether there was a chain to renumber at all — an add to a host
+    /// Reports whether there was a chain to renumber at all: an add to a host
     /// with nothing in it moves nothing, and announcing it would redraw a rail
     /// that is still empty.
     pub(crate) fn open_gap(
@@ -744,8 +744,8 @@ pub(crate) struct GraphLink {
     /// What the far end is: a rule over the properties of a graph port and the
     /// node that owns it, matched here exactly as the server matches it.
     pub(crate) rule: Rule,
-    /// Whether the link is active. A disabled link is still shown — it is a
-    /// rule somebody wrote — so this has to be part of the model rather than a
+    /// Whether the link is active. A disabled link is still shown (it is a
+    /// rule somebody wrote), so this has to be part of the model rather than a
     /// reason to leave it out of one.
     pub(crate) enabled: bool,
 }
@@ -791,7 +791,7 @@ impl TargetSpectrum {
 pub(crate) struct Samples {
     data: HashMap<SampleTarget, MeterLevels>,
     /// Keyed by target *and* tap point: a target can be analysed at more than
-    /// one at once — where its meter reads, and where a plugin sits — and those
+    /// one at once (where its meter reads, and where a plugin sits), and those
     /// are different spectra of the same signal.
     spectra: HashMap<(SampleTarget, usize), TargetSpectrum>,
     /// What each dynamics plugin is doing right now, for its transfer curve.
@@ -1043,7 +1043,7 @@ impl<I, T> ById<I, T> {
     }
 
     /// Iterate mutably over the collection. Order is fixed by [`Self::sort`], so
-    /// this must not touch anything the ordering is derived from — which is why
+    /// this must not touch anything the ordering is derived from, which is why
     /// setting it is [`Identifiable::set_order`]'s and not a caller's.
     #[inline]
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
@@ -1107,7 +1107,7 @@ where
     /// Move one member `delta` places within the run it belongs to, renumbering
     /// the whole run, and report whether anything moved.
     ///
-    /// A run is not always the whole collection — a port orders against its own
+    /// A run is not always the whole collection: a port orders against its own
     /// side and nothing else, which is what `in_run` picks out.
     ///
     /// This is the same rearrangement the server performs, so a move applied
@@ -1248,12 +1248,12 @@ pub(crate) type GlobalAutostart = api::AutostartEvent;
 /// Held as the wire event like the two above, and for a reason of its own: every
 /// part of it is something only the server can answer. Which addresses this
 /// machine has is not a question a browser can ask, and *which* of them livemix
-/// is actually on is not something the page can read off its own location — a
+/// is actually on is not something the page can read off its own location: a
 /// dev build reaches it through a proxy on another port entirely.
 pub(crate) type GlobalServer = api::ServerEvent;
 
 /// DSP health counters, mirrored from the backend as the glitches counted over
-/// the last [`api::HEALTH_WINDOW`] windows — the last minute.
+/// the last [`api::HEALTH_WINDOW`] windows: the last minute.
 ///
 /// Worked out by the server rather than by each browser, so that the system tray
 /// reports the same number: it is the only thing watching when none of them are,
@@ -1270,13 +1270,13 @@ impl GlobalTimings {
     ///
     /// There is no `average` or `deviation` here: the DSP panel reads a
     /// [`api::TimingSample`] whether it is showing one column of the chart, a
-    /// merge of the lot, or — through this — the live second, so the arithmetic
+    /// merge of the lot, or (through this) the live second, so the arithmetic
     /// lives there once and this only has to hand over what it was measured
     /// from.
     ///
     /// The health counters are deliberately left out: here they are a running
     /// total since the last clear, and a `TimingSample` carries what happened
-    /// under one window. This does not join the history — the server says what
+    /// under one window. This does not join the history: the server says what
     /// does, and it is the only side that can work the delta out.
     pub(crate) fn sample(&self) -> api::TimingSample {
         api::TimingSample {
@@ -1345,7 +1345,7 @@ struct GlobalState {
     /// order they were asked for.
     ///
     /// A channel is allocated by the server, so there is a round trip between
-    /// the socket coming up and this client having a name — and the server
+    /// the socket coming up and this client having a name, and the server
     /// starts announcing state the moment it accepts the connection, which puts
     /// the first request this client makes inside that gap. They wait here
     /// rather than going out over the bare socket, because a request sent
@@ -1358,7 +1358,7 @@ struct GlobalState {
     /// Split this finely because the alternative was one counter for all of it,
     /// and a timings tick once a second then re-rendered every mixer strip on
     /// screen. What a notification carries is whatever makes the reader's job
-    /// easy — the port that moved, the host whose chain changed — and nothing
+    /// easy (the port that moved, the host whose chain changed), and nothing
     /// where there is nothing useful to say.
     ports_changed: Rc<Topic<Change<PortId>>>,
     order_changed: Rc<Topic<()>>,
@@ -1758,7 +1758,7 @@ impl Global {
         // so one that does not reach this copy is a cell that will not toggle.
         //
         // The route is *created* if it is not there yet, exactly as the server
-        // does it — ticking a cell on a pairing that has never been routed is
+        // does it: ticking a cell on a pairing that has never been routed is
         // the ordinary way to make a route, and a lookup that gave up when it
         // found nothing was a new link appearing everywhere except here.
         //
@@ -1811,7 +1811,7 @@ impl Global {
         channels: ChannelMap,
     ) {
         // See `set_bus_input_channels`, including the creation. A destination
-        // carries no fader and no enabled flag — the map is the whole of what it
+        // carries no fader and no enabled flag: the map is the whole of what it
         // is, so an empty one delivers nothing and there is nothing else to set.
         let changed = match self.buses().borrow_mut().get_mut(&bus_id) {
             Some(bus) => set(
@@ -1896,7 +1896,7 @@ impl Global {
     #[inline]
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
         // Gone here as it goes; see `remove_port`. Adding one is the other way
-        // round — the server names the link, so it is reported back rather than
+        // round: the server names the link, so it is reported back rather than
         // applied here; see `add_graph_link`.
         if self.graph_links().borrow_mut().remove(&id).is_some() {
             self.graph_changed();
@@ -1920,7 +1920,7 @@ impl Global {
     /// chain is restated to everyone *except* whoever asked, so this copy is
     /// the only one that will ever open the gap the new plugin is about to
     /// arrive in. Left closed, the new plugin lands holding a number one of its
-    /// neighbours also holds, and the two sort by identifier — the effect
+    /// neighbours also holds, and the two sort by identifier: the effect
     /// appearing on the wrong side of its neighbour on the one screen that
     /// asked for it.
     pub(crate) fn add_plugin(
@@ -1973,7 +1973,7 @@ impl Global {
     ///
     /// Every drop goes through here, because a drop is one gesture. What
     /// differs is only what can be applied locally, and that follows the rule
-    /// the whole frontend follows — a move is a rearrangement of things this
+    /// the whole frontend follows: a move is a rearrangement of things this
     /// copy already holds, so it happens here as it is sent; a copy is a plugin
     /// the *server* names, so all this copy can do is open the gap it will land
     /// in. See `add_plugin`, which is the same split.
@@ -2127,7 +2127,7 @@ impl Global {
     ///
     /// Applied here as it goes; see `set_port_analyze`. The link exists once it
     /// has been named and the map is what decides whether anything reaches the
-    /// destination, exactly as on the output side of a bus — so a row is added
+    /// destination, exactly as on the output side of a bus, so a row is added
     /// rather than removed when a tap is broken.
     pub(crate) fn set_plugin_tap(
         &self,
@@ -2185,14 +2185,14 @@ impl Global {
     ///
     /// Applied here as it goes; see `set_port_analyze`. Knob-rate, so the
     /// server coalesces a burst into one re-broadcast attributed to us and
-    /// dropped — which makes this copy the *only* record of where the fader
+    /// dropped, which makes this copy the *only* record of where the fader
     /// was left.
     ///
     /// It has to be, because this request carries all three values at once and
     /// the surface reads the other two out of this copy when it sends any one
     /// of them. A drag that never landed here left the model holding the gain
     /// from before it, and the next press of mute or solo sent that stale gain
-    /// back alongside the flag it meant to change — so the server was told, in
+    /// back alongside the flag it meant to change, so the server was told, in
     /// so many words, to put the fader back where it had been. The fader
     /// jumping to its pre-drag position on an unrelated press is what that
     /// looks like from the outside.
@@ -2249,7 +2249,7 @@ impl Global {
         }
 
         // An exclusive solo clears every other one, and the server does that
-        // too — but its answer comes back on the coalesced re-broadcast, which
+        // too, but its answer comes back on the coalesced re-broadcast, which
         // is attributed to whoever asked and dropped by them. So the strip that
         // was pressed would light up here and the ones it cancelled would stay
         // lit, on this screen only, until something else made the server speak
@@ -2352,7 +2352,7 @@ impl Global {
     #[inline]
     pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
         // Applied here as it goes; see `set_port_analyze`. Knob-rate, so this
-        // copy is what the control reads back while it is being dragged — the
+        // copy is what the control reads back while it is being dragged: the
         // server coalesces a burst into one re-broadcast, and that one is
         // attributed to us and dropped like any other.
         let changed = self
@@ -2373,7 +2373,7 @@ impl Global {
 
     /// Invert or restore one of an input port's channels.
     ///
-    /// The whole set is sent, so the local copy is read to build it — which is
+    /// The whole set is sent, so the local copy is read to build it, which is
     /// the same reason `update_state` carries three values and the same trap:
     /// a set built from a copy that never received the last press puts that
     /// press back. Applied here as it goes; see `set_port_trim`.
@@ -2906,7 +2906,7 @@ impl Global {
     #[inline]
     pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
         // Applied here as it goes; see `set_port_analyze`. What the layout took
-        // with it — the routes that no longer have a channel to land on — is the
+        // with it (the routes that no longer have a channel to land on) is the
         // server's to work out, and arrives as its own events.
         let changed = self
             .ports()
@@ -2947,8 +2947,8 @@ impl Global {
     /// Remove a port.
     #[inline]
     pub(crate) fn remove_port(&self, direction: Direction, port_id: PortId) {
-        // Gone here as it goes; see `set_port_config`. What it took with it —
-        // its routes, its chain — is the server's to work out, and arrives as
+        // Gone here as it goes; see `set_port_config`. What it took with it
+        // (its routes, its chain) is the server's to work out, and arrives as
         // its own events.
         if self.ports().borrow_mut().remove(&port_id).is_some() {
             self.port_changed(Change::One(port_id));
@@ -3079,7 +3079,7 @@ impl Global {
         // Applied here as it goes, exactly as `remove_port` is: the server's
         // report is attributed to whoever asked and dropped by them, so without
         // this the picker the button was pressed in goes on offering a session
-        // that is gone — on that one screen and nowhere else.
+        // that is gone, on that one screen and nowhere else.
         if self.sessions().borrow_mut().remove(&session_id).is_some() {
             self.session_presence().borrow_mut().remove(&session_id);
             self.sessions_changed();
@@ -3197,8 +3197,8 @@ impl Global {
     ///
     /// The one edit with no local half to it, and the only one that cannot be
     /// reported back: the socket carrying the report is one of the things that
-    /// goes. What the caller does about that — waiting for the new address to
-    /// answer and going there — is the caller's, because only it knows where
+    /// goes. What the caller does about that (waiting for the new address to
+    /// answer and going there) is the caller's, because only it knows where
     /// livemix is expected to come back.
     #[inline]
     pub(crate) fn restart(&self) {
@@ -3208,8 +3208,8 @@ impl Global {
     /// Store one of an effect's parameters, applying it here as it goes.
     ///
     /// The local write is the point. A gesture is often several edits computed
-    /// from what the one before it left behind — removing a band is a whole
-    /// band's worth of writes and then the new count — and reading the server's
+    /// from what the one before it left behind (removing a band is a whole
+    /// band's worth of writes and then the new count), and reading the server's
     /// copy between them would give the state before any of it. An unchanged
     /// setting is never broadcast, so a second removal computed from a stale
     /// copy would re-send a count the server already holds and hear nothing
@@ -3233,7 +3233,7 @@ impl Global {
 
         // The write above is not an announcement. Today the only thing reading a
         // parameter back is the editor that moved it, which redraws on its own
-        // message — but that is a fact about who happens to be looking, not
+        // message, but that is a fact about who happens to be looking, not
         // about the model, and a second surface drawing the same value would be
         // the "button does nothing" bug with nothing here to have caused it.
         if changed {
@@ -3334,7 +3334,7 @@ impl Global {
     ///
     /// `first` is trusted over what this side had counted to. It is the server's
     /// numbering that both ends agree on, and a client that missed a broadcast
-    /// has a gap in its ring rather than a shorter history — carrying on from
+    /// has a gap in its ring rather than a shorter history: carrying on from
     /// its own count would put every window after the gap one place too early
     /// and quietly shift the whole chart.
     pub(crate) fn push_timings(&self, first: u64, samples: Vec<api::TimingSample>) {
@@ -3403,7 +3403,7 @@ impl Global {
 
 /// The model never changes identity, so handing it down as context never
 /// re-renders anything. What a component reacts to is a [`Listener`] on the part
-/// of it that component actually reads — the whole point of there being no
+/// of it that component actually reads: the whole point of there being no
 /// version to compare.
 impl PartialEq<Global> for Global {
     #[inline]

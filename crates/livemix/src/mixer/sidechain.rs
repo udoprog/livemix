@@ -17,13 +17,13 @@
 //! A link names a point on the source strip, and three of the four points only
 //! exist once that strip's own chains have run ([`InputPort::source_block`]).
 //! So the copy is taken at the end of the input pass, after every input port has
-//! been walked — which settles the order for two of the three kinds of consumer
+//! been walked, which settles the order for two of the three kinds of consumer
 //! and not for the third:
 //!
 //! - A **bus** chain and an **output port** chain both run later in the cycle,
 //!   so they read this cycle's copy, at exactly the point the link names.
 //! - An **input port** chain has already run by then, so it reads the copy taken
-//!   at the end of the *previous* cycle — one block late.
+//!   at the end of the *previous* cycle: one block late.
 //!
 //! That last case is a real cost and is stated rather than hidden. It is one
 //! block, deterministically, however deep the graph: a detector's attack is
@@ -42,7 +42,7 @@
 //! plugin detects off its own input. Any other answer would make a link that
 //! cannot be resolved indistinguishable from no link, so a gate keyed off a
 //! microphone that is not running would open on whatever it happens to be
-//! sitting on — the opposite of what the routing asked for, and silently.
+//! sitting on, the opposite of what the routing asked for, and silently.
 
 use api::{MAX_CHANNELS, Sidechain};
 
@@ -100,7 +100,7 @@ impl Sidechains {
             };
 
             // A source that is gone, or that is not being fed this cycle,
-            // delivers **silence** — not nothing.
+            // delivers **silence**, not nothing.
             //
             // The distinction is the whole behaviour of a broken link. Falling
             // back to the plugin's own input would make a link that cannot be
@@ -152,7 +152,7 @@ impl Sidechains {
     /// The most recent copy of one link, for a detector to read.
     ///
     /// `None` means *not keyed*, and nothing else. A link that exists always
-    /// answers with a signal, even when the source is gone — see
+    /// answers with a signal, even when the source is gone; see
     /// [`Self::capture`] for why that signal is silence rather than an absence.
     #[inline]
     pub(crate) fn signal(&self, link: Sidechain) -> Option<Signal<'_>> {

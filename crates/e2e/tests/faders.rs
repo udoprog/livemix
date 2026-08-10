@@ -3,7 +3,7 @@
 //! `UpdateState` carries gain, mute and solo together, and the surface reads the
 //! two it is not changing out of its own copy of the model. So a move that never
 //! reached that copy left the next press of mute or solo restating the gain from
-//! before it — the server was told to put the fader back, and did. Pressing S
+//! before it: the server was told to put the fader back, and did. Pressing S
 //! moved the fader, which is the one thing solo is not allowed to do.
 
 use std::time::Duration;

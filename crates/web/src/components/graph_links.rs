@@ -16,9 +16,9 @@ use crate::ui::{GraphFilter, OpenWindows, RulesFilter, WindowKind};
 /// One row per *port*, not per name. Two identical devices publish the same
 /// `node.name` and the same `port.name`, and used to collapse into one row
 /// because a link named exactly that pair and reached both. A link is a rule
-/// now, and a rule can tell them apart — by `object.path`, by which card they
-/// are on — so a row that stood for both would be a row whose tick was true of
-/// one of them and a guess about the other.
+/// now, and a rule can tell them apart (by `object.path`, by which card they
+/// are on), so a row that stood for both would be a row whose tick was true
+/// of one of them and a guess about the other.
 struct Endpoint<'a> {
     port: &'a GraphPort,
     node: &'a GraphNode,
@@ -94,8 +94,8 @@ pub(crate) struct Props {
     pub(crate) filter_port: PortId,
     /// The node group to open onto, and which the window remembers.
     ///
-    /// A starting point rather than a controlled value — which group is
-    /// expanded is this matrix's own business while it is up — but every change
+    /// A starting point rather than a controlled value: which group is
+    /// expanded is this matrix's own business while it is up, but every change
     /// is reported back through `onexpand`, so what the window holds is what the
     /// matrix decided. It is the *window's* because there is a links window per
     /// part of the graph, and the layout holding it is the session's: a group
@@ -103,7 +103,7 @@ pub(crate) struct Props {
     ///
     /// A graph id belongs to one run of the daemon, so what a restart puts back
     /// may name whatever object inherited the number, and one naming nothing at
-    /// all expands nothing — which is how this comes up anyway.
+    /// all expands nothing, which is how this comes up anyway.
     #[prop_or_default]
     pub(crate) expanded: Option<GlobalId>,
     /// Reports the group now expanded, so the window can remember it.
@@ -168,7 +168,7 @@ impl Component for GraphLinks {
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         // The layout is the session's, so this moves when another screen looking
-        // through it opens a group — and when this window is rebuilt from a
+        // through it opens a group, and when this window is rebuilt from a
         // stored arrangement. Adopted rather than reported back: it is already
         // what is recorded.
         if ctx.props().expanded != old.expanded {
@@ -264,7 +264,7 @@ impl Component for GraphLinks {
 
         // A livemix input captures from external outputs; a livemix output
         // feeds external inputs. So the external rows are of the opposite
-        // direction — the same rule the server applies when it decides what a
+        // direction, the same rule the server applies when it decides what a
         // link may reach.
         let wanted = direction.opposite();
 
@@ -396,7 +396,7 @@ impl GraphLinks {
     /// takes away a link. Every port of one node is a group, tinted as one band
     /// and headed by the node's name standing beside each of its rows.
     ///
-    /// The same `.matrix` the routing and sidechain grids are drawn in — this
+    /// The same `.matrix` the routing and sidechain grids are drawn in: this
     /// *is* that grid, with links in the cells. What it adds is the grouping:
     /// one `.matrix-group` per node, tinted, its head spanning the rows under
     /// it.
@@ -607,7 +607,7 @@ impl GraphLinks {
             }
 
             // Tinted by what the node is named, so the same device is the same
-            // colour between runs — its id is this session's.
+            // colour between runs; its id is this session's.
             let tint = node_tint(node.name().unwrap_or_default());
 
             body.push(html! {

@@ -47,7 +47,7 @@ impl Config {
             sessions: BTreeMap::from([(SessionId::DEFAULT, Session::default_session())]),
             // Nothing, which is what "never arranged" is: the surface a session
             // comes up with is the one livemix ships, and it is the client that
-            // knows what that is. A seeded `layout` row would say the opposite —
+            // knows what that is. A seeded `layout` row would say the opposite:
             // arranged, into an empty workspace.
             session_config: BTreeMap::new(),
             ports: Vec::new(),

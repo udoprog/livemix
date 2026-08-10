@@ -105,7 +105,7 @@ fields! {
     // What the `cache` table holds. Not a setting anybody edits: a cache key is
     // a name for something livemix worked out and would rather not work out
     // again, and it is a `ConfigField` for the same reason every other key here
-    // is — so the key is a closed set that compares as integers and a stored row
+    // is, so the key is a closed set that compares as integers and a stored row
     // this build has no name for is skipped at load rather than carried around.
     Timings = "timings",
 
@@ -121,9 +121,9 @@ fields! {
     Solo = "solo",
     Layout = "layout",
     // Where livemix listens. Global rather than session-scoped, and the one
-    // setting that cannot take effect until the next start — see `ServerConfig`.
+    // setting that cannot take effect until the next start; see `ServerConfig`.
     Server = "server",
-    // One side dock's share of the viewport — `dock.left`. A key each rather
+    // One side dock's share of the viewport: `dock.left`. A key each rather
     // than a pair inside `layout`, because a resize is a *drag*: it writes as
     // fast as the pointer moves, and what moves is one side. Packed together,
     // every frame of it restated the other side as well and announced both to
@@ -131,7 +131,7 @@ fields! {
     Dock = "dock",
     Left = "left",
     Right = "right",
-    // One window of the workspace, addressed by its identifier —
+    // One window of the workspace, addressed by its identifier:
     // `window[0x1f]`. A row per window rather than a list inside `layout`, so
     // moving one window writes one small row and tells the other screens about
     // that window rather than about the whole arrangement.
@@ -258,7 +258,7 @@ pub fn dock_of(key: &ConfigKey) -> Option<ConfigField> {
     }
 }
 
-/// The key one mixer view's settings are stored under — `mix[0x1f]`.
+/// The key one mixer view's settings are stored under: `mix[0x1f]`.
 ///
 /// A key per view rather than one holding all of them, for the reason a window
 /// has a key: turning a page or hiding a strip in one mixer used to rewrite

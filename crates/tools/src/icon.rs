@@ -133,7 +133,7 @@ fn encode(size: i32, data: Vec<u8>) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The icon at one size, as RGBA8 — which is what a PNG holds. The tray's ARGB32
+/// The icon at one size, as RGBA8, which is what a PNG holds. The tray's ARGB32
 /// is the same four bytes rotated, and `systray` does that when it reads one
 /// back, since the order is a fact about StatusNotifierItem rather than about
 /// the drawing.

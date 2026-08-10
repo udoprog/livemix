@@ -228,15 +228,15 @@ struct App {
     started: bool,
     /// Whether the joined session's state has been stated. `SessionStated`
     /// closes the join, which is a separate question because a session cannot be
-    /// stated until the client has said which one it is in — so it is answered
+    /// stated until the client has said which one it is in, so it is answered
     /// one round trip behind the connect, and again every time this browser
     /// moves to another session.
     stated: bool,
     /// Whether the surface has ever been ready.
     ///
     /// The loading indicator is for the *first* sync only. A reconnect and a
-    /// session switch reopen the gate above — nothing is woken while the state
-    /// is being restated — but the surface stays up and merely stops being live,
+    /// session switch reopen the gate above (nothing is woken while the state
+    /// is being restated), but the surface stays up and merely stops being live,
     /// because taking it away and putting it back for something that is over in
     /// a round trip loses every window on screen along with it.
     ever_ready: bool,
@@ -255,7 +255,7 @@ struct App {
     /// **A `Callback` compares by pointer identity**, so one built in `view` is
     /// never equal to the one built by the render before it. Props holding one
     /// therefore never compare equal, and a `ContextProvider` whose value holds
-    /// one notifies every consumer on every render of this component — which is
+    /// one notifies every consumer on every render of this component, which is
     /// every meter frame. Built here, a render that moved nothing moves nothing
     /// downstream: the window manager stopped re-reading the stored layout sixty
     /// times a second, and every strip on the surface stopped redrawing for a
@@ -282,7 +282,7 @@ struct App {
     open_windows_revision: u64,
     /// The effect a drag is carrying. Here, at the root, because a drop lands
     /// on the destination and only the source knows what was picked up; see
-    /// [`Carry`]. View state and never persisted — it is a gesture, and it is
+    /// [`Carry`]. View state and never persisted: it is a gesture, and it is
     /// over by the time anything would be written.
     carried: Option<Carried>,
     /// The strip the edit window was last pointed at. There is one such window,
@@ -312,7 +312,7 @@ struct App {
     /// the server reads the same row and acts on it.
     solo: api::SoloConfig,
     /// Where livemix is asked to listen. Decoded here like the two above, and
-    /// the only one of them the server cannot act on until it is started again —
+    /// the only one of them the server cannot act on until it is started again,
     /// which is why the settings page draws it against
     /// `Global::server()`, what is actually in force.
     server: api::ServerConfig,
@@ -329,7 +329,7 @@ struct App {
     editing: Rc<BTreeSet<MixViewId>>,
     /// The strip a drag has picked up, and where it would land. Here for the
     /// reason `carried` is: a drop lands on the destination, and nothing the
-    /// destination holds says what was picked up. Never persisted — it is a
+    /// destination holds says what was picked up. Never persisted: it is a
     /// gesture, and it is over by the time anything would be written.
     drag: Option<Drag>,
     /// The session this browser is looking through. Remembered locally and
@@ -347,7 +347,7 @@ impl App {
     /// behind it, and everything that arrives between the two is applied to the
     /// model without waking anybody. Answering with the connect alone put the
     /// surface up before its arrangement had been heard of, and every stored
-    /// window then arrived as an event of its own — one whole-workspace render
+    /// window then arrived as an event of its own: one whole-workspace render
     /// each, which is what the page stuttering its way in was.
     #[inline]
     fn ready(&self) -> bool {
@@ -369,7 +369,7 @@ impl App {
     /// Decoded once here rather than in each of the dozens of meters, in the
     /// mixer, and in the pages that edit them. Read back out of the model rather
     /// than off whatever announced the change, because a change this client made
-    /// is never reported back to it — the server stamps every report with the
+    /// is never reported back to it: the server stamps every report with the
     /// channel that caused it and a client drops its own. A local write and
     /// somebody else's therefore have to arrive by the same door, or the surface
     /// that made one of them is the only place it never reaches.
@@ -449,7 +449,7 @@ impl App {
     /// Both halves, because the pair is what a sends mixer *is*: a view saying
     /// which target it shows and a window named after that view. Left behind,
     /// the view is a stored row that comes back on the next join and reopens a
-    /// mixer for a bus that is not there — and, because `Mix` sends a section
+    /// mixer for a bus that is not there; and because `Mix` sends a section
     /// whose target has gone back to the inputs, what it would come back as is
     /// a second copy of the desk's inputs with nothing saying why.
     ///
@@ -632,7 +632,7 @@ impl Component for App {
                 // itself, and the server stamps what it reports with the channel
                 // that caused it. Dropping our own is what stops a report that
                 // was in flight before the change from being applied over the
-                // top of it — the whole reason the model owns every mutation.
+                // top of it: the whole reason the model owns every mutation.
                 //
                 // Only ever true once a channel is open, so anything sent before
                 // that is reported back like anyone else's work and applied.
@@ -653,7 +653,7 @@ impl Component for App {
                 // Whether this component's *own* state moved, as opposed to the
                 // model's. Everything in the model is announced on a topic and
                 // redrawn by whoever is watching it, so nothing there is a
-                // reason to render here — but the settings decoded in this
+                // reason to render here, but the settings decoded in this
                 // component, which session this browser is in and which windows
                 // are open are handed down as props and context, and nothing
                 // else announces them. Left unanswered, they reached the model
@@ -699,7 +699,7 @@ impl Component for App {
                     // without the other; see `App::ready`. Everything that
                     // arrived before the second of them was applied to the model
                     // without waking anybody, because nothing should redraw
-                    // against a half-stated model — and both report as every
+                    // against a half-stated model, and both report as every
                     // part having changed, so whichever completes the pair is
                     // what puts the surface up.
                     api::StateEvent::Started => {
@@ -1181,7 +1181,7 @@ impl Component for App {
                     api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
                         // Everything this session is showing arrives between
                         // here and the `SessionStated` that closes the join, one
-                        // row at a time. Nothing is woken for any of it — a
+                        // row at a time. Nothing is woken for any of it: a
                         // switch is a whole new arrangement, and drawing it as
                         // it is assembled is the same stutter putting the
                         // surface up early was.
@@ -1189,9 +1189,9 @@ impl Component for App {
 
                         // A join that does not move the session is a
                         // *confirmation*, not a change. One is asked for on
-                        // every connect and every reconnect — that is what makes
-                        // the surface appear at all — and it lands some way
-                        // behind the first render, so throwing the view away
+                        // every connect and every reconnect (that is what
+                        // makes the surface appear at all), and it lands some
+                        // way behind the first render, so throwing the view away
                         // here would throw away whatever has been done to the
                         // surface in between. It was: pressing the mixer's
                         // pencil in that window unpressed itself a moment later,
@@ -1219,7 +1219,7 @@ impl Component for App {
                             _ = self.reload_configs();
 
                             // A lock names a view, and a view id only means
-                            // anything within the session that numbered it —
+                            // anything within the session that numbered it:
                             // kept, it would arm whichever mixer of the new
                             // session happened to take the same number. It is
                             // the one thing about a mixer that is not stored, so
@@ -1711,7 +1711,7 @@ impl Component for App {
                     // `MixView` is outside `OpenWindows`, and that nesting is
                     // load-bearing rather than tidy. A provider notifies its
                     // consumers as it is handed a new value, in tree order, so
-                    // the window manager hears from the outer one first — and
+                    // the window manager hears from the outer one first, and
                     // the one thing it does that cannot be done again is place
                     // a window the first time it opens. A sends mixer is a
                     // window whose dock is a fact about the *view* it shows
@@ -1746,7 +1746,7 @@ impl Component for App {
                             // without waking anybody (see the `ready` gate in
                             // `update`), so a surface put up before that is one
                             // being assembled a window at a time in front of
-                            // whoever is watching — every row of a stored
+                            // whoever is watching: every row of a stored
                             // arrangement rendering the whole workspace on its
                             // way past. Afterwards the surface stays up through
                             // a reconnect and a session change alike, and is
@@ -1866,8 +1866,8 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // the thing that appears wear the same picture because there is only one
     // answer to what that picture is.
     // Opens; never closes. These are the four windows with nowhere else to be
-    // asked for, and more than one of them is a normal thing to want up at once
-    // — a press that put the last one away would be spending the button on
+    // asked for, and more than one of them is a normal thing to want up at
+    // once: a press that put the last one away would be spending the button on
     // undoing itself. A window is closed from its own titlebar, which is where
     // closing anything else lives too.
     let window_button = |id: WindowKind, hint: &'static str| {

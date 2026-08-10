@@ -3,7 +3,7 @@
 //!
 //! A session is configured exactly as a mixer strip is, by the same keyed
 //! values, so this reads like a narrower [`Config`](super::Config) rather than
-//! like a settings page of its own — and like that window, there is one of it
+//! like a settings page of its own; and like that window, there is one of it
 //! and it is *aimed*: which session it is naming arrives as a property from the
 //! press that opened it. It is opened on any session, not only the one this
 //! client is in: the picker is where sessions are managed, and you cannot join

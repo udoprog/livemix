@@ -5,7 +5,7 @@
 //! a new node with new identifiers, and the only thing that survives is what the
 //! object says about itself. That used to be an exact `node.name` and an exact
 //! `port.name`, which is one property pair out of the dozens PipeWire publishes,
-//! and exact — so a device that numbers its ports differently between sessions,
+//! and exact, so a device that numbers its ports differently between sessions,
 //! or an application that puts a stream index in its node name, could not be
 //! named at all.
 //!
@@ -14,7 +14,7 @@
 //! readable by anything that opens the database; it is *written* in a small
 //! language, because a tree of JSON is not something anyone wants to type.
 //! [`Rule::parse`] and [`fmt::Display`] are the two directions, and they are
-//! exact inverses for any rule built through this module's constructors — the
+//! exact inverses for any rule built through this module's constructors: the
 //! text is a projection of the tree, not a second source of truth beside it.
 //!
 //! ```text
@@ -43,7 +43,7 @@
 //! string and whether it looks like one.
 //!
 //! An absent property is not an empty one. `node.name = ""` is false when the
-//! property is missing, and every negation is exactly that — the negation — so
+//! property is missing, and every negation is exactly that, the negation, so
 //! `node.name != "x"` is *true* for an object that has no `node.name` at all.
 //! That is what makes `not` distribute the way a reader expects, and it is why
 //! `is set` exists: a rule that means "has a name, and it is not x" says so.
@@ -73,7 +73,7 @@ mod tests;
 /// A boolean expression over the properties of a PipeWire object.
 ///
 /// Constructed by parsing (see [`Rule::parse`]), by decoding the stored JSON
-/// (see [`Rule::from_json`]), or through the constructors here — never by naming
+/// (see [`Rule::from_json`]), or through the constructors here, never by naming
 /// the variants directly, unless the caller is prepared to normalize afterwards.
 /// [`Rule::all`], [`Rule::any`] and [`Rule::not`] are what keep a tree in the one
 /// shape [`fmt::Display`] can write and the parser can read back, and
@@ -142,7 +142,7 @@ impl Rule {
     /// Every rule must match.
     ///
     /// Nested conjunctions are flattened and a single rule is returned as
-    /// itself, so this is exactly what the parser builds from `a and b and c` —
+    /// itself, so this is exactly what the parser builds from `a and b and c`,
     /// which is what makes writing a rule out and reading it back the identity.
     /// It is also how a surface that offers several boxes, each holding one
     /// expression, joins them: `Rule::all(boxes.map(Rule::parse))`.
@@ -189,11 +189,11 @@ impl Rule {
     /// The rule must not match.
     ///
     /// A double negation collapses, because `not not a` and `a` are the same
-    /// question asked twice — and because it is how `is not unset` becomes
+    /// question asked twice, and because it is how `is not unset` becomes
     /// `is set` without the parser having to spell out each of the four ways
     /// presence can be written.
-    // Named for the sibling it stands beside — `all`, `any`, `not` are how a
-    // rule is built — rather than for `std::ops::Not`, which this deliberately
+    // Named for the sibling it stands beside (`all`, `any`, `not` are how a
+    // rule is built) rather than for `std::ops::Not`, which this deliberately
     // is not: `!` promises a wrapper, and the collapse above is the whole point
     // of the function.
     #[allow(clippy::should_implement_trait)]
@@ -281,8 +281,8 @@ impl Rule {
     /// rule is whatever was written to the column, and `{"type":"all","rules":
     /// [{"type":"all","rules":[…]}]}` is a perfectly valid way to say something
     /// this module would have written flat. Normalizing on the way in is what
-    /// lets everything downstream — comparison, and writing the rule back out as
-    /// text — treat the flat form as the only form.
+    /// lets everything downstream (comparison, and writing the rule back out as
+    /// text) treat the flat form as the only form.
     pub fn normalized(self) -> Self {
         match self {
             Rule::All { rules } => Rule::all(rules.into_iter().map(Rule::normalized)),
@@ -665,8 +665,8 @@ pub trait Properties {
 
 /// Two sets of properties read as one, the first winning.
 ///
-/// A rule is written against an object as a person thinks of it — this channel
-/// of that device — while PipeWire publishes the channel and the device as two
+/// A rule is written against an object as a person thinks of it (this channel
+/// of that device) while PipeWire publishes the channel and the device as two
 /// objects with a property set each. This is what puts them back together; see
 /// [`crate::GraphPort::matched`], which is the one place that matters.
 ///
@@ -760,7 +760,7 @@ where
 /// A byte range in the text a rule was parsed from.
 ///
 /// Byte offsets rather than character ones, so the range slices the source it
-/// came from directly — which is what a surface underlining the part of a rule
+/// came from directly, which is what a surface underlining the part of a rule
 /// that does not parse is doing with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span {

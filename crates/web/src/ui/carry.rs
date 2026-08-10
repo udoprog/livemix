@@ -1,7 +1,7 @@
 //! What a plugin drag is carrying, for as long as it is carrying it.
 //!
 //! A drag that stays inside one chain is that chain's own business, and was
-//! held there — but a drop lands on the *destination*, and the destination is a
+//! held there, but a drop lands on the *destination*, and the destination is a
 //! different component: another strip, another mixer, an effects window docked
 //! beside it. Nothing it holds says what is being dropped on it, so it refused
 //! the drop and the gesture did nothing.
@@ -9,7 +9,7 @@
 //! So the carry lives above all of them, at the root, and every surface with a
 //! chain reads the same one. That is also what decides the reach of the
 //! gesture: it is not "across strips" so much as *anywhere a chain is drawn*,
-//! and it costs nothing extra to be — a drag that works between two strips and
+//! and it costs nothing extra to be: a drag that works between two strips and
 //! silently fails between two windows would be the harder thing to explain.
 //!
 //! Only what is being carried lives here, never what it is *over*: that changes
@@ -117,7 +117,7 @@ impl Carry {
     }
 
     /// Put it down, dropped or abandoned. Called from `dragend`, which fires
-    /// either way — a drag released over nothing still has to clear the rails
+    /// either way: a drag released over nothing still has to clear the rails
     /// it opened.
     pub(crate) fn put_down(&self) {
         self.set.emit(None);

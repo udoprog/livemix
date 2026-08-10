@@ -93,7 +93,7 @@
     transition: opacity 100ms ease;
 }
 
-// Revealed by a *mode* — add mode, or a drag in progress — and never by a
+// Revealed by a *mode* (add mode, or a drag in progress) and never by a
 // hover. A rail that opens under the pointer moves the very slots being aimed
 // at, and what a chain is read for is its order.
 //
@@ -124,7 +124,7 @@
 
 // The one being aimed at: hovered in add mode, carrying the open menu, or under
 // a drag. `.picking` is what keeps it marked once the pointer has left the
-// chain to reach that menu — otherwise the question is on screen with nothing
+// chain to reach that menu; otherwise the question is on screen with nothing
 // left saying what it is about.
 .plugin-chains.adding .plugin-drop-zone:hover,
 .plugin-chains.adding .plugin-drop-zone.picking,
@@ -306,7 +306,7 @@
     gap: $padding-sm;
 }
 
-// Both of these are `.btn`s, and `.btn` is emitted after every module — so a
+// Both of these are `.btn`s, and `.btn` is emitted after every module, so a
 // bare `.plugin-add` ties with it on specificity and loses. Everything here that
 // a button already has an opinion about has to be said as `.btn.plugin-add` or
 // it is not said at all: this block used to set a height, a padding and an
@@ -318,8 +318,8 @@
     font-size: 0.75em;
 
     // No height of its own: a button in a menu is a button, and the one it used
-    // to ask for was a tenth of a rem shorter than every other control on screen
-    // — which `.btn` overrode anyway, so it was never even that.
+    // to ask for was a tenth of a rem shorter than every other control on
+    // screen, which `.btn` overrode anyway, so it was never even that.
     .icon {
         flex: 0 0 auto;
         height: 50%;
@@ -418,7 +418,7 @@
 
 // Which of the plugin's outputs the rest of the strip reads. Drawn like the key
 // beside it and above the parameters, because the two are the same kind of fact
-// — where the signal comes from, where it goes on to — and neither is a number
+// (where the signal comes from, where it goes on to) and neither is a number
 // in a range.
 .plugin-output {
     display: flex;
@@ -602,8 +602,8 @@
     //
     // A border is right here and nowhere else in the application: a circle has no
     // corners for one to mitre at, and this one is the handle's own outline
-    // rather than a state laid on top of it — which is what `.selected` below is,
-    // and why that one is a shadow.
+    // rather than a state laid on top of it, which is what `.selected` below
+    // is, and why that one is a shadow.
     &.on {
         border: 2px solid rgba($dark-color, 0.55);
         background: $link-color;
@@ -643,7 +643,7 @@
     text-align: center;
 }
 
-// Input level across, output level up, at the same scale on both — which is the
+// Input level across, output level up, at the same scale on both, which is the
 // only reason the plot can be read at a glance: unity is the diagonal, and a
 // ratio is a slope against it. A box of any other shape tilts that diagonal, so
 // the square is held by the element's own aspect rather than left to whatever
@@ -658,8 +658,8 @@
     background: $plot-background-color;
     border-radius: $border-radius;
 
-    // The curve is drawn past the edges on purpose — see
-    // `plugin_curve::bounded` — so the square is what cuts it off. This is the
+    // The curve is drawn past the edges on purpose (see
+    // `plugin_curve::bounded`), so the square is what cuts it off. This is the
     // browser default for an outermost `svg`, restated because the drawing now
     // depends on it rather than merely tolerating it.
     overflow: hidden;
@@ -689,7 +689,7 @@
 }
 
 // What a pass filter has removed. The fill is a gradient named on the element,
-// so nothing here may set `fill` — a CSS declaration would win over the
+// so nothing here may set `fill`: a CSS declaration would win over the
 // attribute and paint the band flat. What it is made of belongs to the stops.
 .plugin-eq-stopband {
     pointer-events: none;
@@ -697,7 +697,7 @@
 
 // The shading's colour. Every stop is this; what varies between them is only
 // opacity, which follows the filter's rolloff and is capped well short of
-// opaque — see `PASS_SHADE_MAX`. The spectrum underneath has to stay readable:
+// opaque; see `PASS_SHADE_MAX`. The spectrum underneath has to stay readable:
 // it is what says whether there is anything down there left to cut.
 .plugin-eq-stopband-fade stop {
     stop-color: $dark-text-color;
@@ -709,7 +709,7 @@
 }
 
 // Three columns: the plot, the gain reduction it is read with, and the levels
-// passing through. No `gap`, because the two gutters are not the same gutter —
+// passing through. No `gap`, because the two gutters are not the same gutter:
 // the reduction is deliberately close enough to the plot to be read as part of
 // it, and the levels are deliberately far enough away to be read as a group of
 // their own. Stretched rather than bottom-aligned so every meter stands the full
@@ -731,8 +731,8 @@
 }
 
 // A meter is either readable or it is nothing, so the row of them holds its
-// width and the plot beside it gives way instead — it is the one thing here that
-// can be read at any size. The floor is what keeps them readable when the plot
+// width and the plot beside it gives way instead; it is the one thing here
+// that can be read at any size. The floor is what keeps them readable when the plot
 // has been squeezed to nothing; above it they simply take the plot's height.
 .transfer-level-group {
     display: grid;
@@ -742,13 +742,13 @@
     gap: $padding-sm;
 }
 
-// Outside the readout row, so it restates that row's type — and it is up
+// Outside the readout row, so it restates that row's type; and it is up
 // against the plot, which is the whole point of it being its own column.
 //
 // Packed to the start rather than centred like the readout groups, because this
 // column is as wide as its widest line and that line is the figure, not the bar.
 // Centred, every character the reading gains pushes the bar half of itself
-// further from the curve it is read against — which is how the unit came to be
+// further from the curve it is read against, which is how the unit came to be
 // dropped from it. Aligning to the start puts the whole of that width on the
 // far side instead, so the bar stays where it is and the plot gives up the room.
 .transfer-gain {
@@ -759,7 +759,7 @@
 }
 
 // Wide enough to be read from where a mixer is actually sat, which the 4px the
-// channel meters use is not — those are read as a wall, this one is read on its
+// channel meters use is not: those are read as a wall, this one is read on its
 // own.
 .transfer-level-prominent {
     width: 0.85rem;
@@ -777,7 +777,7 @@
 
 // The reduction now states its unit like every other reading, so it reserves
 // the same room as they do: one reservation for one string, and a column that
-// cannot change width as the reading swings between `0.0 dB` and `-12.3 dB` —
+// cannot change width as the reading swings between `0.0 dB` and `-12.3 dB`,
 // which would be the plot beside it resizing while the music plays.
 //
 // Ranged from the start, unlike the levels, because this column is packed to the
@@ -811,7 +811,7 @@
     }
 
     // Too narrow for the plot to keep a column to itself, so it takes the whole
-    // width and the meters fall in underneath it — still in the same order, and
+    // width and the meters fall in underneath it, still in the same order, and
     // still with the reduction leading them.
     .transfer {
         grid-template-columns: auto minmax(0, 1fr);
@@ -830,7 +830,7 @@
 }
 
 // A drop that would *copy* rather than move. The gap is already saying where,
-// and the cursor is already saying which — this says it a third time, where the
+// and the cursor is already saying which; this says it a third time, where the
 // eye actually is. Neutral rather than a third colour of its own: which side of
 // the fader a gap is stays the thing its tint means.
 .plugin-chains.dragging .plugin-drop-zone.target.copying {

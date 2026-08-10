@@ -117,7 +117,7 @@ impl SampleSource {
     /// The metering target this source reads, if any.
     ///
     /// `None` is a channel with nothing passing through it, which is what
-    /// decides whether a band gets a meter at all — see [`Channel`].
+    /// decides whether a band gets a meter at all; see [`Channel`].
     ///
     /// [`Channel`]: crate::components::Channel
     #[inline]

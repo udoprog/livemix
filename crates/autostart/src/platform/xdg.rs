@@ -1,7 +1,7 @@
 //! The XDG backend: a desktop entry in `$XDG_CONFIG_HOME/autostart`.
 //!
-//! Every desktop worth the name reads this directory — KDE's Autostart page,
-//! GNOME through gnome-session, XFCE's Session and Startup — so an entry written
+//! Every desktop worth the name reads this directory (KDE's Autostart page,
+//! GNOME through gnome-session, XFCE's Session and Startup), so an entry written
 //! here is one the user can also see and untick where they would expect to. That
 //! is the deciding property: a mechanism livemix can *read* is the only kind
 //! that can answer [`status`].

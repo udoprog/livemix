@@ -2,7 +2,7 @@
 //!
 //! A session is a saved *view*: which windows are open, which strips are on
 //! show. Everything it holds is announced behind the join, which means a setting
-//! the new session never stored is announced by nothing at all — so joining is
+//! the new session never stored is announced by nothing at all, so joining is
 //! what has to put the surface back to what livemix ships, and whatever the new
 //! session does have lands on top of that a moment later.
 //!
@@ -32,7 +32,7 @@ const SESSION_WINDOW: &str = "[data-window='session']";
 /// The one mixer a session that has never been arranged comes up with.
 ///
 /// Named by prefix rather than in full: a mixer's identifier is drawn rather
-/// than counted, so what a window is showing is not something a test can spell —
+/// than counted, so what a window is showing is not something a test can spell,
 /// and what is being asserted is that a mixer is up, not which one.
 const MIX_WINDOW: &str = "[data-window^='mix:']";
 
@@ -92,7 +92,7 @@ async fn joining_a_session_puts_the_surface_back() -> Result<()> {
 }
 
 /// Livemix names a session, so the browser that asks for one has nothing to put
-/// in its model until it is told — which is the one case a report of a change
+/// in its model until it is told, which is the one case a report of a change
 /// comes back to whoever caused it (`SharedState::notify_created`).
 ///
 /// Sessions were the one creation still reported attributed, so the requester
@@ -120,7 +120,7 @@ async fn a_new_session_can_be_named_by_whoever_made_it() -> Result<()> {
         );
 
         // Renaming is an ordinary edit, so its report *is* attributed and is
-        // dropped here — the name reaching every other browser and not this one
+        // dropped here: the name reaching every other browser and not this one
         // is the whole of the third bug in "Changing something from the
         // browser". The picker is where it shows, being drawn from the model
         // rather than from the field it was typed into.
@@ -142,7 +142,7 @@ async fn a_new_session_can_be_named_by_whoever_made_it() -> Result<()> {
 /// leaves the surface exactly as it is.
 ///
 /// Two rules hold that up and this asks for both together, because losing
-/// either one alone is not what the surface does about it — it simply comes
+/// either one alone is not what the surface does about it: it simply comes
 /// back to what livemix ships, with whatever was being worked on gone.
 /// `Msg::JoinSession` does not ask for a join it is already in, and
 /// `SessionJoined` treats one that does not move the session as a
@@ -150,7 +150,7 @@ async fn a_new_session_can_be_named_by_whoever_made_it() -> Result<()> {
 /// reconnect land on: a join is what makes the surface appear at all, it is
 /// answered some way behind the first render, and throwing the view away there
 /// threw away whatever had been done in between. It did, and the mixer's own
-/// suite is what found it — pressing the pencil the instant the surface was up
+/// suite is what found it: pressing the pencil the instant the surface was up
 /// unpressed it a moment later, in a different subset of tests every run.
 ///
 /// The port is what makes the last look here worth taking. It is named by the
@@ -182,7 +182,7 @@ async fn rejoining_the_session_already_joined_leaves_the_surface_alone() -> Resu
             .wait_count("strip[data-target-type='port']", 1)
             .await?;
 
-        // The port is here, so the join is too — and the surface is still
+        // The port is here, so the join is too, and the surface is still
         // unlocked.
         driver.wait_count(EDIT_BAR, 1).await?;
         driver.wait_count(ADD_INPUT, 1).await?;
@@ -195,7 +195,7 @@ async fn rejoining_the_session_already_joined_leaves_the_surface_alone() -> Resu
 }
 
 /// What one session is showing is stored against that session, so going back to
-/// it puts it back — the other half of `joining_a_session_puts_the_surface_back`,
+/// it puts it back: the other half of `joining_a_session_puts_the_surface_back`,
 /// which only says that the session being *left* goes.
 #[tokio::test]
 #[tracing::instrument]
@@ -226,7 +226,7 @@ async fn a_session_comes_back_to_the_arrangement_it_was_left_in() -> Result<()> 
             .click()
             .await?;
 
-        // Its layout is stored against it, so it comes back with it — and the
+        // Its layout is stored against it, so it comes back with it, and the
         // window that was naming the new session goes, being no part of this
         // one.
         driver.wait_count(SETTINGS_WINDOW, 1).await?;
@@ -263,7 +263,7 @@ async fn a_removed_session_leaves_the_picker_that_removed_it() -> Result<()> {
             .await?;
 
         // Back to the default session, which is where the server puts whoever
-        // was in the one that has gone — and the picker offers it alone.
+        // was in the one that has gone, and the picker offers it alone.
         driver.find_one_by(SESSION_SELECT).await?.click().await?;
         driver.wait_count(SESSION_OPTIONS, 1).await?;
 

@@ -1,7 +1,7 @@
 //! Where a popover is drawn, as opposed to where it is written.
 //!
 //! `position: fixed` escapes an ancestor's *overflow*, but not its **stacking
-//! context** — and a floating window is one, having both a position and a
+//! context**, and a floating window is one, having both a position and a
 //! `z-index`. A menu opened from inside a window was therefore painted within
 //! that window, so any other window in front of it covered the menu too, however
 //! high the menu's own `z-index` was.

@@ -13,7 +13,7 @@
 //!   swept tone glides instead of clicking on every step of the control.
 //! - Saw and square are band-limited with PolyBLEP. A naive square at 1 kHz is
 //!   mostly aliasing above 10 kHz, which would make the generator useless for
-//!   the one thing it exists for — looking at a system and believing what comes
+//!   the one thing it exists for: looking at a system and believing what comes
 //!   back. Triangle is left naive deliberately: its harmonics fall away as
 //!   1/n², so what it folds back is already below the noise floor of anything
 //!   being measured with it.
@@ -31,7 +31,7 @@ use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 /// white noise driving it.
 ///
 /// Measured rather than guessed: the filter has a power gain of 3.041 against
-/// uniform white, so this is its reciprocal. Getting it wrong is not subtle —
+/// uniform white, so this is its reciprocal. Getting it wrong is not subtle:
 /// the widely copied value of `0.11` puts pink about 9 dB under white, and then
 /// switching between the two sources moves the level while the control that is
 /// supposed to say how loud the signal is stays where it was.

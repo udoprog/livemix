@@ -5,7 +5,7 @@
 //! alternative was a dependency to make one call.
 //!
 //! What it is *for* is the settings page. livemix binds to `localhost` unless it
-//! is told otherwise, and being told otherwise means naming an interface — which
+//! is told otherwise, and being told otherwise means naming an interface, which
 //! nobody should have to do from memory, or by running `ip addr` beside the
 //! window that is asking. So the choices are offered, and the machine is the one
 //! that knows them.
@@ -20,7 +20,7 @@ use std::vec::Vec;
 /// One address on one interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interface {
-    /// What the system calls the interface — `lo`, `wlan0`, `enp3s0`.
+    /// What the system calls the interface: `lo`, `wlan0`, `enp3s0`.
     pub name: String,
     /// The address itself.
     pub address: IpAddr,
@@ -31,7 +31,7 @@ pub struct Interface {
 /// Answers an empty list rather than an error when it cannot ask. There is
 /// nothing a caller could do with the failure: this is a list of suggestions,
 /// and a settings page that offered none because the kernel was busy would be
-/// indistinguishable from a machine with no network — which is a state it has to
+/// indistinguishable from a machine with no network, which is a state it has to
 /// be able to draw anyway.
 ///
 /// Two things are deliberately left out.
@@ -39,7 +39,7 @@ pub struct Interface {
 /// * Interfaces that are down, because an address that cannot be bound is not a
 ///   choice.
 /// * IPv6 link-local addresses, because they only mean anything alongside the
-///   interface they were found on — `fe80::1` is a different host on every
+///   interface they were found on: `fe80::1` is a different host on every
 ///   link, and livemix would be storing an address that means one thing here
 ///   and another after a reboot.
 ///
@@ -93,8 +93,8 @@ pub fn interfaces() -> Vec<Interface> {
 /// The address a `sockaddr` carries, if it is one of the two families that can
 /// be listened on.
 ///
-/// `getifaddrs` also reports link-layer addresses — the interface's hardware
-/// address, under `AF_PACKET` — which share this list and are not addresses
+/// `getifaddrs` also reports link-layer addresses (the interface's hardware
+/// address, under `AF_PACKET`), which share this list and are not addresses
 /// anything binds to.
 ///
 /// # Safety

@@ -4,7 +4,7 @@
 
 // What stands in the workspace's place until the server has finished stating
 // both the machine and the session. It takes the same grid area the row does, so
-// the status bar above it does not move when the surface arrives — a shell that
+// the status bar above it does not move when the surface arrives; a shell that
 // grew a workspace under it would put the whole surface up with a jump.
 .workspace-loading {
     grid-area: workspace;
@@ -31,8 +31,8 @@
 // to nothing when empty. There are three; the two sides are each given a share
 // of the viewport and the centre takes what they leave over.
 //
-// A dock spaces the panels it holds and nothing else. What is around it — the
-// seam it shares with the next dock, and the frame around all three — is the
+// A dock spaces the panels it holds and nothing else. What is around it (the
+// seam it shares with the next dock, and the frame around all three) is the
 // workspace row's, which is the only way one gap is one gap: a dock that padded
 // itself would meet the dock beside it and make the seam twice the gap.
 .window-dock {
@@ -71,10 +71,10 @@
         }
     }
 
-    // A box fills the room its side gives it. The share is set inline, per box —
-    // equal until a divider between two of them is dragged — and a basis of zero
-    // rather than of content is what says the room is the dock's to divide and
-    // not the window's to claim.
+    // A box fills the room its side gives it. The share is set inline, per box
+    // (equal until a divider between two of them is dragged), and a basis of
+    // zero rather than of content is what says the room is the dock's to divide
+    // and not the window's to claim.
     > .window {
         flex: 1 1 0;
         min-height: 0;
@@ -89,7 +89,7 @@
     //
     // The outline and nothing else. A dock holding panels is already exactly as
     // wide as the drop would land in, and a minimum size imposed on it here
-    // would widen a narrow one the moment it was aimed at — moving the whole row
+    // would widen a narrow one the moment it was aimed at, moving the whole row
     // sideways under a drag, which is the one thing a preview must not do. What
     // needs a size of its own is the empty dock below, which has nothing in it
     // to be the size of.
@@ -127,7 +127,7 @@
     //
     // **It takes no room of its own.** A slot that stood the height of a panel
     // pushed every box below it down as the pointer crossed each seam, which
-    // moves the boxes the drop is measured against — the target under the
+    // moves the boxes the drop is measured against: the target under the
     // pointer then changes because of the preview drawn for it, and the column
     // shudders between two arrangements at the boundary. So it lays a mark over
     // the gap the boxes already have between them, the same way
@@ -159,7 +159,7 @@
 
         // At either end of the column there is a gap on one side of the mark and
         // the dock's own edge on the other, and a dock clips what reaches past
-        // it — so a mark centred on the edge is half drawn at best and, at the
+        // it, so a mark centred on the edge is half drawn at best and, at the
         // foot of a column whose boxes fill it, not drawn at all. It takes the
         // gap that is there instead, and lies across the near edge of the box it
         // would land beside.
@@ -189,9 +189,9 @@
 
 // A box: the tab strip naming what is taking turns in it, and the panel showing
 // whichever of them is in front. **Everything about where the box is lives
-// here** — fixed while floating, a share of a column while docked, over the
-// whole workspace while maximized — which is what lets the strip sit outside the
-// panel's frame and still be carried by whatever moves the box.
+// here** (fixed while floating, a share of a column while docked, over the
+// whole workspace while maximized), which is what lets the strip sit outside
+// the panel's frame and still be carried by whatever moves the box.
 .window {
     position: relative;
     display: flex;
@@ -269,7 +269,7 @@
 }
 
 // What a drag is carrying, hung off the pointer. Only ever drawn for a box that
-// is staying where it is — a floating window is itself what follows the pointer.
+// is staying where it is; a floating window is itself what follows the pointer.
 .window-ghost {
     position: fixed;
     z-index: 1100;
@@ -300,13 +300,13 @@
 // Drawn *between* them rather than along the bottom of each, because what it
 // moves is the seam the two of them share: a handle belonging to one would be
 // two handles over one boundary, disagreeing about which way is bigger. The
-// same reasoning — and the same drawing — as the seam between two docks; that
+// same reasoning, and the same drawing, as the seam between two docks; that
 // one runs down a gap and this one runs across it.
 .window-stack-seam {
     // No height of its own: the dock already puts a gap between what it holds,
     // and a handle that added one would make the seam between two boxes twice
     // the seam between a box and the edge. It lays itself *over* that gap
-    // instead — which is also what makes grabbing it grabbing the space between
+    // instead, which is also what makes grabbing it grabbing the space between
     // the panels rather than a strip of one of them.
     flex: 0 0 0;
     position: relative;

@@ -3,7 +3,7 @@
 //! Adding an effect used to be a row of every kind there is, drawn beside a
 //! chain whether or not anything was being added: a permanent list of what is
 //! *not* on the strip, sitting next to the one list that says what is. The
-//! kinds are behind a press now — and the press is made in the gap the effect
+//! kinds are behind a press now, and the press is made in the gap the effect
 //! will land in, so where it goes and what it is are the one gesture rather
 //! than an add followed by a drag to put it right.
 //!
@@ -36,7 +36,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The element the menu is placed against — the gap being added into, or
+    /// The element the menu is placed against: the gap being added into, or
     /// the button that opened it.
     pub(crate) anchor: NodeRef,
     pub(crate) l10n: L10n,

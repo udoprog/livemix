@@ -16,7 +16,7 @@
 //! there and no change anywhere else.
 //!
 //! What the icon *looks like* is deliberately not decided here. A caller hands
-//! in a finished picture — [`Pixmap::from_png`] decodes one, and
+//! in a finished picture: [`Pixmap::from_png`] decodes one, and
 //! [`Systray::with_icons`] takes a set per [`Level`]. livemix draws its own with
 //! `cargo run -p tools -- icons`, which renders the same faders to the
 //! frontend's favicon in the same pass; an arrangement that only works because
@@ -79,7 +79,7 @@ pub enum Shutdown {
     Quit,
     /// Stop the mixer and start it again, reloading the executable.
     ///
-    /// What "again" means is the caller's to decide — this crate knows only that
+    /// What "again" means is the caller's to decide; this crate knows only that
     /// it was asked.
     Restart,
 }

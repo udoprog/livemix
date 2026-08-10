@@ -4,7 +4,7 @@
 //! The two sides of the same routing, and deliberately not the same shape.
 //!
 //! A **key** answers where one detector listens. A plugin has exactly one, so a
-//! column there is **one-hot** — ticking a cell moves the link rather than adding
+//! column there is **one-hot**: ticking a cell moves the link rather than adding
 //! one, and ticking the one that is already on breaks it. Radios rather than
 //! checkboxes, because that is what the model allows and a grid that offered
 //! otherwise would be lying about it.
@@ -12,13 +12,13 @@
 //! A **tap** answers where one of a plugin's outputs is delivered. An output is a
 //! source like any other source in this mixer, so it may feed as many
 //! destinations as it is pointed at: free toggles, exactly as a routing matrix
-//! has. The contrast is the point — the two grids sit one above the other, and a
+//! has. The contrast is the point: the two grids sit one above the other, and a
 //! reader who notices that one takes ticks and the other moves them has read the
 //! model correctly.
 //!
 //! Both grids are read the same way round, sources down the side and
-//! destinations along the top. What a link *is* beyond its two ends — the point
-//! on the source a key is tapped at, the channels either folds — does not fit in
+//! destinations along the top. What a link *is* beyond its two ends (the point
+//! on the source a key is tapped at, the channels either folds) does not fit in
 //! a cell, so it is edited beneath the grids for whichever plugin is being looked
 //! at. One aim covers both, because they are two facts about one plugin and a
 //! window that made you select it twice would be asking the same question twice.
@@ -71,8 +71,8 @@ pub(crate) struct Props {
     pub(crate) ready: bool,
     /// The plugin this window opens onto: whatever it was last left looking at.
     ///
-    /// A starting point rather than a controlled value — which plugin is being
-    /// looked at is the window's own business while it is up — but every change
+    /// A starting point rather than a controlled value (which plugin is being
+    /// looked at is the window's own business while it is up), but every change
     /// is reported through `onselect`, so what the window decides is what comes
     /// back the next time it opens. The same arrangement an effects window uses
     /// for the slot it is editing.
@@ -481,7 +481,7 @@ impl Sidechains {
                         // What the grid is about, said the way every matrix
                         // corner says it. "In" rather than "Key": what is being
                         // wired is the plugins' input side, and a plugin may
-                        // have more than one input — the detector is the only
+                        // have more than one input: the detector is the only
                         // one anything can be routed to today, which is a fact
                         // about the plugins and not about the grid.
                         <section class="matrix-cell matrix-corner">
@@ -498,7 +498,7 @@ impl Sidechains {
     /// The tap grid: which plugin output is delivered to which output port.
     ///
     /// Rows are plugin outputs rather than plugins, because an output is what a
-    /// tap names — a reverb's dry and its wet go to different places, which is
+    /// tap names: a reverb's dry and its wet go to different places, which is
     /// the whole reason for having both.
     fn taps(&self, ctx: &Context<Self>, instances: &[Instance]) -> Html {
         let ports = self.global.ports().borrow();
@@ -536,7 +536,7 @@ impl Sidechains {
                     // beneath it, and laid flat it widens the column until the
                     // grid is read by counting rather than by looking.
                     //
-                    // The name is a `.name`, which is what actually turns — the
+                    // The name is a `.name`, which is what actually turns: the
                     // band around it stays the ordinary way up so that anything
                     // ruled along it is still ruled along it. A bare label here
                     // is a head that is the right shape and the wrong way round.
@@ -647,9 +647,9 @@ impl Sidechains {
         let key = self.key_detail(ctx, d);
         let taps = self.tap_details(ctx, d);
 
-        // Selected but wired nowhere is a real state — a plugin is selected the
+        // Selected but wired nowhere is a real state (a plugin is selected the
         // moment a cell of its column is pressed, including the press that broke
-        // its last link — and two empty headings say less than the hint does.
+        // its last link), and two empty headings say less than the hint does.
         if key.is_none() && taps.is_empty() {
             return hint();
         }
@@ -720,8 +720,8 @@ impl Sidechains {
                 .unwrap_or_else(|| index.to_string())
         };
 
-        // Both axes are the source's own channels — a detector reads a level, so
-        // there is no second layout to fold onto — which is why one labeller
+        // Both axes are the source's own channels (a detector reads a level, so
+        // there is no second layout to fold onto), which is why one labeller
         // names both.
         let channels = self.channel_grid(width, width, map, label, label, |next| {
             ctx.link()
@@ -847,7 +847,7 @@ impl Sidechains {
     /// or a plugin's against a port's.
     ///
     /// Both axes are named. It is a matrix like the two above it and is read the
-    /// same way — find the cell where two names meet — and it had labels down
+    /// same way (find the cell where two names meet), and it had labels down
     /// one side only, which left the ticks in it standing over columns that said
     /// nothing about which channel they were. The heads are turned like every
     /// other column head here, so a channel name lengthens the head instead of

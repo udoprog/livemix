@@ -54,7 +54,7 @@ const GLIDE_MS: f32 = 30.0;
 /// The most of the distance still to go that any one block may cover.
 ///
 /// A block is however long the graph's quantum is, so a plain time constant at
-/// a large one would be a single step — the very thing being smoothed away.
+/// a large one would be a single step: the very thing being smoothed away.
 /// Capping it spends settling time, which nobody can hear, on keeping every
 /// block's movement small, which everybody can.
 const MAX_GLIDE_ALPHA: f32 = 0.25;
@@ -85,7 +85,7 @@ pub(crate) fn approach(value: &mut f32, target: f32, alpha: f32) {
 /// and is interpolated; a parameter that changes *where* a delay line reads
 /// cannot be interpolated at all and is crossfaded by the line itself (see
 /// [`delay_line::Delay::retarget`]). Setting either one outright, between one
-/// block and the next, is a step discontinuity in the signal — which is a click
+/// block and the next, is a step discontinuity in the signal, which is a click
 /// at best, and inside a feedback network is a click that is then recirculated.
 pub(crate) trait Glide {
     /// Move every field an `alpha` share of the way toward `target`.
@@ -317,8 +317,8 @@ impl<'a> Aux<'a> {
 /// Output `0` is the main audio, and a plugin renders that into [`Blocks`] in
 /// place whatever else it is asked for: it is the thing being processed rather
 /// than something additionally produced. An entry here for output `0` is a
-/// *direct out* — a second copy of the same signal for something else to carry
-/// away — and it is filled by [`chain::Chain::process`] rather than by the plugin, which
+/// *direct out* (a second copy of the same signal for something else to carry
+/// away), and it is filled by [`chain::Chain::process`] rather than by the plugin, which
 /// has already produced that signal by the time anything can ask for a copy of
 /// it. No plugin writes it twice.
 ///
@@ -360,7 +360,7 @@ impl<'a> Outs<'a> {
     }
 
     /// What was rendered into one of the plugin's outputs, for the chain to read
-    /// back — the one thing the plugin itself never does.
+    /// back: the one thing the plugin itself never does.
     #[inline]
     pub(crate) fn get(&self, output: usize) -> Option<&Blocks<'a>> {
         self.outputs.get(output)?.as_ref()
@@ -389,7 +389,7 @@ impl Levels {
     /// peak leaving it, both in dBFS.
     ///
     /// This is what the `in` and `out` meters read, so it is the signal on the
-    /// way past — never the detector, however the detector is fed.
+    /// way past, never the detector, however the detector is fed.
     #[inline]
     pub(crate) fn set(&mut self, input_db: f32, output_db: f32) {
         self.audio = Some((input_db, output_db));

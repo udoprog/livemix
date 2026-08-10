@@ -2,14 +2,14 @@
 //!
 //! Pressing the launcher, running the binary again, or hitting whatever key the
 //! desktop has been told to bind should all end the same way: the mixer that is
-//! already running shows itself. Not a second mixer — a second one cannot have
+//! already running shows itself. Not a second mixer: a second one cannot have
 //! the audio graph's ports, cannot have the port the first one bound, and would
 //! disagree with it about every setting the moment either was touched.
 //!
 //! So a launch [`acquire`]s the session's name for livemix before it does
 //! anything else. Getting it makes this process the mixer; finding it taken
 //! means one is already running, and the only useful thing left to do is ask it
-//! to show itself and go away — which is what [`Claim::Secondary`] says.
+//! to show itself and go away, which is what [`Claim::Secondary`] says.
 //!
 //! # Activation, not just exclusion
 //!
@@ -31,8 +31,8 @@
 //! # Structure
 //!
 //! [`platform`] holds one backend per target and documents what a backend owes
-//! the rest of the crate. What being asked to show yourself *means* — opening
-//! the web UI — is decided here, so a new platform is a new module there and no
+//! the rest of the crate. What being asked to show yourself *means* (opening
+//! the web UI) is decided here, so a new platform is a new module there and no
 //! change anywhere else.
 //!
 //! # Example
@@ -71,7 +71,7 @@ pub enum Claim {
     /// This process is the mixer.
     ///
     /// Either because it claimed the name, or because there was nothing here to
-    /// claim it with — a machine with no session bus has no second instance to
+    /// claim it with: a machine with no session bus has no second instance to
     /// be told apart from, so the honest answer is the one that lets the mixer
     /// run.
     Primary(Primary),
@@ -113,7 +113,7 @@ impl Primary {
 
 /// Ask to be the only livemix in this desktop session.
 ///
-/// `id` is the application's reverse-DNS identifier — the desktop entry's file
+/// `id` is the application's reverse-DNS identifier: the desktop entry's file
 /// name without `.desktop`, which is what the Desktop Entry specification says a
 /// D-Bus activated application is called. Everything derived from it, including
 /// the object path, is the backend's to work out, so the one name is the only
@@ -155,8 +155,8 @@ pub enum Reload {
 /// did not exist, so without this livemix is installed, correct, and refused by
 /// the desktop until the next login.
 ///
-/// Cheap and safe to call whether or not anything changed — it re-reads
-/// configuration and nothing else — so it is called by both `--install` and
+/// Cheap and safe to call whether or not anything changed (it re-reads
+/// configuration and nothing else), so it is called by both `--install` and
 /// `--uninstall`, the second so the bus stops offering to start a binary that
 /// has been taken away.
 pub async fn reload_services() -> Reload {

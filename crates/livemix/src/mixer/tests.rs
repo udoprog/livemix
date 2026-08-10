@@ -262,8 +262,8 @@ fn trim_is_applied_ahead_of_every_route() {
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
 }
 
-/// A flipped channel comes out negated, and it is flipped where the trim is —
-/// ahead of the fader — so even a pre-fader route carries it. That is the whole
+/// A flipped channel comes out negated, and it is flipped where the trim is
+/// (ahead of the fader), so even a pre-fader route carries it. That is the whole
 /// point: what a flip corrects is how this port sums with another one, and a
 /// route reading the signal from ahead of the flip is reading the problem.
 #[test]
@@ -308,7 +308,7 @@ fn polarity_is_per_channel() {
 }
 
 /// The flip ramps rather than stepping. Installing a sign outright is a
-/// full-scale discontinuity — the loudest splice there is — so it passes through
+/// full-scale discontinuity, the loudest splice there is, so it passes through
 /// zero instead, and the first block after the press is somewhere on the way.
 #[test]
 fn a_flip_ramps_through_zero_rather_than_stepping() {
@@ -834,7 +834,7 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // The mix is untouched — the soloed input is still feeding the bus — and
+    // The mix is untouched (the soloed input is still feeding the bus), and
     // the monitor has stopped carrying it and carries the cue instead.
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &a[..]);
@@ -938,7 +938,7 @@ fn releasing_the_last_solo_gives_the_monitor_its_mix_back() {
     assert_eq!(rig.published(0, 0), &vec![0.125f32; 64][..]);
 
     // With the solo released the fader is what is being heard, so moving it
-    // moves the output — which it would not if the cue were still in circuit.
+    // moves the output, which it would not if the cue were still in circuit.
     rig.set_gain(Target::Input(0), 1.0);
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
@@ -1136,7 +1136,7 @@ fn a_mono_solo_reaches_both_sides_of_a_stereo_monitor() {
 }
 
 /// A compressor keyed off another port ducks on that port's signal rather
-/// than its own — the whole point of a sidechain, and the thing the audio path
+/// than its own: the whole point of a sidechain, and the thing the audio path
 /// has been able to do since it was written without any way to ask for it.
 #[test]
 fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
@@ -1230,7 +1230,7 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
 ///
 /// The bug this pins is the quiet one: if an unresolvable link fell back to
 /// internal detection, a compressor keyed off a microphone that is not running
-/// would duck on the programme it is sitting on — behaving exactly as though the
+/// would duck on the programme it is sitting on, behaving exactly as though the
 /// routing had never been made, and saying nothing about it.
 #[test]
 fn a_key_from_a_port_that_never_runs_is_silence() {
@@ -1321,7 +1321,7 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
 /// not.
 ///
 /// This is the bug the per-view tap exists for. Mute rides in the fader, so a
-/// tap ahead of it is untouched by one — exactly as a pre-fader insert is. The
+/// tap ahead of it is untouched by one, exactly as a pre-fader insert is. The
 /// analyzer behind an equalizer reads where the *equalizer* sits, so muting the
 /// strip must not blank the picture the band is being dragged over, while the
 /// strip's own analyzer, which reads where its meter does, follows the fader
@@ -1389,8 +1389,8 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
 /// Those two halves are the whole of what a cue is for. Muting a channel and
 /// then soloing it to hear what is on it is the ordinary way to identify one,
 /// so a cue that followed the mute would be silent exactly when it was reached
-/// for — while the mix must go on hearing nothing, because the channel really is
-/// muted.
+/// for; meanwhile the mix must go on hearing nothing, because the channel
+/// really is muted.
 ///
 /// Tapped after the fader, which is the point a mute would otherwise reach. A
 /// pre-fader cue never followed one, because mute rides in the fader it sits
@@ -1513,7 +1513,7 @@ fn in_place_silences_what_was_not_soloed() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // Only the soloed one survives — and it is still audible, which is the half
+    // Only the soloed one survives, and it is still audible, which is the half
     // of this a dim folded into every stage would have got wrong: the bus and
     // the output carrying it were not soloed either.
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
@@ -1640,7 +1640,7 @@ fn the_cue_level_trims_what_a_monitor_hears() {
 }
 
 /// A dim above silence leaves the monitor's own mix under the cue rather than
-/// replacing it outright — the other way a console offers to listen.
+/// replacing it outright, the other way a console offers to listen.
 #[test]
 fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
     let mut rig = Rig::builder()
@@ -1801,7 +1801,7 @@ fn plugin_settings(
 /// than approximately: a reverb's dry output is the signal precisely as it
 /// arrived, so a tap of it into an idle output port is the input block and
 /// nothing else. That also pins the two things a tap deliberately does *not*
-/// pick up on the way — the host strip's fader is downstream of where the tap
+/// pick up on the way: the host strip's fader is downstream of where the tap
 /// leaves, and nothing else is mixed into the destination.
 #[test]
 fn a_tapped_plugin_output_reaches_the_port_it_names() {

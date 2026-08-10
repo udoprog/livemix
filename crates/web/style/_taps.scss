@@ -1,7 +1,7 @@
 // Where a meter and the analyzer beside it read a strip: one glyph per point,
 // drawn as livemix's own signal flow rather than borrowed from a general icon
 // set. A fader, a star for the effects on that side, and a caret marking the
-// point — see `crates/web/taps`.
+// point; see `crates/web/taps`.
 //
 // Mechanically an `.icon`, and deliberately a class of its own rather than four
 // more names in the icon set: these are the only glyphs in the application that

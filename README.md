@@ -17,7 +17,7 @@ trunk serve
 ```
 
 Then open the URL Trunk prints. The dev build does not embed the frontend, so no
-`trunk build` is needed first — edit and reload.
+`trunk build` is needed first; edit and reload.
 
 Only one livemix runs per desktop session: a second `cargo run` hands over to the
 first and opens its UI instead of starting beside it. Pass `--no-single-instance`
@@ -36,7 +36,7 @@ cargo build -p livemix --release --features bundle
 ```
 
 The resulting binary serves both the UI and `/ws` on the bind address, which
-defaults to `localhost` on a port the system picks — the address it settled on is
+defaults to `localhost` on a port the system picks; the address it settled on is
 in the first line it logs. `livemix --install` puts it in the desktop's menu and
 registers it for D-Bus activation, after which the launcher, the tray icon and
 running `livemix` again all open the UI without anybody having to know the port.

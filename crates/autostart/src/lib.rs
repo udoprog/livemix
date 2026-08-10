@@ -1,7 +1,7 @@
 //! Installing livemix so that it starts with the desktop session.
 //!
 //! Autostart is the one setting livemix offers which it does not own. It is a
-//! desktop entry, a launch agent, a registry value — something outside the
+//! desktop entry, a launch agent, a registry value: something outside the
 //! process that anything else may change, and that outlives the process which
 //! wrote it. Nothing here is therefore cached or stored: [`Autostart::status`]
 //! asks the platform every time, so that a user who turns livemix off in their
@@ -92,7 +92,7 @@ impl Autostart {
     ///
     /// A function rather than a name, and it may answer `None`. Whether an icon
     /// is installed is a fact about the file system, and this crate holds no
-    /// such facts — every question it is asked goes to the platform at the time
+    /// such facts: every question it is asked goes to the platform at the time
     /// it is asked, and this is one of them. Resolved once at construction
     /// instead, an entry written later would name an icon that had since been
     /// removed, or miss one installed since.
@@ -108,7 +108,7 @@ impl Autostart {
     /// The arguments to relaunch livemix with.
     ///
     /// Worth passing whatever was given on the command line that changes where
-    /// livemix lives — the address it binds and the database it opens — since an
+    /// livemix lives (the address it binds and the database it opens), since an
     /// entry installed without them starts a *different* mixer at login than the
     /// one the user was looking at when they asked for it.
     pub fn with_args<I>(mut self, args: I) -> Self

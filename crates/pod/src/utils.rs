@@ -48,7 +48,7 @@ impl WordBytes {
 pub(crate) fn array_remaining(size: usize, child_size: usize) -> Result<usize, Error> {
     // The zero test comes *first*, and that is the whole point of the order: a
     // child size is read off the wire, `size % 0` panics, and the guard used to
-    // sit after the very expression it was guarding — so a malformed array
+    // sit after the very expression it was guarding, so a malformed array
     // header announcing a zero-sized child took the process down rather than
     // being refused.
     if child_size == 0 || !size.is_multiple_of(child_size) {

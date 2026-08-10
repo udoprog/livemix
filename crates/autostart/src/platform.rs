@@ -12,7 +12,7 @@
 //! `status` answers both halves of the question separately: whether the platform
 //! has a mechanism at all, and whether livemix is currently installed into it. A
 //! backend which can only *ask* for autostart and never read it back cannot
-//! implement this contract on its own — see `xdg` for why that rules the desktop
+//! implement this contract on its own; see `xdg` for why that rules the desktop
 //! portal out as the sole mechanism.
 //!
 //! Both are `async` because a backend may well have to talk to a session service

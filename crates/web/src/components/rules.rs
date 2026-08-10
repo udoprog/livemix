@@ -1,13 +1,14 @@
 //! The window where a link is written: the rule that says what one channel of
 //! one livemix port connects to, and the ports it currently reaches.
 //!
-//! A link is a rule rather than a pair of names, so it names things that are not
-//! there yet — an interface that is unplugged, a stream that has not started —
-//! and that is exactly what makes it hard to write. Nothing about a rule says
-//! whether it is *right*; only the graph can answer that, and only right now. So
-//! the answer is beside the question: what the rule matches at this moment is
-//! listed under it and re-evaluated on every keystroke, against the same model
-//! and by the same [`Rule::is_match`] the server uses to decide what to connect.
+//! A link is a rule rather than a pair of names, so it names things that are
+//! not there yet (an interface that is unplugged, a stream that has not
+//! started), and that is exactly what makes it hard to write. Nothing about a
+//! rule says whether it is *right*; only the graph can answer that, and only
+//! right now. So the answer is beside the question: what the rule matches at
+//! this moment is listed under it and re-evaluated on every keystroke, against
+//! the same model and by the same [`Rule::is_match`] the server uses to decide
+//! what to connect.
 //!
 //! The text is parsed on each keystroke and *sent* only when it is committed, on
 //! blur or Enter. A rule that does not parse is not a rule, and a half-typed one
@@ -127,7 +128,7 @@ impl Component for Rules {
             Msg::Filter(port) => {
                 // Replaced rather than opened: what a filter names is the
                 // window's identity, so this is the same panel showing less
-                // rather than a second one beside it — the same act as
+                // rather than a second one beside it: the same act as
                 // narrowing a links window to one strip.
                 self.open_windows.retarget(
                     WindowKind::Rules(RulesFilter::port(ctx.props().filter_port)),
@@ -141,7 +142,7 @@ impl Component for Rules {
                 // appending ` and …` to the text: the language is what a tree is
                 // written as, so the tree is what is changed and the field is
                 // told what it now says. Quoting, precedence and the flattening
-                // of a run of `and` all come out of that for nothing — where a
+                // of a run of `and` all come out of that for nothing, where a
                 // string append would have to get each of them right, and would
                 // get `a or b` wrong on the first press.
                 let Some(current) = self.current_rule(id) else {
@@ -205,8 +206,8 @@ impl Component for Rules {
             }
             Msg::Add(port, channel) => {
                 // Matching nothing, so that adding one connects nothing until
-                // it has been written. The alternative — starting from a rule
-                // that matches everything — would patch the whole graph into a
+                // it has been written. The alternative, starting from a rule
+                // that matches everything, would patch the whole graph into a
                 // channel the moment the button was pressed.
                 self.global.add_graph_link(port, channel, Rule::never());
                 true
@@ -308,8 +309,8 @@ impl Rules {
 
         let onfilter = ctx.link().callback(move |()| Msg::Filter(port));
 
-        // The channel is drawn as the strip draws it — its own colours, in the
-        // element the whole application uses for a port — because which strip a
+        // The channel is drawn as the strip draws it (its own colours, in the
+        // element the whole application uses for a port), because which strip a
         // rule is on is the first thing to know about it, and colour is how a
         // strip is picked out everywhere else.
         //
@@ -366,7 +367,7 @@ impl Rules {
         gl: &GraphLink,
         direction: Direction,
     ) -> Html {
-        // The draft while there is one, what the link says otherwise — but
+        // The draft while there is one, what the link says otherwise; but
         // always a value, never an absent one, or a redraw arriving mid-word
         // wipes the field. See `components::config`, where the same holds.
         let stored = gl.rule.to_string();
@@ -476,7 +477,7 @@ impl Rules {
     /// What the rule reaches in the graph as it stands.
     ///
     /// The same question the server asks, asked here against the same model, so
-    /// a rule that lists nothing here is a rule that will connect nothing —
+    /// a rule that lists nothing here is a rule that will connect nothing,
     /// which is the whole reason to show it while it is being written.
     fn matches(
         &self,
@@ -513,7 +514,7 @@ impl Rules {
 
         // The inspector itself, narrowed to what this rule matched. The same
         // component the window is, so a property read here is the property read
-        // there — and handed a callback, which is what puts a button beside
+        // there, and handed a callback, which is what puts a button beside
         // every one of them.
         let inspector = (count > 0).then(|| {
             let on_add = ctx

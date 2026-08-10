@@ -63,7 +63,7 @@ const TARGET_BUS: i64 = 2;
 /// The way in from outside this crate, and deliberately the only one: it opens
 /// the database, answers the rows and closes it again, so it can be asked of a
 /// machine where livemix is not running. What comes back is the rows rather
-/// than the model built from them — see [`Db::session_settings`].
+/// than the model built from them; see [`Db::session_settings`].
 pub async fn session_settings(
     path: &Path,
     session_id: SessionId,
@@ -80,7 +80,7 @@ pub async fn session_settings(
 /// closes it again, and the application opens it properly a moment later.
 ///
 /// That is a second open of the same file at startup, and it is worth it for
-/// what it avoids — the alternative is the application binding its own socket,
+/// what it avoids: the alternative is the application binding its own socket,
 /// which would leave nothing able to name the URL until after `run` had started,
 /// and both the tray icon and the activation service need it before that.
 pub async fn server_config(path: &Path) -> Result<Option<api::ServerConfig>> {
@@ -110,8 +110,8 @@ struct Read {
     select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
     // Everything one session holds, from both of the tables that hold it.
     //
-    // A session's configuration is spread across two on purpose — what a
-    // session *is* is keyed values, what it is *showing* is JSON payloads — and
+    // A session's configuration is spread across two on purpose (what a
+    // session *is* is keyed values, what it is *showing* is JSON payloads), and
     // since the workspace became a row per window and a row per dock there are
     // as many rows as there are things on screen. That is what makes it quick
     // to write and slow to read: answering "what is this session set to" is two
@@ -127,12 +127,12 @@ struct Read {
     // means.
     //
     // That leans on the keys being unique across the two tables, which nothing
-    // enforces — so it is worth saying: a setting added to one half under a key
+    // enforces, so it is worth saying: a setting added to one half under a key
     // the other half already uses comes back here as two rows that cannot be
     // told apart. Pick another name.
     // Nothing is cast on the way out. `sessions_config.value` is `ANY` and the
-    // whole chain carries a dynamic value — `ConfigValue` here, `ANY` in the
-    // column, and the same on the wire — so an integer arrives as an integer
+    // whole chain carries a dynamic value (`ConfigValue` here, `ANY` in the
+    // column, and the same on the wire), so an integer arrives as an integer
     // and whoever reads it converts if it wants to. Flattening it to text would
     // be this query deciding, once, that nothing downstream is allowed to know
     // what a value *is*.
@@ -574,7 +574,7 @@ enum Op {
         key: ConfigKey,
         payload: String,
     },
-    /// A setting that is gone rather than changed — a window nothing can open
+    /// A setting that is gone rather than changed: a window nothing can open
     /// again, whose row would otherwise be read back on the next join.
     RemoveConfig {
         key: ConfigKey,
@@ -822,9 +822,9 @@ impl Db {
     /// Everything one session holds, in key order, each value as the type it is
     /// stored as.
     ///
-    /// Read rather than loaded: this is not part of building the model — the
+    /// Read rather than loaded: this is not part of building the model (the
     /// model is assembled once at startup by [`Db::load`] and kept in shared
-    /// state from then on — it is for looking at what a session is actually set
+    /// state from then on), but for looking at what a session is actually set
     /// to, which is otherwise spread over two tables and as many rows as the
     /// session has things on screen. See `select_session_settings`.
     pub(crate) async fn session_settings(
@@ -852,7 +852,7 @@ impl Db {
     ///
     /// Three answers collapsed into two on purpose: a row that is not there and
     /// a row this build cannot decode both come back as `None`, because both
-    /// mean the same thing to the caller — nothing overrules how the process was
+    /// mean the same thing to the caller: nothing overrules how the process was
     /// started. A stored setting that cannot be read must not be a server that
     /// refuses to listen anywhere.
     pub(crate) async fn server_config(&self) -> Result<Option<api::ServerConfig>> {
@@ -1300,7 +1300,7 @@ fn is_empty(c: &sqll::Connection) -> Result<bool> {
 /// rather than the schema as it was when the project started, so an empty
 /// database is built by it alone and every later migration is recorded without
 /// being run. That is what lets `0000-00-00-00-initial.sql` be edited in place
-/// and still be read as the definition of what livemix stores — a migration
+/// and still be read as the definition of what livemix stores: a migration
 /// adding a column that the base schema now declares would fail against a fresh
 /// database, and rightly so, since it has nothing to do.
 ///
@@ -1314,7 +1314,7 @@ fn do_migrations(c: &sqll::Connection) -> Result<()> {
         .context("Creating migrations table")?;
 
     // Filenames sort chronologically thanks to the date-prefixed naming, which
-    // is the order the migrations must apply in — and which also puts the base
+    // is the order the migrations must apply in, and which also puts the base
     // schema, prefixed with zeroes, first.
     let mut ids: Vec<_> = Migrations::iter().collect();
     ids.sort();
@@ -1860,7 +1860,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             gain: gain as f32,
             trim: api::clamp_trim(trim as f32),
             // Only an input port has anything ahead of its fader for a polarity
-            // to sit at, so a row carrying one on an output is read as flat —
+            // to sit at, so a row carrying one on an output is read as flat,
             // the same reading `monitor` gets on the other side.
             polarity: if direction == Direction::Input {
                 polarity
@@ -2264,14 +2264,13 @@ mod tests {
         Ok(())
     }
 
-    /// An empty database is built by the base schema alone, and every later
-    /// migration is recorded without being run.
+    /// An empty database is built by the base schema alone.
     ///
-    /// That the open *succeeded* is most of the assertion: the base schema is
-    /// complete, so every migration after it adds something the base already
-    /// declares, and running one against a fresh database would fail on a
-    /// duplicate column or an existing table. The rest checks the schema is
-    /// actually there rather than merely claimed.
+    /// That the open *succeeded* is most of the assertion. The rest is the
+    /// things the schema grew one at a time, each of which arrived as a dated
+    /// migration and had to be written into the base schema as well: those
+    /// migrations have since been removed, having run everywhere they were
+    /// going to, so this is now the only thing standing over what they added.
     #[tokio::test]
     async fn an_empty_database_takes_only_the_base_schema() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -2291,7 +2290,7 @@ mod tests {
         );
 
         // Solo safe is on all four tables that carry a solo, so a base schema
-        // that grew it on only some of them would still open — and then fail
+        // that declared it on only some of them would still open, and then fail
         // the first time one of the others was written.
         for table in ["ports", "buses", "bus_input_links", "dcas"] {
             let mut q = c.prepare(format!(
@@ -2305,10 +2304,10 @@ mod tests {
             );
         }
 
-        // A graph link names what it connects to with a rule, so the column the
-        // migration introduced has to be in the base schema too — a fresh
-        // database that still had the two name columns would load every link as
-        // one that connects nothing.
+        // A graph link names what it connects to with a rule, so the column
+        // that replaced the two name columns has to be here: a fresh database
+        // that still had those would load every link as one that connects
+        // nothing.
         let mut q =
             c.prepare("SELECT count(*) FROM pragma_table_info('graph_links') WHERE name = ?")?;
         q.bind("rules")?;
@@ -2323,9 +2322,6 @@ mod tests {
         q.bind("dcas")?;
         assert_eq!(q.next::<i64>()?, Some(1), "the base schema declares dcas");
 
-        // And there is more than one migration, or none of the above says
-        // anything about the two routes being different.
-        assert!(Migrations::iter().count() > 1);
         Ok(())
     }
 
@@ -2702,7 +2698,7 @@ mod tests {
     }
 
     /// Which output a chain carries on with, and everywhere its outputs are
-    /// delivered, survive a round trip — and a tap that has been taken away goes
+    /// delivered, survive a round trip, and a tap that has been taken away goes
     /// with it rather than being left behind by an op that only ever writes.
     #[tokio::test]
     async fn plugin_outputs_and_taps_roundtrip() -> Result<()> {

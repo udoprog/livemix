@@ -3,7 +3,7 @@
 //! The session bus already arbitrates exactly this: a well-known name has one
 //! owner, and asking for one that is taken fails immediately rather than
 //! queueing. So the claim is a name request, and the loser of the race is told
-//! by the bus itself — no lock file, no pid to check for staleness, and nothing
+//! by the bus itself: no lock file, no pid to check for staleness, and nothing
 //! left behind by a mixer that was killed rather than asked to stop.
 //!
 //! The name and the interface are both the Desktop Entry specification's, which
@@ -15,7 +15,7 @@
 //! for the name to appear, and then calls `Activate`. GNOME and KDE both honour
 //! that, as does anything else built on GIO or KService.
 //!
-//! Which is why the name is claimed as early as it possibly can be — before the
+//! Which is why the name is claimed as early as it possibly can be: before the
 //! port, before the database. The bus is *waiting* for it to appear in order to
 //! call the method that opens the UI, and everything done before claiming it is
 //! time the desktop spends looking like nothing happened.
@@ -104,7 +104,7 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
         }
         // The owner is there and is not reading its socket. Asking for the name
         // again would only be asking the same wedged process to give it up, so
-        // this stops here — see the refusal at the bottom for why starting
+        // this stops here; see the refusal at the bottom for why starting
         // anyway is the wrong answer.
         Err(error) if error.is_timeout() => {
             tracing::error!(
@@ -117,7 +117,7 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
 
     // Almost always a restart: this process is the replacement, and the copy it
     // replaced closed its connection moments ago but the bus has not finished
-    // reaping the name. That is why the timeout above is handled separately —
+    // reaping the name. That is why the timeout above is handled separately:
     // a name whose owner has *gone* is one worth asking for again, and a name
     // whose owner is merely silent is not.
     match conn.acquire_name(id, NameFlag::DO_NOT_QUEUE).await {
@@ -131,7 +131,7 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
         // Somebody has the name and will not answer. Starting anyway is the
         // tempting thing and the wrong one: the port livemix binds is chosen by
         // the operating system unless it was configured, so a second mixer does
-        // not collide with the first — it quietly runs beside it, on an address
+        // not collide with the first; it quietly runs beside it, on an address
         // nothing knows, mixing the same graph.
         Err(error) => {
             tracing::error!(
@@ -213,7 +213,7 @@ async fn activate(conn: &mut Connection, id: &str, path: &ObjectPath) -> Result<
     let app = application::Application::new(id, path);
 
     // Empty platform data. What a launcher puts in it is how a desktop hands a
-    // window an activation token, and livemix has no window to raise — the
+    // window an activation token, and livemix has no window to raise; the
     // browser it opens is somebody else's, with its own idea of what should come
     // to the front.
     let data = HashMap::new();
@@ -226,11 +226,11 @@ async fn activate(conn: &mut Connection, id: &str, path: &ObjectPath) -> Result<
 /// into a `_`, and a `/` in front.
 ///
 /// Derived rather than configured, so the path and the name cannot come to
-/// disagree — a launcher works the same thing out from the desktop entry's file
+/// disagree: a launcher works the same thing out from the desktop entry's file
 /// name, and it is not something either end gets to have an opinion about.
 fn object_path(id: &str) -> Option<ObjectPathBuf> {
     // Refused separately, because the derivation would otherwise answer the
-    // *root* path for it — a valid path, served by convention by the bus itself,
+    // *root* path for it: a valid path, served by convention by the bus itself,
     // and the one wrong answer that would not look like an error.
     if id.is_empty() {
         return None;
@@ -269,8 +269,8 @@ impl ApplicationServer for App {
     /// Answering an error instead would be more literal and less useful: the
     /// caller asked to see livemix and named some files while doing so, and a
     /// mixer that refuses to appear because of the second half of that has
-    /// answered neither question. Nothing routes here today — the desktop entry
-    /// carries no `%u` — so this is what happens when something calls it anyway.
+    /// answered neither question. Nothing routes here today (the desktop entry
+    /// carries no `%u`), so this is what happens when something calls it anyway.
     async fn open(
         &mut self,
         uris: Vec<String>,

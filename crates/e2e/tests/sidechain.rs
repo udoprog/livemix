@@ -1,8 +1,8 @@
 //! Keying a detector off another strip, from the effects window.
 //!
 //! A sidechain is the one thing in that window which is not built from a
-//! parameter descriptor — it is a *link*, naming a source, the point on that
-//! source it is tapped at, and the channels it folds — so it is also the one
+//! parameter descriptor (it is a *link*, naming a source, the point on that
+//! source it is tapped at, and the channels it folds), so it is also the one
 //! nothing else in the panel covers. These press what a hand would press: unlock
 //! the surface, make the ports, open a strip's effects, and wire the detector.
 
@@ -20,7 +20,7 @@ const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 
 /// One effect's own window, which a press on a slot opens. Not what a strip's
-/// FX button opens — that is the rail, and the two are separate windows so that
+/// FX button opens: that is the rail, and the two are separate windows so that
 /// a chain nobody is reading is not taking a column beside the controls.
 const EDITOR: &str = "[data-test='plugin-editor']";
 
@@ -129,7 +129,7 @@ async fn open_link(driver: &mut TestDriver) -> Result<()> {
 
 /// Press Add, take the first gap it reveals, then pick a kind from the menu.
 ///
-/// The first gap is the head of the pre-fader chain, which always exists — an
+/// The first gap is the head of the pre-fader chain, which always exists: an
 /// empty chain still has the one gap either side of its fader. Which gap it is
 /// does not matter to these tests; that it is *a* gap, and that the effect
 /// lands, is what they are about.
@@ -186,8 +186,8 @@ async fn only_a_detector_is_offered_a_sidechain() -> Result<()> {
         driver.wait_count(EDITOR, 1).await?;
         driver.wait_count(SIDECHAIN, 0).await?;
 
-        // A compressor does. Adding it opens nothing — the rail says where it
-        // went — so the slot is pressed the way a hand would press it, which is
+        // A compressor does. Adding it opens nothing (the rail says where it
+        // went), so the slot is pressed the way a hand would press it, which is
         // what opens its controls.
         add_plugin(driver, COMPRESSOR).await?;
         open_plugin(driver, COMPRESSOR).await?;
@@ -244,7 +244,7 @@ async fn a_plugin_is_not_offered_the_strip_it_runs_on() -> Result<()> {
 ///
 /// The server never reports a change back to the client that made it, so this is
 /// also the assertion that the local model was updated by the same press that
-/// sent the request — the bug this frontend produces over and over, where an
+/// sent the request: the bug this frontend produces over and over, where an
 /// edit reaches every other browser and not the surface that made it.
 #[tokio::test]
 #[tracing::instrument]
@@ -459,7 +459,7 @@ async fn the_matrix_taps_a_plugin_output_into_ports() -> Result<()> {
 /// Only a plugin with more than one output is asked which one the chain carries.
 ///
 /// A control offering a single choice is a question with one answer, so a
-/// compressor does not get one — the same rule that keeps the key off an
+/// compressor does not get one: the same rule that keeps the key off an
 /// equalizer, from the other end of the plugin.
 #[tokio::test]
 #[tracing::instrument]

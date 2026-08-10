@@ -21,7 +21,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 struct Args {
     /// Address to bind to, as `host:port`.
     ///
-    /// A port of `0` — the default — is one the operating system picks, which is
+    /// A port of `0` (the default) is one the operating system picks, which is
     /// why livemix has no well-known port to collide over. Nothing needs to know
     /// the number: the tray icon opens the UI, so does the desktop entry, and so
     /// does running livemix again. It is also written to the log at startup for
@@ -36,13 +36,13 @@ struct Args {
     /// Not the default, because the commonest way livemix starts is with the
     /// desktop session, and a browser appearing at login is not what anybody
     /// asked for. The desktop entry passes it, since pressing a launcher *is*
-    /// asking to see something — which is the same thing an activation over the
+    /// asking to see something, which is the same thing an activation over the
     /// bus means, and that route opens the UI too.
     #[clap(long)]
     open: bool,
     /// Start even if another livemix is already running in this session.
     ///
-    /// livemix normally hands a second launch over to the copy already running —
+    /// livemix normally hands a second launch over to the copy already running;
     /// see the `instance` crate. This gives that up, which is worth doing to run
     /// two mixers against two databases and is worth nothing otherwise: the
     /// second one is then reachable only through whatever address it prints,
@@ -89,7 +89,7 @@ struct Args {
 /// The runtime is built here rather than by `#[tokio::main]` because shutting
 /// one down on a deadline means owning it. Dropping a runtime waits for its
 /// blocking tasks with no deadline at all, so one task that never returns is a
-/// Ctrl-C that never comes back — see the `blocking` crate.
+/// Ctrl-C that never comes back; see the `blocking` crate.
 fn main() -> Result<()> {
     // Before the runtime, so that whatever the shutdown has to report at the
     // very end still has somewhere to go.
@@ -102,7 +102,7 @@ fn main() -> Result<()> {
     // A runtime of its own, and a small one: this writes a handful of files and
     // then makes exactly one D-Bus call, which is the call that makes them take
     // effect without a login. A current-thread runtime is nearly free, and the
-    // alternative — a service file the bus does not read until tomorrow — is an
+    // alternative (a service file the bus does not read until tomorrow) is an
     // install that looks like it worked and did not.
     if args.install || args.uninstall {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -131,14 +131,14 @@ fn main() -> Result<()> {
     // After `run`, never inside it: a deadline is only reachable once
     // `block_on` has handed the thread back, which is why everything `run`
     // itself waits for has a bound of its own. Whether anything was left
-    // running is reported rather than returned — an exit status saying so would
+    // running is reported rather than returned: an exit status saying so would
     // be read as a crash by whatever is supervising this, and a browser that
     // took too long to open is not one.
     blocking::shutdown(runtime, SHUTDOWN_TIMEOUT);
 
     // A blocking task left behind by the deadline above is not a reason to refuse
     // a restart. Nothing survives `execve`, so a backend which stopped answering
-    // is ended by the restart just as surely as it would have been by exiting —
+    // is ended by the restart just as surely as it would have been by exiting,
     // and the database was flushed before `run` returned either way.
     match result? {
         Exit::Quit => Ok(()),
@@ -151,7 +151,7 @@ fn main() -> Result<()> {
 /// After `blocking::shutdown` and never before: `exec` keeps the process id and
 /// every descriptor which is not close-on-exec, so a port, a database pool or a
 /// PipeWire connection still held here would be inherited by the mixer replacing
-/// this one — which would then fail to bind, or write over what this one wrote.
+/// this one, which would then fail to bind, or write over what this one wrote.
 ///
 /// Only returns if it failed, in which case the mixer is already down and there
 /// is nothing left to report to but the caller.
@@ -163,7 +163,7 @@ fn restart(exe: &Path) -> Result<()> {
     tracing::info!("Restarting {}", exe.display());
 
     // The arguments this process was given, rather than `autostart_args`: that
-    // one is deliberately lossy — it leaves out the default database path so an
+    // one is deliberately lossy: it leaves out the default database path so an
     // entry written today still finds the right file if the default ever moves.
     // A restart is not a fresh launch, it is this same mixer again.
     let error = Command::new(exe).args(env::args_os().skip(1)).exec();
@@ -174,7 +174,7 @@ fn restart(exe: &Path) -> Result<()> {
 /// Restarting needs `exec`, which replaces this process in place.
 ///
 /// Spawning a replacement and exiting is not a stand-in: the two would overlap,
-/// and the second would ask for a port the first has not let go of yet — which
+/// and the second would ask for a port the first has not let go of yet, which
 /// [`TcpListener::bind`] refuses, with no retry. Unreachable today, since the
 /// platforms without `exec` are also the platforms with no tray to ask from.
 #[cfg(not(unix))]
@@ -186,7 +186,7 @@ fn restart(_: &Path) -> Result<()> {
 ///
 /// What was written or removed is printed rather than logged: this is a command
 /// run at a prompt, and its whole output is the answer to what it did. Removing
-/// nothing is reported as such rather than silently succeeding — it is the
+/// nothing is reported as such rather than silently succeeding: it is the
 /// difference between "it is gone" and "it was never there".
 async fn install(install: bool) -> Result<()> {
     let (report, verb) = match install {
@@ -249,7 +249,7 @@ async fn run(args: Args) -> Result<Exit> {
     // and for the same reason: the flag is what livemix does before anybody has
     // said, and this is somebody having said. Read before the socket rather than
     // with the rest of the configuration, because it decides which socket there
-    // is to open — see `livemix::server_config`.
+    // is to open; see `livemix::server_config`.
     let launched = match livemix::server_config(&db).await {
         Ok(config) => config.and_then(|config| config.bind),
         // A database that cannot be read here is one `Application::run` is about
@@ -297,8 +297,8 @@ async fn run(args: Args) -> Result<Exit> {
     if let Some(args) = autostart_args(&args) {
         // The icon is asked for when an entry is written, not now: `--install`
         // may be run, or undone, while this is running. The two entries are
-        // separate installations — one says livemix exists, the other says to
-        // launch it at login — but there is only one icon, so the autostart
+        // separate installations (one says livemix exists, the other says to
+        // launch it at login), but there is only one icon, so the autostart
         // entry wears it whenever it has been provided.
         app = app.with_autostart(
             Autostart::new("livemix")
@@ -333,7 +333,7 @@ async fn run(args: Args) -> Result<Exit> {
 /// Print what one session is set to, one setting per line.
 ///
 /// Read straight out of the database rather than asked of a running livemix,
-/// which is what makes it answerable when there is not one — and what makes it
+/// which is what makes it answerable when there is not one, and what makes it
 /// the raw rows rather than the model built from them.
 ///
 /// Each value is printed as the type it is stored as. Nothing here flattens an

@@ -16,7 +16,7 @@ pub(crate) fn current() -> u32 {
 }
 
 /// Asked for and not granted, which is the honest answer. Nothing should be
-/// asking — [`SUPPORTED`] is false — but a mixer that reported success here would
+/// asking ([`SUPPORTED`] is false), but a mixer that reported success here would
 /// have its status bar claim a priority it never had.
 pub(crate) async fn promote(_: u32, _: u32) -> Granted {
     Granted::Denied

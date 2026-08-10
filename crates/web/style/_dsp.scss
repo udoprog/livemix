@@ -4,7 +4,7 @@
 
 // The DSP window is a `.form`, because that is what it is: every line of it is a
 // name and a reading, which is the one shape a form has. It used to be seven
-// classes of its own — a panel, three groups, a row, a name and a value —
+// classes of its own (a panel, three groups, a row, a name and a value)
 // spacing themselves with paddings and ruling themselves off with borders, all
 // to arrive at a label column and a value column.
 //
@@ -143,7 +143,7 @@
     }
 }
 
-// The column under the pointer. Behind the bars — a wash the reading sits on,
+// The column under the pointer. Behind the bars: a wash the reading sits on,
 // not a box drawn over it.
 .dsp-chart-hover {
     fill: $light-text-color;
@@ -186,7 +186,7 @@
     opacity: 0.45;
 }
 
-// A standard deviation either side of the average — where the cycles actually
+// A standard deviation either side of the average: where the cycles actually
 // were, as opposed to where the two extremes reached.
 .dsp-chart-spread {
     fill: var(--dsp-band-color);
@@ -219,7 +219,7 @@
 // A column's dropped cycles, in the lane along the bottom. Red and solid, with
 // nothing else in the lane to be confused with: a bar here at all means audio
 // that never arrived, and that is a different kind of fact from every other
-// mark on this plot — which is exactly why it has a lane and not a height on
+// mark on this plot, which is exactly why it has a lane and not a height on
 // the cycle-time scale.
 .dsp-chart-glitch {
     fill: $danger-color;

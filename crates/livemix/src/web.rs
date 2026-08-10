@@ -34,7 +34,7 @@ pub(crate) struct WebState {
     stopping: crate::application::Stopping,
     /// Channel identifiers, allocated across every socket rather than per
     /// socket. A channel names one browser for as long as it is connected, which
-    /// is what lets a change be reported with where it came from — and so lets
+    /// is what lets a change be reported with where it came from, and so lets
     /// the client that made it recognise its own work instead of every client
     /// having to tell its changes from everyone else's by comparing values.
     channels: ws::Channels,
@@ -49,7 +49,7 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
 /// Both halves are wanted, and they are not the same fact: the first is the
 /// address a browser is actually connected through, resolved and with the port
 /// filled in even when the operating system chose it, and the second is what was
-/// *asked for* — which is what a stored setting has to be compared against to
+/// *asked for*, which is what a stored setting has to be compared against to
 /// know whether it is in force yet.
 struct Bound {
     bound: String,
@@ -95,9 +95,9 @@ pub async fn serve(
 
     // Worth a line of its own and worth it at `info`: with no stored address
     // livemix listens on a port the operating system picked, so this is the only
-    // place the number is written down. Everything else that knows it — the tray
-    // menu, the desktop entry, the activation service — opens it for you rather
-    // than telling you what it is.
+    // place the number is written down. Everything else that knows it (the
+    // tray menu, the desktop entry, the activation service) opens it for you
+    // rather than telling you what it is.
     tracing::info!("Listening on http://{}", bound.bound);
 
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -731,7 +731,7 @@ async fn handler(
 
         // What closes the join. Everything above is one row per window and one
         // per setting, and a client redrawing on each of them draws the
-        // arrangement being assembled a window at a time — which is exactly what
+        // arrangement being assembled a window at a time, which is exactly what
         // the surface coming up looked like. Between the join and this the
         // client applies without waking anything.
         server.broadcast(api::StateEvent::SessionStated)?;
@@ -953,8 +953,8 @@ async fn handler(
         let mut last_server = server_event(&bound);
         server.broadcast(api::StateEvent::ServerUpdated(last_server.clone()))?;
 
-        // The whole history, once. Every client gets the same hour — including
-        // the part restored from the last run — so a browser opened just now and
+        // The whole history, once. Every client gets the same hour, including
+        // the part restored from the last run, so a browser opened just now and
         // one that has been up all day draw the same chart. After this only the
         // windows pushed since go out, because restating an hour once a second
         // to say that one second has passed is the same hundred kilobytes over
@@ -1000,7 +1000,7 @@ async fn handler(
                     // tick and the audio thread's are two one-second clocks that
                     // drift against each other, so a client appending whatever
                     // the live reading happened to be stored some windows twice
-                    // and missed others — harmless while a window was only cycle
+                    // and missed others: harmless while a window was only cycle
                     // times, and a lie now that each one carries the glitches
                     // counted under it. Usually one window, and nothing is sent
                     // when there is nothing new.
@@ -1704,7 +1704,7 @@ impl ws::Handler for MyHandler {
 
                 // Nothing is broadcast here. What was asked for is not what is
                 // true until the platform says so, and the poll in `run` is
-                // already reading that back — for every socket rather than only
+                // already reading that back, for every socket rather than only
                 // for the one that asked. A server with nowhere to install
                 // itself answers just the same, having already said as much in
                 // the state it reported.

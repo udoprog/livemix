@@ -1,7 +1,7 @@
 //! What a tray is handed to draw with.
 //!
 //! Nothing here draws. What livemix's icon looks like is livemix's business and
-//! `tools`' to render, so what arrives is a finished picture — which also means
+//! `tools`' to render, so what arrives is a finished picture, which also means
 //! the favicon and the tray icon can be the same drawing without this crate
 //! knowing anything about the frontend.
 //!
@@ -37,8 +37,8 @@ impl Pixmap {
     ///
     /// RGBA8 and ARGB32-in-network-order are the same four bytes in a different
     /// order, so the conversion rotates each pixel rather than converting
-    /// anything. Everything else — palettes, 16-bit channels, greyscale, no
-    /// alpha — `into_rgba8` has already normalized away.
+    /// anything. Everything else (palettes, 16-bit channels, greyscale, no
+    /// alpha) `into_rgba8` has already normalized away.
     pub fn from_png(bytes: &[u8]) -> Result<Self> {
         let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
             .context("Decoding tray icon")?
@@ -62,7 +62,7 @@ impl Pixmap {
 /// The pixmaps a tray draws with, keyed by the [`Level`] each stands for.
 ///
 /// A level with nothing configured has no icon rather than a wrong one. That is
-/// the same bargain the rest of the crate makes — a tray is a nicety — and it
+/// the same bargain the rest of the crate makes (a tray is a nicety), and it
 /// keeps a caller which only cares about one band from having to invent three
 /// more.
 #[derive(Debug, Default, Clone)]

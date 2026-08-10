@@ -7,8 +7,8 @@
 //! the daemon's `settings` metadata.
 //!
 //! The audio thread's priority sits here beside the quantum because it is the
-//! same trade said the other way round — how little latency to ask the machine
-//! for, and how much of the machine to take in order to hold it — and because
+//! same trade said the other way round (how little latency to ask the machine
+//! for, and how much of the machine to take in order to hold it), and because
 //! both are acted on by the server rather than drawn by a client.
 
 use serde::{Deserialize, Serialize};
@@ -62,7 +62,7 @@ pub struct GraphConfig {
     pub enforce: bool,
     /// Whether livemix's audio thread asks to preempt the rest of the machine.
     ///
-    /// `None` is no opinion, and defers to whatever the server was launched as —
+    /// `None` is no opinion, and defers to whatever the server was launched as,
     /// which is realtime unless it was told otherwise. That is deliberately not
     /// the same as `Some(true)`: whether realtime is available at all is a fact
     /// about the machine and its limits, so how livemix was *started* is the

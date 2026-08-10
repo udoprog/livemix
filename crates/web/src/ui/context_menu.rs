@@ -17,7 +17,7 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) icon: Option<AttrValue>,
     /// A glyph to head the menu with in place of [`Self::icon`], for a menu
-    /// whose subject is drawn by something other than the icon set — a tap
+    /// whose subject is drawn by something other than the icon set: a tap
     /// point, which has four glyphs of its own. Takes precedence, since a host
     /// passing a picture has already answered the question `icon` asks.
     #[prop_or_default]

@@ -3,7 +3,7 @@
 -- Not settings: nothing in here is chosen by anybody, and losing the whole table
 -- costs a restart its history and nothing else. That is the difference from
 -- `config`, and it is why this one has no `json_valid` check and no defaults
--- seeded below — a cache with a row missing is a cache, where a config with a
+-- seeded below: a cache with a row missing is a cache, where a config with a
 -- row missing is a mixer that has forgotten something.
 --
 -- `value ANY`, so what a row holds depends on its key and on nothing else: the
@@ -181,10 +181,10 @@ CREATE TABLE dcas_config (
     PRIMARY KEY (dca_id, key)
 ) STRICT;
 
--- Which strips a DCA rides. `kind` carries the same discriminants
--- `control_targets` uses for the two it shares, so the two tables read alike; a
--- bus input (1) is not a DCA target, because a send carries no fader of its own
--- for a DCA to ride.
+-- Which strips a DCA rides. `kind` is numbered wider than the two values ever
+-- written here, because it outlived the `control_targets` table it was shared
+-- with and the values are on disk; a bus input (1) is not a DCA target, because
+-- a send carries no fader of its own for a DCA to ride.
 CREATE TABLE dca_targets (
     dca_id INTEGER NOT NULL REFERENCES dcas (id) ON DELETE CASCADE,
     kind INTEGER NOT NULL,
@@ -205,7 +205,7 @@ CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 -- it is written in: the tree is what a rule *is*, and a column holding one
 -- should be readable by anything that opens this database rather than only by
 -- something carrying the parser. Plural because one link's rule is usually a
--- conjunction of several — `node.name = "x" and port.name = "y"` — even though
+-- conjunction of several (`node.name = "x" and port.name = "y"`), even though
 -- it is one tree.
 CREATE TABLE graph_links (
     id INTEGER PRIMARY KEY,
@@ -268,7 +268,7 @@ CREATE TABLE bus_plugin_settings (
 --
 -- One row per plugin: a plugin has a single detector, so a link either exists or
 -- it does not, and breaking it is deleting the row rather than writing a
--- sentinel into it. A row per host kind, matching the settings tables — the two
+-- sentinel into it. A row per host kind, matching the settings tables: the two
 -- plugin tables have their own identifier spaces, so a foreign key has to name
 -- one of them.
 CREATE TABLE port_plugin_sidechains (

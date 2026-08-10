@@ -72,7 +72,7 @@ fn is_property_start(c: char) -> bool {
 ///
 /// PipeWire keys are dotted paths (`node.name`, `port.alias`, `format.dsp`) and
 /// occasionally carry a `-`, `_` or `:`, so all of those are part of the word
-/// rather than operators — there is nothing they could otherwise be.
+/// rather than operators; there is nothing they could otherwise be.
 #[inline]
 fn is_property_continue(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-' | b':')

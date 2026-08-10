@@ -2,7 +2,7 @@
 //!
 //! These are observations, not configuration: nothing here is persisted, and
 //! every one of them disappears when the object it describes leaves the graph.
-//! That is why one definition serves all three layers — the server holds these
+//! That is why one definition serves all three layers: the server holds these
 //! in shared state, sends these on the wire, and the browser keeps these in its
 //! model. There is no load-time form to convert from and no column to widen, so
 //! restating the same four fields three times would buy nothing but three
@@ -10,7 +10,7 @@
 //!
 //! **Properties are carried whole.** A node or a port is matched by what it says
 //! about itself (see [`crate::Rule`]), and which keys that will be is the
-//! user's business rather than ours — so the model that reaches the browser is
+//! user's business rather than ours, so the model that reaches the browser is
 //! the one the registry announced, not the handful of keys some earlier version
 //! of this file thought worth keeping.
 
@@ -229,7 +229,7 @@ impl GraphNode {
     }
 
     /// What to put on screen for this node: its description where it has one,
-    /// its name otherwise, and its id if it has neither — an unnamed row is
+    /// its name otherwise, and its id if it has neither: an unnamed row is
     /// still a row somebody has to be able to point at.
     #[inline]
     pub fn label(&self) -> String {
@@ -244,7 +244,7 @@ impl GraphNode {
 ///
 /// Only audio ports are reported. livemix mixes audio and nothing else, so a
 /// MIDI or video port is one that could be shown, named in a rule, and then not
-/// linked — which is worse than not offering it.
+/// linked, which is worse than not offering it.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphPort {
     /// The id PipeWire gave this port.
@@ -273,7 +273,7 @@ impl GraphPort {
     }
 
     /// The `object.path`, if the port carries one of its own. A port often does
-    /// not, and its node's is the next best thing — see [`GraphPort::matched`],
+    /// not, and its node's is the next best thing; see [`GraphPort::matched`],
     /// which is that rule stated once for every key rather than for this one.
     #[inline]
     pub fn object_path(&self) -> Option<&str> {
@@ -293,7 +293,7 @@ impl GraphPort {
     /// against.
     ///
     /// A rule names `node.name` and `port.name` in one breath because that is
-    /// how a person thinks of a port — as this channel of that device — so the
+    /// how a person thinks of a port (as this channel of that device), so the
     /// two property sets are read as one. The port's own win, which matters for
     /// the few keys both carry (`object.path`, `media.class`): the more
     /// specific object is the one being asked about.

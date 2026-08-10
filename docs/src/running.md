@@ -14,7 +14,7 @@ trunk serve --config Trunk.toml
 ```
 
 Then open the URL trunk prints. The development build does not embed the
-frontend, so no `trunk build` is needed first — edit and reload.
+frontend, so no `trunk build` is needed first; edit and reload.
 
 Only one livemix runs per desktop session: a second `cargo run` hands over to
 the first and opens its UI rather than starting beside it. `--no-single-instance`
@@ -45,7 +45,7 @@ port where an address that stays put is wanted.
 
 It is the one setting livemix cannot apply to itself while it is running, since
 the address is what every open browser is connected through. So the page stores
-it and says so, and a button beside it restarts livemix onto the stored address —
+it and says so, and a button beside it restarts livemix onto the stored address,
 warning first where it will leave you, and following it there when it can. Where
 it cannot, because the port is one nothing knows in advance, it says that too and
 points at the tray.
@@ -56,8 +56,8 @@ its audio, so only bind one on a network you trust.
 
 ## Where configuration lives
 
-Everything livemix remembers — ports, buses, DCAs, links, plugin chains,
-sessions and the application-level settings — is in one SQLite database, at
+Everything livemix remembers (ports, buses, DCAs, links, plugin chains,
+sessions and the application-level settings) is in one SQLite database, at
 `<config_dir>/livemix.db` unless `--db` says otherwise. Nothing is stored
 outside it except the desktop-integration files described below, which are not
 livemix's own state so much as the desktop's.
@@ -73,23 +73,23 @@ The service file is what makes livemix **D-Bus activatable**, and the entry is
 named `se.tedro.Livemix.desktop` because the specification says an activatable
 application's bus name is its desktop file name. Installing also asks the session
 bus to re-read its services, so livemix is startable by name straight away rather
-than after the next login — the bus does not watch a service directory that did
+than after the next login: the bus does not watch a service directory that did
 not exist when it started, and on a first install that directory is one livemix
 has just created. Together they mean a launcher, a
 keyboard shortcut bound to `livemix`, or `gapplication launch se.tedro.Livemix`
-all open the mixer's UI whether or not it is already running — starting it if it
+all open the mixer's UI whether or not it is already running: starting it if it
 is not, and handing the request to the copy that is if it is. That is the answer
 to a port nobody knows: nothing needs the address in order to get there.
 
 This is not autostart. Starting with the session is a *separate* desktop entry,
 written to `$XDG_CONFIG_HOME/autostart/`, and it is switched on from the
-settings window — or from the session's own startup settings, which livemix
+settings window, or from the session's own startup settings, which livemix
 reads back rather than caching, because they are equally the truth.
 
 ## The audio thread
 
 The mixer runs on a thread of its own, and it asks the system to let that thread
-interrupt other work so a cycle meets its deadline while the machine is busy —
+interrupt other work so a cycle meets its deadline while the machine is busy:
 `SCHED_FIFO` where the kernel allows it, and through `rtkit` where it does not.
 
 Being refused is an ordinary outcome, not an error: an unprivileged process only

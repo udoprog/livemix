@@ -2,8 +2,8 @@
 //!
 //! A mixer cycle has a deadline: the graph hands over a block and wants the next
 //! one before the current one has finished playing. Ordinary scheduling makes no
-//! such promise — a browser laying out a page is as entitled to the CPU as the
-//! thread with a microsecond budget — so the audio thread asks to preempt
+//! such promise (a browser laying out a page is as entitled to the CPU as the
+//! thread with a microsecond budget), so the audio thread asks to preempt
 //! instead, which is what realtime scheduling is.
 //!
 //! It is a thing to ask for and be refused, not a thing to configure. An
@@ -49,17 +49,17 @@ pub const SUPPORTED: bool = platform::SUPPORTED;
 /// graph, and a follower that outranks the driver feeding it has gained nothing
 /// but a way to starve it.
 ///
-/// It is a ceiling rather than a demand. Both routes clamp — the direct one to
-/// whatever `RLIMIT_RTPRIO` allows, rtkit to whatever it is willing to hand out —
-/// because a request one over the line is refused outright rather than met
-/// half-way, and priority *near* the top is what is actually wanted.
+/// It is a ceiling rather than a demand. Both routes clamp (the direct one to
+/// whatever `RLIMIT_RTPRIO` allows, rtkit to whatever it is willing to hand
+/// out), because a request one over the line is refused outright rather than
+/// met half-way, and priority *near* the top is what is actually wanted.
 pub const PRIORITY: u32 = 83;
 
 /// One thread, named the way the kernel names it rather than the way Rust does.
 ///
 /// A [`std::thread::JoinHandle`] is no use here: what a scheduler acts on is a
 /// kernel thread, and the handle for that is something only the thread itself can
-/// ask for — see [`Thread::current`]. Carrying it as a value is what lets the
+/// ask for; see [`Thread::current`]. Carrying it as a value is what lets the
 /// control plane hold the audio thread's priority without the audio thread having
 /// to know anything about buses or configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,7 +123,7 @@ impl Granted {
 /// Never fails, because being refused is an ordinary outcome rather than an
 /// error: a machine that has not been set up for realtime audio is the common
 /// case, not a broken one. Which route was tried and why it was refused is logged
-/// at debug — that detail belongs in a log rather than in a return type, since
+/// at debug: that detail belongs in a log rather than in a return type, since
 /// nothing can act on it.
 ///
 /// Setting what is already set is not an error either, so a caller which is not
@@ -134,8 +134,8 @@ pub async fn promote(thread: Thread) -> Granted {
 
 /// Put `thread` back to ordinary scheduling.
 ///
-/// This is the one direction that cannot be refused — a thread may always give
-/// up priority it holds — so unlike [`promote`] a failure here is genuinely
+/// This is the one direction that cannot be refused (a thread may always give
+/// up priority it holds), so unlike [`promote`] a failure here is genuinely
 /// unexpected and is reported as such.
 pub fn demote(thread: Thread) -> anyhow::Result<()> {
     platform::demote(thread.id)

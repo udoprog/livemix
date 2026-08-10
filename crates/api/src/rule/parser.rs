@@ -1,7 +1,7 @@
 //! Recursive descent over the tokens, loosest operator outermost.
 //!
 //! Each level takes the level below it and then as many repetitions as it finds,
-//! so `or` sits above `and` sits above `not` sits above a comparison — and a
+//! so `or` sits above `and` sits above `not` sits above a comparison, and a
 //! rule reads the way the same expression reads in any other language.
 //!
 //! The tree is built through [`Rule::all`], [`Rule::any`] and [`Rule::not`]

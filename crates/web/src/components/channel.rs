@@ -3,14 +3,14 @@
 //! A *channel* here is anything the surface carries a fader or a tick for: an
 //! input port, an output port, a bus, a send feeding one, a DCA. The element was
 //! `<port>` and the pressable one was a `PortLink`, which named the commonest of
-//! them and left the rest borrowing the word — a bus's band and a DCA's were
+//! them and left the rest borrowing the word: a bus's band and a DCA's were
 //! ports as far as the stylesheet was concerned.
 //!
 //! **A channel carries its own meter.** That is the reason this is a component
 //! and not an element: a band is where a level is read, and a meter written out
 //! beside the name at each call site is a meter that is only there where somebody
-//! remembered it. Half of them had none — the row heads of the sidechain grids,
-//! the bus a routing window is titled after, every strip's own name — and there
+//! remembered it. Half of them had none (the row heads of the sidechain grids,
+//! the bus a routing window is titled after, every strip's own name), and there
 //! was nothing to notice, because each of those is one band drawn in one place.
 //!
 //! The exception is a channel with nothing to read: nothing passes through a
@@ -29,7 +29,7 @@ pub(crate) struct ChannelProps {
     #[prop_or_default]
     pub(crate) source: SampleSource,
     /// One channel of that source, or the whole of it. A band standing for a
-    /// single channel — a column of the patchbay, a row of the routing matrix —
+    /// single channel (a column of the patchbay, a row of the routing matrix)
     /// meters that channel; a band naming a port or a bus outright meters its
     /// loudest, since one bar cannot show two.
     #[prop_or_default]

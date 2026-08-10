@@ -266,7 +266,7 @@ impl Chain {
             // Fully out of circuit and staying there: the plugin is not run at
             // all, which is what makes a bypassed slot free. Its own analyzer is
             // fed nothing, and runs down to silence like any other bank that
-            // stopped being given a signal — a bypassed plugin is not shaping
+            // stopped being given a signal: a bypassed plugin is not shaping
             // anything, so there is nothing to draw over its curve.
             if start == 0.0 && end == 0.0 {
                 continue;
@@ -327,8 +327,8 @@ impl Chain {
 
             // The chain carries on with whichever output this slot is pointed
             // at. Copied over the block rather than swapped for it, because the
-            // block is the host's own storage — a port's channel accumulators, a
-            // bus's scratch — and the next slot, the fader and everything after
+            // block is the host's own storage (a port's channel accumulators, a
+            // bus's scratch), and the next slot, the fader and everything after
             // them read it there.
             //
             // Taken before the ramp below, so that a slot on its way out of
@@ -388,7 +388,7 @@ impl Chain {
             // carrying on with, for the same reason: what a slot's analyzer says
             // is what that slot handed the rest of the strip. A reverb switched
             // to its wet output shows the reverberation, because that is now what
-            // it is contributing — the picture follows the routing rather than
+            // it is contributing: the picture follows the routing rather than
             // reporting a signal the strip no longer sees.
             if let Some(tap) = &mut slot.spectrum {
                 for channel in 0..audio.channels() {

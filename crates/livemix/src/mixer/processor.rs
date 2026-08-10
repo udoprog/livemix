@@ -364,7 +364,7 @@ impl Processor {
     /// its meter by the wall-clock time of a single process cycle.
     ///
     /// Called exactly once per cycle, before any audio is touched, so every gain
-    /// used below is the one belonging to this block — and so whether anything
+    /// used below is the one belonging to this block, and so whether anything
     /// is soloed is settled for the whole cycle rather than discovered part-way
     /// through it, which is what lets a monitor know it is carrying the cue
     /// before the mix has reached it.
@@ -403,7 +403,7 @@ impl Processor {
         // bus, and every send into a bus. It is a pass of its own because an
         // in-place solo pulls down every strip that is not part of the solo, so
         // no strip's target can be settled until all of them have been read.
-        // Nothing is recomputed later — `poll` leaves what it folded behind.
+        // Nothing is recomputed later: `poll` leaves what it folded behind.
         let mut soloed = false;
 
         for d in inputs.iter_mut() {
@@ -446,7 +446,7 @@ impl Processor {
         //
         // Not simply "the ones that are soloed". Soloing an input has to be
         // *heard*, and the only way it reaches a speaker is through a send, a
-        // bus and an output — pulling those down because they were not the thing
+        // bus and an output; pulling those down because they were not the thing
         // soloed would silence the very strip that was. So a strip is open when
         // anything on its path is soloed or solo safe, which propagates both
         // ways: a soloed send opens the source feeding it, and a soloed bus
@@ -673,7 +673,7 @@ impl Processor {
         // pre-fader signal is established before any chain has run over one.
         // That is what a sidechain reads, and taking it here is what makes a
         // plugin keyed off another port independent of the order the two are
-        // walked in — see [`Sidechains`].
+        // walked in; see [`Sidechains`].
         for d in inputs.iter_mut() {
             let InputPort {
                 channels,
@@ -705,7 +705,7 @@ impl Processor {
             // strip, so they are applied to the block itself: this port's meter
             // and analyzer, its fader, and every route it feeds all see the
             // corrected signal. For polarity that is the whole point rather than
-            // a convenience — what a flip fixes is how this port sums with
+            // a convenience: what a flip fixes is how this port sums with
             // another one, so anything reading it ahead of the flip is reading
             // the problem.
             //
@@ -866,7 +866,7 @@ impl Processor {
 
         // A soloed input is copied into the cue at whichever of the four points
         // the setting names, read as a route into a bus reads its source except
-        // that the cue does not follow a mute — see [`InputPort::source_cue`].
+        // that the cue does not follow a mute; see [`InputPort::source_cue`].
         // Solo is a way of finding a signal rather than of hearing the mix
         // twice, and a channel you have muted is exactly the one you reach for
         // solo to identify.
@@ -957,7 +957,7 @@ impl Processor {
     ///
     /// Between the bus mix and the output pass, which is the only window in
     /// which an output port's accumulator both exists and has not yet been
-    /// read — see [`Taps`] for which hosts that puts in time this cycle and
+    /// read; see [`Taps`] for which hosts that puts in time this cycle and
     /// which one block behind.
     #[inline]
     pub(crate) fn deliver_taps(&mut self) {
@@ -1255,7 +1255,7 @@ impl Processor {
 
         // Every plugin chain is walked alongside the strip that hosts it: a
         // plugin's bank runs down to silence for exactly the reasons a strip's
-        // does — a port that lost its format, a chain that was bypassed — and
+        // does (a port that lost its format, a chain that was bypassed), and
         // one left holding its last frame would draw a spectrum of a signal that
         // stopped.
         for d in inputs.iter_mut() {

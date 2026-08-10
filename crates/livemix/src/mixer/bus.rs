@@ -181,7 +181,7 @@ impl BusData {
 
             // A soloed send reaches the cue whether or not anything in its path
             // is muted. The cue is how a signal is *found*, so it is deliberately
-            // the one thing a mute does not reach — both the source's and this
+            // the one thing a mute does not reach, both the source's and this
             // route's own; see [`InputPort::source_cue`]. It is done here, ahead
             // of the mute check below, precisely because a muted source
             // contributes nothing to the mix and would otherwise never be

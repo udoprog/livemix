@@ -15,7 +15,7 @@ use crate::SILENCE_DB;
 /// A gate that cannot close all the way is not a gate, so this reaches silence:
 /// [`crate::from_db`] returns exactly zero at [`crate::SILENCE_DB`], and this is
 /// its mirror, being a depth below the threshold rather than a level. It is the
-/// one control here that wants the whole of that range — the rest are set
+/// one control here that wants the whole of that range; the rest are set
 /// against what a signal does, not against how far down a number can go.
 const MAX_DEPTH_DB: f32 = -SILENCE_DB;
 
@@ -31,7 +31,7 @@ const MIN_THRESHOLD_DB: f32 = -60.0;
 ///
 /// Below this a test signal is indistinguishable from the noise floor it is
 /// being used to look for, so the travel is spent on positions that all mean the
-/// same thing — the same argument as [`MIN_THRESHOLD_DB`], from the other side.
+/// same thing: the same argument as [`MIN_THRESHOLD_DB`], from the other side.
 const MIN_LEVEL_DB: f32 = -60.0;
 
 /// The most gain a makeup control offers.
@@ -213,8 +213,8 @@ impl ParamDesc {
 
     /// A stored value as the number the audio thread works in.
     ///
-    /// Anything unreadable — missing, the wrong storage class, or not a finite
-    /// number — becomes the default rather than reaching the DSP, so a corrupt
+    /// Anything unreadable (missing, the wrong storage class, or not a finite
+    /// number) becomes the default rather than reaching the DSP, so a corrupt
     /// row degrades to a sensible plugin instead of a broken one. A number that
     /// is merely outside the range is *clamped* into it, not discarded: that is
     /// what makes narrowing a range safe against settings already stored under
@@ -399,7 +399,7 @@ pub mod eq {
     /// distance either side of centre does the same amount, and the curve drawn
     /// for a cut is the mirror of the one drawn for the matching boost. A range
     /// that boosted 30 dB and cut 120 spent almost all of its travel on cuts so
-    /// deep the band has effectively been switched off — which is what the
+    /// deep the band has effectively been switched off, which is what the
     /// band's own switch is for.
     ///
     /// It is also how much room the editor's plot leaves either side of unity,
@@ -752,7 +752,7 @@ pub mod align {
     /// The longest offset worth offering, in milliseconds.
     ///
     /// Sound covers a little under 35 cm per millisecond, so this is about 170
-    /// metres of air — further than any two sources in one room are apart, which
+    /// metres of air, further than any two sources in one room are apart, which
     /// is the only thing this plugin is for.
     pub const MAX_DELAY_MS: f32 = 500.0;
 
@@ -782,7 +782,7 @@ pub mod delay {
     /// How hard the loop may be driven.
     ///
     /// Strictly below one, because at one the echo stops decaying and starts
-    /// accumulating — the same bound, and the same reason, as the reverb's.
+    /// accumulating: the same bound, and the same reason, as the reverb's.
     pub const MAX_FEEDBACK: f32 = 95.0;
 
     pub const TIME: usize = 0;

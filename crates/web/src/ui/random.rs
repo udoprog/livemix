@@ -3,8 +3,8 @@
 /// The browser's own generator rather than `rand`, which in a wasm build means
 /// arranging a `getrandom` backend to arrive at the same numbers.
 ///
-/// This is what every identifier a browser makes up for itself is drawn from —
-/// a window's, a mixer's — and it is one function rather than one per caller
+/// This is what every identifier a browser makes up for itself is drawn from
+/// (a window's, a mixer's), and it is one function rather than one per caller
 /// because both are answering the same question: a session is looked at from
 /// more than one screen, so an identifier picked as one past the highest is two
 /// browsers choosing the same number at the same moment and each taking the

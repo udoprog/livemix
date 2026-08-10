@@ -2,14 +2,14 @@
 //! belong to it, and the whole property set each of them published.
 //!
 //! This is the reference a rule is written against. A rule names properties, and
-//! nothing else in livemix ever shows one — the patchbay draws names and the
-//! rules window draws matches, both of which are *conclusions* — so writing
+//! nothing else in livemix ever shows one (the patchbay draws names and the
+//! rules window draws matches, both of which are *conclusions*), so writing
 //! anything past `node.name` meant guessing at what a device publishes, or
 //! leaving the mixer for `pw-dump`.
 //!
 //! Three depths of the same shape: a node has properties and ports, and a port
 //! has properties. So it is one nested `data-table` rather than three panels,
-//! and everything below the top level is closed until it is asked for — a graph
+//! and everything below the top level is closed until it is asked for: a graph
 //! of any size is thousands of properties, and all of them at once is not a list
 //! anybody reads.
 //!
@@ -60,8 +60,8 @@ pub(crate) struct Props {
     pub(crate) reveal: Option<(GlobalId, u64)>,
     /// What is open otherwise, as a set of *toggles* out of [`Self::opened`].
     ///
-    /// A starting point rather than a controlled value — what is open is this
-    /// list's own business while it is up — but every change is reported back
+    /// A starting point rather than a controlled value (what is open is this
+    /// list's own business while it is up), but every change is reported back
     /// through `ontoggle`, so what the window it is in remembers is what the
     /// list decided. The window is where it is remembered because there is a
     /// list per window, and the layout holding it is the *session's*: a row
@@ -88,7 +88,7 @@ pub(crate) struct Props {
     /// window's own list is thousands of properties and starts closed.
     #[prop_or_default]
     pub(crate) opened: bool,
-    /// Given a property, what to do about it — which is how the rules window
+    /// Given a property, what to do about it, which is how the rules window
     /// puts a button beside every one of them.
     ///
     /// The button is offered only where this is, so the window has none: there
@@ -113,7 +113,7 @@ pub(crate) struct Inspector {
     /// node that owns it.
     ///
     /// Toggles rather than a set of what is open, so that a list which starts
-    /// opened stays that way as objects come and go — a port appearing in a
+    /// opened stays that way as objects come and go: a port appearing in a
     /// rule's matches is already on show, without this having to notice it
     /// arrived.
     toggled: BTreeSet<GlobalId>,
@@ -172,7 +172,7 @@ impl Component for Inspector {
         }
 
         // The layout is the session's, so this moves when another screen looking
-        // through it opens a row — and when this window is rebuilt from a stored
+        // through it opens a row, and when this window is rebuilt from a stored
         // arrangement. Adopted rather than reported back: it is already what is
         // recorded.
         if ctx.props().toggled != old.toggled {
@@ -374,7 +374,7 @@ impl Inspector {
     /// Open what a press elsewhere named, and everything above it.
     ///
     /// A port is drawn inside its node, so revealing one means opening the node
-    /// as well — otherwise the row being scrolled to is not on the page at all.
+    /// as well; otherwise the row being scrolled to is not on the page at all.
     fn reveal(&mut self, ctx: &Context<Self>) {
         let Some((id, _)) = ctx.props().reveal else {
             return;
@@ -402,7 +402,7 @@ impl Inspector {
         let open = self.is_open(ctx, id);
 
         // Its own ports, in the order the node published them, which is the
-        // order a device numbers its channels in — and only those in scope.
+        // order a device numbers its channels in, and only those in scope.
         let owned = ports
             .values()
             .filter(|port| port.node == id)
@@ -490,7 +490,7 @@ impl Inspector {
     ) -> Html {
         let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Toggle(id));
 
-        // Embedded, this list is narrowed to what a rule matched — so the one
+        // Embedded, this list is narrowed to what a rule matched, so the one
         // thing it cannot show is the port next to a match that *did not*
         // match, which is exactly what somebody looks for when a rule reaches
         // less than they meant. That is what the window is for, and this is the

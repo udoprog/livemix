@@ -67,7 +67,7 @@ impl Status {
 /// rate that makes it an amount of time rather than a count of frames.
 ///
 /// The two are kept together because neither says much alone, and because this
-/// is the one place "the graph has reported itself" is decided — a [`Load`] is
+/// is the one place "the graph has reported itself" is decided: a [`Load`] is
 /// worked out from one of these, so it cannot be built from half a timebase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Graph {
@@ -191,7 +191,7 @@ impl Level {
     /// One word for a level.
     ///
     /// This is the level's name on the wire, the stem of the tray's PNGs and the
-    /// stem of the GNOME extension's SVGs — one match so that the picture a
+    /// stem of the GNOME extension's SVGs: one match so that the picture a
     /// panel draws cannot come to be named differently from the level it stands
     /// for.
     pub const fn name(self) -> &'static str {

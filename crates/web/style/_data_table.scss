@@ -3,9 +3,9 @@
 
 // Readings laid out the way `.form` lays out fields: one grid, a column of
 // names and a column of values, so every value in a table starts at the same
-// place however long the longest name is. The difference is what they hold — a
+// place however long the longest name is. The difference is what they hold (a
 // form holds controls and is written into, a data table holds what something
-// *says about itself* and is only read — and that a table can nest.
+// *says about itself* and is only read) and that a table can nest.
 //
 // Nesting is why this is not just `.form` with different colours. A node has
 // properties, and ports, and each port has properties of its own, which is
@@ -58,7 +58,7 @@
 }
 
 // Carries its own explanation the same way a form's heading does, since a group
-// of rows can need one as readily as a group of fields can — and a sentence set
+// of rows can need one as readily as a group of fields can, and a sentence set
 // between two groups instead is what holds the rows themselves apart.
 .data-heading {
     color: $heading-color;
@@ -168,7 +168,7 @@
     }
 
     // What the row is *for* while it is being edited, so it is the one button
-    // there that is not dimmed away — and it says plainly when it cannot be
+    // there that is not dimmed away, and it says plainly when it cannot be
     // pressed, since a press that silently does nothing is indistinguishable
     // from one that did not land.
     &.data-action-primary:not([disabled]) {
@@ -291,7 +291,7 @@
 // column and has to *be* that column: a table where the editable rows are
 // narrower than the ones being read is a column that is not a column.
 //
-// Drawn as the text it replaces until it is touched — no border, no box — so a
+// Drawn as the text it replaces until it is touched (no border, no box), so a
 // table of these still reads as a list of values rather than as a form. What
 // says it can be edited is that a caret goes in it, which is what somebody
 // looking for that will try.
@@ -320,7 +320,7 @@
         @include ring($primary-color);
     }
 
-    // What is typed cannot be stored — the server drops a payload that is not
+    // What is typed cannot be stored: the server drops a payload that is not
     // JSON without a word, so the refusal has to be visible here. Marked rather
     // than blocked: it is a value part-way through being typed, and most of the
     // way to a valid one is invalid.

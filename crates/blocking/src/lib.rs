@@ -1,7 +1,7 @@
 //! A named `spawn_blocking`, and a runtime shutdown that cannot hang on one.
 //!
 //! A blocking task cannot be cancelled. Tokio hands it a thread, and the only
-//! thing that ends it is the closure returning — so dropping a runtime waits for
+//! thing that ends it is the closure returning, so dropping a runtime waits for
 //! every task still running, with no deadline at all. One task that never
 //! returns is therefore a Ctrl-C that never comes back, and tokio has nothing to
 //! say about which task that is: by the time the runtime is waiting, a blocking
@@ -163,8 +163,8 @@ impl Drop for Guard {
     }
 }
 
-/// Nothing here panics while holding the lock — a task's own panic happens with
-/// it released — so poisoning is not expected. If it happens anyway the register
+/// Nothing here panics while holding the lock (a task's own panic happens with
+/// it released), so poisoning is not expected. If it happens anyway the register
 /// is still perfectly good, since it holds no invariant a panic could have left
 /// half-built, and refusing to report a hang on account of a poisoned lock would
 /// be by far the worse failure.

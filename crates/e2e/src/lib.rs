@@ -140,7 +140,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// How long any one observation of a page that is already up may take to agree.
 ///
 /// A render and a websocket round trip, which is milliseconds on a quiet
-/// machine — but a whole binary's tests run at once, each with a browser and a
+/// machine, but a whole binary's tests run at once, each with a browser and a
 /// server of its own, and this has to cover the worst of them rather than the
 /// average. It is only ever reached by a wait that is *not* going to agree, so
 /// what generosity here costs is how long a genuine failure takes to report,
@@ -165,7 +165,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 /// whatever it was waiting for.
 ///
 /// Comfortably past [`LOAD_TIMEOUT`], so that a page which never loads is
-/// reported by the wait that was actually watching for it — a cap that fires
+/// reported by the wait that was actually watching for it; a cap that fires
 /// first turns every diagnosis into "test timed out".
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -177,7 +177,7 @@ macro_rules! common {
         /// a response may not have arrived, and Yew may not have rendered what
         /// did. The application used to announce when it was safe to look, which
         /// put test scaffolding in production code and answered a different
-        /// question from the one being asked — *something* happened, rather than
+        /// question from the one being asked: *something* happened, rather than
         /// *this* is now true. Repeating the look until it agrees needs neither.
         pub async fn wait_until(
             &self,
@@ -438,7 +438,7 @@ impl TestDriver {
     /// looking at something, and it exists for the same reason: every look a
     /// test takes is a snapshot of a page that is still moving, and so is every
     /// press. An element is found, the surface re-renders, and the click lands on
-    /// a handle the browser has already replaced — which WebDriver reports as a
+    /// a handle the browser has already replaced, which WebDriver reports as a
     /// stale reference. `wait_until` cannot express that, because repeating a
     /// press is not the same as repeating a question. Finding and pressing
     /// together, and repeating *that*, is.
@@ -477,8 +477,8 @@ impl TestDriver {
 
     /// Reload the page, which is the only way to ask what the *server* holds.
     ///
-    /// Everything a browser shows after an edit is its own local copy — the
-    /// server never reports a change back to the client that made it — so a
+    /// Everything a browser shows after an edit is its own local copy (the
+    /// server never reports a change back to the client that made it), so a
     /// test that never reloads cannot tell a stored setting from one that only
     /// ever existed on screen.
     pub async fn reload(&self) -> Result<()> {
@@ -653,7 +653,7 @@ impl IntoBy for &str {
     }
 }
 
-/// A selector that was built rather than written out — `pick(kind)`,
+/// A selector that was built rather than written out: `pick(kind)`,
 /// `slot(kind)` and the rest, which are how a test names a control whose
 /// `data-test` carries an identifier in it.
 impl IntoBy for &String {

@@ -177,7 +177,7 @@ impl Default for PeakMarker {
     ///
     /// Not the derived zero: these are dBFS, where zero is the *top* of the
     /// scale, so a fresh meter would pin its marker to full scale and hold it
-    /// there — exactly the hanging marker the hold is written to avoid.
+    /// there: exactly the hanging marker the hold is written to avoid.
     #[inline]
     fn default() -> Self {
         Self {

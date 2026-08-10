@@ -23,8 +23,8 @@ const ISO3166_GENERATED: &str = "crates/iso3166/src/generated.rs";
 const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
 
 // livemix's own glyphs, as opposed to the two vendored sets above: one per
-// point a meter can tap a strip at. Not heroicons, and not going to be — they
-// draw livemix's own signal flow — so they are a directory of their own with a
+// point a meter can tap a strip at. Not heroicons, and not going to be (they
+// draw livemix's own signal flow), so they are a directory of their own with a
 // class of their own rather than something dropped into the icon set.
 const TAPS_DIR: &str = "crates/web/taps";
 

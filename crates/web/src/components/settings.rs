@@ -2,7 +2,7 @@
 //! a mix.
 //!
 //! These were three dialogs, one per indicator in the status bar, which meant a
-//! setting could only be changed with the surface it acts on hidden behind it —
+//! setting could only be changed with the surface it acts on hidden behind it:
 //! the wrong way round for meter ballistics, whose whole effect is on meters
 //! that the dialog was covering. As a window they sit beside the mixer instead,
 //! and stay open while it is being worked on.
@@ -10,12 +10,12 @@
 //! Which page is showing is part of the layout rather than of this component,
 //! and so belongs to the session like the windows themselves do: two people
 //! looking through one session are looking at the same page. That is also why
-//! it is [`Props::tab`] and [`Props::ontab`] rather than local state — nothing
+//! it is [`Props::tab`] and [`Props::ontab`] rather than local state: nothing
 //! here decides what it is showing, it is told.
 //!
 //! The pages are otherwise controlled in the same way the dialogs were: a
 //! change is sent, and what is drawn is whatever comes back. Autostart is the
-//! exception, and not by choice — it is a desktop entry the session's own
+//! exception, and not by choice: it is a desktop entry the session's own
 //! startup settings can change just as readily, so what was asked for and what
 //! is true are not the same thing until the platform has agreed.
 
@@ -67,7 +67,7 @@ pub(crate) enum SettingsTab {
     /// Every setting as it is actually stored, key and payload.
     ///
     /// A page rather than a window because it is read the way the pages beside
-    /// it are read — one screenful, looked at and left — and because what it
+    /// it are read (one screenful, looked at and left), and because what it
     /// shows is the same settings those pages set, said in the form they are
     /// stored in. Last in the rail: it is the one page nobody needs in order to
     /// use livemix.
@@ -176,7 +176,7 @@ fn area_rows(value: &str) -> usize {
 
 /// How narrow the window has to get before the rail goes on top. A page here is
 /// paragraphs of explanation, and what is left of one squeezed in beside a rail
-/// cannot be read at all — which is worse than a row of tabs costing the page a
+/// cannot be read at all, which is worse than a row of tabs costing the page a
 /// little of its height.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
@@ -254,7 +254,7 @@ pub(crate) enum Msg {
     /// goes back to showing.
     RawRevert(bool, api::ConfigKey),
     /// Resolve a conflict the other way: keep what is being typed, against the
-    /// value that arrived under it. Nothing is written — the draft is simply no
+    /// value that arrived under it. Nothing is written: the draft is simply no
     /// longer in conflict, so it can be saved.
     RawOverride(bool, api::ConfigKey),
     /// Show a payload as a pretty-printed block rather than as one line, or put
@@ -290,7 +290,7 @@ pub(crate) struct Props {
     pub(crate) graph: GraphConfig,
     /// How soloing listens, as stored.
     pub(crate) solo: SoloConfig,
-    /// Where livemix is asked to listen, as stored — which is not the same as
+    /// Where livemix is asked to listen, as stored, which is not the same as
     /// where it *is* listening. What it is actually on comes from the server,
     /// through `Global::server`, and the difference between the two is the
     /// whole of what the page has to say.
@@ -314,7 +314,7 @@ pub(crate) struct Settings {
     _server: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     /// The raw page draws every stored payload, and it is the one surface that
-    /// has to see a value move *underneath* an edit — that is what a conflict
+    /// has to see a value move *underneath* an edit: that is what a conflict
     /// is, and without this the row would go on showing a payload that is no
     /// longer there and save over it without a word.
     _config: Listener<crate::state::Change<api::ConfigKey>>,
@@ -323,7 +323,7 @@ pub(crate) struct Settings {
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     /// What the mixer is showing. Read from context rather than passed down,
-    /// because it is owned above both this window and the mixer it describes —
+    /// because it is owned above both this window and the mixer it describes:
     /// the two are looking at one thing from either side.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
@@ -347,7 +347,7 @@ pub(crate) struct Settings {
     /// being typed rather than what is set, and a half-written payload that
     /// outlived the window it was typed in would come back looking like a
     /// setting. A row with no draft shows what is stored, so a change arriving
-    /// from another browser is seen — except on the one row being worked on,
+    /// from another browser is seen, except on the one row being worked on,
     /// which is the one place it must not be.
     raw: BTreeMap<(bool, api::ConfigKey), Draft>,
     /// Whether the address field is being typed into rather than picked from
@@ -355,7 +355,7 @@ pub(crate) struct Settings {
     ///
     /// A mode rather than a draft: the field itself is controlled like every
     /// other control on these pages, and commits when it is committed. What this
-    /// answers is the question the list cannot — an address that *is* one of the
+    /// answers is the question the list cannot: an address that *is* one of the
     /// offered ones is not custom, so pressing Custom while livemix is on
     /// `localhost` would otherwise open a field that closed again immediately.
     custom_host: bool,
@@ -369,7 +369,7 @@ pub(crate) struct Settings {
     /// The rows showing their payload as a pretty-printed block.
     ///
     /// Kept here rather than in the row, because a row is a function of the
-    /// model and this is a fact about how it is being *looked at* — and because
+    /// model and this is a fact about how it is being *looked at*, and because
     /// a stored payload is a single line of JSON that is nearly always wider
     /// than the field it is in.
     expanded: BTreeSet<(bool, api::ConfigKey)>,
@@ -574,6 +574,13 @@ impl Component for Settings {
                 false
             }
             Msg::SetHost(host) => {
+                // The custom row's field commits whatever was typed, and an
+                // emptied field is not an address to store: the setting stays
+                // where it was, which the field already shows.
+                if host.is_empty() {
+                    return false;
+                }
+
                 self.custom_host = false;
                 self.store_bind(ctx, |bind| bind.host = host);
                 true
@@ -632,7 +639,7 @@ impl Component for Settings {
 
                 // Rendered, so that the marks beside the field and the state of
                 // the save button answer the keystroke that made them true
-                // rather than whatever renders next — which, on a page nothing
+                // rather than whatever renders next, which, on a page nothing
                 // else is moving, may be nothing at all.
                 //
                 // Safe because the value about to be rendered *is* what the
@@ -645,7 +652,7 @@ impl Component for Settings {
             // Written the way every page beside this one writes: through
             // `set_config`, which applies it here, announces it and sends it.
             // The draft goes at the same moment, so the row goes back to
-            // showing what is stored — which is now this.
+            // showing what is stored, which is now this.
             Msg::RawSave(session, key) => {
                 let Some(draft) = self.raw.get(&(session, key)) else {
                     return false;
@@ -664,7 +671,7 @@ impl Component for Settings {
                 }
 
                 // Re-serialized rather than stored as typed, so that what is
-                // kept is the payload and not the whitespace around it — the
+                // kept is the payload and not the whitespace around it: the
                 // pretty-printed block below is a way of *reading* one, and a
                 // row rewritten by having been looked at would be the raw page
                 // costing bytes to open.
@@ -755,7 +762,7 @@ impl Component for Settings {
 
 impl Settings {
     /// How every meter on the surface moves. One stored value, which every
-    /// meter follows at once — that is the point of it being here rather than
+    /// meter follows at once: that is the point of it being here rather than
     /// on each strip.
     fn meters_page(&self, ctx: &Context<Self>) -> Html {
         let config = ctx.props().meters;
@@ -1030,8 +1037,8 @@ impl Settings {
     /// itself while it runs.
     ///
     /// So the page stores and does not apply, and says so. That is the shape the
-    /// clock page already has — storing a buffer size is not writing one to the
-    /// graph — for a much stronger version of the same reason: the address is
+    /// clock page already has (storing a buffer size is not writing one to the
+    /// graph), for a much stronger version of the same reason: the address is
     /// the one this browser is connected *through*, so applying it as it was
     /// typed would take the page away mid-word, and half a typed address is an
     /// address nothing is reachable at.
@@ -1050,15 +1057,23 @@ impl Settings {
 
         // Two named choices, and then whatever this machine actually has. The
         // loopback addresses are left out of the list because the first choice
-        // already is one, said in words instead of in numbers — and `127.0.0.1`
-        // offered twice, once under its own name, is two ways to pick the same
-        // thing.
-        let mut offered = vec![
+        // already is one, and `127.0.0.1` offered twice, once under its own
+        // name, is two ways to pick the same thing.
+        //
+        // Every row is the same two things, what the choice is called and the
+        // address picking it stores, so the run is read down either column: an
+        // interface against the address it offers, and the named choices against
+        // the numbers they stand for. A row saying only one of the two would be
+        // the one row in the table whose value has to be guessed at.
+        let mut offered: Vec<(String, Html)> = vec![
             (
                 api::Bind::LOOPBACK.to_owned(),
-                self.l10n.text("server-host-local"),
+                self.named_host(&self.l10n.text("server-host-local"), api::Bind::LOOPBACK),
             ),
-            (api::Bind::ANY.to_owned(), self.l10n.text("server-host-any")),
+            (
+                api::Bind::ANY.to_owned(),
+                self.named_host(&self.l10n.text("server-host-any"), api::Bind::ANY),
+            ),
         ];
 
         for address in &server.addresses {
@@ -1068,7 +1083,7 @@ impl Settings {
 
             offered.push((
                 address.address.clone(),
-                format!("{} — {}", address.name, address.address),
+                self.named_host(&address.name, &address.address),
             ));
         }
 
@@ -1100,48 +1115,53 @@ impl Settings {
             Msg::SetHost(input.value().trim().to_owned())
         });
 
-        let typed = custom.then(|| {
-            html! {
-                <input
-                    class="input-text"
-                    type="text"
-                    data-test="server-host-custom"
-                    value={bind.host.clone()}
-                    onchange={onhost}
-                />
-            }
-        });
+        // The field is part of the Custom row itself, so it is always there to
+        // be typed into. It only carries the address while Custom is what is
+        // picked: showing the offered address that is actually stored would be
+        // the same value said twice on two rows.
+        let host_value = if custom {
+            bind.host.clone()
+        } else {
+            String::new()
+        };
+
+        let host_field = html! {
+            <input
+                class="input-text"
+                type="text"
+                data-test="server-host-custom"
+                value={host_value}
+                onchange={onhost}
+            />
+        };
 
         let auto = bind.is_random();
 
-        // What pressing Fixed lands on. Whatever is already set, unless nothing
-        // is — and then the port livemix used to have, which is as good a
-        // starting point as any and is the number an old bookmark holds.
+        // What the Fixed row's field holds. Whatever is already set, unless
+        // nothing is, and then the port livemix used to have, which is as good
+        // a starting point as any and is the number an old bookmark holds.
         let fixed = if auto { SUGGESTED_PORT } else { bind.port };
-        let current = bind.port;
 
         let onport = link.callback(move |e: Event| {
             let input: HtmlInputElement = e.target_unchecked_into();
             // Something that is not a number leaves the port where it was.
             // Refusing it outright would need somewhere to say so, and there is
             // nothing wrong here that the field not having changed does not say.
-            let port = input.value().trim().parse::<u16>().unwrap_or(current);
+            let port = input.value().trim().parse::<u16>().unwrap_or(fixed);
             Msg::SetPort(Some(port))
         });
 
-        let number = (!auto).then(|| {
-            html! {
-                <input
-                    class="input-text"
-                    type="number"
-                    min="1"
-                    max="65535"
-                    data-test="server-port-value"
-                    value={bind.port.to_string()}
-                    onchange={onport}
-                />
-            }
-        });
+        let port_field = html! {
+            <input
+                class="input-text input-short"
+                type="number"
+                min="1"
+                max="65535"
+                data-test="server-port-value"
+                value={fixed.to_string()}
+                onchange={onport}
+            />
+        };
 
         // livemix has no authentication of any kind, so this is not a footnote:
         // anything that can reach the address can mix, mute and reconfigure the
@@ -1205,35 +1225,31 @@ impl Settings {
                 <span class="form-hint">{self.l10n.text("server-hint")}</span>
 
                 {self.setting("server-address", "server-address-hint", html! {
-                    <>
-                        <div class="segmented-column" data-test="server-host">
-                            { for hosts }
-                            {self.choice(
-                                self.l10n.text("server-host-custom"),
-                                custom,
-                                link.callback(|()| Msg::CustomHost),
-                            )}
-                        </div>
-                        {typed}
-                    </>
+                    <div class="segmented-column segmented-table" data-test="server-host">
+                        { for hosts }
+                        {self.choice_field(
+                            self.l10n.text("server-host-custom"),
+                            custom,
+                            link.callback(|()| Msg::CustomHost),
+                            host_field,
+                        )}
+                    </div>
                 }, Some(link.callback(|()| Msg::ClearBind)))}
 
                 {self.field("server-port", "server-port-hint", html! {
-                    <>
-                        <div class="segmented-column" data-test="server-port">
-                            {self.choice(
-                                self.l10n.text("server-port-auto"),
-                                auto,
-                                link.callback(|()| Msg::SetPort(None)),
-                            )}
-                            {self.choice(
-                                self.l10n.text("server-port-fixed"),
-                                !auto,
-                                link.callback(move |()| Msg::SetPort(Some(fixed))),
-                            )}
-                        </div>
-                        {number}
-                    </>
+                    <div class="segmented-column segmented-table" data-test="server-port">
+                        {self.choice(
+                            self.l10n.text("server-port-auto"),
+                            auto,
+                            link.callback(|()| Msg::SetPort(None)),
+                        )}
+                        {self.choice_field(
+                            self.l10n.text("server-port-fixed"),
+                            !auto,
+                            link.callback(move |()| Msg::SetPort(Some(fixed))),
+                            port_field,
+                        )}
+                    </div>
                 })}
 
                 {warning}
@@ -1309,7 +1325,7 @@ impl Settings {
     /// question depending on who pressed it. Solo safe is the exception, and is
     /// per-strip, so it is set on the strip.
     ///
-    /// Which outputs the cue is heard on is *not* set here — a monitor is a
+    /// Which outputs the cue is heard on is *not* set here: a monitor is a
     /// property of the port, set on the port, like everything else a port is.
     /// What this page does is say which ports currently are ones, because that
     /// is what `Auto` reads to decide between a cue and an in-place solo, and
@@ -1385,8 +1401,8 @@ impl Settings {
             }
         });
 
-        // In place there is no cue to trim — a soloed strip is heard at the
-        // level it is mixed at — so the control is not there rather than there
+        // In place there is no cue to trim (a soloed strip is heard at the
+        // level it is mixed at), so the control is not there rather than there
         // and doing nothing. A dead control asks to be read and then answers
         // nothing, which is the same complaint a strip's missing buttons answer.
         // What a double-click on any of these puts back. Read off the one
@@ -1472,7 +1488,7 @@ impl Settings {
         }
     }
 
-    /// How the surface is arranged, which is not set here — it is set by moving
+    /// How the surface is arranged, which is not set here: it is set by moving
     /// windows about. What this page offers is the one thing moving windows
     /// cannot do, which is to give the whole arrangement up at once.
     ///
@@ -1503,7 +1519,7 @@ impl Settings {
     /// A `data-table` like the inspector's, for the same reason: this is a list
     /// of names against values, read down. It spans the form rather than sitting
     /// in the control column, because there is nothing in the label column to
-    /// line up with — a page of two columns whose first is empty is a payload
+    /// line up with: a page of two columns whose first is empty is a payload
     /// squeezed into half the width of the window it was given.
     fn raw_page(&self, ctx: &Context<Self>) -> Html {
         let sessions = self.global.sessions_ordered();
@@ -1535,7 +1551,7 @@ impl Settings {
     /// The two scopes are kept apart, because which one a key is in decides who
     /// sees a change: a machine setting reaches everyone connected, a session
     /// setting only the browsers looking through this session. That is a heading
-    /// over a group of rows and not a table each, though — one table is one grid,
+    /// over a group of rows and not a table each, though: one table is one grid,
     /// so every key on the page is in one column and every payload starts at the
     /// same place, where two grids side by side agree about neither and the rows
     /// can no longer be read straight down.
@@ -1593,8 +1609,8 @@ impl Settings {
     /// Whether what is stored has moved since this draft was started.
     ///
     /// The comparison is against the payload the draft *began* from rather than
-    /// against the draft itself: what matters is not that the two texts differ —
-    /// of course they do, somebody is typing — but that the value being typed
+    /// against the draft itself: what matters is not that the two texts differ
+    /// (of course they do, somebody is typing) but that the value being typed
     /// over is no longer the one that was on screen when they started.
     fn raw_conflict(&self, session: bool, key: api::ConfigKey, draft: &Draft) -> bool {
         self.stored_payload(session, key).unwrap_or_default() != draft.base
@@ -1610,7 +1626,7 @@ impl Settings {
     /// drops, ending in one it keeps.
     ///
     /// **Saving is a press, and nothing else is.** It was Enter and leaving the
-    /// field, the way every other text field in the application commits — which
+    /// field, the way every other text field in the application commits, which
     /// is right for a name and wrong for this: a payload is read and thought
     /// about before it is stored, and a field you can lose an arrangement out of
     /// by tabbing past it is one nobody can use to look at what is there. The
@@ -1640,7 +1656,7 @@ impl Settings {
 
         // Refused before it is sent rather than after. The server drops a
         // payload that is not JSON without saying so, so the row would simply
-        // stay as it was — a field that quietly forgets what was typed into it.
+        // stay as it was: a field that quietly forgets what was typed into it.
         let valid = serde_json::from_str::<serde_json::Value>(&value).is_ok();
         let conflict = draft.is_some_and(|draft| self.raw_conflict(session, key, draft));
         let savable = draft.is_some() && valid && !conflict;
@@ -1656,7 +1672,7 @@ impl Settings {
         });
 
         // Escape abandons, as it does in every field in the application, and
-        // Enter stores — the same press the save button is, said with the hands
+        // Enter stores, the same press the save button is, said with the hands
         // already on the keys.
         //
         // Plain Enter only in the one-line field, where it is what submitting
@@ -1795,7 +1811,7 @@ impl Settings {
     /// descriptor that says what it means, what it may be and how it is
     /// normalized, and the only thing that knows all three is the control in the
     /// effects window. What this answers is the question the rest of the page
-    /// answers — what is *actually* stored — for the part of the model that is
+    /// answers (what is *actually* stored) for the part of the model that is
     /// not a JSON row. A parameter nobody has touched is simply not here: the
     /// server stores what was changed, and the descriptor's default is the rest.
     fn raw_plugins(&self) -> Html {
@@ -1937,7 +1953,14 @@ impl Settings {
     /// A button per choice, with the current one marked. The same shape the
     /// insertion toggles on the per-strip dialog have, so every page in the
     /// application reads alike.
-    fn choice(&self, label: String, active: bool, on_pick: Callback<()>) -> Html {
+    ///
+    /// The label is a word on most of them, and two elements where a row has two
+    /// things to say at once (see [`Self::named_host`]). Those are the two cells
+    /// of the run's own grid rather than anything the row arranges, so nothing
+    /// here says which of them it is drawing: a row is what it holds, and
+    /// `.segmented-table` is what lines it up with the rows around it.
+    fn choice(&self, label: impl Into<Html>, active: bool, on_pick: Callback<()>) -> Html {
+        let label = label.into();
         let onclick = on_pick.reform(|_: MouseEvent| ());
 
         html! {
@@ -1949,6 +1972,67 @@ impl Settings {
             >
                 {label}
             </button>
+        }
+    }
+
+    /// A choice and the field belonging to it, on one row: Custom with the
+    /// address typed into it, Fixed with the port.
+    ///
+    /// The field is part of the row rather than something that appears under it
+    /// once the row is picked, because the field is what the choice *means*. A
+    /// Custom that is chosen here and filled in somewhere else is one question
+    /// asked in two places, and the row that is always there to be typed into
+    /// is also the one that says what picking it would do.
+    ///
+    /// The press is on the label inside the row and not on the row itself, so
+    /// that a pointer aimed at the field is not also pressing the choice around
+    /// it. That is what makes this a `<div>` wearing the toggle with a button
+    /// inside it rather than the single element [`Self::choice`] renders: a
+    /// `<button>` may not hold an `<input>`, and a row pressable anywhere would
+    /// take the caret away from whoever was typing in it.
+    ///
+    /// It still wears `.form-toggle`, because the column it stands in joins its
+    /// rows into one run by that class; a row styled some other way would be a
+    /// row that had left the run. Its two elements are the same two cells every
+    /// other row has, so the field begins exactly where the addresses above it
+    /// do and ends where the row does.
+    fn choice_field(
+        &self,
+        label: impl Into<Html>,
+        active: bool,
+        on_pick: Callback<()>,
+        field: Html,
+    ) -> Html {
+        let label = label.into();
+        let onclick = on_pick.reform(|_: MouseEvent| ());
+
+        html! {
+            <div class={classes!("form-toggle", active.then_some("active"))}>
+                <button
+                    type="button"
+                    class="form-toggle-label"
+                    aria-pressed={active.to_string()}
+                    {onclick}
+                >
+                    {label}
+                </button>
+                {field}
+            </div>
+        }
+    }
+
+    /// One address choice as the two cells the run is read across: what it is
+    /// called, and the address it stores.
+    ///
+    /// A name here is an interface's on most rows and livemix's own word for a
+    /// choice on the two named ones, which is the same thing said at two levels
+    /// of detail rather than two kinds of row.
+    fn named_host(&self, name: &str, address: &str) -> Html {
+        html! {
+            <>
+                <span>{name.to_owned()}</span>
+                <span>{address.to_owned()}</span>
+            </>
         }
     }
 
@@ -2008,7 +2092,7 @@ impl Settings {
     /// default where nothing is stored yet.
     ///
     /// Read out of the props rather than kept here, so that an address arriving
-    /// from another browser is what the next edit is built on — the two halves
+    /// from another browser is what the next edit is built on: the two halves
     /// are set by two controls, and a host edited against a stale port would put
     /// the port back.
     fn store_bind(&mut self, ctx: &Context<Self>, edit: impl FnOnce(&mut api::Bind)) {
@@ -2105,7 +2189,7 @@ fn dim_to_knob(db: f32) -> i32 {
 
 /// A position on the slider as the dim to store. The bottom of the travel is
 /// silence, which is [`SoloConfig::MIN_DIM_DB`] rather than the -60 dB it is
-/// drawn at — see [`DIM_FLOOR_DB`].
+/// drawn at; see [`DIM_FLOOR_DB`].
 fn dim_from_knob(knob: i32) -> f32 {
     if knob <= DIM_FLOOR_DB {
         return SoloConfig::MIN_DIM_DB;

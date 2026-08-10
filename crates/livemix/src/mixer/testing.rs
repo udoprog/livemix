@@ -377,7 +377,7 @@ impl Rig {
     }
 
     /// Attach one builtin with its chain pointed at `output`, and each of
-    /// `taps` — an output and the rig output port it is delivered to —
+    /// `taps` (an output and the rig output port it is delivered to)
     /// delivering.
     ///
     /// Does what the control plane does: the chain carries the routing, and the
@@ -496,7 +496,7 @@ impl Rig {
     /// Store a target's whole control state at once.
     ///
     /// The helpers below each clear the switch they are not about, which is
-    /// convenient until a test needs two of them at the same time — muted *and*
+    /// convenient until a test needs two of them at the same time, muted *and*
     /// soloed being exactly the case the cue exists for.
     pub fn set_state(&mut self, target: Target, state: State) {
         self.controls(target).state.store(state);
@@ -583,7 +583,7 @@ impl Rig {
 
     /// What a solo does: hand the cue to the monitors, or move the mix.
     ///
-    /// Already resolved, exactly as the audio thread finds it — the backend
+    /// Already resolved, exactly as the audio thread finds it: the backend
     /// settles [`api::SoloMode::Auto`] against whether anything is a monitor
     /// before the process path ever sees it, so there is nothing here for a
     /// test to resolve either.

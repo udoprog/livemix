@@ -5,21 +5,21 @@
 // sources down the left-hand side, destinations across the top, and a cell where
 // they meet. The routing matrix, both sidechain grids and the graph patchbay are
 // the same drawing with different meanings in the cells, and they were three
-// sets of class names saying so — `.table-routing` with `.column-header`, a
+// sets of class names saying so: `.table-routing` with `.column-header`, a
 // `.sidechain-column` that restated the same turned band, and the patchbay's own
 // `.graph-*` grid. All three are gone. What is left of the graph's is what is
 // genuinely the graph's and not a way of drawing a matrix: a node's name is
 // pressable, and it opens the live links beneath it.
 //
 // **One grid, and the rows are `display: contents`.** That is what lets two
-// matrices stacked one above the other stand in the same columns — a bus's
+// matrices stacked one above the other stand in the same columns: a bus's
 // input side and its output side are drawn in one of these, so the column of
 // names is one width for both and the ticks line up down the whole of it. A
 // table cannot do that: two tables are two column sets however they are nested,
 // and the only way to line them up is to guess a width.
 //
 // The price is one number: auto-placement in row flow never *creates* a column,
-// so whoever draws a matrix writes `grid-template-columns` — `repeat(n,
+// so whoever draws a matrix writes `grid-template-columns`, `repeat(n,
 // max-content)`, where `n` counts the widest row in it. Everything else here is
 // written against that.
 .matrix {
@@ -32,14 +32,14 @@
     // selects it, and there is nothing to stretch on a screen too narrow for it
     // anyway.
     //
-    // Automatic margins are also what makes it *scroll* rather than squeeze —
+    // Automatic margins are also what makes it *scroll* rather than squeeze:
     // they are zero when there is no room to share, so a matrix wider than its
     // window begins at the near edge and the window carries the rest of it.
     width: max-content;
     margin-inline: auto;
 
     // A matrix is read by finding the cell two names meet at, and cells packed
-    // edge to edge give the eye nothing to travel along — the ticks read as one
+    // edge to edge give the eye nothing to travel along; the ticks read as one
     // block of ticks. It is the grid's gap rather than a padding on each cell,
     // so it falls *between* the targets and not inside them, where it would
     // make each of them look bigger than it is.
@@ -74,8 +74,8 @@
 }
 
 // Every row begins in the first column. Rows in one grid are not all the same
-// length — a bus's input side has as many columns as the bus has channels and
-// its output side as many as there are ports to deliver to — and auto-placement
+// length (a bus's input side has as many columns as the bus has channels and
+// its output side as many as there are ports to deliver to), and auto-placement
 // would otherwise start the next row wherever the last one happened to stop.
 .matrix-row > .matrix-cell:first-child {
     grid-column-start: 1;
@@ -110,18 +110,18 @@
 .matrix-corner {
     justify-content: flex-end;
     // Against the first column of ticks rather than adrift in the middle of a
-    // corner as wide as the longest name in the matrix — where the row heads
-    // under it are. The cross alignment is what does it and not `text-align`,
+    // corner as wide as the longest name in the matrix, which is where the row
+    // heads under it are. The cross alignment is what does it and not `text-align`,
     // since what is in here is a chip and a chip stretched to the column is a
     // label pretending to be a bar.
     align-items: flex-end;
 }
 
-// What that cell holds: which side of the thing this matrix is — the sources
+// What that cell holds: which side of the thing this matrix is, the sources
 // coming *in* to it, or where its outputs go. One element for it, because the
 // corners were three different things saying the same kind of word: a span
 // wearing `.btn.btn-input.disabled` in two matrices and `.btn.btn-output` in a
-// third, where `btn-output` is a class that has never existed — so one corner
+// third, where `btn-output` is a class that has never existed. So one corner
 // was a tinted chip, the next was the same chip, and the last was bare text at
 // half opacity. Not a `.btn` at all now: nothing here is pressable, and dressing
 // a label as a control that is then disabled is two lies to say one thing.
@@ -146,12 +146,12 @@
 //
 // **The turn is on the label, never on the cell.** What goes in here is one of
 // three things, and each of them turns its own text: a `channel.vertical` band
-// (whose `.name` is what is rotated — a bare label inside one is a head that is
+// (whose `.name` is what is rotated; a bare label inside one is a head that is
 // the right shape and the wrong way round), a button shaped like one
 // (`.sidechain-column`), or a `.vertical-label` where there is no band to draw
 // at all. Turning the cell instead would take the header out of the row's flow,
 // and a row that cannot be measured is a row every matrix has to guess the
-// height of — which is what the 45° version of this did.
+// height of, which is what the 45° version of this did.
 //
 // Bands of different lengths stand on the *foot* of the header row, against the
 // columns they name, rather than hanging from the top of it where the shortest
@@ -168,9 +168,9 @@
     // read off them is which column is which, and a run of ragged bands is read
     // as a run of different things.
     //
-    // It is said here rather than on the band because a band is not a thing that
-    // stretches — a strip's name does not, a row head does not — and it is the
-    // *header row* that has a height to give. `flex: 1 0 auto` and not `flex: 1`:
+    // It is said here rather than on the band because a band is not a thing
+    // that stretches (a strip's name does not, a row head does not), and it is
+    // the *header row* that has a height to give. `flex: 1 0 auto` and not `flex: 1`:
     // the basis stays the band's own length, so the row is still sized by the
     // longest name in it, and only the room left over is shared out.
     > channel {
@@ -211,7 +211,7 @@
 
 // Rows gathered under one head: every port of one node out in the graph.
 //
-// A group is one band of colour, so its rows have to touch — a row gap would cut
+// A group is one band of colour, so its rows have to touch: a row gap would cut
 // the band into stripes, since the space between cells is the grid's and not the
 // group's. The gap between *columns* is the one a matrix is read along, and it
 // stays.
@@ -225,7 +225,7 @@
 
 // What tints one. Written on the group rather than on each of its cells, since
 // a row belongs to a group and not the other way about, and taken from a custom
-// property because what the colour *is* is the caller's business — the patchbay
+// property because what the colour *is* is the caller's business: the patchbay
 // hashes it from the node's name so the same device is the same colour between
 // runs.
 .matrix-group > .matrix-row > .matrix-cell {
@@ -255,7 +255,7 @@
 }
 
 // A row under that head begins beside it rather than under it, which is exactly
-// where the flow has already got to — the head is standing in the first column
+// where the flow has already got to: the head is standing in the first column
 // of every row but the first. So this is the one row head that must *not* be
 // sent back to column 1; the detail row is not one of them, since it comes after
 // the head has ended and spans the width.
@@ -268,7 +268,7 @@
 //
 // **It takes the width the matrix has rather than setting it.** An item spanning
 // every column contributes its own width to all of them, and what is in here is
-// prose — one long line of it would widen a matrix of ticks to fit a sentence.
+// prose; one long line of it would widen a matrix of ticks to fit a sentence.
 // A definite width contributes nothing, and the minimum then fills the row it
 // was given; anything longer than that scrolls inside the row it is in.
 .matrix-group-detail {

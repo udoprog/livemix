@@ -27,8 +27,8 @@
     max-height: calc(100vh - #{$padding-xl});
     overflow-y: auto;
 
-    // What this spaces is the *sections* of a menu — a heading, a list, the
-    // button under it — not the rows of a list, which are `.menu-list`'s.
+    // What this spaces is the *sections* of a menu (a heading, a list, the
+    // button under it), not the rows of a list, which are `.menu-list`'s.
     gap: $padding-xl;
     padding: $padding-xl;
 
@@ -48,8 +48,8 @@
     gap: $text-gap-sm;
     align-items: center;
 
-    // The heading's own glyph — an icon, or the tap picture a meter's menu is
-    // titled with — sized by the line it stands on. The header is already a
+    // The heading's own glyph (an icon, or the tap picture a meter's menu is
+    // titled with), sized by the line it stands on. The header is already a
     // centred row with a gap, so the glyph goes straight into it; the span that
     // used to be wrapped round it was a row nested in a row, there only to say
     // how tall the thing inside it was.
@@ -73,7 +73,7 @@
 // under it.
 //
 // The two menus that hold one of these used to wrap their rows in a `column
-// no-gap` — two classes neither of which has ever existed in this stylesheet, so
+// no-gap`, two classes neither of which has ever existed in this stylesheet, so
 // what actually laid them out was the browser's default for a `div`, and the
 // name said the opposite of what a real `.column` would have done.
 .menu-list {
@@ -84,7 +84,7 @@
 
 // One row of a menu: a session to join, a language to switch to, a buffer size
 // to ask the graph for. Three files spelled out the same dozen declarations,
-// down to the hover wash and the way the current one is marked — three places
+// down to the hover wash and the way the current one is marked: three places
 // for one list to end up looking like three different lists.
 .menu-option {
     display: flex;

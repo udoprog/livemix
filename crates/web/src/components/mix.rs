@@ -43,7 +43,7 @@ pub(crate) enum Msg {
     /// Add a DCA. It carries no signal, so there is no layout to choose.
     AddDca,
     /// A strip was carried over one of a group's pages, off it again, or
-    /// released on it — which sends it to the end of that page.
+    /// released on it, which sends it to the end of that page.
     DragOverPage(Group, usize),
     DragLeavePage(Group, usize),
     DropOnPage(Group, usize),
@@ -69,7 +69,7 @@ pub(crate) struct Mix {
     _dcas: Listener<Change<api::DcaId>>,
     /// What every mixer shows, which of them are unlocked, which sends are on
     /// show and what a drag is carrying. Owned above the mixer because the first
-    /// of those is persisted — the surface comes back the way it was left — and
+    /// of those is persisted (the surface comes back the way it was left) and
     /// because the strips read the rest of it for themselves. All of it is asked
     /// by `ctx.props().view`: this component is one mixer, and no answer is the
     /// same for the tab beside it.
@@ -92,7 +92,7 @@ impl Component for Mix {
 
         // The mixer decides which strips there are and what order they stand in,
         // so it watches exactly that: a port or a bus arriving or leaving, and
-        // them being reordered. Nothing else in the model redraws it — not even
+        // them being reordered. Nothing else in the model redraws it, not even
         // a chain, which is the strip's own to watch.
         let link = ctx.link();
 
@@ -201,7 +201,7 @@ impl Component for Mix {
                 // A strip already standing last on the page it was dropped on
                 // has nowhere to go. Unlike a drop on a strip, which cannot be
                 // a strip's own place, this is a drop the surface will happily
-                // offer — so it is refused here rather than sent as a move of
+                // offer, so it is refused here rather than sent as a move of
                 // no places.
                 if delta == 0 {
                     return false;
@@ -313,7 +313,7 @@ impl Component for Mix {
             // A side of the graph with nothing on it is a title and an empty run
             // of strips, which says only that livemix has a word for the thing
             // that is not there. Unlocked it stays, because the slot that makes
-            // the first port lives in it — the same reason the buses group is
+            // the first port lives in it, the same reason the buses group is
             // held open by its own slot.
             if of_direction.is_empty() && !editing {
                 return None;
@@ -346,7 +346,7 @@ impl Component for Mix {
         //
         // A bus whose sends are on show is itself always shown, whatever the
         // Buses toggle says, because the bus strip carries the button that turns
-        // them off again — hiding it would leave the surface stuck showing sends
+        // them off again; hiding it would leave the surface stuck showing sends
         // with nothing to press.
         let bus_strip = |bus: &&crate::state::Bus| -> Option<Html> {
             let bus_id = bus.id;
@@ -432,8 +432,8 @@ impl Component for Mix {
         // Nothing but strips while the surface is locked. Which groups are on
         // show, how many at a time and what this view is called are decided
         // once and then left alone, so the row holding them appears only while
-        // the surface is unlocked — the state in which the arrangement is being
-        // made — rather than costing the surface a row of its height for good.
+        // the surface is unlocked (the state in which the arrangement is being
+        // made) rather than costing the surface a row of its height for good.
         // They were on a settings page, which meant changing what the mixer
         // shows with the mixer hidden behind the thing changing it.
         html! {
@@ -453,7 +453,7 @@ impl Mix {
     ///
     /// The whole of what a strip is told: which fader it is, which mixer it is
     /// in, and whether the connection is up. Everything else it reads and writes
-    /// itself — see [`Strip`], and "Changing something from the browser" in
+    /// itself; see [`Strip`], and "Changing something from the browser" in
     /// `CLAUDE.md` for why that is the only arrangement that keeps one idea in
     /// one place.
     fn strip(&self, ctx: &Context<Self>, target: StripTarget) -> Html {
@@ -484,7 +484,7 @@ impl Mix {
     /// the same places, so the gesture is a press rather than a hunt across the
     /// surface.
     ///
-    /// Locked, only routed sends are here — a send that is not routed has no
+    /// Locked, only routed sends are here: a send that is not routed has no
     /// fader to ride. Unlocked, *every* input is, each carrying a button that
     /// makes or breaks the route, so the surface that shows the sends is also
     /// the one they are wired up on. An unrouted input's fader is its route's
@@ -513,7 +513,7 @@ impl Mix {
     /// is membership rather than a route: there is no per-assignment fader, so
     /// what is drawn here is each strip's *own* strip, whole, with a button
     /// saying whether this DCA rides it. Riding one does not move it, which is
-    /// exactly why it is safe to show the real fader — and why these are the
+    /// exactly why it is safe to show the real fader, and why these are the
     /// same components the inputs column draws, rather than reduced copies of
     /// them that could offer less than the same port offers elsewhere.
     ///
@@ -653,7 +653,7 @@ impl Mix {
     ///
     /// Dropping on a page is "put this at the end of it", and everything
     /// between here and there shifting up to make room is what a plain signed
-    /// move already does — a strip is taken out of the run before it is put
+    /// move already does: a strip is taken out of the run before it is put
     /// back in, so the last place on a page is the same index whichever side
     /// the strip is coming from.
     ///
@@ -732,7 +732,7 @@ impl Mix {
     /// because a surface is read by where a strip is and not by how the run
     /// happens to have been cut. It is also where a strip is dropped to send it
     /// to the end of that page, which is the only way to move one onto a page
-    /// that is not on screen — the chevrons this replaces meant carrying a
+    /// that is not on screen; the chevrons this replaces meant carrying a
     /// strip to the edge, turning the page, and picking it up again.
     ///
     /// Turning a page is not arranging anything, so the column is here whether

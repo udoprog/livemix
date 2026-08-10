@@ -50,13 +50,25 @@ input {
     min-width: 10em;
     padding: 0 $padding;
 
-    // A field holding two or three characters, which would otherwise be given
-    // the width of one holding a name.
-    &.input-narrow {
+    // A field sized by what goes into it rather than by the room it is given: a
+    // channel number, a port. Everything but the width is the same question
+    // answered the same way, so only the width is said twice.
+    &.input-narrow,
+    &.input-short {
         min-width: 0;
-        width: 3em;
         padding: 0;
         text-align: center;
+    }
+
+    // Two or three characters.
+    &.input-narrow {
+        width: 3em;
+    }
+
+    // Up to five: a port, which three characters is short of and the ten a name
+    // asks for is far wider than.
+    &.input-short {
+        width: 6em;
     }
 }
 
@@ -110,7 +122,7 @@ input {
 // Everything in a form that is not a field spans both of its columns: a hint
 // about the whole form, a rule closing one group of fields off from the next, a
 // heading naming the group under it, and anything too wide for the control
-// column — which would widen the label column for every field if it were put in
+// column, which would widen the label column for every field if it were put in
 // that one instead.
 .form > .form-hint,
 .form > .form-heading,
@@ -144,9 +156,9 @@ input {
 
 // A reading rather than a control: a number the eye comes back to, set in
 // figures that hold their width as it moves, so a column of them does not
-// shuffle every time the machine reports. Four classes said exactly this — the
+// shuffle every time the machine reports. Four classes said exactly this (the
 // DSP window's timings, its counters, its headroom, and the clock page's
-// readings — one per window that had a number to show.
+// readings), one per window that had a number to show.
 .form-value {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
@@ -166,7 +178,7 @@ input {
 // the row, so it stays proportional to the word it explains.
 //
 // Its two siblings (`ui::help`) share the geometry and differ in the one thing
-// that should: what they are saying. Neither is dimmed — a refusal or a
+// that should: what they are saying. Neither is dimmed: a refusal or a
 // conflict is not something to be found by hovering over everything on the row,
 // it is the reason the row will not save.
 .form-help,
@@ -200,8 +212,8 @@ input {
 }
 
 // Tinted by what it is saying, and at full strength, unlike the explanation it
-// sits beside. The two are told apart by colour *and* by glyph — a triangle for
-// something that is wrong, a circle for something that is merely undecided —
+// sits beside. The two are told apart by colour *and* by glyph (a triangle for
+// something that is wrong, a circle for something that is merely undecided),
 // since colour alone is not a distinction everybody can read.
 .form-mistake {
     color: $danger-color;
@@ -290,7 +302,7 @@ input {
 //
 // The outline stays a border rather than becoming a ring, which is the one place
 // in the application that is true: it is the *shape* of the control and never a
-// state — what says an option is chosen is its fill — and two adjacent borders
+// state (what says an option is chosen is its fill), and two adjacent borders
 // can be collapsed into the single line a segmented control is read as, where
 // two adjacent rings cannot.
 .form-toggle {
@@ -316,9 +328,90 @@ input {
     }
 }
 
+// A run of toggles read *across* as well as down: every row is a name and the
+// value belonging to it, with a rule between the two. An interface and the
+// address it offers, a choice and the field that fills it in.
+//
+// The alignment is the whole point of it, and it is why the columns belong to
+// the run rather than to each row: a row that laid out its own two halves would
+// line up with nothing above or below it, which is what a column of interface
+// names looked like when each was a tag inside its own button. `subgrid` is what
+// carries the run's columns through the row's own box, and a row must have one,
+// since it is the thing that is pressed, filled and lit.
+.segmented-column.segmented-table {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    // Room on both sides of the rule dividing the columns, so it reads as a
+    // separator between them rather than as a mark against the name.
+    column-gap: $padding;
+
+    > .form-toggle {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: subgrid;
+        align-items: center;
+        // A column is read down it, so every name starts where the one above it
+        // does instead of being centred in a button of its own.
+        text-align: start;
+        // The one place a toggle has vertical padding: it is what holds a field
+        // inside its row rather than hard against the seams above and below.
+        padding-block: $padding-sm;
+    }
+
+    // Drawn on the name, and only where there is a value for it to divide from:
+    // a rule hanging off a row that has one thing to say is a column that is not
+    // there.
+    > .form-toggle > :first-child:not(:last-child) {
+        padding-inline-end: $padding;
+        border-inline-end: $ring-width solid $border-color;
+    }
+
+    // The chosen row is a light fill carrying dark text, so what divides them
+    // has to be dark as well; the resting rule would be a shadow on it.
+    > .form-toggle.active > :first-child:not(:last-child) {
+        border-inline-end-color: rgba($dark-color, 0.25);
+    }
+
+    > .form-toggle > .input-text {
+        // Sized by the row rather than by itself, so the inset around it is the
+        // row's own padding said once, and the row is exactly as tall as every
+        // other row in the run. Across as well as down: a field that kept the
+        // ten ems a name asks for would push its own column out of the window
+        // the run is docked in.
+        height: auto;
+        align-self: stretch;
+        min-width: 0;
+
+        // Set apart from the row it sits on rather than sharing its fill: the
+        // resting row is the input background already, and a field drawn in it
+        // would be a box that only appears once the row is chosen.
+        background-color: $background-color;
+    }
+}
+
+// The name of a row whose value is a field, and the only part of that row which
+// is pressed: a `<button>` may not hold an `<input>`, so the row is a `<div>`
+// wearing the toggle with this inside it. Stripped back to the text it holds,
+// since the box around it is the row.
+.form-toggle-label {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+}
+
+// Which is also why such a row is not itself a target: a pointer aimed at the
+// field would otherwise be pressing the choice around it.
+.form-toggle:has(> .form-toggle-label) {
+    cursor: default;
+}
+
 // The seam between two of them is one line and not two. This used to be stated
-// for rows alone, which left every *column* of toggles — and a column is what a
-// form draws by default — with a double line between each pair.
+// for rows alone, which left every *column* of toggles (and a column is what a
+// form draws by default) with a double line between each pair.
 .segmented > .form-toggle:not(:last-child) {
     border-right-width: 0;
 }

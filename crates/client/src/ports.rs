@@ -353,7 +353,7 @@ impl<'a> PortInputBuffer<'a> {
     /// # Safety
     ///
     /// This hands the slot back to the peer, which is then free to write into
-    /// the buffer again. The caller must be finished reading it — including
+    /// the buffer again. The caller must be finished reading it, including
     /// through anything obtained from [`PortInputBuffer::buffer`], which
     /// deliberately borrows the *port* rather than this handle and so outlives
     /// the call. Reading through such a region afterwards is a read of memory

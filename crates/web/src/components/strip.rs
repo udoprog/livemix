@@ -2,15 +2,15 @@
 //!
 //! A strip is told *which fader it is* and nothing else. Everything it draws it
 //! reads from the model against that target, and everything it changes it writes
-//! there itself — which is what makes the same component a port, a bus, a send
+//! there itself, which is what makes the same component a port, a bus, a send
 //! and a DCA alike. It was handed all of that down instead, as thirty-odd
 //! properties and twenty callbacks, and the trouble with that arrangement was
 //! never its size: it was that the surface above had to know, for every strip on
 //! it, which controls that strip had and what each of them meant. Two places
 //! knew what a bus was.
 //!
-//! What is left on `Props` is the two things a strip genuinely cannot work out —
-//! which mixer it is drawn in, and whether the connection is up — because
+//! What is left on `Props` is the two things a strip genuinely cannot work out
+//! (which mixer it is drawn in, and whether the connection is up), because
 //! neither is a fact about the fader.
 //!
 //! The strip *watches* the model rather than being redrawn by whoever owns it.
@@ -53,7 +53,7 @@ const NOTCH: Notch = Notch::new(5);
 
 /// Which fader a strip is, which is the whole of what a strip is told.
 ///
-/// A send is its own variant because it is its own fader — the send's, ahead of
+/// A send is its own variant because it is its own fader: the send's, ahead of
 /// the bus, not the port's. It is *not* its own [`StripKey`]: what the view
 /// hides and what a drag carries is the input port feeding it, because the
 /// sends section stands in for the inputs section and a strip there is the same
@@ -144,7 +144,7 @@ impl StripTarget {
     /// A port's is its own side of the patchbay narrowed to it; a bus is not
     /// wired to the graph at all, so what answers for it is the routing matrix
     /// filtered to it. A send is a port's route into a bus, so its wiring is
-    /// that port's — the same window its strip in the inputs column opens, since
+    /// that port's: the same window its strip in the inputs column opens, since
     /// it is the same port.
     #[inline]
     fn routes(self) -> Option<WindowKind> {
@@ -238,7 +238,7 @@ pub(crate) enum Msg {
     ChainLeaveDrop(Insertion, u32),
     ChainDrop(Over),
     /// Ask which effect goes in one of the rail's gaps, or drop the question.
-    /// The gap is the answer to *where* — asked and answered by the same press,
+    /// The gap is the answer to *where*, asked and answered by the same press,
     /// which is what a `+` sitting in the gap means.
     OpenAdd(Option<(Insertion, u32)>),
     /// Put the picked effect wherever [`Msg::OpenAdd`] was aimed.
@@ -292,14 +292,14 @@ pub(crate) struct Props {
     ///
     /// Hiding a strip, unlocking the surface and giving the inputs section over
     /// to a bus's sends are all one *window's*, not the model's, and there is
-    /// more than one mixer — so a strip that reads them has to say which mixer
+    /// more than one mixer, so a strip that reads them has to say which mixer
     /// it is asking about. It cannot work this out: two mixers can be drawing
     /// the same fader at once.
     pub(crate) view: MixViewId,
     /// Whether the surface is live yet.
     ///
-    /// The application's own answer rather than the model's — nothing is drawn
-    /// against a half-stated model — so it comes down from whoever knows, which
+    /// The application's own answer rather than the model's (nothing is drawn
+    /// against a half-stated model), so it comes down from whoever knows, which
     /// is the one thing here that is not a fact about the fader.
     #[prop_or_default]
     pub(crate) disabled: bool,
@@ -310,7 +310,7 @@ pub(crate) struct Props {
 /// This is what decides a redraw. It exists because a strip is *told* almost
 /// nothing: its properties barely move, so comparing them says nothing about
 /// whether the fader under it has. What replaced them was a subscription, and a
-/// subscription only ever says "something over here moved" — a bus's own change
+/// subscription only ever says "something over here moved": a bus's own change
 /// notice fires for every one of the sends feeding it, so a strip that redrew on
 /// being told would redraw twenty-four times per tick of one send's fader.
 ///
@@ -318,7 +318,7 @@ pub(crate) struct Props {
 /// and redraws only on a difference. Everything the [`view`](Strip::view) draws
 /// is in here for exactly that reason: a value read straight out of the model at
 /// render time instead would be one this comparison cannot see, and the bug that
-/// makes is a control that goes on showing a value that has changed — which
+/// makes is a control that goes on showing a value that has changed, which
 /// reads as the change never having been made.
 ///
 /// What is *not* here is anything derived from [`Props`], which Yew compares
@@ -363,8 +363,8 @@ struct Look {
     /// can invert them. Only an input port is: polarity sits at the head of a
     /// capture strip beside the trim, and nothing else here has a head.
     polarity: Option<Polarity>,
-    /// Whether this strip has sources to be looked at — a bus has the sends
-    /// summed into it, a DCA the strips it rides — and so carries the button
+    /// Whether this strip has sources to be looked at (a bus has the sends
+    /// summed into it, a DCA the strips it rides), and so carries the button
     /// that opens the mixer of them.
     ///
     /// Deliberately not whether that mixer is up. The sends are a window like
@@ -389,7 +389,7 @@ struct Look {
     /// The rail shows where an effect could go only while it is, for the reason
     /// everything else behind that lock is behind it: it is a change nobody
     /// makes mid-mix, and the gaps opening to hold a `+` move every slot below
-    /// them — on a surface that is otherwise only *read*, a rail that changes
+    /// them; on a surface that is otherwise only *read*, a rail that changes
     /// shape is a rail that cannot be read across. Dragging an effect already in
     /// the chain is not gated: that is a gesture, and it says what it is doing
     /// while it is happening.
@@ -408,8 +408,8 @@ impl Look {
     /// Read the whole of what this strip draws, or `None` when the thing it
     /// draws is not there.
     ///
-    /// A strip outliving its target is momentary — the mixer is watching the
-    /// same model and is about to stop drawing this one — so it renders nothing
+    /// A strip outliving its target is momentary (the mixer is watching the
+    /// same model and is about to stop drawing this one), so it renders nothing
     /// rather than a strip full of defaults.
     fn of(
         global: &Global,
@@ -612,7 +612,7 @@ impl Look {
 
 /// One pressable block on a strip, and the whole of what one is.
 ///
-/// Every button here is the same object — a block an input tall, centred,
+/// Every button here is the same object: a block an input tall, centred,
 /// rounded, and tinted by what it does. What differs between the config button,
 /// the mute, the removal and the rest is a colour and a glyph, so that is all
 /// each one states: the `purpose` class is what the stylesheet tints from, and
@@ -641,7 +641,7 @@ struct Block {
     /// Pressed only when there is something behind it. Absent for the marker
     /// that is only ever read.
     onclick: Option<Callback<MouseEvent>>,
-    /// Set when the block itself needs holding onto — the removal prompt hangs
+    /// Set when the block itself needs holding onto: the removal prompt hangs
     /// off its own button.
     anchor: Option<NodeRef>,
     /// A class beyond the purpose and the states above, for the one button
@@ -805,13 +805,13 @@ pub(crate) struct Strip {
     gain: Knob<u32>,
     chain_over: Option<Over>,
     /// The gap an effect is being picked for, and the element the menu hangs
-    /// off — one anchor, because one gap is ever being added to and the ref is
+    /// off: one anchor, because one gap is ever being added to and the ref is
     /// on that gap for as long as that holds. Local for the same reason the
     /// removal prompt is: the menu belongs to *this* strip's own rail.
     chain_add: Option<(Insertion, u32)>,
     add_anchor: NodeRef,
     /// Whether this strip is asking whether to remove it. Local, and the prompt
-    /// is drawn here too, because it hangs off *this* strip's own button — a
+    /// is drawn here too, because it hangs off *this* strip's own button: a
     /// menu owned by the surface would need a handle on every button on it to
     /// know where to put itself.
     confirm_remove: bool,
@@ -1140,8 +1140,8 @@ impl Component for Strip {
             // A mixer of its own, opened beside the surface, rather than this
             // mixer's inputs section given over to it.
             //
-            // The section was the console gesture — the same hands that were on
-            // the inputs are now on what each of them sends — and it cost the
+            // The section was the console gesture (the same hands that were on
+            // the inputs are now on what each of them sends), and it cost the
             // thing it was imitating: a desk shows you the sends *and* the
             // inputs, and a section that has to be handed back is one you cannot
             // work either side of. As a panel in the left dock both are on
@@ -1466,13 +1466,14 @@ impl Component for Strip {
         });
 
         // What the strip *is* and where it is *wired*, as a pair. Both open a
-        // window about this strip, so they are read together and drawn together
-        // — a row each would be two rows spent saying the same thing twice.
+        // window about this strip, so they are read together and drawn
+        // together; a row each would be two rows spent saying the same thing
+        // twice.
         //
         // The cog is the same icon the settings window is opened with, so "this
         // opens settings" looks the same wherever it appears. The routes button
-        // wears the icon of the window it opens — an input's own patchbay, an
-        // output's, or the routing matrix for a bus — because a button and the
+        // wears the icon of the window it opens (an input's own patchbay, an
+        // output's, or the routing matrix for a bus), because a button and the
         // thing it produces wearing different pictures is the button lying about
         // itself.
         let config = Block::new("config", "config", self.l10n.text("strip-config"))
@@ -1488,7 +1489,7 @@ impl Component for Strip {
         // What feeds this strip, opened as a mixer of its own. A bus has the
         // sends summed into it; a DCA has the strips it rides. Both are the same
         // press and the same window, but they are not the same sentence, so the
-        // button says which it is — the DCA was describing itself as a bus.
+        // button says which it is: the DCA was describing itself as a bus.
         let sources = look.sources.then(|| {
             let title = self.l10n.text(match target {
                 StripTarget::Dca(_) => "strip-rides-show",
@@ -1556,12 +1557,12 @@ impl Component for Strip {
 
         // Where the meter and the analyzer beside it read. A strip with nothing
         // passing through it has no point to place, so the button is absent
-        // rather than there and inert — the same rule every other control on a
+        // rather than there and inert, the same rule every other control on a
         // strip follows.
         //
-        // The glyph *is* the answer: each of the four draws the same strip —
-        // fader, a star for that side's effects — and differs only in where the
-        // caret marking the tap sits. So the button says where it currently
+        // The glyph *is* the answer: each of the four draws the same strip
+        // (fader, a star for that side's effects) and differs only in where
+        // the caret marking the tap sits. So the button says where it currently
         // reads without being pressed, and the menu it opens is the same four
         // pictures with one of them lit.
         let meter = look.meter.map(|meter| {
@@ -1665,7 +1666,7 @@ impl Component for Strip {
             // It is also where an effect is *added*, which is the same fact
             // about the chain said twice and so the same element, at one size,
             // whichever of the two is going on. There is no separate add
-            // control on a strip and no room for one — this is a column a few
+            // control on a strip and no room for one: this is a column a few
             // characters wide with a fader under it.
             //
             // What reveals it is a *mode*, never a hover: the gaps opening move
@@ -1923,7 +1924,7 @@ impl Component for Strip {
                 // The whole strip rather than a channel of it: this names what
                 // the fader below moves, and a stereo strip's two meters are
                 // beside that fader. A DCA answers `SampleSource::None` here,
-                // which is the one band in the application with no meter — see
+                // which is the one band in the application with no meter; see
                 // `components::Channel`.
                 <Channel
                     {title}
@@ -1946,7 +1947,7 @@ impl Component for Strip {
         // the name is a small thing to aim a drag at, and the strip beneath it
         // is unambiguously the place being pointed to. A strip that cannot be
         // reordered takes no listeners at all, so the browser refuses a drop on
-        // it rather than swallowing one — and neither does *any* strip while an
+        // it rather than swallowing one; and neither does *any* strip while an
         // effect is in the air, since carrying one across the surface would
         // otherwise read as an offer to move whatever strip it passed over.
         // That is every strip rather than only the rail it came from, which is
@@ -2037,8 +2038,8 @@ impl Component for Strip {
         // signal as it arrives, ahead of the meter and of every route.
         //
         // One per channel rather than one for the port, because that is the
-        // case the switch exists for — two mics on one source, one of them
-        // arriving from a preamp that disagrees — and a pair flipped together
+        // case the switch exists for (two mics on one source, one of them
+        // arriving from a preamp that disagrees), and a pair flipped together
         // is the same pair.
         //
         // The glyph is the state rather than a lamp beside it: a circle with a
@@ -2127,7 +2128,7 @@ impl Component for Strip {
                 <ContextMenu
                     // The point the meter reads *now*, drawn with the same
                     // glyph the button that would move it there wears. A pin
-                    // stood here, which says "a place" and not which one — and
+                    // stood here, which says "a place" and not which one; and
                     // this menu is opened from a button already showing the tap,
                     // so the heading was the one picture on screen disagreeing
                     // with the rest.
@@ -2208,7 +2209,7 @@ impl Component for Strip {
 
                 // The bottom row: what is analyzed, and where both it and the
                 // meter above read from. They share a row because they share the
-                // point — moving the tap moves both.
+                // point: moving the tap moves both.
                 {row([analyze].into_iter().chain(meter))}
             </strip>
 

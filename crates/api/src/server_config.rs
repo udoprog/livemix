@@ -7,7 +7,7 @@
 //!
 //! It is the one setting livemix cannot apply while it runs. A listening socket
 //! is bound once, at startup, and moving it means letting go of the address the
-//! browser asking for the move is *connected through* — so what a client stores
+//! browser asking for the move is *connected through*, so what a client stores
 //! here takes effect at the next start, and asking for that start is a separate
 //! request ([`RestartRequest`](crate::RestartRequest)) rather than a consequence
 //! of writing the row. Storing without applying is the same shape the graph
@@ -19,7 +19,7 @@
 //! `port: 0` means everywhere sockets are bound and therefore what it means
 //! here. That is deliberate and it is not a placeholder: a well-known default
 //! port is one that collides with whatever else on the machine picked the same
-//! number, and livemix does not need one — the tray icon, the desktop entry and
+//! number, and livemix does not need one: the tray icon, the desktop entry and
 //! the D-Bus activation all open the UI without anybody having to know the
 //! address. Somebody who *does* want to know it stores one, which is the whole
 //! of what this setting is for.
@@ -45,7 +45,7 @@ const VERSION: u32 = 1;
 struct Stored {
     version: u32,
     /// Absent is livemix having no opinion, which for this field means deferring
-    /// to how the process was launched — exactly as
+    /// to how the process was launched, exactly as
     /// [`GraphConfig::realtime`](crate::GraphConfig::realtime) does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bind: Option<Bind>,
@@ -99,7 +99,7 @@ impl ServerConfig {
 /// One address to listen on: which interface, and which port.
 ///
 /// Kept as the host *as written* rather than as a resolved [`IpAddr`], because
-/// what somebody chose is part of what they chose — `localhost` is a statement
+/// what somebody chose is part of what they chose: `localhost` is a statement
 /// about staying off the network that survives the machine's idea of which
 /// address that is, and it is also what has to be shown back to them.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
@@ -140,7 +140,7 @@ impl Bind {
     /// The question a warning hangs off: livemix has no authentication of any
     /// kind, so anything that can reach the address can mix, mute and reconfigure
     /// the audio. A name that is not an address at all is treated as *not* local,
-    /// which is the safe way round to be wrong — the alternative is a name that
+    /// which is the safe way round to be wrong: the alternative is a name that
     /// happens to resolve off-machine going unremarked.
     pub fn is_local(&self) -> bool {
         match self.host.parse::<IpAddr>() {
@@ -187,7 +187,7 @@ impl FromStr for Bind {
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         // The bracketed form is read first and by its brackets, because the
-        // rule below — split at the last colon — is exactly wrong for an IPv6
+        // rule below (split at the last colon) is exactly wrong for an IPv6
         // literal, whose last colon is inside the address.
         let (host, port) = if let Some(rest) = input.strip_prefix('[') {
             let (host, rest) = rest.split_once(']').ok_or(ParseBindError)?;
@@ -240,7 +240,7 @@ mod tests {
     }
 
     /// The text form is what `--bind` takes, what is logged and what a settings
-    /// page shows, so it has to round trip — including the one case that makes
+    /// page shows, so it has to round trip, including the one case that makes
     /// splitting on a colon wrong.
     #[test]
     fn an_address_round_trips_through_its_text() {

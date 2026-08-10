@@ -563,7 +563,7 @@ id! {
     /// A fader that carries no signal of its own, only the strips assigned to
     /// it.
     pub struct DcaId;
-    /// One mixer of the workspace — a name, which strips it shows and how many
+    /// One mixer of the workspace: a name, which strips it shows and how many
     /// at a time.
     ///
     /// Opaque and drawn at random for the same reason a [`WindowId`] is: a
@@ -573,8 +573,8 @@ id! {
     pub struct MixId;
     /// One box of the workspace that several windows take turns in.
     ///
-    /// A region is *found* rather than stored — it is the set of windows naming
-    /// it, and it exists for as long as more than one of them does — so this
+    /// A region is *found* rather than stored (it is the set of windows naming
+    /// it, and it exists for as long as more than one of them does), so this
     /// names nothing that has a row of its own. Drawn at random for the reason a
     /// [`WindowId`] is: two screens making a tab group at the same moment must
     /// not make the same one.
@@ -597,9 +597,9 @@ id! {
 /// Written `0x` and lower-case hex, which is what tells it from the two other
 /// things that can stand between brackets: an index is decimal and a field
 /// cannot begin with a digit. It carries no kind, because a key is only ever
-/// read by something that already knows what it is a path *into* — `window[0x…]`
-/// is a window whatever else is in the database — and a kind travelling with the
-/// number was one more thing that had to agree for a key to resolve.
+/// read by something that already knows what it is a path *into* (`window[0x…]`
+/// is a window whatever else is in the database), and a kind travelling with
+/// the number was one more thing that had to agree for a key to resolve.
 ///
 /// Converting to and from a concrete identifier is [`From`] and never fails.
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -743,7 +743,7 @@ pub enum ControlTarget {
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
     /// A DCA. It carries no signal, but it carries a fader, and everything that
-    /// moves a fader moves this one the same way — which is what lets one
+    /// moves a fader moves this one the same way, which is what lets one
     /// request shape serve every strip on the surface.
     #[musli(Text, name = "dca")]
     Dca { id: DcaId },
@@ -796,7 +796,7 @@ pub enum SampleTarget {
     /// plugin in the middle of one has no point among them, and asking for the
     /// nearest is asking to be shown a different signal. Every other target has
     /// four taps and this has exactly one, so the [`Insertion`] carried beside
-    /// it is [`Insertion::Unknown`] — not a choice that was left unmade, but a
+    /// it is [`Insertion::Unknown`]: not a choice that was left unmade, but a
     /// question a plugin does not have.
     #[musli(Text, name = "plugin")]
     Plugin { host: ChainHost, id: PluginId },
@@ -996,7 +996,7 @@ pub enum ConfigValue {
     /// the cached timing history is one `musli::storage` payload under one key.
     ///
     /// Deliberately not interpreted here. What the bytes mean is the key's
-    /// business, exactly as it is for an integer — this type's job is that a
+    /// business, exactly as it is for an integer; this type's job is that a
     /// value keeps the storage class it was written with, and a blob written to
     /// an `ANY` column has to read back as one rather than failing the load.
     Blob(Vec<u8>),
@@ -1124,7 +1124,7 @@ impl Direction {
     /// A livemix input is fed by a graph *output*, and a livemix output feeds a
     /// graph *input*. Stated once because both the server, when it decides what
     /// a link may reach, and every surface that lists what it reaches have to
-    /// agree about it — and a rule broad enough to name a whole node names both
+    /// agree about it, and a rule broad enough to name a whole node names both
     /// sides of it.
     #[inline]
     pub fn opposite(self) -> Self {
@@ -1271,7 +1271,7 @@ pub enum Insertion {
 /// stored as one. Which strip is only the first of three questions:
 ///
 /// - **Where on it.** A key taken ahead of that strip's fader follows what the
-///   source *is*; one taken after it follows what the source is *contributing* —
+///   source *is*; one taken after it follows what the source is *contributing*:
 ///   the difference between a microphone that is switched on and one that is
 ///   being spoken into.
 /// - **Which channels.** A stereo source feeding a detector is the same
@@ -1326,7 +1326,7 @@ impl Sidechain {
 /// each of them is a row of its own.
 ///
 /// A destination is an **output port**. It is not a bus: a bus takes its sources
-/// through the fader of the strip they sit on, and there is no fader on a tap —
+/// through the fader of the strip they sit on, and there is no fader on a tap:
 /// what a tap carries is the signal the plugin produced, at the level it
 /// produced it. Delivering that into a bus would put a send in the mix that no
 /// strip on the surface can be found to ride.
@@ -1346,8 +1346,8 @@ pub struct PluginTap {
     pub port: PortId,
     /// Which of the plugin's channels reach which of the destination's.
     ///
-    /// A map that assigns nothing delivers nothing, which is how a tap is broken
-    /// — exactly as unticking the last cell of a bus output link is.
+    /// A map that assigns nothing delivers nothing, which is how a tap is
+    /// broken, exactly as unticking the last cell of a bus output link is.
     /// [`ChannelMap::AUTO`] is the natural fold.
     pub channels: ChannelMap,
 }
@@ -1416,8 +1416,8 @@ impl Insertion {
 
     /// Which of the [`Insertion::TAPS`] points this one is.
     ///
-    /// The pair of predicates *is* a tap's identity — two points a host cannot
-    /// tell apart are the same block — so the index is built from them rather
+    /// The pair of predicates *is* a tap's identity (two points a host cannot
+    /// tell apart are the same block), so the index is built from them rather
     /// than from the variant, and two insertions that compare equal for tapping
     /// cannot land in different slots.
     #[inline]
@@ -1513,7 +1513,7 @@ where
 ///
 /// A chain is one run holding both sides of the fader, so a gap addressed
 /// against a side has to be resolved against the run before anything can be put
-/// in it — including the empty cases, where the side being aimed at has no
+/// in it, including the empty cases, where the side being aimed at has no
 /// member to count from and the answer is the fader's own place in the run.
 ///
 /// Shared because it is asked twice for what has to be one answer: by
@@ -1552,7 +1552,7 @@ where
 /// Renumber a chain around a gap left free for a plugin about to arrive.
 ///
 /// The one chain edit a client cannot apply as it sends it: the server names a
-/// plugin, so there is nothing to insert until it says what it called it — but
+/// plugin, so there is nothing to insert until it says what it called it, but
 /// the *numbering* is the client's to keep straight, and leaving it alone means
 /// the new plugin arrives holding a number one of its new neighbours also
 /// holds, and the two sort by whichever identifier the server happened to
@@ -1609,7 +1609,7 @@ where
 /// Separate from [`place_plugin`] because that one is a *move within* a chain,
 /// and has to take an index back when something travels toward the tail of the
 /// side it already occupies. Nothing arriving from elsewhere is in the run being
-/// counted, so there is no such correction to make — applying it anyway lands
+/// counted, so there is no such correction to make; applying it anyway lands
 /// the plugin one slot above where it was dropped.
 pub fn attach_plugin<P>(
     chain: &mut Vec<P>,
@@ -1853,14 +1853,14 @@ pub const MAX_CHANNELS: usize = 2;
 ///
 /// Polarity inversion is multiplication by −1: broadband, and free. It is the
 /// first thing reached for when two microphones on one source disagree about
-/// which way is up — a snare mic above the drum against one below it, a cabinet
-/// mic against a DI — because summing those cancels the fundamental and the
+/// which way is up (a snare mic above the drum against one below it, a cabinet
+/// mic against a DI), because summing those cancels the fundamental and the
 /// source goes thin. It is *not* phase alignment, which is a matter of arrival
 /// time and wants the delay in `plugins::align` instead; flipping is what is
 /// tried first because it costs nothing.
 ///
 /// Per channel rather than per port, because the two sides of a stereo pair can
-/// arrive from different preamps and only one of them be wrong — which is the
+/// arrive from different preamps and only one of them be wrong, which is the
 /// case that vanishes when the pair is summed to mono.
 ///
 /// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
@@ -1923,7 +1923,7 @@ impl Polarity {
 
     /// The gain `channel` is multiplied by: unity, or its negation.
     ///
-    /// A gain rather than a flag because that is what the audio thread wants —
+    /// A gain rather than a flag because that is what the audio thread wants:
     /// it rides with the trim and the balance at the head of the strip, and a
     /// sign folded into a gain is a multiply that was happening anyway rather
     /// than a branch per channel.
@@ -3131,7 +3131,7 @@ pub struct BusesOrderedEvent {
 /// the rest, and the average and the deviation of the pair then come out exact.
 ///
 /// That is the whole reason the chart can zoom. Merging bars is not averaging
-/// averages — which is a different number, and wrong in precisely the case the
+/// averages, which is a different number, and wrong in precisely the case the
 /// chart is read for: one slow cycle in an otherwise quiet minute survives a
 /// merge as the merged window's `max`, where an average of averages would bury
 /// it.
@@ -3175,7 +3175,7 @@ impl TimingSample {
 
     /// Fold another window into this one, giving the window that spans both.
     ///
-    /// Exact, not approximate — which is the property the whole chart rests on.
+    /// Exact, not approximate, which is the property the whole chart rests on.
     #[inline]
     pub fn merge(&mut self, other: &TimingSample) {
         // Ahead of the tests below, and outside both of the early returns: a
@@ -3224,7 +3224,7 @@ impl TimingSample {
     ///
     /// Worked out in floating point rather than in integers, because
     /// `E[x^2] - E[x]^2` subtracts two nearly equal numbers whenever the spread
-    /// is small — the common case — and in `u64` that borrows below zero and
+    /// is small (the common case), and in `u64` that borrows below zero and
     /// wraps. Clamped at zero for the same reason: with the terms this close,
     /// rounding alone can put a variance that is really zero a hair under it.
     #[inline]
@@ -3301,11 +3301,11 @@ impl TimingsHistoryEvent {
 /// window when it has accumulated a second of cycles, and the socket ticks on a
 /// second of its own. They drift, so a client appending whatever the live
 /// reading happened to be at each tick stored some windows twice and missed
-/// others — invisible while a window was only cycle times, and a lie the moment
+/// others: invisible while a window was only cycle times, and a lie the moment
 /// one carries the glitches that happened under it.
 ///
 /// So the server sends what it has actually stored, and says where it goes.
-/// Usually one window, sometimes none — in which case nothing is sent at all.
+/// Usually one window, sometimes none, in which case nothing is sent at all.
 #[derive(Debug, Default, Encode, Decode)]
 pub struct TimingsWindowsEvent {
     /// Which window `samples[0]` is; see [`TimingsHistoryEvent::first`]. Always
@@ -3340,8 +3340,8 @@ pub struct TimingsEvent {
     ///
     /// A rolling minute rather than a total since livemix started, so that it
     /// falls back to zero once a machine stops glitching and there is nothing to
-    /// dismiss. Every reader gets this same reading — the tray, the status bar,
-    /// and the DSP window — which is the whole point of the server working it
+    /// dismiss. Every reader gets this same reading (the tray, the status bar,
+    /// and the DSP window), which is the whole point of the server working it
     /// out. See [`HealthEvent`].
     pub health: HealthEvent,
 }
@@ -3376,7 +3376,7 @@ pub const HEALTH_WINDOW: usize = 60;
 ///
 /// - As **running totals**, inside the backend, where the audio thread only ever
 ///   adds to them.
-/// - As a **delta** — everywhere else. [`TimingSample::health`] is what went
+/// - As a **delta**, everywhere else. [`TimingSample::health`] is what went
 ///   wrong under one window, and [`TimingsEvent::health`] is the last
 ///   [`HEALTH_WINDOW`] of those added up. Only this form adds up at all, which is
 ///   what lets the chart merge columns.
@@ -3384,7 +3384,7 @@ pub const HEALTH_WINDOW: usize = 60;
 /// Nothing outside the backend ever sees the running total, and nothing needs to
 /// clear anything. A total only goes up, so it had to have a baseline moved
 /// under it by hand to stay useful, and until somebody did that the tray went on
-/// warning about a fault from an hour ago — a warning that has to be ignored to
+/// warning about a fault from an hour ago: a warning that has to be ignored to
 /// be used. A rolling minute answers the question either of them is actually
 /// read for, which is whether it is glitching *now*.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -3683,7 +3683,7 @@ pub struct DcaUpdatedEvent {
     /// Whether the DCA is soloed, which is the same as soloing every strip
     /// under it.
     pub solo: bool,
-    /// Whether the DCA is solo safe, which exempts every strip under it — one
+    /// Whether the DCA is solo safe, which exempts every strip under it: one
     /// press to put a whole group of returns out of the way of an in-place solo.
     /// See [`SetSoloSafeRequest`].
     pub solo_safe: bool,
@@ -3944,7 +3944,7 @@ pub struct AddPluginRequest {
     /// Which of the host's two chains to put it in.
     pub insertion: Insertion,
     /// The gap within that side's chain to put it in, addressed exactly as
-    /// [`PlacePluginRequest::position`] is — an add is made from the same
+    /// [`PlacePluginRequest::position`] is: an add is made from the same
     /// gaps a drop is, so the two name a place the same way. A position past
     /// the end of that side appends, which is what a request that has no
     /// opinion sends.
@@ -3996,7 +3996,7 @@ pub struct PlacePluginRequest {
     pub to: ChainHost,
     /// Which side of `to`'s fader to place it on.
     pub insertion: Insertion,
-    /// The gap within that side's chain, addressed as it is on screen — before
+    /// The gap within that side's chain, addressed as it is on screen: before
     /// the dragged plugin is taken out of it, when it is coming out of that
     /// same side. This makes every visible gap an addressable destination.
     pub position: u32,
@@ -4114,7 +4114,7 @@ pub struct SetAnalyzerSettingRequest<'de> {
     /// The view's own, not the strip's: a plugin's analyzer has to read where
     /// the plugin sits, which is not where the strip's meter reads and does not
     /// follow it when it moves. Without this a pre-fader effect is drawn over a
-    /// spectrum taken after itself, the fader and the post-fader chain — and
+    /// spectrum taken after itself, the fader and the post-fader chain, and
     /// goes silent the moment the strip is muted, though the signal it is
     /// shaping never did.
     pub insertion: Insertion,
@@ -4134,7 +4134,7 @@ pub struct RemoveAnalyzerViewRequest {
 /// Store one application-level JSON configuration value.
 #[derive(Debug, Encode, Decode)]
 pub struct SetConfigRequest {
-    /// Which setting is being stored — `layout`, or `window[0x1f]` for one
+    /// Which setting is being stored: `layout`, or `window[0x1f]` for one
     /// window of the workspace.
     ///
     /// A [`ConfigKey`] rather than a string, so the set of names is closed and a
@@ -4225,7 +4225,7 @@ pub struct ForceQuantumRequest {
 /// own rather than something writing [`ServerConfig`] implies: the browser
 /// asking for it is connected through the very socket the restart closes, so it
 /// has to be able to store the address, read the warning about where that leaves
-/// it, and then ask — in that order, with a press in between.
+/// it, and then ask, in that order, with a press in between.
 ///
 /// The same thing the tray's Restart does, and the same thing it means: nothing
 /// is reported back, because the report would have to travel down a socket that
@@ -4261,7 +4261,7 @@ pub struct ServerEvent {
 /// One address this machine can be reached at.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct ServerAddress {
-    /// The interface it belongs to, as the system names it — `lo`, `wlan0`.
+    /// The interface it belongs to, as the system names it: `lo`, `wlan0`.
     pub name: String,
     /// The address itself, in the form [`Bind::host`] takes: no brackets around
     /// an IPv6 literal, since those belong to the text form and not to the
@@ -4309,9 +4309,9 @@ pub struct AutostartEvent {
 /// asked for.
 ///
 /// The two grants are told apart because they are different facts about the
-/// machine — one says the kernel was willing, the other says it was not and
-/// something else vouched for us — and that is the first thing worth knowing when
-/// a cycle is late on one desk and not another.
+/// machine (one says the kernel was willing, the other says it was not and
+/// something else vouched for us), and that is the first thing worth knowing
+/// when a cycle is late on one desk and not another.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, tag = "type")]
 pub enum Realtime {
@@ -4345,9 +4345,9 @@ pub enum Realtime {
 /// been bound.
 ///
 /// Livemix's own audio thread is reported here too. It is not the daemon's
-/// business, but it is read in exactly the same breath — the buffer size and
-/// whether the thread can hold it are one question asked twice — and it moves as
-/// rarely, which is what makes this the message to carry it.
+/// business, but it is read in exactly the same breath (the buffer size and
+/// whether the thread can hold it are one question asked twice), and it moves
+/// as rarely, which is what makes this the message to carry it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphClockEvent {
     /// Frames per cycle the graph is actually running, as of the last cycle.
@@ -4519,7 +4519,7 @@ pub struct PluginLevels {
     /// the plugin's own input when it is not.
     ///
     /// Where the plugin is sitting along its transfer curve, so it is what the
-    /// operating point is plotted at — the curve is a function of this and of
+    /// operating point is plotted at: the curve is a function of this and of
     /// nothing else.
     pub detector: f32,
     /// How much gain the plugin is applying, in decibels. Negative for a
@@ -4894,8 +4894,8 @@ pub struct Spectrum {
     pub target: SampleTarget,
     /// Where on that target's strip the analyzer tapped.
     ///
-    /// A target can be analysed at more than one point at once — a strip's own
-    /// analyzer where its meter reads, and a plugin's where that plugin sits —
+    /// A target can be analysed at more than one point at once (a strip's own
+    /// analyzer where its meter reads, and a plugin's where that plugin sits),
     /// so a frame may carry several entries for one target and this is what
     /// tells them apart.
     pub insertion: Insertion,
@@ -5064,7 +5064,7 @@ mod tests {
 
     /// The gap a client opens and the slot the server fills have to be the same
     /// slot, since the client is never told the chain was renumbered around the
-    /// plugin it asked for — its own copy is the only record.
+    /// plugin it asked for; its own copy is the only record.
     #[test]
     fn both_ends_agree_where_an_added_plugin_lands() {
         const PRE: Insertion = Insertion::PreFader;

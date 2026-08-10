@@ -3,7 +3,7 @@
 A graph link names *what to connect to*, and what it names has to outlive the
 port it was written against. An interface that is unplugged and plugged back in
 is a new node with new identifiers; an application restarted is a new node
-again. The only thing that survives is what an object says about itself — its
+again. The only thing that survives is what an object says about itself: its
 PipeWire properties.
 
 A **rule** is a boolean expression over those properties. It is stored as JSON,
@@ -26,7 +26,7 @@ patched separately everywhere else.
 
 They are written in the **rules window**, reached from the button in a links
 window's titlebar. Each rule is a line of text; under it is the error, if the
-line does not parse, and under that the ports it matches *right now* —
+line does not parse, and under that the ports it matches *right now*,
 re-evaluated on every keystroke, against the same model and by the same
 `Rule::is_match` the server uses to decide what to connect. A rule that lists
 nothing is not necessarily wrong, since naming a device that is currently
@@ -40,14 +40,14 @@ The patchbay matrix is still there and still ticks one cell at a time: a press
 on an empty cell writes the rule that names exactly that port
 (`node.name = "…" and port.name = "…"`), and a press on a cell it wrote takes it
 away again. A cell reached by a *broader* rule is drawn differently and does not
-untick — what made the connection names other ports too, and quietly deleting or
+untick: what made the connection names other ports too, and quietly deleting or
 narrowing it is not something a checkbox should do. Pressing it opens the rules
 window instead.
 
 ## Where the properties come from
 
-livemix keeps a model of the graph around it — every node, every port, and the
-whole property set each of them announced itself with — and sends that model on
+livemix keeps a model of the graph around it (every node, every port, and the
+whole property set each of them announced itself with) and sends that model on
 to every browser connected to it, node before port, as the graph changes. So the
 surface a rule is written on can answer, on each keystroke, which ports the rule
 currently matches.
@@ -64,9 +64,9 @@ not the server's.
 | Written | Matches when |
 | --- | --- |
 | `key = "value"` | the property is present and is exactly `value` |
-| `key != "value"` | it is not — including when the property is absent |
+| `key != "value"` | it is not, including when the property is absent |
 | `key ~ "pattern"` | the property is present and the pattern is found in it |
-| `key !~ "pattern"` | it is not — including when the property is absent |
+| `key !~ "pattern"` | it is not, including when the property is absent |
 | `key is set` | the property is present, whatever it says |
 | `key is unset` | the property is absent |
 
@@ -99,8 +99,8 @@ A property that is not there is not an empty one, and every denial is exactly
 the negation of the thing it denies:
 
 ```text
-media.class = ""        # false — there is no media.class to be empty
-media.class != "Audio"  # true  — it is certainly not "Audio"
+media.class = ""        # false: there is no media.class to be empty
+media.class != "Audio"  # true:  it is certainly not "Audio"
 media.class is set      # false
 ```
 
@@ -133,7 +133,7 @@ have to be escaped are.
 
 A property is written bare when it reads as one word: a letter or `_` followed
 by letters, digits, `_`, `.`, `-` or `:`. That covers every PipeWire key.
-Anything else — a key with a space in it, or one spelled like a keyword — is
+Anything else (a key with a space in it, or one spelled like a keyword) is
 written in quotes, exactly like a value:
 
 ```text
@@ -187,7 +187,7 @@ stored as a tree.
 
 ## The stored form
 
-A rule is stored in the `rules` column of `graph_links`, as JSON — one object
+A rule is stored in the `rules` column of `graph_links`, as JSON: one object
 per node of the tree, tagged by `type`:
 
 | `type` | Fields | Written |
@@ -222,7 +222,7 @@ one they are written back in.
 A stored tree is normalized as it is read: a group holding one rule *is* that
 rule, nested groups of the same kind are flattened, and a double negation
 collapses. So there is one tree for one rule however the JSON was written, and
-everything downstream — comparison, and writing the rule out as text — has one
+everything downstream (comparison, and writing the rule out as text) has one
 shape to deal with.
 
 ## Errors
@@ -236,8 +236,8 @@ node.name ~ "(unclosed"
             ^^^^^^^^^^^ invalid regular expression: unclosed group
 ```
 
-An error at the end of the input — a rule that stops after `and`, an unclosed
-parenthesis — carries an empty range at the place the next thing was expected.
+An error at the end of the input (a rule that stops after `and`, an unclosed
+parenthesis) carries an empty range at the place the next thing was expected.
 
 ## Useful properties
 

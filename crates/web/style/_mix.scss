@@ -3,7 +3,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// One name per channel — a port, a bus, a send, a DCA — wherever it is named:
+// One name per channel (a port, a bus, a send, a DCA), wherever it is named:
 // the band at the head of a strip, a row head in a matrix, a column head turned
 // on its side. It is the widest thing on a strip and the strips are narrow, so a
 // long name is clipped rather than allowed to set the width; the whole of it is
@@ -233,7 +233,7 @@ strip {
 // The blocks in it share the width between them, so a row of two gives each
 // half and a row of one gives it the lot. Every button on a strip is in one of
 // these, including the ones that stand alone, because that is what makes a
-// strip carrying two buttons exactly as tall there as a strip carrying one —
+// strip carrying two buttons exactly as tall there as a strip carrying one,
 // and a run of strips is only readable across if every strip's fader starts at
 // the same height. This was four separate rules that happened to agree.
 strip > row {
@@ -284,8 +284,8 @@ strip block {
     //
     // A tap glyph is one of these: it is livemix's own drawing rather than a
     // borrowed icon, but it is a glyph on a block like any other. It is given a
-    // little more of the block's height because it is a *diagram* — a fader, a
-    // star and a caret — where the rest are single symbols, and at 60% the
+    // little more of the block's height because it is a *diagram* (a fader, a
+    // star and a caret) where the rest are single symbols, and at 60% the
     // caret that carries the whole meaning is the first thing to close up.
     > .icon {
         height: 60%;
@@ -426,7 +426,7 @@ page {
     @include block-variant($primary-color, $hover: true);
 
     // Let go here. A strip says this with a ring, but a ring is painted outside
-    // the box it belongs to, and this column scrolls — the pages at either end
+    // the box it belongs to, and this column scrolls: the pages at either end
     // of it would have theirs shaved off along one edge, which on a rounded
     // square reads as a mistake rather than as a target. A fill cannot be
     // clipped, and is the louder of the two anyway.
@@ -526,13 +526,13 @@ line-meter {
 
     // There is one drawing of the scale (`levels.svg`, drawn vertically) and a
     // horizontal meter is it given a quarter turn clockwise, so that the top of
-    // it — 0 dB — lands at the right, which is where `.cover` and `.peak` are
+    // it (0 dB) lands at the right, which is where `.cover` and `.peak` are
     // positioned from. A background image cannot be rotated, so it is carried
     // by a pseudo-element; it cannot be `line-meter` itself, which also holds
     // the cover and the peak, and those are placed along the meter's own axis.
     //
     // The turned box is as wide as this element is tall and as tall as it is
-    // long, and the length is not known here — a meter ruled along the foot of
+    // long, and the length is not known here: a meter ruled along the foot of
     // a band is `width: auto`. Percentage *padding* resolves against the
     // containing block's width whichever axis it is on, which is the one way to
     // read that length back out; `margin: auto` against `inset: 0` then centres
@@ -628,7 +628,7 @@ chain-drop {
 }
 
 // The `+` a revealed gap holds. Only ever rendered while the surface is
-// unlocked — adding is a change to the signal path, and a strip is a column a
+// unlocked: adding is a change to the signal path, and a strip is a column a
 // few characters wide with a fader under it, so there is no room for an add
 // control of its own and no reason for one mid-mix.
 .chain-add {
@@ -636,7 +636,7 @@ chain-drop {
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    // A share of the gap it is in rather than a size of its own — the one place
+    // A share of the gap it is in rather than a size of its own: the one place
     // in the application a glyph is smaller than a control, because the gap it
     // marks is deliberately smaller than one. With `aspect-ratio: 1` from
     // `.icon`, a height is the whole of its size.
@@ -648,8 +648,8 @@ chain-drop {
     transition: opacity 100ms ease;
 }
 
-// Revealed by a *mode* — the surface being unlocked, or a drag in progress —
-// and never by a hover: the gaps opening move every slot below them, and a run
+// Revealed by a *mode* (the surface being unlocked, or a drag in progress) and
+// never by a hover: the gaps opening move every slot below them, and a run
 // of strips can only be read across while the slots on it stay put. The same
 // gesture, timing and colours as the editor's own chain (see
 // `.plugin-drop-zone`), in the width a strip has.
@@ -793,7 +793,7 @@ chain-slot {
 workspace {
     // A column rather than a one-row grid: the edit bar is a second child when
     // the surface is unlocked, and a grid with one declared row put it *in*
-    // that row and pushed the strips into an implicit one — which is what made
+    // that row and pushed the strips into an implicit one, which is what made
     // the bar as tall as the surface and the surface as short as its content.
     display: flex;
     flex-direction: column;
@@ -811,7 +811,7 @@ workspace {
     //
     // What the strip is and where it is wired are a pair of neighbouring
     // buttons that both open a window about this strip, so they are tinted the
-    // same and told apart by their icons — each of which is the icon of the
+    // same and told apart by their icons, each of which is the icon of the
     // window it opens.
     block.config,
     block.routes,

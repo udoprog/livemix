@@ -39,13 +39,13 @@ pub(crate) struct Dynamics {
     /// The same fader with mute left out, for the solo cue.
     ///
     /// Solo is a way of *finding* a signal, so muting a strip must not stop you
-    /// hearing it when you solo it — putting a channel on PFL to hear what is on
+    /// hearing it when you solo it: putting a channel on PFL to hear what is on
     /// it is the reason mute and cue are separate switches at all.
     ///
     /// A second smoother rather than dividing the mute back out afterwards,
     /// because mute is the fader's *target*: once it has been folded in there is
     /// no gain left to recover. It is smoothed for the same reason the other one
-    /// is — a cue that stepped when the strip was unmuted would click.
+    /// is: a cue that stepped when the strip was unmuted would click.
     pub(crate) cue: GainSmoother,
     /// Where this fader is heading, folded from its own state and every DCA
     /// riding it, but ahead of anything an in-place solo does to it.
@@ -114,7 +114,7 @@ impl Dynamics {
     /// multiplied, because all three are statements about the strip rather than
     /// levels: a DCA mute silences what is under it whatever those strips say,
     /// soloing a DCA is soloing each of them, and making one safe is exempting
-    /// each of them — which is what puts a whole group of returns out of the way
+    /// each of them, which is what puts a whole group of returns out of the way
     /// of an in-place solo in one press.
     #[inline]
     fn fold(&self, state: State) -> Folded {
@@ -145,7 +145,7 @@ impl Dynamics {
     /// The first of the two passes [`super::Processor::advance_dynamics`] makes
     /// over every strip. It exists because an in-place solo pulls down every
     /// strip that is neither soloed nor safe, and *whether anything is soloed at
-    /// all* is only known once every strip has been read — so a single pass
+    /// all* is only known once every strip has been read, so a single pass
     /// would have to set this strip's target before it could know what that
     /// target should be, and would be answering with the previous cycle's solo.
     #[inline]
@@ -184,8 +184,8 @@ impl Dynamics {
     pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32, dim: f32) {
         if self.control.is_some() {
             // Folded into the fader's own target rather than applied at each
-            // point the strip is delivered to, so that everything downstream —
-            // routes, meters, chains — sees it without knowing solo exists, and
+            // point the strip is delivered to, so that everything downstream
+            // (routes, meters, chains) sees it without knowing solo exists, and
             // so that it *ramps* rather than stepping at a block edge.
             self.gain.set_target(self.pending_gain * dim);
             // Deliberately not dimmed: a strip that is dimmed is one that was
@@ -336,7 +336,7 @@ impl Trim {
 /// Polled exactly like a [`Trim`], and ramped for a reason it makes sharper than
 /// any other control here: installing a sign outright is a full-scale
 /// discontinuity, the loudest splice a signal can be given. Ramping from `+1` to
-/// `-1` passes through zero, which is a fade down and back up again — the flip
+/// `-1` passes through zero, which is a fade down and back up again: the flip
 /// is inaudible except as the momentary dip that makes it so.
 ///
 /// A smoother per channel, because the two sides flip independently: what a
@@ -379,7 +379,7 @@ impl Polarity {
     }
 
     /// Adopt the shared polarity cell and the value published alongside it. A
-    /// freshly seen port snaps to its polarity, an existing one ramps to it —
+    /// freshly seen port snaps to its polarity, an existing one ramps to it,
     /// so a port appearing already inverted does not fade in through zero.
     pub(crate) fn attach(
         &mut self,
@@ -464,7 +464,7 @@ impl Balance {
 
 /// One filter bank, at one point in the signal flow.
 ///
-/// A bank is *stateful* — each ring carries its own filter memory — so a target
+/// A bank is *stateful* (each ring carries its own filter memory), so a target
 /// analysed at two points needs two of these. There is no reading a different
 /// block from one bank.
 #[derive(Default, Clone)]
@@ -500,7 +500,7 @@ pub(crate) struct SpectrumTap {
 /// the meter reads.
 ///
 /// A *plugin's* analyzer is not among them. It has to read the signal leaving
-/// that plugin, and these four sit around the whole chain — so a plugin in the
+/// that plugin, and these four sit around the whole chain, so a plugin in the
 /// middle of one has no point here to be offered. Its bank lives on its own
 /// chain slot instead; see [`crate::plugins::Chain::set_taps`] and
 /// [`api::SampleTarget::Plugin`].

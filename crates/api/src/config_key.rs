@@ -27,8 +27,8 @@ pub enum ConfigSegment {
     /// against a thing that outlives the run is keyed by its identifier.
     ///
     /// The identifier carries no kind. A key is only read by something that
-    /// already knows what it is a path into — everything under `window` is a
-    /// window — and `0x` is what tells it from the index beside it.
+    /// already knows what it is a path into (everything under `window` is a
+    /// window), and `0x` is what tells it from the index beside it.
     Id(RawId),
 }
 
@@ -59,7 +59,7 @@ impl ConfigKey {
         Self { segments, len: 1 }
     }
 
-    /// The same key with one member addressed by identifier — `window[0x1f]`.
+    /// The same key with one member addressed by identifier: `window[0x1f]`.
     ///
     /// Silently answers the key unchanged when it is already full, which cannot
     /// happen for any key livemix builds: the deepest is three segments and
@@ -70,7 +70,7 @@ impl ConfigKey {
         self.push_const(ConfigSegment::Id(id))
     }
 
-    /// The same key with one member addressed by position — `band[0]`.
+    /// The same key with one member addressed by position: `band[0]`.
     ///
     /// A position rather than an identifier, for the things that *are* numbered
     /// rather than named: an equalizer's third band is the third band and
@@ -81,7 +81,7 @@ impl ConfigKey {
         self.push_const(ConfigSegment::Index(index))
     }
 
-    /// The same key with one field appended — `dock.left`.
+    /// The same key with one field appended: `dock.left`.
     #[inline]
     pub const fn with_field(self, field: ConfigField) -> Self {
         self.push_const(ConfigSegment::Field(field))
@@ -458,7 +458,7 @@ impl<'a> Lexer<'a> {
 
                 // Three things a word can be, told apart by how it begins and
                 // nothing else. `0x` is an identifier, all digits is an index,
-                // and anything else names a field — no field begins with a
+                // and anything else names a field: no field begins with a
                 // digit, so none of the three can be read as another.
                 if word.starts_with("0x") {
                     let id = word.parse().map_err(|error| {

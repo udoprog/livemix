@@ -1,4 +1,4 @@
-# English (en-US) — the source language and the fallback for any key a
+# English (en-US): the source language and the fallback for any key a
 # translation is missing. Keys are grouped by the component that uses them.
 
 ## Status bar (main.rs)
@@ -8,17 +8,17 @@ status-disconnected = Disconnected
 # Shown in place of the workspace until the server has stated both the machine
 # and the session this browser is looking through.
 loading = Loading…
-status-dsp-open = DSP cycle times and health — click for details
+status-dsp-open = DSP cycle times and health. Click for details.
 status-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
-status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has — the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
+status-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
 status-dsp-glitches = { $count } cycles dropped in the last minute. Click for details.
 status-add-mix = Open another mixer, showing everything, to narrow into a tab of its own
 status-settings = Settings
-status-routing = Routing — how the ports and buses are wired to each other through buses
-status-graph-inputs = Inputs — what the rest of the graph sends into livemix
-status-graph-outputs = Outputs — where livemix sends what it has mixed
-status-clock = Buffer size — click to pick one, which is applied to the graph straight away
-status-clock-at = Buffer size, currently { $frames } — click to pick another, which is applied to the graph straight away
+status-routing = Routing: how the ports and buses are wired to each other through buses
+status-graph-inputs = Inputs: what the rest of the graph sends into livemix
+status-graph-outputs = Outputs: where livemix sends what it has mixed
+status-clock = Buffer size: click to pick one, which is applied to the graph straight away
+status-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
 
 ## Sessions (session_selector.rs, session_config.rs)
 
@@ -53,7 +53,7 @@ dsp-headroom-hint = What is left of a graph cycle once the DSP has run, taken fr
 dsp-headroom-over = The slowest recent cycle used { $percent }% of the { $budget } it had, so it did not finish before the graph moved on. Raise the buffer size to give each cycle more time, or take load off by removing plugins or turning off analyzers.
 dsp-headroom-unknown = Waiting for the graph to report its buffer size and sample rate, and for the DSP to time a cycle. Until both are known, a cycle time is not a share of anything.
 dsp-budget = Cycle budget
-dsp-budget-value = { $time } — { $frames } frames at { $rate } Hz
+dsp-budget-value = { $time }: { $frames } frames at { $rate } Hz
 dsp-min = Fastest cycle
 dsp-avg = Average cycle
 dsp-max = Slowest cycle
@@ -69,13 +69,13 @@ dsp-zoom-live = Live
 dsp-zoom-live-hint = Follow the newest window again, instead of staying on the stretch that was zoomed into
 dsp-region = Showing
 dsp-region-hint = What everything below is a reading of. With the pointer off the chart it is the whole of what the chart is showing; with the pointer on a column it is that column alone. Merging is exact, so a column standing for a minute reports the true average and the true spread of that minute, and the slowest cycle in it survives as its own.
-dsp-region-empty = Nothing was measured over this stretch — livemix was not running, or the graph was not.
+dsp-region-empty = Nothing was measured over this stretch: livemix was not running, or the graph was not.
 dsp-span = { $from } – { $to }
 dsp-span-now = now
 dsp-span-ago = { $time } ago
 dsp-cycles = Cycles measured
 dsp-recent = Glitches, last minute
-dsp-recent-hint = Cycles dropped over the last minute — the same figure the toolbar badge and the system tray are showing, worked out once by the server so that all three agree. It falls back to zero on its own once the machine settles, which is why there is nothing here to dismiss. The counters further down break the same kind of fault out by cause, but over the stretch of the chart rather than over the last minute.
+dsp-recent-hint = Cycles dropped over the last minute: the same figure the toolbar badge and the system tray are showing, worked out once by the server so that all three agree. It falls back to zero on its own once the machine settles, which is why there is nothing here to dismiss. The counters further down break the same kind of fault out by cause, but over the stretch of the chart rather than over the last minute.
 dsp-health = Health
 dsp-health-input-xruns = Input xruns
 dsp-health-input-xruns-hint = A connected source had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind.
@@ -96,7 +96,7 @@ mix-edit-hint = Unlock the surface: add, remove and drag strips into place
 mix-editing-hint = Lock the surface again
 mix-page-hint = Show strips { $from } to { $to }
 # Appended to the above while the surface is unlocked, like strip-name-drag.
-mix-page-drop = { " " }— or drop a strip here to put it last on this page
+mix-page-drop = { " " }(drop a strip here to put it last on this page)
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
@@ -105,9 +105,9 @@ mix-group-rides = { $dca } is riding
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-group-dcas = DCAs
 mix-add = Add
-mix-add-port-hint = Add an { $direction } port — name, layout and colour are set from its own strip
-mix-add-bus-hint = Add a stereo bus — its name and layout are set from its own strip
-mix-add-dca-hint = Add a DCA — a fader that carries no signal, only the strips assigned to it
+mix-add-port-hint = Add an { $direction } port: name, layout and colour are set from its own strip
+mix-add-bus-hint = Add a stereo bus: its name and layout are set from its own strip
+mix-add-dca-hint = Add a DCA: a fader that carries no signal, only the strips assigned to it
 # What a mixer nobody has named is called. Not numbered: an identifier is drawn
 # rather than counted, so there is no order to number by that would not rename a
 # tab because a different one was opened.
@@ -118,30 +118,30 @@ window-mix-sends = Sends · { $name }
 
 ## Mixer strip (strip.rs)
 
-strip-name-feeding = { $name } feeding { $bus } — the fader, mute and solo here are the send's, not { $name }'s
-strip-name-drag = { " " }— drag to reorder
+strip-name-feeding = { $name } feeding { $bus }: the fader, mute and solo here are the send's, not { $name }'s
+strip-name-drag = { " " }(drag to reorder)
 strip-config = Configure metering & routing
 strip-routes = Show where this is wired
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the surface
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
-strip-sources-show = Send to fader — open a mixer of what each input sends to this bus
+strip-sources-show = Send to fader: open a mixer of what each input sends to this bus
 strip-rides-show = Open a mixer of the strips this DCA is riding
-strip-fx = Plugin chain — { $count ->
+strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
-    } — click to open the editor
-strip-chain-slot-engaged = { $effect } — click to open its settings, or the power button to bypass it
-strip-chain-slot-bypassed = { $effect } — click to open its settings, or the power button to engage it
+    }. Click to open the editor.
+strip-chain-slot-engaged = { $effect }: click to open its settings, or the power button to bypass it
+strip-chain-slot-bypassed = { $effect }: click to open its settings, or the power button to engage it
 strip-chain-fader = FADER
 strip-chain-fader-hint = The strip's fader
 strip-trim = Input trim, applied ahead of the meter and the fader
 strip-trim-label = TRIM
 strip-balance = Balance between the left and right channels
 strip-balance-label = BAL
-# One per channel, so a stereo pair can have one side flipped and not the other
-# — which is the case a polarity switch exists for.
+# One per channel, so a stereo pair can have one side flipped and not the
+# other, which is the case a polarity switch exists for.
 strip-polarity-invert = Invert the polarity of { $channel }
 strip-polarity-restore = Restore the polarity of { $channel }
 strip-polarity-channel-mono = this input
@@ -154,12 +154,12 @@ strip-mute-label = M
 strip-solo = Solo
 strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
-strip-meter-tap = Metered { $point } — click to read somewhere else
+strip-meter-tap = Metered { $point }: click to read somewhere else
 strip-meter-tap-title = Meter & analyzer
 strip-gain-unity = Click to return the fader to unity
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
 strip-show-hint = Show this strip in this mixer again
-strip-link-hint = Send this input to the bus, wired straight across — left to left, right to right, mono to both sides
+strip-link-hint = Send this input to the bus, wired straight across: left to left, right to right, mono to both sides
 strip-unlink-hint = Stop sending this input to the bus
 
 
@@ -172,7 +172,7 @@ dca-unassign = Stop riding { $name }
 
 ## Rotary knobs (rotary.rs)
 
-rotary-hint = { $name }: { $value } — drag to set, double-click to centre
+rotary-hint = { $name }: { $value }. Drag to set, double-click to centre.
 
 ## Channel layout and position pickers (kind_select.rs, channel_select.rs)
 
@@ -234,10 +234,10 @@ clock-auto-hint = Take whatever quantum the graph negotiates. Applying this rele
 clock-enforce = Enforce while running
 clock-enforce-off = Off
 clock-enforce-on = On
-clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it — including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
+clock-enforce-hint = Apply the buffer size on startup, and again whenever anything else moves the graph off it, including releasing the graph again if the size is Auto. With this off, the size is only applied when you ask for it: with Apply once below, or by picking a size from the toolbar.
 clock-apply = Apply once
 clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
-clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits — pick Auto and apply to hand the graph back.
+clock-global-hint = The quantum belongs to the whole PipeWire graph: every application sharing it runs the same number of frames per cycle. Forcing one is not undone when livemix exits: pick Auto and apply to hand the graph back.
 clock-unavailable-hint = The graph's settings cannot be written from here, so no buffer size can be applied. Either the daemon exposes no settings metadata, or this client is not permitted to change it.
 clock-realtime = Realtime audio thread
 clock-realtime-off = Off
@@ -247,7 +247,7 @@ clock-realtime-state = Scheduling
 clock-realtime-normal = Ordinary priority
 clock-realtime-direct = Realtime priority
 clock-realtime-rtkit = Realtime priority, granted by rtkit
-clock-realtime-denied = Ordinary priority — realtime was refused
+clock-realtime-denied = Ordinary priority: realtime was refused
 clock-realtime-denied-hint = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy. Usually this means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
 
 ## Startup (settings.rs)
@@ -257,23 +257,23 @@ startup-enabled = Start when you log in
 startup-off = Off
 startup-on = On
 startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
-startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too — whichever of the two you use, this shows what is actually installed.
+startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too; whichever of the two you use, this shows what is actually installed.
 startup-unsupported = livemix cannot install itself to start with the session on this system, so this can only be set up by hand.
 
 ## Server address (settings.rs)
 
 server-title = Address
-server-hint = Where livemix listens for browsers. This is the one setting livemix cannot change while it is running, because the address is what this page is connected through — so what you set here is stored now and takes effect the next time livemix starts.
+server-hint = Where livemix listens for browsers. This is the one setting livemix cannot change while it is running, because the address is what this page is connected through, so what you set here is stored now and takes effect the next time livemix starts.
 server-address = Listen on
 server-address-hint = Which of this machine's interfaces livemix accepts connections on. Only this machine keeps it off the network entirely; all interfaces makes it reachable from anywhere that can route here. Double-click to store nothing at all, which leaves whatever address livemix was started with.
 server-host-local = Only this machine
 server-host-any = All interfaces
 server-host-custom = Custom
 server-port = Port
-server-port-hint = Chosen automatically means the system picks a free port each time livemix starts, so nothing else on the machine can collide with it — and nothing can be bookmarked either, since the number is different every run. Set a fixed port to have an address that stays put.
+server-port-hint = Chosen automatically means the system picks a free port each time livemix starts, so nothing else on the machine can collide with it; and nothing can be bookmarked either, since the number is different every run. Set a fixed port to have an address that stays put.
 server-port-auto = Chosen automatically
 server-port-fixed = Fixed
-server-remote-warning = livemix has no password and no authentication of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio — only do this on a network you trust.
+server-remote-warning = livemix has no password and no authentication of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio. Only do this on a network you trust.
 server-bound = Listening on
 server-unset-hint = Nothing is stored, so livemix is listening wherever it was started. Changing anything above stores an address of livemix's own.
 server-pending = Not yet applied
@@ -303,7 +303,7 @@ mixer-page-all = All
 ## Solo (settings.rs)
 
 solo-title = Solo
-solo-hint = Solo answers one question — where do I hear it — in one of two ways. As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
+solo-hint = Solo answers one question (where do I hear it) in one of two ways. As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
 solo-mode = Heard on
 solo-mode-hint = Where the result of a solo comes out. Automatic uses the cue when some output is a monitor and works in place otherwise, so solo does something whichever way the machine is set up. Never both at once: a cue that also silenced the mix would leave nowhere to hear the mix from.
 solo-mode-auto = Automatic
@@ -331,7 +331,7 @@ solo-no-monitors = No output port is a monitor. Press the cog on an output strip
 ## Layout (settings.rs)
 
 layout-title = Layout
-layout-hint = How the surface is arranged — which windows are open, where they are docked and how big they are — is set by moving the windows themselves, and is remembered per session. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
+layout-hint = How the surface is arranged (which windows are open, where they are docked and how big they are) is set by moving the windows themselves, and is remembered per session. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
 layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
@@ -432,7 +432,7 @@ fx-add = Add
 fx-add-hint = Show where an effect can go
 fx-add-cancel-hint = Stop showing where an effect can go
 fx-add-here = Add an effect here
-fx-add-title = Add an effect — { $side }
+fx-add-title = Add an effect: { $side }
 fx-fader = Fader
 fx-empty = No plugins on this channel yet.
 fx-gone = This effect has been removed.
@@ -451,8 +451,8 @@ eq-highpass = High pass
 eq-lowpass = Low pass
 eq-band = Band
 eq-section-title = { $kind } at { $freq }
-eq-handle-engaged = { $section } — drag to move, double-click to bypass
-eq-handle-bypassed = { $section } — drag to move, double-click to engage
+eq-handle-engaged = { $section }: drag to move, double-click to bypass
+eq-handle-bypassed = { $section }: drag to move, double-click to engage
 eq-add-band = Add a band
 eq-remove-band = Remove this band
 
@@ -536,7 +536,7 @@ rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept bu
 rules-disabled = Turned off, so nothing here is connected.
 rules-remove-hint = Remove this rule, and every link it made
 rules-matches = Matches now ({ $count })
-rules-matches-hint = The ports this rule reaches in the graph as it stands, worked out here exactly as the server works it out, with everything each of them publishes. Press the + beside a property to narrow the rule by it. A rule can name something that is not plugged in, which is the point of writing one — an empty list is not necessarily a mistake.
+rules-matches-hint = The ports this rule reaches in the graph as it stands, worked out here exactly as the server works it out, with everything each of them publishes. Press the + beside a property to narrow the rule by it. A rule can name something that is not plugged in, which is the point of writing one: an empty list is not necessarily a mistake.
 rules-matches-none = Nothing in the graph matches this right now.
 rules-direction-input = Input · wired from graph outputs
 rules-direction-output = Output · wired to graph inputs
@@ -558,7 +558,7 @@ inspector-port-aside = id { $id } · { $direction }
 ## Patchbay toggles (toggle.rs)
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
-toggle-connected = Connected — click to disconnect
+toggle-connected = Connected: click to disconnect
 toggle-disconnected = Click to connect
 
 ## Toolbar / shared

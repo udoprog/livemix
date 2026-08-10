@@ -209,7 +209,7 @@ impl Component for Config {
             Msg::CommitName => {
                 self.commit_name(ctx);
                 // The draft is given up once it has been sent, so the field goes
-                // back to following the model — which now holds the committed
+                // back to following the model, which now holds the committed
                 // name, applied locally on the way out. Keeping it would mean a
                 // rename arriving from another client never reached the field.
                 self.name = None;
@@ -324,7 +324,7 @@ impl Component for Config {
         // a channel layout that this dialog is now the only place to set. A
         // route through a bus is neither, and has none of this.
         let identity_fields = identity.clone().map(|id| {
-            // The draft while there is one, the model's name otherwise — but
+            // The draft while there is one, the model's name otherwise. But
             // *always* a value, never an absent one.
             //
             // Omitting it while typing looks like it should leave the field
@@ -651,8 +651,8 @@ impl Config {
     /// it.
     ///
     /// The same gesture a rotary knob, a plugin parameter and every page of the
-    /// settings window answer to. A field with no default worth naming — the
-    /// name, the channel, the colours, the layout — is built inline instead and
+    /// settings window answer to. A field with no default worth naming (the
+    /// name, the channel, the colours, the layout) is built inline instead and
     /// simply does not respond, which is honest: there is nothing to go back to.
     fn setting(&self, label: &str, hint: String, control: Html, reset: Callback<()>) -> Html {
         let ondblclick = reset.reform(|event: MouseEvent| event.prevent_default());

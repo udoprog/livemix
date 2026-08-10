@@ -96,7 +96,7 @@ impl Component for SessionSelector {
     }
 
     /// A new session is joined before it can be named, and joining puts the
-    /// surface back to what a session ships with — which would take the window
+    /// surface back to what a session ships with, which would take the window
     /// opened to name it with everything else. So the aim waits here, for the
     /// join to actually land, rather than being made at the moment the session
     /// comes back.

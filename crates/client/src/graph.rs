@@ -80,8 +80,8 @@ impl GraphNode {
 /// client-nodes (once the server has echoed them back through the registry).
 ///
 /// Its properties are kept whole for the reason [`GraphNode`]'s are. What is
-/// held beside them is what the port is *placed* by — which node owns it, which
-/// way it faces — since those are read back out of the graph rather than asked
+/// held beside them is what the port is *placed* by (which node owns it, which
+/// way it faces), since those are read back out of the graph rather than asked
 /// about a port in isolation.
 #[derive(Debug, Clone)]
 #[non_exhaustive]

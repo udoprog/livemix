@@ -11,12 +11,12 @@
 //! the mix itself, which is the only thing that works on a desk with one pair of
 //! speakers and nowhere to put a monitor. It is applied in
 //! [`super::Dynamics::advance`], folded into each strip's own fader, so that
-//! every route, meter and chain downstream sees it without knowing solo exists —
+//! every route, meter and chain downstream sees it without knowing solo exists,
 //! and so that it ramps. Nothing of it reaches this file except the number:
 //! [`SoloBus::in_place_dim`] is what the strips are handed.
 //!
 //! Which of the two is in force is settled on the control plane, so
-//! [`SoloBus::routing`] is a decision rather than a question — the audio thread
+//! [`SoloBus::routing`] is a decision rather than a question: the audio thread
 //! never has to ask whether a monitor exists.
 //!
 //! The cue is stereo, whatever is fed into it and whatever it is delivered to. A
@@ -46,7 +46,7 @@ pub(crate) struct SoloBus {
     /// already resolved against whether anything is a monitor.
     ///
     /// Settled on the control plane, in `audio_backend`, because the answer
-    /// changes only when the configuration or the set of monitors does — and
+    /// changes only when the configuration or the set of monitors does, and
     /// because a cycle that had to go looking for a monitor before it could
     /// decide what a fader means would be asking a control-plane question from
     /// the audio thread.
@@ -67,8 +67,8 @@ pub(crate) struct SoloBus {
     /// the mix reaches it, and a strip that is soloed part-way through a cycle
     /// would otherwise be heard on one monitor and not the next.
     ///
-    /// A cue that nothing actually feeds — a soloed port that lost its format,
-    /// a soloed bus that is fully muted — is still the cue, and the monitor
+    /// A cue that nothing actually feeds (a soloed port that lost its format,
+    /// a soloed bus that is fully muted) is still the cue, and the monitor
     /// carries that silence. Solo is engaged, and that is what it sounds like;
     /// falling back to the normal routing would be the monitor answering a
     /// question nobody asked.
@@ -106,9 +106,9 @@ impl SoloBus {
     /// What an in-place solo does to a strip that is neither soloed nor safe,
     /// as a gain to fold into its fader.
     ///
-    /// Unity unless an in-place solo is actually engaged, so a mixer that is not
-    /// soloing — and every mixer with a monitor to carry the cue — is untouched
-    /// by the whole feature.
+    /// Unity unless an in-place solo is actually engaged, so a mixer that is
+    /// not soloing (and every mixer with a monitor to carry the cue) is
+    /// untouched by the whole feature.
     #[inline]
     pub(crate) fn in_place_dim(&self) -> f32 {
         if self.active && self.routing.is_in_place() {
@@ -121,9 +121,9 @@ impl SoloBus {
     /// Whether there is a cue this cycle at all: something is soloed, and the
     /// mode says it is heard on a monitor rather than in the mix.
     ///
-    /// An in-place solo deliberately does not also hijack monitors — the mix has
-    /// already moved, and doing both would be two answers to one question — so
-    /// there is nothing for the cue to carry and it is not summed at all. That
+    /// An in-place solo deliberately does not also hijack monitors (the mix
+    /// has already moved, and doing both would be two answers to one question),
+    /// so there is nothing for the cue to carry and it is not summed at all. That
     /// is what makes in-place cost nothing beyond the dim already folded into
     /// each fader.
     #[inline]
@@ -198,14 +198,14 @@ impl SoloBus {
     ///
     /// What happens to that mix is [`SoloBus::dim`]: all the way down by
     /// default, which is the whole of "existing routes are ignored while
-    /// soloing" — the mix that reached this port is simply not what it is
+    /// soloing": the mix that reached this port is simply not what it is
     /// carrying right now. Anything above silence leaves it audible underneath,
     /// which is the other way a console offers to listen: the cue *over* the
     /// mix rather than instead of it.
     ///
     /// The dim is not ramped, unlike every other gain in the mixer. It only ever
     /// changes when solo engages or releases, and at that moment the cue arrives
-    /// or leaves as a step regardless — a monitor swapping between two entirely
+    /// or leaves as a step regardless: a monitor swapping between two entirely
     /// different signals is what the feature *is*, and interpolating one of the
     /// two halves of that would not make it a crossfade.
     pub(crate) fn deliver(&self, channels: &mut [super::PortChannel]) {
@@ -226,8 +226,8 @@ impl SoloBus {
 
             // The cue is always stereo, whatever was fed into it, so a mono
             // monitor is folding a width the cue chose rather than one the
-            // signal has. Summing there would hand back a mono strip — spread
-            // across both sides on the way in — at twice the level it was
+            // signal has. Summing there would hand back a mono strip, spread
+            // across both sides on the way in, at twice the level it was
             // soloed at, a gain the cue invented in passing. Averaging is what
             // makes a round trip through the cue's own width inaudible, and it
             // is the ordinary mono downmix for a source that really is stereo.

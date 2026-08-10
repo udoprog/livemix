@@ -67,7 +67,7 @@
     gap: $text-gap-sm;
 }
 
-// Both halves of that row are `.menu-option`s — they are rows of a menu like any
+// Both halves of that row are `.menu-option`s: they are rows of a menu like any
 // other, and used to say so in twelve declarations each. What is left is only
 // how the two of them share the row.
 .session-join {
@@ -98,5 +98,5 @@
 }
 
 // Making a session is not one of the sessions, so it sits under them rather
-// than at the end of the list — which is what the menu's own gap already says,
+// than at the end of the list, which is what the menu's own gap already says,
 // so there is no margin here to say it a second time.

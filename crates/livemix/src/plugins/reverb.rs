@@ -23,7 +23,7 @@
 //!   ([`Delay::retarget`]); everything else is a [`Config`] that is glided to
 //!   ([`Glide`]). Installing either between one block and the next splices the
 //!   signal the network is holding, and a splice inside a recirculating network
-//!   is not a click that passes — it goes round with everything else and is
+//!   is not a click that passes: it goes round with everything else and is
 //!   heard as the tail tearing.
 
 use std::collections::BTreeMap;
@@ -332,7 +332,7 @@ impl Plugin for Reverb {
         // `decay` mean the same thing however long the lines are. It is worked
         // out from the length asked for rather than the one the line is
         // currently crossfading through, so for the length of that fade the tail
-        // is decaying at very slightly the wrong rate — the glide below and the
+        // is decaying at very slightly the wrong rate; the glide below and the
         // fade are the same 30 ms, so they arrive together.
         let feedback: [f32; LINES] = std::array::from_fn(|index| {
             let seconds = line[index] as f32 / rate.max(1.0);
@@ -574,14 +574,14 @@ mod tests {
     fn a_size_being_dragged_leaves_the_tail_decaying() {
         // The bug all of this was for. `size` scales every delay in the network,
         // so installing a new one outright reads the recirculation from
-        // somewhere it was never written — and a feedback network does not
+        // somewhere it was never written, and a feedback network does not
         // merely click at that, it feeds the splice back round. A drag arrives
         // as one setting per cycle, so it is a run of them.
         //
         // Asserted as energy rather than as a discontinuity, because a dense
         // tail is noise: a splice in it is the same size as the signal around
         // it, and no threshold tells the two apart. What a splice cannot hide is
-        // that it *adds* — the crossfade itself is asserted exactly, on the line
+        // that it *adds*; the crossfade itself is asserted exactly, on the line
         // that does it, in `delay_line`.
         let at_size = |size: f32| {
             settings(&[
@@ -645,7 +645,7 @@ mod tests {
 
         // A little over a second of a two second decay, so what is left is a
         // fraction of what there was. Spliced, the drag pumps energy back in and
-        // the tail is still there — which is exactly what it sounds like.
+        // the tail is still there, which is exactly what it sounds like.
         assert!(
             last < first * 0.5,
             "the drag held the tail up: {first} then {last}"
@@ -759,7 +759,7 @@ mod tests {
     ///
     /// Driven for as long as the stereo tail test is, and for the same reason:
     /// fully wet there is no dry signal left to come straight back, and the
-    /// shortest line in the network is `LINE_MS[0]`, 42.1 ms — a little over
+    /// shortest line in the network is `LINE_MS[0]`, 42.1 ms, a little over
     /// 2000 samples at this rate, four times a 512-frame block. Asserting that
     /// one such block already carried the tail was asserting that the room has
     /// no depth, and the reverb was answering correctly with the silence that

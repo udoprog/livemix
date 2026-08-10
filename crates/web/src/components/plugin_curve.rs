@@ -42,8 +42,8 @@ const CURVE_OVERSHOOT: f64 = 1.0;
 /// A value that has left the plot, held to something that can be written into a
 /// path.
 ///
-/// The clamp is not a range the curve is being fitted into — that is exactly
-/// what this exists to stop — it is a guard on the arithmetic. `NaN` is read as
+/// The clamp is not a range the curve is being fitted into (that is exactly
+/// what this exists to stop); it is a guard on the arithmetic. `NaN` is read as
 /// the far side of the bottom, since a magnitude that is not a number is not a
 /// level that is being heard.
 fn bounded(value: f64, size: f64) -> f64 {
@@ -137,7 +137,7 @@ impl Viewport {
     /// A curve is the one thing here that still means something outside the
     /// picture. A band boosted past the top of the plot is at the top *and
     /// still climbing*, and a clamp draws it as a shelf that levels off at
-    /// whatever value the axis happens to stop at — a shape the equalizer does
+    /// whatever value the axis happens to stop at: a shape the equalizer does
     /// not have, at a frequency it is not flat at. So the sample is left where
     /// it lands and the SVG viewport clips it, which is what a response running
     /// off the top of a plot looks like.
@@ -164,7 +164,7 @@ impl Viewport {
 /// does to a signal, and is therefore the curve the equalizer actually has.
 ///
 /// Points rather than a finished string, because two things are drawn from the
-/// same samples — the curve, and the area between it and unity — and a few
+/// same samples (the curve, and the area between it and unity), and a few
 /// hundred biquad evaluations is not worth doing twice for one frame of one
 /// equalizer.
 fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
@@ -282,9 +282,9 @@ fn points_of(samples: &[(f64, f64)]) -> String {
 /// What is filled is the *departure from flat*: a boost fills up from the 0 dB
 /// line to the curve, a cut fills down from it, and an equalizer doing nothing
 /// fills nothing at all. That is the reading a mixer's equalizer display has,
-/// and it is why the fill is bounded by unity rather than by an edge of the plot
-/// — an area measured from the top of the plot would be at its largest when the
-/// equalizer was flat.
+/// and it is why the fill is bounded by unity rather than by an edge of the
+/// plot: an area measured from the top of the plot would be at its largest when
+/// the equalizer was flat.
 ///
 /// The path closes back along the unity line, so where the curve crosses it the
 /// outline self-intersects and each lobe is filled on its own. Both fill rules
@@ -337,7 +337,7 @@ const PASS_SHADE_FULL_DB: f64 = 24.0;
 /// How dark that darkest ever gets.
 ///
 /// Short of opaque, deliberately. What is under the shading is the spectrum in
-/// the very region a pass filter exists to let you inspect — whether there is
+/// the very region a pass filter exists to let you inspect: whether there is
 /// anything down there still worth cutting, and how much of it the filter is
 /// actually taking. Ink that answered "what has been removed" by removing it
 /// from the picture as well would be hiding the one thing being looked for.
@@ -352,8 +352,8 @@ const PASS_SHADE_MAX: f64 = 0.5;
 /// says what is being done to what remains.
 ///
 /// The opacity follows the filter's own attenuation rather than being a block
-/// bounded at the corner. A corner is the -3 dB point, not a wall — a 12 dB per
-/// octave highpass at 80 Hz still passes most of what sits at 60 — and a hard
+/// bounded at the corner. A corner is the -3 dB point, not a wall (a 12 dB per
+/// octave highpass at 80 Hz still passes most of what sits at 60), and a hard
 /// edge there would be claiming the filter removed something it did not. Fading
 /// it along the rolloff also makes the slope visible: a steeper filter darkens
 /// sooner, which is the difference between the two settings.
@@ -419,7 +419,7 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
 
             // The fade still follows the rolloff; only its ceiling is lower, so
             // a steeper filter still darkens sooner and further than a shallow
-            // one — it just never darkens all the way.
+            // one; it just never darkens all the way.
             let opacity = (depth / PASS_SHADE_FULL_DB).clamp(0.0, 1.0) * PASS_SHADE_MAX;
 
             html! {
@@ -470,7 +470,7 @@ pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
     // The fill wants unity to be a line *inside* the plot, with room either side
     // of it: that is what makes an area above it read as a boost and one below
     // it as a cut. The analyzer's top is full scale and its unity is that same
-    // top edge, so there is no above — every equalizer would fill downwards from
+    // top edge, so there is no above: every equalizer would fill downwards from
     // the ceiling and several channels overlaid would silt the spectrum up.
     // There the curve is left as a line, which is what it has always been.
     let filled = props.view.ceiling_db > 0.0;
@@ -492,7 +492,7 @@ pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
             <>
                 // Under the curve it belongs to, and under the fill: it is the
                 // ground the response is read against, not a mark on it. Drawn
-                // whatever the plot is, unlike the fill — what a filter has taken
+                // whatever the plot is, unlike the fill: what a filter has taken
                 // out is a fact about frequency, and holds on axes with no room
                 // above unity just as well.
                 { pass_shading(plugin, props.rate, &props.view) }
@@ -526,7 +526,7 @@ pub(crate) struct TransferProps {
     /// The level the detector reached, which is the key when one is routed.
     ///
     /// Where the plugin sits along its curve, and so where the operating point
-    /// is plotted — never the audio, which under a sidechain is a different
+    /// is plotted, never the audio, which under a sidechain is a different
     /// signal entirely and would put the dot somewhere the curve does not go.
     pub(crate) detector_db: f32,
     pub(crate) reduction_db: f32,
@@ -739,7 +739,7 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
     // Every reading here carries its unit, the gain reduction included. It went
-    // without for a while, to keep its column as narrow as the bar it holds —
+    // without for a while, to keep its column as narrow as the bar it holds,
     // but a number with no unit beside three that have one reads as a different
     // kind of quantity rather than as the same one stated shorter, which is the
     // one thing a figure standing this close to the curve must not do. The width

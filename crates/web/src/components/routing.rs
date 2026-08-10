@@ -154,8 +154,8 @@ impl Component for Routing {
 
             let bus_id = bus.id;
 
-            // A bus is routed a side at a time — sources onto its channels, then
-            // its channels onto destinations — and the two are independent:
+            // A bus is routed a side at a time (sources onto its channels, then
+            // its channels onto destinations), and the two are independent:
             // nothing about a source reaches a destination except through the
             // bus mix.
             //

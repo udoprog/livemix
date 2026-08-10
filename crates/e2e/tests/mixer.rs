@@ -38,7 +38,7 @@ const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 /// at all: hidden from this view, or taken off the mixer entirely.
 ///
 /// Named by what is *in* it rather than by a class of its own, because every
-/// line of a strip is the same `row` — which is the point of the row — and
+/// line of a strip is the same `row` (which is the point of the row), and
 /// what tells this one apart is that it holds those two.
 const PORT_TOOLS: &str = "strip[data-target-type='port'] \
      row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
@@ -47,8 +47,8 @@ const PORT_TOOLS: &str = "strip[data-target-type='port'] \
 const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] \
      row:has([data-test='strip-shown']):has([data-test='strip-remove'])";
 
-/// Locked, a mixer is faders. Everything that says what it *shows* — the name,
-/// the group toggles, the page size, and the eye on each strip — belongs to the
+/// Locked, a mixer is faders. Everything that says what it *shows* (the name,
+/// the group toggles, the page size, and the eye on each strip) belongs to the
 /// arrangement rather than to the mix, so it appears with the edit lock and goes
 /// with it.
 #[tokio::test]
@@ -238,7 +238,7 @@ async fn a_paged_group_names_its_pages_beside_the_strips() -> Result<()> {
         driver.find_all(By::Css(PAGE)).await?[1].click().await?;
         driver.wait_count(INPUT_PORTS, 1).await?;
 
-        // Locked, the surface is faders — but a fader on another page is still
+        // Locked, the surface is faders, but a fader on another page is still
         // reachable, so the column stays where the edit bar goes.
         driver.find_one_by(EDIT).await?.click().await?;
         driver.wait_count(EDIT_BAR, 0).await?;
@@ -290,7 +290,7 @@ async fn a_turned_page_is_remembered_across_a_reload() -> Result<()> {
         driver.wait_page("page-mix").await?;
 
         // Back on the page it was left on, holding the one strip that page is
-        // named after — and not on the first, which is where a surface that had
+        // named after, and not on the first, which is where a surface that had
         // forgotten would come up.
         driver.wait_texts(PAGE, ["1–4", "5"]).await?;
         driver.wait_count(INPUT_PORTS, 1).await?;
@@ -317,7 +317,7 @@ async fn a_turned_page_is_remembered_across_a_reload() -> Result<()> {
 /// that came back showing its inputs is a surface that forgot what it was set
 /// to.
 ///
-/// A reload is the only way to ask what the *server* holds — everything drawn
+/// A reload is the only way to ask what the *server* holds: everything drawn
 /// after an edit is this browser's own copy, since a change is never reported
 /// back to whoever made it.
 #[tokio::test]
@@ -345,7 +345,7 @@ async fn send_to_fader_is_remembered_across_a_reload() -> Result<()> {
         driver.reload().await?;
         driver.wait_page("page-mix").await?;
 
-        // Still the bus's section, and still not the inputs' — the port is
+        // Still the bus's section, and still not the inputs': the port is
         // there, and it is not what this column is showing.
         driver.wait_count(SENDS_TITLE, 1).await?;
         driver.wait_count(INPUT_PORTS, 0).await?;
@@ -573,7 +573,7 @@ async fn strips_fill_the_height_of_the_window_they_are_in() -> Result<()> {
 
 /// Every mixer closes, the last one included. It was unconditionally present
 /// for a while, so the close button took it out of the open set and the render
-/// put it straight back — a button that did nothing.
+/// put it straight back: a button that did nothing.
 #[tokio::test]
 #[tracing::instrument]
 async fn the_last_mixer_can_be_closed() -> Result<()> {

@@ -24,8 +24,8 @@
 //!
 //! What makes handing realtime to an unprivileged process safe is `RLIMIT_RTTIME`:
 //! a realtime thread that spins without ever blocking is killed rather than
-//! taking the machine with it, since nothing at a lower priority — a shell, a
-//! session manager — can preempt it to intervene. rtkit refuses a client that has
+//! taking the machine with it, since nothing at a lower priority (a shell, a
+//! session manager) can preempt it to intervene. rtkit refuses a client that has
 //! not bounded itself this way, which means the bound has to be set for that
 //! route regardless; it is set for the *direct* route too, so that the cheaper
 //! path is not also the unwatched one.
@@ -54,8 +54,8 @@ const RTKIT_PATH: &ObjectPath = ObjectPath::new_const(b"/org/freedesktop/Realtim
 /// How long the thread may hold a CPU without blocking before the kernel steps
 /// in, in microseconds.
 ///
-/// Generous by the standards of a cycle — the largest quantum livemix will run is
-/// under 200ms of *audio*, let alone of CPU — and deliberately so: this is a
+/// Generous by the standards of a cycle (the largest quantum livemix will run
+/// is under 200ms of *audio*, let alone of CPU), and deliberately so: this is a
 /// backstop against a thread that has stopped making progress, not a budget to
 /// mix within. A cycle late enough to trip it has already glitched.
 const RTTIME_USEC: u64 = 200_000;
@@ -100,7 +100,7 @@ pub(crate) fn demote(thread: u32) -> Result<()> {
     // that is decided by nice level and by the scheduler's own bookkeeping.
     //
     // Always permitted, however the priority was come by. A thread may give up
-    // realtime whatever granted it — including rtkit, which has no call for
+    // realtime whatever granted it, including rtkit, which has no call for
     // handing one back and does not need one.
     set_scheduler(thread, libc::SCHED_OTHER, 0)
         .map_err(|error| anyhow!("Returning thread {thread} to ordinary scheduling: {error}"))
@@ -181,7 +181,7 @@ async fn rtkit(thread: u32, priority: u32) -> Result<u32> {
 
 /// Bound how long a realtime thread of this process may run without blocking.
 ///
-/// Process-wide, because that is what `setrlimit` is — but it only ever applies
+/// Process-wide, because that is what `setrlimit` is, but it only ever applies
 /// to a thread actually running under a realtime policy, and the audio thread is
 /// the only one livemix promotes.
 ///
@@ -226,7 +226,7 @@ fn bound_rttime(usec: u64) -> Result<()> {
 /// The soft `RLIMIT_RTPRIO`, or `None` where it is unlimited.
 ///
 /// Unlimited is `None` rather than `u64::MAX` so that a caller comparing against
-/// it cannot accidentally treat "no ceiling" as an enormous one — which is the
+/// it cannot accidentally treat "no ceiling" as an enormous one, which is the
 /// same number and the opposite meaning.
 ///
 /// The resource is named inside rather than passed in, because the type of a
@@ -258,8 +258,8 @@ fn rtprio_limit() -> Result<Option<u64>> {
 /// is called once and never thinks about scheduling again.
 fn set_scheduler(thread: u32, policy: libc::c_int, priority: libc::c_int) -> std::io::Result<()> {
     // Zeroed rather than written as a struct literal, because `sched_param` is not
-    // the same shape on every libc that runs here — musl carries the sporadic
-    // server fields glibc leaves out — and every field but the priority is meant
+    // the same shape on every libc that runs here (musl carries the sporadic
+    // server fields glibc leaves out), and every field but the priority is meant
     // to be left at nothing anyway.
     //
     // SAFETY: `sched_param` is plain integers and timespecs, for which all-zero

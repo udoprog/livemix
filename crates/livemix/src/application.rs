@@ -31,15 +31,15 @@ const AUDIO_THREAD: &str = "audio-backend";
 ///
 /// It is a thread of its own and nothing here can cancel it: waiting for it is
 /// all there is, and waiting without a deadline is the hang this bounds. Giving
-/// up on it costs nothing but the log line below — the process ends every thread
-/// it has when `main` returns — where the database flush after it is worth more
+/// up on it costs nothing but the log line below (the process ends every thread
+/// it has when `main` returns), where the database flush after it is worth more
 /// than a backend that has stopped answering.
 const AUDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How a run of the mixer ended.
 ///
-/// Every way out of [`Application::run`] takes the same road — the audio backend
-/// is stopped and the database flushed regardless — so this says only what should
+/// Every way out of [`Application::run`] takes the same road (the audio backend
+/// is stopped and the database flushed regardless), so this says only what should
 /// happen once that road has been walked, and is answered by whoever owns the
 /// process rather than here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,7 +161,7 @@ impl Application {
     /// overruled `--bind`.
     ///
     /// Handed in rather than read back out of the configuration, because the
-    /// socket was already bound by the time this application existed — and
+    /// socket was already bound by the time this application existed, and
     /// because the *question* it answers is about this process rather than about
     /// the model: is what is stored now the thing that is actually in force, or
     /// is it waiting for a restart. `None` says the command line stood, which
@@ -196,7 +196,7 @@ impl Application {
     ///
     /// Only the *default*: what is stored overrules it, in either direction, and
     /// the switch can be moved while livemix runs. Worth passing where the audio
-    /// is incidental to what the machine is for — a mixer that never has to hold
+    /// is incidental to what the machine is for: a mixer that never has to hold
     /// a deadline gives up nothing by staying out of everything else's way.
     #[inline]
     pub fn without_realtime(mut self) -> Self {
@@ -260,7 +260,7 @@ where
 
         // The timing history from the last run, if there is one. A diagnostic
         // that started empty on every launch would be blind to exactly the fault
-        // worth catching — a graph that stumbles once every twenty minutes.
+        // worth catching: a graph that stumbles once every twenty minutes.
         //
         // Every failure here is logged and stepped over rather than returned. A
         // cache that cannot be read is a cache to throw away: the format is
@@ -313,7 +313,7 @@ where
         let mut realtime_applied = None;
 
         // Read out before the loop because `self` is taken apart on the way into
-        // it — and because this is only the *default*, which is a different thing
+        // it, and because this is only the *default*, which is a different thing
         // from what is wanted: see `sync_realtime`.
         let realtime_default = self.realtime;
 
@@ -329,7 +329,7 @@ where
             // was. A blocking task is a thread the runtime lends out and takes
             // back, and neither half of that suits a mixer: the pool decides how
             // many there are and reuses them for whatever asks next, so it is not
-            // something to hand a scheduling policy to — a priority raised on a
+            // something to hand a scheduling policy to: a priority raised on a
             // borrowed thread outlives the borrow. Owning the thread is also what
             // makes the deadline below the only wait there is, since the runtime
             // never has to be shut down around it.
@@ -341,7 +341,7 @@ where
                     move || {
                         // Before anything else this thread does. Only a thread can
                         // name itself to a scheduler, and everything below it here
-                        // waits on PipeWire — so a name sent after the connection
+                        // waits on PipeWire, so a name sent after the connection
                         // would be a mixer running at ordinary priority for as long
                         // as the daemon took to answer.
                         let _ = started.send(realtime::Thread::current());
@@ -466,7 +466,7 @@ where
                 // database flush below it in particular, is worth more than a
                 // backend which has stopped answering. This is the only report
                 // there is, unlike a blocking task, which `blocking::shutdown`
-                // would name again at the very end — and it is enough, because a
+                // would name again at the very end, and it is enough, because a
                 // thread of our own cannot hold the exit open. Returning from
                 // `main` ends every thread the process has.
                 Err(_) => tracing::error!(
@@ -484,7 +484,7 @@ where
             // The history goes out with it, as one blob under one key. Written
             // here rather than as it accumulates, because a row rewritten once a
             // second for an hour is a hundred kilobytes of write amplification to
-            // save a diagnostic — and a history lost to a crash is a history
+            // save a diagnostic, and a history lost to a crash is a history
             // lost, not a mixer that has forgotten a setting.
             let (first, samples) = client.shared().timings_history();
             let history = api::TimingsHistoryEvent { first, samples };
@@ -517,7 +517,7 @@ where
 ///
 /// Nothing here fails. Being refused is the ordinary state of a machine that has
 /// not been set up for realtime audio, and a mixer that would not start over it
-/// would be useless on most desks — so it is said once, in a log line, and
+/// would be useless on most desks, so it is said once, in a log line, and
 /// reported to every browser through the same [`api::Realtime`] the settings page
 /// draws.
 async fn sync_realtime(
@@ -593,7 +593,7 @@ fn systray_status(client: &SharedClient) -> systray::Status {
 
     // The buffer size the graph is running is worth reporting whether or not a
     // cycle has been timed against it yet, so it is built first and the load
-    // from it — a load is a reading *about* this graph and cannot outlive one.
+    // from it: a load is a reading *about* this graph and cannot outlive one.
     let graph = systray::Graph::new(shared.graph_quantum(), shared.graph_rate());
 
     systray::Status {

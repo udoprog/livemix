@@ -155,7 +155,7 @@ pub enum ClientEvent {
     PluginRemoved(ChainHost, PluginId),
     /// A plugin has been instantiated.
     ///
-    /// Reported unattributed — see [`Inner::send`] — where every other change to
+    /// Reported unattributed (see [`Inner::send`]), where every other change to
     /// a chain carries the channel that asked for it. Livemix names the plugin,
     /// so the client that asked for one cannot have put it into its own model,
     /// and reporting it back cannot be applied over the top of a newer edit: a
@@ -196,8 +196,8 @@ pub(super) struct Inner {
     // any other and has to be recognisable by whoever caused it.
     //
     // Two cells rather than one, because [`ChannelId::NONE`] is a *dirty* value
-    // here — it is what a change livemix made itself is attributed to, and what
-    // a burst more than one channel contributed to collapses to — so it cannot
+    // here (it is what a change livemix made itself is attributed to, and what
+    // a burst more than one channel contributed to collapses to), so it cannot
     // also stand for having nothing to report. The flag is what says there is
     // something; this says whose. See [`Inner::mark_state_dirty`].
     state_origin: AtomicChannelId,
@@ -213,12 +213,12 @@ pub(super) struct Inner {
 impl Inner {
     /// Send a client event, attributed to the channel whose request caused it.
     ///
-    /// `origin` is [`ChannelId::NONE`] for anything livemix decided by itself —
-    /// a port appearing in the graph, the audio backend reporting, persistence —
-    /// and everyone hears those. A change a client asked for carries that
-    /// client's channel, which is what lets the socket it came in on recognise
-    /// its own work rather than every client having to tell its own changes
-    /// apart by comparing values.
+    /// `origin` is [`ChannelId::NONE`] for anything livemix decided by itself
+    /// (a port appearing in the graph, the audio backend reporting,
+    /// persistence), and everyone hears those. A change a client asked for
+    /// carries that client's channel, which is what lets the socket it came in
+    /// on recognise its own work rather than every client having to tell its
+    /// own changes apart by comparing values.
     #[inline]
     pub(crate) fn send(&self, origin: ChannelId, event: ClientEvent) {
         self.queue.lock().push_back((origin, event));
@@ -236,7 +236,7 @@ impl Inner {
     ///
     /// What does *not* collapse is the attribution. A knob-rate re-sync restates
     /// gain, mute and solo whole, so a client that drops it as its own work must
-    /// have caused every change in it — one more channel's move folded into the
+    /// have caused every change in it: one more channel's move folded into the
     /// same burst makes the whole re-sync everybody's, and it goes out
     /// unattributed rather than being withheld from the one client that has to
     /// hear about it. That is the rare case (two hands on two browsers inside one
@@ -247,7 +247,7 @@ impl Inner {
     /// is published *before* the flag that claims the burst, so a mark racing
     /// this one swaps out a settled channel rather than the empty one a take
     /// leaves behind. Only one caller can win the flag, and every caller that
-    /// loses it collapses the pair unless it swapped out its own channel — so a
+    /// loses it collapses the pair unless it swapped out its own channel, so a
     /// burst two channels reached ends unattributed whichever order they
     /// arrived in. The collapse is only ever *towards* `NONE`, which is what
     /// makes a race conservative rather than wrong: the worst a lost one costs
@@ -458,7 +458,7 @@ impl SharedClient {
         }
 
         // Membership comes after both ends of it exist. The audio backend does
-        // not need these — a strip reads the DCAs riding it as it is created —
+        // not need these (a strip reads the DCAs riding it as it is created),
         // but a browser has nothing to draw the assignment against until it has
         // been told about the strip.
         for dca in shared.dcas().lock().values() {
@@ -569,7 +569,7 @@ impl SharedClient {
     ///
     /// Never attributed to a channel, however it came to be queued. This is not
     /// a report of a change that a client has already made for itself, it is
-    /// something that client is waiting to be told — so it has to arrive.
+    /// something that client is waiting to be told, so it has to arrive.
     #[inline]
     pub(crate) fn send(&self, event: ClientEvent) {
         self.inner.send(ChannelId::NONE, event);

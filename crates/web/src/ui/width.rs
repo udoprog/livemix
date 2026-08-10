@@ -7,7 +7,7 @@
 //!
 //! That is what CSS container queries are for, and they cannot be used here.
 //! `container-type` implies `contain: layout`, which makes the element a
-//! containing block for `position: fixed` descendants — and these windows hold
+//! containing block for `position: fixed` descendants, and these windows hold
 //! several, since every menu in the app is fixed and placed from viewport
 //! coordinates. Declaring a container would put the clock's buffer-size menu
 //! somewhere else on the screen entirely. A query also cannot restyle the
@@ -55,7 +55,7 @@ impl WidthWatch {
 
                 let width = element.get_bounding_client_rect().width();
 
-                // A width of zero is an element that is not being drawn — a
+                // A width of zero is an element that is not being drawn: a
                 // window put away, a page not on show. Answering it would report
                 // every window as narrow the moment it is hidden.
                 if width <= 0.0 {

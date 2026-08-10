@@ -38,7 +38,7 @@ const BAND2: f32 = -18.0;
 /// Dynamic range of a *spectrum*, in dB below full scale: `0 dB` at the top of
 /// the plot, `-FLOOR_DB` at the bottom, whatever the labelled scale beside it
 /// says. Also the default of that scale, which is the analyzer's own use of this
-/// plot — where the two coincide. See [`Props::floor_db`].
+/// plot, where the two coincide. See [`Props::floor_db`].
 const FLOOR_DB: f64 = 54.0;
 
 static NEXT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
@@ -64,10 +64,10 @@ const PALETTE: [&str; 8] = [
 /// something on its own, whether the plot is measuring a level against full
 /// scale or a curve against flat.
 ///
-/// The step is picked to land on both ends of either scale this plot is used at
-/// — ten for the analyzer's sixty decibels of range, twelve for an equalizer's
-/// twenty-four either side of unity — so the ends are labelled rather than
-/// falling between marks.
+/// The step is picked to land on both ends of either scale this plot is used
+/// at (ten for the analyzer's sixty decibels of range, twelve for an
+/// equalizer's twenty-four either side of unity), so the ends are labelled
+/// rather than falling between marks.
 fn db_lines(ceiling: f64, floor: f64) -> Vec<f64> {
     let step = if ceiling + floor > 48.0 { 10.0 } else { 12.0 };
     let mut lines = Vec::new();
@@ -220,8 +220,8 @@ pub(crate) struct Props {
     /// This is the scale the grid, its labels and the response curve are drawn
     /// against. The spectrum is not: it keeps its own [`FLOOR_DB`] whatever the
     /// scale says, because the two are different quantities that happen to share
-    /// an axis — one is a level against full scale, the other a gain against
-    /// flat — and squeezing the spectrum into an equalizer's range would flatten
+    /// an axis (one is a level against full scale, the other a gain against
+    /// flat), and squeezing the spectrum into an equalizer's range would flatten
     /// everything quieter than a cut it could make into the floor.
     #[prop_or(FLOOR_DB)]
     pub(crate) floor_db: f64,
@@ -483,7 +483,7 @@ impl Component for Rta {
         //
         // Resolved through `SampleTarget::tap`, exactly as `set_analyzer_setting`
         // does on the way out. A plugin is one target with one tap, so what it
-        // is *read* at has to be what it was *registered* at — asking for one
+        // is *read* at has to be what it was *registered* at: asking for one
         // and looking up the other is a spectrum that is published and never
         // found.
         let mut targets: Vec<(SampleTarget, Insertion, String)> = Vec::new();
@@ -701,7 +701,7 @@ impl Component for Rta {
             // Decided by where the mark is, not by it being the last one. The
             // top mark is 20 kHz and the plot reaches Nyquist, so the last mark
             // is against the edge at the usual rates and well inside it at the
-            // ones that do not get that far — and a label pulled in from a mark
+            // ones that do not get that far, and a label pulled in from a mark
             // that had room is a label no longer over the line it names.
             let edge = if f == 0.0 {
                 Some("rta-frequency-label-start")
@@ -753,7 +753,7 @@ impl Component for Rta {
         // curve over its own spectrum. The analyzer window draws none: it is
         // there to show what the signal *is*, and every analyzed channel's chain
         // laid over it made it a picture of what several unrelated equalizers
-        // are doing instead — a wall of curves belonging to strips you were not
+        // are doing instead: a wall of curves belonging to strips you were not
         // looking at, in colours that only meant which trace they came from.
         let explicit_overlay = (!ctx.props().equalizers.is_empty()).then(|| {
             html! {
@@ -1017,7 +1017,7 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> String {
             port.map(|port| format!("{bus} · {port}")).unwrap_or(bus)
         }
         // Only ever reached if a plugin's spectrum is drawn somewhere that names
-        // its sources. Its editor does not — the plot *is* the plugin, and
+        // its sources. Its editor does not: the plot *is* the plugin, and
         // saying so beside it would be labelling a window with its own title.
         SampleTarget::Plugin { host, id } => global
             .plugins()
@@ -1087,7 +1087,7 @@ mod tests {
     ///
     /// Worked out from the display rather than written down as decibels. A rate
     /// is a *time to cross the whole display* (see `ballistics`), so what a
-    /// tenth of a second is worth depends on [`FLOOR_DB`] — and that is a visual
+    /// tenth of a second is worth depends on [`FLOOR_DB`], and that is a visual
     /// decision, which has moved before and took these expectations with it.
     /// Both rates named here happen to be 0.6 s, but they are two different
     /// settings on two different enums, so they are stated twice.
@@ -1162,7 +1162,7 @@ mod tests {
     }
 
     /// Written against the thresholds rather than against particular decibels.
-    /// Where the bands sit is a visual decision — it has moved once already,
+    /// Where the bands sit is a visual decision: it has moved once already,
     /// which left every line of this test asserting a colour for a level that
     /// was no longer a threshold or a midpoint of anything.
     #[test]

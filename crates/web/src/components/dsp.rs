@@ -35,14 +35,14 @@ use crate::ui::Help;
 /// has to find its place again at every step.
 ///
 /// Enough of them to read a shape from, and few enough that any one of them can
-/// be picked out with a pointer: every column here is something to be *read* —
-/// it has a range, a spread, an average and a glitch count — rather than a pixel
-/// of a trend.
+/// be picked out with a pointer: every column here is something to be *read*
+/// (it has a range, a spread, an average and a glitch count) rather than a
+/// pixel of a trend.
 const COLUMNS: u64 = 32;
 
 /// How wide one column is in the chart's own units, and how tall the whole plot
-/// is. Only the ratio matters — the drawing is stretched to whatever width the
-/// panel gives it — so these are chosen to make the arithmetic below read as
+/// is. Only the ratio matters (the drawing is stretched to whatever width the
+/// panel gives it), so these are chosen to make the arithmetic below read as
 /// percentages.
 const SLOT: f64 = 10.0;
 const PLOT_HEIGHT: f64 = 100.0;
@@ -62,13 +62,13 @@ const GUTTER: f64 = 0.2;
 /// How tall the shortest glitch bar is drawn, as a share of the gutter.
 ///
 /// The lane is scaled to the worst column on the chart, so beside a window that
-/// dropped forty cycles a window that dropped one would round to nothing —
+/// dropped forty cycles a window that dropped one would round to nothing,
 /// which is the wrong way round: that one is still a fault, and the chart is
 /// read to find *where* the faults were.
 const MIN_GLITCH: f64 = 0.3;
 
 /// How far the pointer must travel before a press counts as a zoom rather than
-/// as a press that wobbled, as a fraction of the plot's width — about a column.
+/// as a press that wobbled, as a fraction of the plot's width: about a column.
 ///
 /// Without it every click on the chart would zoom to the pixel under it, which
 /// is the one thing a stray press must not do to a diagnostic somebody is in the
@@ -83,7 +83,7 @@ const MIN_DRAG: f64 = 0.03;
 /// is divided into the same [`COLUMNS`], so what a step changes is how much time
 /// stands behind a column and never how many there are.
 ///
-/// Merging is exact rather than approximate — see [`api::TimingSample`] — so
+/// Merging is exact rather than approximate (see [`api::TimingSample`]), so
 /// zooming out loses no outlier: a single slow cycle an hour ago is still the
 /// `max` of the column that holds it, and the glitches counted under it are
 /// still counted. That is the whole reason this can be a zoom at all rather than
@@ -107,7 +107,7 @@ const SPANS: [(u64, &str); 5] = [
 /// Stored in the session's `layout`, which is why it is serializable and why it
 /// reaches the component as a property rather than living in it. The numbering
 /// survives a restart (`api::TimingsHistoryEvent::first` is cached with the
-/// windows), so a stored view still names the minute it named — and where it
+/// windows), so a stored view still names the minute it named; where it
 /// cannot, [`View::range`] clamps it back onto the history rather than showing
 /// a stretch that is not there.
 ///
@@ -230,7 +230,7 @@ impl Frame {
 /// The absolute windows one column stands for.
 ///
 /// Worked out from the view's own ends rather than by stepping a fixed stride,
-/// exactly as [`columns`] does — the two must agree, or the readings would be
+/// exactly as [`columns`] does: the two must agree, or the readings would be
 /// labelled with a stretch of time other than the one they were folded from.
 fn span_of(view: &Range<u64>, column: u64) -> Range<u64> {
     let span = view.end.saturating_sub(view.start);
@@ -245,7 +245,7 @@ struct Drag {
     /// across the plot.
     ///
     /// Fractions rather than columns, so the band drawn follows the pointer
-    /// instead of snapping to the bars underneath it — and so a band narrower
+    /// instead of snapping to the bars underneath it, and so a band narrower
     /// than one column is still a band, which is how a zoom reaches a resolution
     /// finer than the one it is being made from.
     from: f64,
@@ -383,7 +383,7 @@ impl Load {
 /// remainder across the run instead of piling it into the last column.
 ///
 /// Merging is [`api::TimingSample::merge`], which is exact, so a column stands
-/// for the whole of its span rather than for a sample of it — including the
+/// for the whole of its span rather than for a sample of it, including the
 /// glitches counted under it.
 fn columns(
     history: &VecDeque<api::TimingSample>,
@@ -412,7 +412,7 @@ fn columns(
 /// Built from an **exhaustive destructure** with no `..`, for the reason
 /// `Strip::changed` is: a counter added to [`api::HealthEvent`] fails to compile
 /// here until it has been given a name, rather than quietly going unreported by
-/// both the readings that walk this — the panel's own rows, and the readout
+/// both the readings that walk this: the panel's own rows, and the readout
 /// saying what one column of the chart is made of.
 fn counters(health: &api::HealthEvent) -> [(&'static str, u64); 6] {
     let api::HealthEvent {
@@ -456,7 +456,7 @@ pub(crate) enum Msg {
 /// What the chart is looking at, and where a change to it goes.
 ///
 /// The view is the *layout's*, not this component's, so that two browsers in one
-/// session are reading the same stretch of the same chart — a diagnostic is
+/// session are reading the same stretch of the same chart: a diagnostic is
 /// something two people look at together, and one of them saying "the spike four
 /// minutes back" is no use if the other's chart is somewhere else. It follows
 /// the analyzer's ballistics, which are in the layout for the same reason and
@@ -545,7 +545,7 @@ impl Component for Dsp {
                 });
 
                 // Nothing is written here. The view belongs to the layout, so it
-                // comes back as a property — which is also what carries it to
+                // comes back as a property, which is also what carries it to
                 // every other browser in the session.
                 ctx.props().onview.emit(View { span, end });
                 false
@@ -573,7 +573,7 @@ impl Component for Dsp {
                 // Captured on the plot rather than on whatever the press landed
                 // on, which is a bar. Capture is released when the element
                 // holding it leaves the document, and the bars are redrawn by
-                // the very drag being tracked — so a capture taken on one of
+                // the very drag being tracked, so a capture taken on one of
                 // them lets go the moment the band moves.
                 if let Some(plot) = self.plot.cast::<Element>() {
                     _ = plot.set_pointer_capture(event.pointer_id());
@@ -667,7 +667,7 @@ impl Component for Dsp {
 
         // What the readings below the chart are of. Until the first window has
         // been published there is no chart and no region, so they report the
-        // live second — which is also all the panel ever had before the chart
+        // live second, which is also all the panel ever had before the chart
         // could be pointed at a stretch of the past.
         let focus = frame.as_ref().map_or_else(|| timings.sample(), |f| f.focus);
 
@@ -875,7 +875,7 @@ impl Component for Dsp {
 
                 // The running total the tray is also showing, and the button
                 // that clears both. Kept beside each other because they are one
-                // fact and its undo — and kept apart from the counters above,
+                // fact and its undo, and kept apart from the counters above,
                 // which are a stretch of history and are not what is cleared.
             </div>
         }
@@ -897,7 +897,7 @@ impl Dsp {
     /// What stretch the readings under the chart are of, said as a time.
     ///
     /// One phrasing for both cases. A hovered column and the whole chart are the
-    /// same kind of answer — a run of windows with two ends — and saying them
+    /// same kind of answer (a run of windows with two ends), and saying them
     /// two different ways would make the panel look like it had changed subject
     /// when all that happened was that the pointer moved.
     fn region(&self, frame: Option<&Frame>) -> String {
@@ -960,13 +960,13 @@ impl Dsp {
     /// out of it: the wick runs from its slowest cycle to its fastest, the box
     /// around the middle is a standard deviation either side of the average, and
     /// the line across the box is the average itself. Read together they answer
-    /// the question a bare average cannot — whether the machine is steady. Two
+    /// the question a bare average cannot: whether the machine is steady. Two
     /// graphs with the same average, one drawing flat boxes and one drawing tall
     /// ones, are not the same machine to mix on, and it is the second that is
     /// about to glitch.
     ///
     /// Along the bottom, in a lane of its own, each column also carries what
-    /// went *wrong* under it — see [`GUTTER`]. A cycle time and a dropped cycle
+    /// went *wrong* under it; see [`GUTTER`]. A cycle time and a dropped cycle
     /// are two different things and share no axis, but they share a moment, and
     /// the whole reason to look at this chart is to find the moment.
     ///
@@ -982,7 +982,7 @@ impl Dsp {
         let samples = &frame.columns;
 
         // How much time is on the chart. A run of `.chip`s, like every other
-        // small run of choices in the application — and only a run of spans:
+        // small run of choices in the application, and only a run of spans:
         // *where* it is looking is said by dragging, which is a question with an
         // answer already on the screen.
         let spans = SPANS.iter().map(|&(span, label)| {
@@ -1022,13 +1022,13 @@ impl Dsp {
 
         // The chart is scaled to what is *in* it, not to the deadline.
         //
-        // A cycle normally takes a small fraction of the time it is given — a
-        // few hundred microseconds against a budget of twenty-odd milliseconds —
-        // so a plot running from zero to the deadline drew every column as a
-        // smear one pixel off the bottom edge, and the variation, which is the
-        // whole reason this chart exists, could not be read at all. The headroom
-        // bar above is what says how the readings sit against the deadline; this
-        // says how they sit against each other.
+        // A cycle normally takes a small fraction of the time it is given (a
+        // few hundred microseconds against a budget of twenty-odd
+        // milliseconds), so a plot running from zero to the deadline drew
+        // every column as a smear one pixel off the bottom edge, and the
+        // variation, which is the whole reason this chart exists, could not be
+        // read at all. The headroom bar above is what says how the readings
+        // sit against the deadline; this says how they sit against each other.
         //
         // Only the columns that hold something take part. An empty one is a
         // stretch livemix was not running for, and its `min` of zero would drag
@@ -1125,7 +1125,7 @@ impl Dsp {
             let average = y_of(mean);
 
             // A deviation is a distance either side of the average, and it is
-            // drawn as one — but a window whose cycles all took the same time has
+            // drawn as one, but a window whose cycles all took the same time has
             // a deviation of zero, and a box of no height is a box that is not
             // there. The floor is what keeps the average's own mark legible.
             let spread_top = y_of(mean.saturating_add(deviation));
@@ -1164,7 +1164,7 @@ impl Dsp {
             })
         });
 
-        // Where the deadline sits on the scale — drawn only when it is actually
+        // Where the deadline sits on the scale, drawn only when it is actually
         // on the scale.
         //
         // Now that the plot is scaled to its own readings, a healthy graph puts
@@ -1208,7 +1208,7 @@ impl Dsp {
         });
 
         // The band being dragged out, over everything, and only once it is wide
-        // enough to be a zoom — so a press that has not travelled yet shows
+        // enough to be a zoom, so a press that has not travelled yet shows
         // nothing rather than flickering a sliver.
         let selection = self.drag.filter(|drag| drag.is_zoom()).map(|drag| {
             html! {
@@ -1385,7 +1385,7 @@ mod tests {
         );
 
         // Exactly on the deadline is already too late: the graph has moved on.
-        // Measured at 48 frames, which is exactly 1ms — 256 frames at this rate
+        // Measured at 48 frames, which is exactly 1ms; 256 frames at this rate
         // is 5.333…ms, a deadline no whole number of nanoseconds lands on.
         assert_eq!(
             load(1_000_000, Some(48), Some(48000)).map(Load::band),
@@ -1449,8 +1449,8 @@ mod tests {
             end: Some(3_700),
         };
 
-        // The ring rolls forward under it — sixty more windows published, sixty
-        // dropped off the front — and the view is still on the same sixty. Held
+        // The ring rolls forward under it (sixty more windows published, sixty
+        // dropped off the front), and the view is still on the same sixty. Held
         // as an index from the front of the ring, this is where it would have
         // slid a whole minute to the left.
         assert_eq!(view.range(3_600, 200), 3_640..3_700);
@@ -1529,8 +1529,8 @@ mod tests {
 
         let out = columns(&history, 3_600, &view.range(3_600, 1));
 
-        // Still the full run of columns — the width of one is the only thing
-        // saying how much time stands behind it — with everything before
+        // Still the full run of columns (the width of one is the only thing
+        // saying how much time stands behind it), with everything before
         // livemix started empty.
         assert_eq!(out.len() as u64, COLUMNS);
         assert!(out[..COLUMNS as usize - 1].iter().all(|c| c.is_empty()));

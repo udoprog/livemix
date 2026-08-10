@@ -88,7 +88,7 @@ pub(crate) enum Msg {
     /// one of them is pressed.
     ToggleAddMode,
     /// Ask which effect to put in a named gap, or drop the question. Leaving the
-    /// question does not leave add mode — the gaps stay on show, so a menu
+    /// question does not leave add mode: the gaps stay on show, so a menu
     /// dismissed because it opened on the wrong gap is one press from the right
     /// one.
     OpenAdd(Insertion, u32),
@@ -145,10 +145,10 @@ pub(crate) enum Msg {
 /// shape for how long each is looked at: the rail says *where* an effect sits
 /// and is read once, and the controls are what a mix is worked on. Every window
 /// holding an effect therefore gave a column to a question nobody was still
-/// asking — see [`crate::ui::WindowKind::Plugin`].
+/// asking; see [`crate::ui::WindowKind::Plugin`].
 ///
 /// One component all the same. Both halves read the same chain out of the same
-/// model, and what a slot *is* — its colour, its icon, whether it is bypassed —
+/// model, and what a slot *is* (its colour, its icon, whether it is bypassed)
 /// is then decided in one place whether it is being pointed at or turned.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PluginsMode {
@@ -174,8 +174,8 @@ pub(crate) struct Props {
     /// named when it opened it, or failing that what the rail was last left
     /// pointing at.
     ///
-    /// A starting point rather than a controlled value — which slot is being
-    /// edited is the panel's own business while it is up — but every change to
+    /// A starting point rather than a controlled value (which slot is being
+    /// edited is the panel's own business while it is up), but every change to
     /// it is reported back through `onselect`, so what the panel decides is what
     /// comes back here the next time it opens.
     #[prop_or_default]
@@ -326,7 +326,7 @@ impl Component for Plugins {
         }
 
         // The layout is the session's, so this moves when another screen looking
-        // through the same session turns to a different section — and when this
+        // through the same session turns to a different section, and when this
         // window is rebuilt from a stored arrangement. Adopted rather than
         // reported back: it is already what is recorded.
         if ctx.props().section != old.section
@@ -743,7 +743,7 @@ impl Component for Plugins {
         };
 
         // The Add button asks nothing. It turns the chain into a picture of
-        // where an effect could go and waits — *where* first, because it is the
+        // where an effect could go and waits: *where* first, because it is the
         // question with an answer on screen, and a menu of eight kinds opened
         // before the chain was pointed at would have to be answered twice
         // anyway.
@@ -837,7 +837,7 @@ impl Plugins {
     /// nothing else will do: falling back to the chain's first slot there would
     /// be a window quietly retitling itself as something it was not opened for.
     /// In a chain window the same answer marks a slot, and there the fallback is
-    /// right — a rail that has lost the slot it was marking marks its first.
+    /// right: a rail that has lost the slot it was marking marks its first.
     fn editing(&self, ctx: &Context<Self>, host: ChainHost) -> Option<Plugin> {
         let plugins = self.global.plugins().borrow();
 
@@ -894,8 +894,8 @@ impl Plugins {
 
     /// Send one parameter edit.
     ///
-    /// Which value a control means is this component's to know — the descriptor
-    /// encodes it — and what happens to it afterwards is the model's.
+    /// Which value a control means is this component's to know (the descriptor
+    /// encodes it), and what happens to it afterwards is the model's.
     fn set_param(
         &mut self,
         ctx: &Context<Self>,
@@ -935,7 +935,7 @@ impl Plugins {
         });
 
         // A gap is where an effect is dropped and where one is added, which is
-        // the same fact about the chain said twice — so it is one element, at
+        // the same fact about the chain said twice, so it is one element, at
         // one size, whichever of the two is going on. It is revealed by a
         // *mode* (add mode, or a drag in progress) and never by a hover: a rail
         // that changes shape under the pointer moves the very slots being aimed
@@ -1094,9 +1094,9 @@ impl Plugins {
             }
             // A reverb has no curve to draw: what it does is a tail, and a
             // picture of one says less than the eight controls that shape it.
-            // The delays and the limiter are the same case — a repeat, an
+            // The delays and the limiter are the same case (a repeat, an
             // offset and a ceiling are all things a control already states
-            // plainly — so they share the plain grid of controls.
+            // plainly), so they share the plain grid of controls.
             PluginKind::Reverb | PluginKind::Limiter | PluginKind::Align | PluginKind::Delay => {
                 let controls = plugin
                     .params()
@@ -1149,8 +1149,8 @@ impl Plugins {
     /// Only drawn for a plugin that has more than one, which is nearly none of
     /// them: a control offering a single choice is a question with one answer.
     ///
-    /// It sits above the parameters rather than among them because it is not one
-    /// — every control below it shapes the signal, and this one decides which
+    /// It sits above the parameters rather than among them because it is not
+    /// one: every control below it shapes the signal, and this one decides which
     /// signal the rest of the strip gets. It is the same distinction that keeps
     /// the key out of the parameter grid, from the other end of the plugin, and
     /// the two are deliberately drawn alike.
@@ -1212,7 +1212,7 @@ impl Plugins {
     ///
     /// Every write of it goes through here, for the reason every other thing a
     /// window shows is reported: the layout is what remembers it, and it is the
-    /// session's rather than this browser's — so a section chosen here is a
+    /// session's rather than this browser's, so a section chosen here is a
     /// section the next screen opening this panel is looking at too. A write
     /// that skipped the report would be a panel that came back on whatever the
     /// last *reported* choice was, which is worse than not remembering at all.
@@ -1341,7 +1341,7 @@ impl Plugins {
     /// The only control here that is not built from a [`ParamDesc`], because a
     /// sidechain source is not a parameter: it names a port rather than taking a
     /// number in a range. So it is a press that opens the ports, the same shape
-    /// the session picker and the buffer size take, rather than a `<select>` —
+    /// the session picker and the buffer size take, rather than a `<select>`,
     /// which would be the one native dropdown in the application, could not
     /// carry a port's colour, and would put every source behind a control that
     /// reads as text.
@@ -1361,7 +1361,7 @@ impl Plugins {
 
         // A plugin cannot key off the strip it is running on, so that port is
         // not offered: a control whose every use is silently undone reads as
-        // broken, and the entry means nothing anyway — detecting off its own
+        // broken, and the entry means nothing anyway: detecting off its own
         // input is what "none" already is.
         let own = match host {
             ChainHost::Port { id } => id,

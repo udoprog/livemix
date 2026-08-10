@@ -1248,8 +1248,8 @@ impl Bridge {
         }
 
         // How soloing listens, restated once per pass rather than tracked by a
-        // dirty flag. Two entirely separate things move it — the `solo` config
-        // row and whether any output is flagged a monitor — and a flag would
+        // dirty flag. Two entirely separate things move it (the `solo` config
+        // row and whether any output is flagged a monitor), and a flag would
         // have to be set at every point either of them can change, including
         // the port that quietly stopped being a monitor by being removed. It
         // costs one lock on a path that already takes several.
@@ -1367,7 +1367,7 @@ impl Bridge {
     ///
     /// Answered from the snapshot rather than from the live graph, so what a
     /// link connects and what the rules window lists as matching are the same
-    /// set by construction — including both filters, since a rule that named a
+    /// set by construction, including both filters, since a rule that named a
     /// MIDI port would otherwise link one that no browser ever showed.
     ///
     /// `direction` is the *livemix* port's, and what is looked for is the other
@@ -1439,7 +1439,7 @@ impl Bridge {
     /// Create/destroy PipeWire links so the graph matches the desired set.
     ///
     /// A link names a rule rather than one endpoint, so it fans out to *every*
-    /// port currently matching it — which is what makes one link able to say
+    /// port currently matching it, which is what makes one link able to say
     /// "both capture channels of that interface", and what always had to happen
     /// anyway, since `node.name` is not unique and two identical devices share
     /// one.
@@ -1560,9 +1560,9 @@ impl Bridge {
     /// browser has the same model of it. Diffs against the last snapshot so a
     /// graph that has not moved produces nothing.
     ///
-    /// Two filters, and they are the only two. Our own node is left out — its
+    /// Two filters, and they are the only two. Our own node is left out (its
     /// ports are livemix's own strips, and offering them here would be offering
-    /// to link livemix to itself — and so is anything that is not audio, since
+    /// to link livemix to itself), and so is anything that is not audio, since
     /// a MIDI port shown in a patchbay is one that can be named in a rule and
     /// then never linked. Everything that survives both is reported *whole*:
     /// which properties matter is the rule's business, not this pass's.

@@ -8,8 +8,8 @@
     display: grid;
     grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
     gap: $padding-lg;
-    // No ceiling on the width. A window is given its width by the manager — a
-    // dock's share of the viewport, or a floating window's own stored box — so
+    // No ceiling on the width. A window is given its width by the manager (a
+    // dock's share of the viewport, or a floating window's own stored box), so
     // nothing here is ever sized by what it holds, and a maximum only leaves the
     // page narrower than the room it was handed. That was invisible for as long
     // as every page was prose and a form of short controls; the raw page is a
@@ -17,7 +17,7 @@
     min-width: 0;
     // The rail belongs to the window, not to the page: it stays put while the
     // page moves under it. That only holds if this is given the whole of the box
-    // it is in — grown past it, the window body scrolls instead and takes the
+    // it is in: grown past it, the window body scrolls instead and takes the
     // rail away with everything else, which is exactly what a rail is for not
     // doing.
     box-sizing: border-box;
@@ -39,7 +39,7 @@
 
     // The shared `.tab` marks the selected one underneath, which is right for a
     // row and wrong for a column: down the side of a page, the edge facing it is
-    // the one that says which page it is — the same way a chain slot is marked
+    // the one that says which page it is, the same way a chain slot is marked
     // on the side of the fader it sits on.
     .tab {
         width: 100%;
@@ -54,7 +54,7 @@
 }
 
 // Too narrow to hold a page beside the rail, so the rail becomes a row across
-// the top — the same shape as the window tabs, and read the same way. A page
+// the top, the same shape as the window tabs, and read the same way. A page
 // squeezed into what is left of a narrow window is a page that cannot be read
 // at all, which is worse than a row of tabs costing it a little height.
 //

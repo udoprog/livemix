@@ -161,7 +161,7 @@ fn several_expressions_join_into_one_rule() {
 /// button beside a property does it: build the tree and write it out, never
 /// append ` and …` to the text.
 ///
-/// Everything that makes the text right falls out of that — quoting a value with
+/// Everything that makes the text right falls out of that: quoting a value with
 /// a quote in it, bracketing a disjunction so the new condition does not bind to
 /// its last branch alone, keeping a run of `and` flat however many times the
 /// button is pressed. An append has to get each of those right separately, and

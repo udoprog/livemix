@@ -35,8 +35,8 @@ fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
 /// A key as `host` is allowed to have it.
 ///
 /// A plugin may not be keyed off the port it is running on. That is not a
-/// feedback path — the tap is taken ahead of the chain, so it would resolve
-/// perfectly well — it is simply a longer way of writing what the detector
+/// feedback path (the tap is taken ahead of the chain, so it would resolve
+/// perfectly well); it is simply a longer way of writing what the detector
 /// already does, and offering two ways to say the same thing means one of them
 /// is eventually read as meaning something else.
 ///
@@ -55,7 +55,7 @@ fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
 /// Whether `host` may deliver a tap to the port `tap` names.
 ///
 /// A plugin may not tap into the port it is running on, and here that *is* a
-/// feedback path rather than a longer way of saying nothing — the opposite of
+/// feedback path rather than a longer way of saying nothing: the opposite of
 /// what [`keyable`] refuses. An output port's chains run after everything has
 /// been mixed into it, so a tap out of one is delivered on the following cycle
 /// and summed back into the very block that produced it: a loop with a block of
@@ -81,7 +81,7 @@ use super::{ClientEvent, ClientNotify, SharedClient, client};
 ///
 /// Arranging one is `api::place_plugin` rather than anything here, because the
 /// frontend rearranges its own copy of a chain by the same rules as it sends a
-/// move — see `api::ChainPlugin`.
+/// move; see `api::ChainPlugin`.
 impl api::ChainPlugin for Plugin {
     #[inline]
     fn plugin_id(&self) -> PluginId {
@@ -306,7 +306,7 @@ impl<'a> SharedState<'a> {
     /// For the part of a request livemix decides by itself: the identity it
     /// gives a thing that has just been created. Nobody can be holding a newer
     /// copy of that, so there is nothing for the report to arrive over the top
-    /// of — and the client that asked has no other way of learning it.
+    /// of, and the client that asked has no other way of learning it.
     #[inline]
     fn notify_created(&self, event: ClientEvent) {
         self.inner.notify(ChannelId::NONE, event);
@@ -361,7 +361,7 @@ impl<'a> SharedState<'a> {
     /// Ordered by identifier rather than by however the map happens to iterate,
     /// so a membership that has not changed produces the same list twice and the
     /// audio backend can tell one from the other by comparing them. What the
-    /// order *is* does not matter — the gains multiply — only that it is stable.
+    /// order *is* does not matter (the gains multiply), only that it is stable.
     pub(crate) fn dcas_riding(&self, target: DcaTarget, out: &mut Vec<Arc<AtomicState>>) {
         out.clear();
 
@@ -447,8 +447,8 @@ impl<'a> SharedState<'a> {
     /// Forget one application-level configuration value.
     ///
     /// The two the server acts on are not decoded back to their defaults here.
-    /// Nothing removes them — they are seeded by the schema and only ever
-    /// written — so a removal reaching one would be a client asking for
+    /// Nothing removes them (they are seeded by the schema and only ever
+    /// written), so a removal reaching one would be a client asking for
     /// something it has no way to ask for, and answering it would mean deciding
     /// what "no graph setting at all" means to a running audio thread.
     pub(crate) fn remove_config(&self, key: ConfigKey) {
@@ -680,7 +680,7 @@ impl<'a> SharedState<'a> {
         // reached from the audio thread once a second, and a reader holding
         // either of them is a reason to skip a sample rather than to wait. The
         // ring is allocated to its full length at startup and never grows, so
-        // pushing into it allocates nothing — see `TIMINGS_HISTORY`.
+        // pushing into it allocates nothing; see `TIMINGS_HISTORY`.
         if let Some(mut history) = self.inner.timings_history.try_lock() {
             if history.samples.len() >= TIMINGS_HISTORY {
                 history.samples.pop_front();
@@ -721,7 +721,7 @@ impl<'a> SharedState<'a> {
     /// far behind has lost windows the server no longer has, and the honest
     /// answer is the oldest one it does. In practice the socket asks once a
     /// second and the audio thread publishes once a second, so this is one
-    /// window, occasionally two, and regularly none — which is exactly why the
+    /// window, occasionally two, and regularly none, which is exactly why the
     /// windows are asked for by sequence and not taken from the live reading.
     pub(crate) fn timings_since(&self, seq: u64) -> (u64, Vec<api::TimingSample>) {
         let history = self.inner.timings_history.lock();
@@ -743,7 +743,7 @@ impl<'a> SharedState<'a> {
     /// the audio thread may well have published a window already by the time the
     /// database has been read, and a restored hour must not discard the first
     /// seconds of the run it is being restored into. Those few windows are then
-    /// renumbered to follow the restored ones, which is where they belong — they
+    /// renumbered to follow the restored ones, which is where they belong: they
     /// came after.
     ///
     /// Renumbering is only safe because this runs before the server accepts a
@@ -791,7 +791,7 @@ impl<'a> SharedState<'a> {
     /// Summed out of the history rather than kept as a running total with a
     /// baseline moved under it by hand. A total only ever goes up, so it had to
     /// be cleared to stay useful, and until somebody cleared it the tray went on
-    /// warning about a fault from an hour ago — which is a tray that has to be
+    /// warning about a fault from an hour ago, which is a tray that has to be
     /// ignored to be used. This falls back to zero on its own, and answers the
     /// question both readers are actually consulted for: is it glitching *now*.
     ///
@@ -1302,7 +1302,7 @@ impl<'a> SharedState<'a> {
     /// Takes the same coalescing path as [`Self::set_port_trim`], and for the
     /// same reason: it is applied at the same point, and the audio backend polls
     /// it from a cell rather than being woken. A press rather than a drag, so
-    /// there is nothing to coalesce — but a flip that arrived by one road while
+    /// there is nothing to coalesce, but a flip that arrived by one road while
     /// the trim beside it arrived by another would be two answers to "what is
     /// the head of this strip doing".
     ///
@@ -1739,7 +1739,7 @@ impl<'a> SharedState<'a> {
     /// `analyze` do, rather than riding the coalesced state flag.
     ///
     /// The lock-free mirror still has to be written, because that is where the
-    /// audio thread reads it from — see [`State::solo_safe`].
+    /// audio thread reads it from; see [`State::solo_safe`].
     pub(crate) fn set_solo_safe(&self, target: ControlTarget, solo_safe: bool) {
         /// Write the switch and the mirror it is read through, answering
         /// whether anything actually moved: restating a strip's existing
@@ -1959,7 +1959,7 @@ impl<'a> SharedState<'a> {
         self.notify_created(ClientEvent::PluginAdded(host, plugin_id));
 
         // Anything after it has been renumbered, which an append at the very
-        // end does not do — so the rest of the chain is restated to everyone
+        // end does not do, so the rest of the chain is restated to everyone
         // else. Whoever asked opened the gap in their own copy as they sent it,
         // which is that same renumbering, and is why they may drop this.
         if renumbered {
@@ -1993,7 +1993,7 @@ impl<'a> SharedState<'a> {
     /// Place a plugin in an exact visible gap: across the fader, across hosts,
     /// or copied into either.
     ///
-    /// Every drop there is arrives here, because a drop is one gesture — see
+    /// Every drop there is arrives here, because a drop is one gesture; see
     /// [`api::PlacePluginRequest`]. What differs is only which chains end up
     /// restated.
     pub(crate) fn place_plugin(
@@ -2041,15 +2041,15 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    // The whole instance travels — settings, and the lock-free
+                    // The whole instance travels: settings, and the lock-free
                     // cells the audio thread publishes its levels and spectrum
                     // into. It is the same plugin, on a different strip.
                     //
                     // Except for a key it can no longer have: landing on the
                     // very port it was reading is the one thing a detector may
                     // not do, and it has just been carried there. A tap into
-                    // the port it has just landed on goes for the other reason
-                    // — that one really is a feedback path.
+                    // the port it has just landed on goes for the other
+                    // reason: that one really is a feedback path.
                     plugin.sidechain = keyable(to, plugin.sidechain);
                     plugin.taps.retain(|tap| tappable(to, *tap));
 
@@ -2058,7 +2058,7 @@ impl<'a> SharedState<'a> {
                 }
 
                 // The source loses a row, and it has to lose it before either
-                // chain is restated — persistence would otherwise write the row
+                // chain is restated: persistence would otherwise write the row
                 // back out after deleting it, exactly as in `remove_plugin`.
                 // The identifier is the same on both sides, and that is safe
                 // because a plugin identifier is unique within its host's own
@@ -2130,8 +2130,8 @@ impl<'a> SharedState<'a> {
     /// Key a plugin's detector off another port, or off its own input again.
     ///
     /// A plugin may not be keyed off the port it is running on. That is not a
-    /// feedback path — the tap is taken ahead of the chain, so it would resolve
-    /// perfectly well — it is simply a longer way of writing what the detector
+    /// feedback path (the tap is taken ahead of the chain, so it would resolve
+    /// perfectly well); it is simply a longer way of writing what the detector
     /// already does, and offering two ways to say the same thing means one of
     /// them is eventually read as meaning something else.
     pub(crate) fn set_plugin_sidechain(
@@ -2972,7 +2972,7 @@ impl Bus {
 /// A DCA: a fader that carries no signal, only the strips assigned to it.
 ///
 /// Its gain multiplies theirs, its mute is theirs, and soloing it is the same as
-/// soloing each of them — which is the whole of what a DCA is. Nothing passes
+/// soloing each of them, which is the whole of what a DCA is. Nothing passes
 /// through it, so it has no channel layout, no meter, no analyzer and no plugin
 /// chain: the audio thread never sees a DCA as a stage, only as one more
 /// [`AtomicState`] folded into the fader of each strip under it.
@@ -3107,11 +3107,11 @@ pub struct Plugin {
     /// Latest spectrum magnitudes of the signal *leaving* this plugin.
     ///
     /// One cell, not the four a strip carries: a plugin hands the chain a single
-    /// signal, so where its analyzer reads is not a question — a plugin with
+    /// signal, so where its analyzer reads is not a question: a plugin with
     /// several outputs is read at whichever one [`Self::output`] carries on
     /// with, which is what that slot contributed. It is allocated with the
     /// plugin rather than when something starts watching, for the same reason a
-    /// strip's are — a bank allocated later still has to have somewhere to
+    /// strip's are: a bank allocated later still has to have somewhere to
     /// publish.
     pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
@@ -3137,7 +3137,7 @@ impl Plugin {
     /// Everything that says what it *does* is carried: its kind, whether it is
     /// engaged, every setting, the key its detector reads, which output carries
     /// on down its chain, and everywhere its outputs are delivered. What is not
-    /// carried is where it sits — the caller is placing it — and the lock-free
+    /// carried is where it sits (the caller is placing it) and the lock-free
     /// cells, which are fresh: they are where the audio thread publishes what
     /// this instance is doing, and two plugins sharing a set of them would be
     /// two signals reported as one.
@@ -3280,7 +3280,7 @@ pub struct State {
     /// four things that can be soloed, because a DCA's has to reach the strips
     /// under it: [`crate::mixer::Dynamics::fold`] `or`s a DCA's solo into every
     /// strip it rides, and the only handle it has on a DCA is this cell. Living
-    /// in the same packed word as `solo` is also what makes it free — the audio
+    /// in the same packed word as `solo` is also what makes it free: the audio
     /// thread already reads this once a cycle for every strip.
     ///
     /// It is *not* part of [`api::UpdateStateRequest`] for the usual reason: it
@@ -3453,7 +3453,7 @@ impl AtomicPolarity {
 /// All four in one atomic for the same reason [`AtomicMeter`] packs its pair: a
 /// curve drawn from a level and a gain that came from different cycles would
 /// jitter. Four `f32` do not fit in a `u64`, so each is stored as hundredths of
-/// a decibel in an `i16` — 0.01 dB of resolution across ±327 dB, which is finer
+/// a decibel in an `i16`: 0.01 dB of resolution across ±327 dB, which is finer
 /// than a meter can be read and wider than [`dsp::SILENCE_DB`] reaches.
 #[derive(Debug)]
 pub struct AtomicPluginLevels {
@@ -3670,7 +3670,7 @@ pub struct Port {
     pub(crate) trim: f32,
     /// Which of the port's channels are inverted. Applied where the trim is, at
     /// the head of the strip, so the meter, the fader and every route the port
-    /// feeds all see the flipped signal — which is the whole point of it, since
+    /// feeds all see the flipped signal, which is the whole point of it, since
     /// what a flip fixes is how this port sums with another one.
     pub(crate) polarity: Polarity,
     /// How the port's signal sits between its channels, from -1 (fully left)
@@ -3905,7 +3905,7 @@ pub(crate) const TIMINGS_HISTORY: usize = 60 * 60;
 /// the first. A window's own health is the difference between the running totals
 /// now and the totals when the previous window was stored, so a push skipped
 /// because the lock was held is a difference the *next* push has to cover rather
-/// than one that is lost — and that only holds while the counters and the ring
+/// than one that is lost, and that only holds while the counters and the ring
 /// move together.
 pub(crate) struct TimingsHistory {
     /// Oldest first.
@@ -3975,7 +3975,7 @@ pub(crate) struct Timings {
 ///
 /// The wire type itself rather than a mirror of it. These counters are counted
 /// here, handed to the tray here, published to every browser, and stored against
-/// each window of the history — four readings of one set of six numbers, and a
+/// each window of the history: four readings of one set of six numbers, and a
 /// local struct beside the wire one would mean two definitions to keep in step
 /// and a field-by-field conversion at each of the four. Everything the server
 /// does with them ([`api::HealthEvent::since`], `merge`, `total`) is arithmetic
@@ -4058,7 +4058,7 @@ mod tests {
     /// name an output this build no longer has.
     ///
     /// Unlike a source port, which may well be replugged, an output that is not
-    /// declared is not coming back — so the chain falls back to the main output
+    /// declared is not coming back, so the chain falls back to the main output
     /// rather than reading a block nothing renders, and the tap naming it is
     /// dropped rather than sitting in the grid pointing at nothing.
     #[test]

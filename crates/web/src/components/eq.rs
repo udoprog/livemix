@@ -360,7 +360,7 @@ impl Component for EqPlot {
                 <crate::components::rta::Rta
                     target={Some(props.target)}
                     // The target is this equalizer itself (see [`Props::target`]),
-                    // and a plugin has one output — so there is no point to
+                    // and a plugin has one output, so there is no point to
                     // choose between. `SampleTarget::tap` is what both ends of
                     // the wire agree that resolves to.
                     insertion={Insertion::Unknown}

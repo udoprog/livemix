@@ -95,8 +95,8 @@ h6 {
 // a share when it is measured against a definite width.
 //
 // The spacing between panels is *this* element's, not the docks'. A dock that
-// pads itself pays the gutter twice wherever two of them meet — one gap of left
-// dock plus one of centre — so the seam between docks came out at double the gap
+// pads itself pays the gutter twice wherever two of them meet (one gap of left
+// dock plus one of centre), so the seam between docks came out at double the gap
 // between two panels stacked in one of them. Owning both here is what makes one
 // number mean one distance everywhere on the surface.
 .workspace-row {
@@ -117,7 +117,7 @@ h6 {
 
 // Everything between the two side docks: the centre dock. Always present even
 // when it holds nothing, because the sides are each a fixed share of the row and
-// it is this that holds the rest of it open — without it the right dock has
+// it is this that holds the rest of it open: without it the right dock has
 // nothing pushing it right and slides across the screen the moment the centre
 // empties.
 .workspace-center {
@@ -136,7 +136,7 @@ h6 {
 // between that dock and the centre.
 //
 // It hangs off the centre rather than off the dock it moves, because the gap is
-// the workspace's and not either dock's — and because a dock scrolls what it
+// the workspace's and not either dock's, and because a dock scrolls what it
 // holds, so a handle of its own reaching out into that gap would be clipped at
 // the very edge it was reaching past, leaving the line a few pixels inside the
 // panel instead of between the two.
@@ -196,8 +196,8 @@ h6 {
     }
 }
 
-// A run of controls joined into one. There were four of these — a button group,
-// the window tabs, a form's toggles and the analyzer's ballistics — each
+// A run of controls joined into one. There were four of these (a button group,
+// the window tabs, a form's toggles and the analyzer's ballistics), each
 // spelling out the same four corner rules, and each one a place for the run to
 // come apart differently from the other three.
 .segmented {
@@ -328,7 +328,7 @@ status {
 }
 
 // One indicator in the bar: a glyph, and the reading beside it when there is one
-// to give — the buffer size, the glitch count. Set tighter than the bar's own
+// to give: the buffer size, the glitch count. Set tighter than the bar's own
 // gap, which is the whole of why it is an element at all: at the bar's spacing a
 // count would sit as far from its icon as from the next indicator along, and
 // read as a third thing rather than as this one's number.
@@ -363,7 +363,7 @@ status {
 // showing window's: drawn inside the panel it was a row of tabs within the very
 // thing they name, and the one in front shared no edge with the page it was
 // showing. Standing on top of the panel, the active tab is the surface under it
-// come up and the rest stand behind — which is the only drawing that says a box
+// come up and the rest stand behind, which is the only drawing that says a box
 // holds one of these at a time.
 //
 // It is a row of tabs rather than a segmented run of buttons, so each keeps its
@@ -472,7 +472,7 @@ status {
 //
 // **It takes no room of its own**, the same way the column's mark does; see
 // `.window-dock-drop-slot`. An empty tab opened between two moves every tab
-// after it, and the tabs are what the drop is being read along — the one under
+// after it, and the tabs are what the drop is being read along: the one under
 // the pointer slides away, the answer changes, and the row shuffles again, which
 // is what made putting a row of tabs in order a chase.
 .tab-drop-before,
@@ -518,7 +518,7 @@ status {
 // A banner that is a warning rather than an explanation: it is not saying what
 // a page is for, it is saying what the setting above it costs. Tinted and set
 // left, because it is a paragraph to be read rather than a heading to be taken
-// in — a sentence about giving up every protection livemix has is not something
+// in: a sentence about giving up every protection livemix has is not something
 // to centre.
 .banner-warning {
     font-size: 1em;

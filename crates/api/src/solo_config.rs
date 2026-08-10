@@ -24,7 +24,7 @@ const VERSION: u32 = 1;
 
 /// Where the result of a solo is heard.
 ///
-/// Two answers to one question — "where do I hear it" — and deliberately not
+/// Two answers to one question ("where do I hear it"), and deliberately not
 /// both at once: a cue that also silenced the mix would leave nowhere to hear
 /// the mix from, and a mixer that did both would be answering a question nobody
 /// asked twice over.
@@ -33,14 +33,14 @@ pub enum SoloMode {
     /// Cue where there is somewhere to hear a cue, in place otherwise.
     ///
     /// The default, because it is the only one that works on either setup
-    /// without being told. It has one surprise — flagging an output as a monitor
-    /// changes what solo does — so anything offering this should say which of
+    /// without being told. It has one surprise (flagging an output as a monitor
+    /// changes what solo does), so anything offering this should say which of
     /// the two is actually in force.
     #[default]
     Auto,
     /// The cue bus: soloed strips are summed and every monitor carries that
     /// instead of its own mix. The mix itself is untouched, which is what makes
-    /// solo safe to press on a running mixer — and what makes it silent when
+    /// solo safe to press on a running mixer, and what makes it silent when
     /// there is no monitor to carry it.
     Cue,
     /// Solo in place: everything that was not soloed drops away, in the mix
@@ -69,7 +69,7 @@ impl SoloMode {
     /// Only [`SoloMode::Auto`] consults the argument. Answering with a
     /// [`SoloRouting`] rather than with another [`SoloMode`] is what stops
     /// anything downstream having to wonder whether `Auto` has been resolved
-    /// yet — the audio thread is handed a decision, not a question.
+    /// yet: the audio thread is handed a decision, not a question.
     #[inline]
     pub fn resolve(self, has_monitor: bool) -> SoloRouting {
         match self {
@@ -127,14 +127,14 @@ impl SoloRouting {
 ///
 /// Every optional field is absent from a payload written before it existed, and
 /// reads back as the behaviour livemix already had rather than as `false` or
-/// `0.0` — see the tests at the bottom of this file, one per field.
+/// `0.0`; see the tests at the bottom of this file, one per field.
 ///
 /// Kebab-case, like every other key livemix stores, and declared on the type so
 /// that a field added later is spelled like the ones beside it. This is the one
 /// envelope where renaming keys did *not* come with a version bump: the version
 /// is what says a payload cannot be read at all, and these three fields already
 /// read as livemix's own behaviour when they are absent, so an older payload
-/// gives up its dim, its cue trim and its mute rule and keeps everything else —
+/// gives up its dim, its cue trim and its mute rule and keeps everything else,
 /// which is the same thing a payload from before they existed does.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -247,7 +247,7 @@ impl SoloConfig {
     pub const MIN_DIM_DB: f32 = -120.0;
 
     /// The loudest the un-soloed material can be left at, which is not dimming
-    /// it at all — a solo that only adds the cue on top.
+    /// it at all: a solo that only adds the cue on top.
     pub const MAX_DIM_DB: f32 = 0.0;
 
     /// How far down the cue can be trimmed.
@@ -303,8 +303,8 @@ impl SoloConfig {
 
     /// A setting that is livemix's own is left out rather than written.
     ///
-    /// Every field here already reads as that default when it is absent — that
-    /// is what the whole of `decode` above is — so writing one that has not been
+    /// Every field here already reads as that default when it is absent (that
+    /// is what the whole of `decode` above is), so writing one that has not been
     /// moved says the same thing twice, and a row of six of them is a row
     /// nothing in it was chosen. What is stored is then exactly what somebody
     /// changed, which is what makes the raw settings page readable.

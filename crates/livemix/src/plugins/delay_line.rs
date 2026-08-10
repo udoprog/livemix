@@ -1,7 +1,7 @@
 //! A fixed-capacity delay line, and the arithmetic for sizing one.
 //!
-//! Every plugin that holds signal back — the reverb's network, an alignment
-//! delay, an echo, a limiter's lookahead — is the same buffer read at an offset,
+//! Every plugin that holds signal back (the reverb's network, an alignment
+//! delay, an echo, a limiter's lookahead) is the same buffer read at an offset,
 //! and the one thing they must all agree on is that **the buffer is provisioned
 //! once, off the audio thread**. [`Plugin::reconfigure`](super::Plugin) runs on
 //! the audio thread, so it may compute an *index* into that memory and never a
@@ -126,7 +126,7 @@ impl Delay {
     ///
     /// Control rate, and the only way the offset ever moves. Moving it outright
     /// splices the signal the line is already holding: the read lands somewhere
-    /// the write never was, which is a step discontinuity — and inside a
+    /// the write never was, which is a step discontinuity; and inside a
     /// feedback network it is not even a discontinuity that passes, it is fed
     /// back and smeared through everything after it. So the old offset is kept
     /// and faded out of instead.
@@ -134,13 +134,13 @@ impl Delay {
     /// A change asked for while a fade is still in flight is *remembered*
     /// rather than started. Restarting would step by however much of the
     /// previous fade was left, which for a control being dragged is a step
-    /// every cycle — precisely the artefact this exists to remove. A drag is
+    /// every cycle, precisely the artefact this exists to remove. A drag is
     /// therefore a staircase of complete crossfades, each one continuous, at
     /// the cost of the line settling a moment behind the hand.
     ///
     /// The blend is **linear** rather than equal-power, which is a choice about
     /// which caller is protected. Two taps of the same programme are correlated,
-    /// so linear leaves the level alone — and for an alignment or a pre-delay,
+    /// so linear leaves the level alone, and for an alignment or a pre-delay,
     /// where the fade is across the dry signal itself, that matters more than
     /// anything else. Two taps of a reverb tail are not correlated, so the same
     /// blend dips about 3 dB half way through: an equal-power one would hold that

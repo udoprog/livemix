@@ -14,7 +14,7 @@
 //! `current` is called on the thread it names and answers whatever the platform
 //! calls a thread; the value is opaque above this layer, and zero where there is
 //! no such notion. `promote` tries every route the platform has, in whatever
-//! order makes sense there, and says which one worked — a refusal is
+//! order makes sense there, and says which one worked; a refusal is
 //! [`Granted::Denied`] rather than an error, and the reason for each refusal is
 //! logged rather than returned, since nothing above can act on it. `demote` is
 //! the one call that may report failure, because giving up priority is not

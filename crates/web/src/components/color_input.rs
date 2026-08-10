@@ -47,8 +47,8 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
 
     // Opening the picker on an unchosen colour *is* choosing the black it opens
     // on. `change` only fires on a value that differs from the one the element
-    // already holds, so from "none" — where the element is showing black
-    // because it must show something — picking black is the one colour the
+    // already holds, so from "none" (where the element is showing black
+    // because it must show something), picking black is the one colour the
     // picker can never report, and the swatch stayed empty however many times
     // it was chosen. Committing it here is what makes it reachable; the button
     // beside this one is the way back out, one press away, and it is the button

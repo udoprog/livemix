@@ -13,7 +13,7 @@
 //!   much, and nothing in livemix compensates any other path for it. A limiter
 //!   on a master output with 1 ms of lookahead puts that output 1 ms behind
 //!   every other one.
-//! - Lookahead is *not* what makes the ceiling hold — the ceiling holds at any
+//! - Lookahead is *not* what makes the ceiling hold; it holds at any
 //!   setting, including zero. What it buys is the *time to get there*: with a
 //!   window the gain slides down over the samples before the peak, and without
 //!   one it steps on the sample itself, which is a waveshaper and is audible as
@@ -105,7 +105,7 @@ impl SlidingMin {
     fn push(&mut self, value: f32, window: usize) -> f32 {
         // Retire first, and only then push. The other order is a bug rather than
         // a preference: entries live for `window` pushes, so retiring after
-        // would let a strictly increasing run — which pops nothing off the tail —
+        // would let a strictly increasing run (which pops nothing off the tail)
         // hold `window + 1` of them at once and wrap the ring onto itself, where
         // a full deque is indistinguishable from an empty one.
         while self.head != self.tail && self.expiry[self.head] <= self.now {
@@ -155,7 +155,7 @@ pub(super) struct Limiter {
     /// needs what went in after the block has been written over.
     dry: [Vec<f32>; MAX_CHANNELS],
     /// The gain for every sample of the block, computed before any of it is
-    /// applied — the same order [`super::dynamics`] works in, and for the same
+    /// applied, the same order [`super::dynamics`] works in, and for the same
     /// reason: the detector never reads a sample the write has already touched.
     gain: [Vec<f32>; MAX_CHANNELS],
 }
@@ -188,7 +188,7 @@ impl Plugin for Limiter {
         // The lines crossfade to a new lookahead rather than splicing the audio
         // they are holding. The detector's window moves at once, so for the
         // length of that fade the gain is computed a little ahead of where the
-        // audio actually is — which is a limiter that is briefly early, against
+        // audio actually is, which is a limiter that is briefly early, against
         // a step in the middle of the programme. It is not close.
         for line in &mut self.lines {
             line.retarget(lookahead, ctx.rate);
@@ -315,7 +315,7 @@ impl Plugin for Limiter {
 
         levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
 
-        // The limiter detects off its own audio — it takes no sidechain — so the
+        // The limiter detects off its own audio (it takes no sidechain), so the
         // level it is sitting at is the input peak, and what its curve makes of
         // that is the same level with the reduction applied.
         let detector_db = dsp::to_db(input_peak);

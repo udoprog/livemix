@@ -89,14 +89,14 @@ impl InputPort {
     /// The cue is a way of *finding* a signal, so it does not follow a mute: a
     /// muted channel put on solo is heard, which is the whole point of being
     /// able to do it. Where a route would read the fader in, the cue reads the
-    /// same point with [`Dynamics::cue_ramp`] instead — the fader's position,
+    /// same point with [`Dynamics::cue_ramp`] instead: the fader's position,
     /// without the mute folded into it.
     ///
     /// One point is the exception and cannot be un-muted: after the post-fader
     /// chain the block has already been *materialized* with the fader in it, so
     /// on a muted strip there is no un-muted copy of it anywhere to read. The
     /// cue falls back to the same signal at the fader's position without that
-    /// chain, which is the nearest thing that exists — silence would be the
+    /// chain, which is the nearest thing that exists; silence would be the
     /// alternative, and a cue that goes quiet is a cue that has failed at its
     /// one job.
     pub(crate) fn source_cue(

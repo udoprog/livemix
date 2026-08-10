@@ -10,7 +10,7 @@
 }
 
 // The graph clock page leads with what the graph is actually running, and only
-// then offers what livemix should ask of it — as fields of the page's own form
+// then offers what livemix should ask of it, as fields of the page's own form
 // followed by a `.form-rule`, rather than as a block that padded itself and drew
 // its own border. A reading and a setting are the same shape, so they line up in
 // the same two columns.
@@ -21,7 +21,7 @@
 //
 // `.btn.` for the same reason `.btn.plugin-pick` is: `.btn` centres what is in
 // it and is emitted after every module, so a bare `.clock-select` asking for
-// `space-between` ties with it and loses — which is what had the size and the
+// `space-between` ties with it and loses, which is what had the size and the
 // caret bunched in the middle of a button sized to hold them apart.
 .btn.clock-select {
     justify-content: space-between;
@@ -38,7 +38,7 @@
 }
 
 // A menu of sizes. Its rows are `.menu-option`s like every other menu's, so all
-// that is left here is how wide the list stands — without which a menu of
+// that is left here is how wide the list stands; without which a menu of
 // two-digit sizes and a menu of four-digit ones are two different menus.
 .clock-options {
     min-width: 12rem;

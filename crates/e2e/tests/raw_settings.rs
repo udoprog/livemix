@@ -1,14 +1,14 @@
 //! Every setting as it is actually stored, and editable there.
 //!
 //! The pages beside this one each set one thing and explain it. This one is the
-//! rows themselves — the key a setting is keyed by and the payload kept against
-//! it — which is what makes it the page to reach for when what livemix has
+//! rows themselves (the key a setting is keyed by and the payload kept against
+//! it), which is what makes it the page to reach for when what livemix has
 //! stored and what it is doing appear to disagree.
 //!
 //! Nothing here touches the machine's own settings, and not by choice: those are
 //! seeded by the schema, and these tests run against a server with no database
 //! at all (`without_audio`, no config path). What a session holds is written by
-//! arranging the surface, so it is there either way — which is also the half
+//! arranging the surface, so it is there either way, which is also the half
 //! that changes, and the half worth asserting on.
 
 use e2e::prelude::*;
@@ -25,7 +25,7 @@ const RAW_REMOVE: &str = "[data-test='raw-remove']";
 const INVALID: &str = ".data-input.invalid";
 
 /// The value of the row keyed `layout`, which is written the moment anything is
-/// arranged — opening this very window is enough.
+/// arranged: opening this very window is enough.
 const LAYOUT_VALUE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //input[@data-test='raw-value']";
 
@@ -43,7 +43,7 @@ const ENTER: &str = "\u{e007}";
 ///
 /// End, then enough backspaces to empty the longest payload here, then the
 /// text. Every one of those is a key event, so each fires an `input` the page
-/// hears — where `clear()` sets the value behind its back, and the next render
+/// hears, where `clear()` sets the value behind its back, and the next render
 /// puts back what the page still believes is there. A field being typed in is
 /// deliberately not redrawn (see `Msg::RawEdit`), which is what makes the
 /// difference matter.
@@ -92,7 +92,7 @@ async fn the_raw_page_lists_the_stored_keys() -> Result<()> {
 }
 
 /// A payload typed here is written the way the pages beside this one write, so
-/// it reaches the model and the server alike — and a value that is not JSON is
+/// it reaches the model and the server alike, and a value that is not JSON is
 /// refused where there is somewhere to say so, rather than being dropped by the
 /// server without a word.
 #[tokio::test]
@@ -125,7 +125,7 @@ async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
         // ask what the *server* holds rather than what this browser drew.
         //
         // Nothing is pressed on the way back. The window was open on this page
-        // when the reload happened, so it comes back open on it — and pressing
+        // when the reload happened, so it comes back open on it, and pressing
         // to get here would arrange the workspace, which writes the very row
         // being checked. That is not the page misbehaving: `layout` is the
         // window manager's, and a value typed into it stands until the manager
@@ -181,7 +181,7 @@ async fn enter_stores_the_payload_being_edited() -> Result<()> {
 }
 
 /// A setting can be forgotten outright, which is what a key nothing can reach
-/// any more needs — and it is gone from the browser that asked, not only from
+/// any more needs, and it is gone from the browser that asked, not only from
 /// everybody else's. That is the local-update rule: a change this client made is
 /// never reported back to it.
 #[tokio::test]

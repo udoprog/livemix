@@ -5,7 +5,7 @@
 // The matrix of every sidechain link, and the one link being looked at.
 //
 // The grid itself is `.matrix` (`_matrix.scss`), the one vocabulary every
-// two-dimensional matrix here is drawn in, because this *is* that grid — what
+// two-dimensional matrix here is drawn in, because this *is* that grid: what
 // differs is what a cell means, not how a matrix is drawn.
 .sidechains {
     display: flex;
@@ -20,13 +20,13 @@
 //
 // The one column head in the application that is not a `channel.vertical` band,
 // and only because it is a *button*: pressing it is what aims the detail
-// beneath the grids. Everything about the band is shared all the same — the
+// beneath the grids. Everything about the band is shared all the same: the
 // same turn (`vertical-text`), the same thickness (a control's height, worn as
-// a width), and the same ceiling on the name ($vertical-header-max) — so a
+// a width), and the same ceiling on the name ($vertical-header-max), so a
 // detector column and a port column stand the same height in the same row.
 //
 // `.btn.` because `.btn` is emitted after every module, so a property a button
-// already has an opinion about — its height — has to be said at a specificity
+// already has an opinion about (its height) has to be said at a specificity
 // that outranks it.
 .btn.sidechain-column {
     @include vertical-text;

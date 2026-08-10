@@ -3,7 +3,7 @@
 //! Every application-level setting is a JSON envelope read with `#[serde(default)]`
 //! on each field, so a key that is not there reads as the value livemix would
 //! have used anyway. That makes the other half free: a field that *is* the
-//! default has nothing to say, and writing it says it anyway — a stored
+//! default has nothing to say, and writing it says it anyway: a stored
 //! arrangement full of `"name": ""`, `"hidden": []` and `"maximized": false`,
 //! one row per window, where the handful of things somebody actually changed is
 //! what the row is for.
@@ -15,7 +15,7 @@
 //! **A skipped field must be defaulted on the way back in, and to the same
 //! value.** [`is_default`] and `#[serde(default)]` are the two halves of that,
 //! which is why they are written together. Where a field's default is not
-//! `Default::default()` — a flag that ships on rather than off — the predicate
+//! `Default::default()` (a flag that ships on rather than off), the predicate
 //! has to say so itself, beside the `#[serde(default = "…")]` that answers it.
 
 /// Whether a value is the one a payload that never mentioned it would read as.

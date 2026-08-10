@@ -1,10 +1,10 @@
 //! The signals plugins produce beside the one they pass on, and where they go.
 //!
 //! A plugin's main output is the block it was handed, processed in place, and
-//! that is the whole of what most plugins produce. A few declare more — a
-//! reverb's dry and its wet, either of which is what a send is actually made of
-//! — and those are *taps*: signals the plugin can render, which a host may or
-//! may not have somewhere to put.
+//! that is the whole of what most plugins produce. A few declare more (a
+//! reverb's dry and its wet, either of which is what a send is actually made
+//! of), and those are *taps*: signals the plugin can render, which a host may
+//! or may not have somewhere to put.
 //!
 //! This is the somewhere. It holds one scratch buffer per output anything
 //! actually asks for, hands them to the chain as it runs each slot, and
@@ -27,19 +27,19 @@
 //!
 //! Every destination is an output port, and an output port's accumulator is
 //! zeroed in `acquire_outputs` and finished in `write_outputs`. So delivery
-//! happens once per cycle, between the bus mix and the output pass — the only
+//! happens once per cycle, between the bus mix and the output pass: the only
 //! window in which the accumulators both exist and have not yet been read. That
 //! settles the order for two of the three kinds of host and not for the third:
 //!
 //! - An **input port** chain and a **bus** chain both run before that window, so
 //!   what they render this cycle is delivered this cycle.
 //! - An **output port** chain runs after it, so what it renders is delivered on
-//!   the *next* cycle — one block late.
+//!   the *next* cycle, one block late.
 //!
 //! That last case is a real cost and is stated rather than hidden. It is one
 //! block, deterministically: 1.3 ms at 64 frames, 21 ms at 1024. The alternative
 //! is ordering the output pass by who taps whom, which stops working the moment
-//! two ports tap each other — the same argument that settles it for
+//! two ports tap each other: the same argument that settles it for
 //! [`super::Sidechains`], from the other end of the cycle.
 //!
 //! A plugin may not tap into the port it is running on, and that rule is the
@@ -79,7 +79,7 @@ struct TapKey {
 /// The destination is held as a port identifier rather than as the slot it lives
 /// at, and resolved by a scan when it is delivered. A slot is cheaper to read
 /// and would have to be re-resolved every time a port appeared, went away or was
-/// re-slotted — three more places that have to remember this exists, to save a
+/// re-slotted: three more places that have to remember this exists, to save a
 /// handful of integer comparisons on a list that is almost always empty.
 pub(crate) struct TapRoute {
     key: TapKey,
@@ -140,7 +140,7 @@ impl Taps {
     /// Declare the complete set of outputs anything asks to have rendered, and
     /// where each of them is delivered.
     ///
-    /// `rendered` is what the chains themselves need — an output a chain is
+    /// `rendered` is what the chains themselves need: an output a chain is
     /// pointed at is rendered whether or not it goes anywhere else. Every route
     /// implies its own output, so a caller does not have to state it twice.
     ///
@@ -194,7 +194,7 @@ impl Taps {
     /// Every buffer handed out is zeroed and marked as holding this cycle's
     /// audio, so a plugin that declines to render one delivers silence rather
     /// than whatever was in it last time. A plugin that is not run at all is
-    /// never asked, which is the case that delivers nothing — see the header.
+    /// never asked, which is the case that delivers nothing; see the header.
     ///
     /// Output `0` is deliberately included: tapping the main output is a direct
     /// out, and it renders into scratch of its own rather than aliasing the
@@ -231,7 +231,7 @@ impl Taps {
     /// A tap carries no fader of its own and does not follow the host strip's:
     /// it left the chain where the plugin is, which is inside the strip rather
     /// than at the end of it. What it does pass through is the destination's own
-    /// strip, exactly as a bus mix delivered to the same port does — the tap
+    /// strip, exactly as a bus mix delivered to the same port does: the tap
     /// lands in the accumulator, and the output fader, its chains and its mute
     /// are all still ahead of it.
     pub(crate) fn deliver(&mut self, outputs: &mut [OutputPort]) {

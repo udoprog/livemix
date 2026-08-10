@@ -9,7 +9,7 @@
 //! The three are one component with a different tint and glyph each, for the
 //! reason a strip's buttons are one `Block`: what they *are* is a mark against
 //! something with a sentence behind it, and drawing that twice is two of them
-//! drifting apart. What differs is the only thing that should — whether the
+//! drifting apart. What differs is the only thing that should: whether the
 //! sentence is an explanation, a refusal, or a question about who wins.
 
 use web_sys::HtmlElement;
@@ -31,7 +31,7 @@ enum Kind {
     /// An explanation of the control beside it. Dimmed: one sits in nearly
     /// every label, and a column of bright marks would compete with them.
     Help,
-    /// What is in the field cannot be stored. Not dimmed — a refusal nobody
+    /// What is in the field cannot be stored. Not dimmed: a refusal nobody
     /// notices is a field that quietly forgets what was typed into it.
     Mistake,
     /// What is stored moved while this was being typed. Its own kind rather

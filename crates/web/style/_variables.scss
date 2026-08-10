@@ -9,7 +9,7 @@ $fader-base-width: 140px;
 $thumb-base-height: 400px;
 $thumb-base-width: 200px;
 
-// The thumb knob is 140 / 1000 the height of the fader — which is the artwork's
+// The thumb knob is 140 / 1000 the height of the fader, which is the artwork's
 // own ratio rather than a second number that has to be kept in step with it.
 // `math.div` rather than a bare `calc`, so these stay Sass numbers that
 // `math.round` can be applied to further down.
@@ -22,8 +22,8 @@ $thumb-ratio: math.div($thumb-base-width, $thumb-base-height);
 
 // One ladder for every structural distance in the application, doubling from
 // the base in each direction. Pixels, not `em`: these are the distances that
-// hold the surface together — the seam between two docks, the space between two
-// strips, the room around a menu — and a distance that changed with whatever
+// hold the surface together (the seam between two docks, the space between two
+// strips, the room around a menu), and a distance that changed with whatever
 // font happened to be inherited would mean the same gutter came out different on
 // either side of a heading.
 //
@@ -37,7 +37,7 @@ $padding: 8px;
 $padding-lg: 12px;
 $padding-xl: 16px;
 
-// The other kind of distance: a space *in a line of text* — an icon beside the
+// The other kind of distance: a space *in a line of text*, an icon beside the
 // word it belongs to, a label beside its hint, a run of tokens read as a
 // sentence. These are the one place a relative unit is right, because what they
 // separate is text and they should grow with it. The same doubling, so a gap is
@@ -52,7 +52,7 @@ $text-gap-lg: 0.75em;
 // ---------------------------------------------------------------------------
 
 // Two radii: the one every control is cut to, and the one for things too small
-// to take it — a token, a swatch, a 4px meter rule, where the full radius would
+// to take it: a token, a swatch, a 4px meter rule, where the full radius would
 // eat the whole shape.
 $border-radius-sm: 2px;
 $border-radius: 5px;
@@ -83,7 +83,7 @@ $border-color: color.scale($input-background-color, $lightness: 11%);
 $hover-background-color: color.scale($input-background-color, $lightness: 6%);
 
 // The wash a control takes on hover when what is under it is not the input
-// background — a glyph button on a titlebar, a cell in a matrix. Laid over
+// background: a glyph button on a titlebar, a cell in a matrix. Laid over
 // whatever it happens to sit on rather than replacing it.
 $hover-color: rgba($light-color, 0.12);
 
@@ -97,7 +97,7 @@ $light-text-color: #fafafa;
 $dark-text-color: #101010;
 
 $primary-color: #81b1b4;
-// The accent that marks a *selection* — a chosen tab, the section being edited,
+// The accent that marks a *selection*: a chosen tab, the section being edited,
 // the curve a plot is drawn in. Lifted out of the primary rather than picked
 // separately: the two were two hand-written teals ten percent apart, which is
 // near enough to read as one colour and far enough to look like a mistake where
@@ -141,7 +141,7 @@ $plot-background-color: color.scale($input-background-color, $lightness: -40%);
 
 // The three weights anything drawn *on* a plot is allowed to take: the grid it
 // is read against, a rule or a label standing on it, and the cursor being
-// pointed with — which is the only one of the three that answers to the hand, so
+// pointed with, which is the only one of the three that answers to the hand, so
 // it is the only one brighter than the rest. Every stroke in the analyzer and the
 // transfer curve is one of these.
 $plot-grid-color: rgba($light-color, 0.12);
@@ -176,7 +176,7 @@ $meter-marker-width: 2px;
 // of the name.
 $vertical-header-max: 12em;
 // How wide a band standing on its own will grow. A band in a run is sized by the
-// run — the column of names in a matrix, the width of a strip — and this is for
+// run (the column of names in a matrix, the width of a strip), and this is for
 // the one that is not: a matrix's title has nothing beside it setting its width,
 // so a long name draws a band across the whole window and the meter ruled along
 // its foot becomes a line across the page. Past this the name is clipped, as

@@ -66,8 +66,8 @@
     background: $plot-background-color;
     border-radius: $border-radius;
 
-    // An overlaid equalizer curve is drawn past the edges on purpose — see
-    // `Viewport::curve_y_of` — so the plot is what cuts it off. The browser
+    // An overlaid equalizer curve is drawn past the edges on purpose (see
+    // `Viewport::curve_y_of`), so the plot is what cuts it off. The browser
     // default for an outermost `svg`, restated because the drawing now depends
     // on it rather than merely tolerating it.
     overflow: hidden;

@@ -12,7 +12,7 @@
 //! ```
 //!
 //! `acquire` answers `None` only when another instance was found *and* was
-//! successfully asked to show itself — that is the one case where this process
+//! successfully asked to show itself; that is the one case where this process
 //! has nothing left to do. Every other outcome is `Some`, including a platform
 //! that cannot tell one instance from another and a machine with no bus to ask:
 //! a mixer that would not start because it could not find out whether it was
@@ -25,11 +25,11 @@
 //!
 //! `reload_services` tells whatever registry the platform activates through that
 //! a service description has been written or removed. A platform with no such
-//! registry answers [`Reload::NoBus`], which is not a failure — it is what
+//! registry answers [`Reload::NoBus`], which is not a failure: it is what
 //! "nothing to tell" looks like.
 //!
-//! What an activation *does* is not a backend's to decide — [`crate::activated`]
-//! is — so a new platform is a new module here and no change anywhere else.
+//! What an activation *does* is not a backend's to decide ([`crate::activated`]
+//! is), so a new platform is a new module here and no change anywhere else.
 //!
 //! [`Reload::NoBus`]: crate::Reload::NoBus
 

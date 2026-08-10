@@ -11,7 +11,7 @@
 //! KDE Plasma implements a host natively. GNOME Shell implements none at all and
 //! has not since it dropped the XEmbed tray, so without something like the
 //! "AppIndicator and KStatusNotifierItem Support" extension there is nobody to
-//! register with — which is reported and then left alone, in case one appears
+//! register with, which is reported and then left alone, in case one appears
 //! later.
 //!
 //! Which is why this backend serves a *second*, much smaller interface beside
@@ -38,7 +38,7 @@ use crate::{Pixmap, Tray};
 /// warn about can be scoped to them.
 ///
 /// `org.kde.StatusNotifierItem` declares `NewTitle`, `NewIcon`, `NewStatus` and
-/// the rest, so the generated `Signal` enum has a common prefix — which is the
+/// the rest, so the generated `Signal` enum has a common prefix, which is the
 /// interface's naming, not something a consumer can rename.
 mod generated {
     #![allow(clippy::enum_variant_names)]
@@ -69,7 +69,7 @@ const TRAY_PATH: &ObjectPath = ObjectPath::new_const(b"/se/tedro/Livemix/Tray");
 /// happens to publish, so it is one name below.
 ///
 /// The two are separate names on separate connections, which is what lets the
-/// tray come and go with `--no-systray` while the mixer stays reachable — and
+/// tray come and go with `--no-systray` while the mixer stays reachable, and
 /// what keeps the extension from being able to *start* livemix by looking for
 /// it, since only the application's name is activatable.
 const TRAY_NAME: &str = "se.tedro.Livemix.Tray";
@@ -101,7 +101,7 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
     // extension has no process to name. So a second livemix does not get it, and
     // is told rather than queued: a tray which appears the moment the mixer
     // being looked at exits is a panel reporting on something nobody asked
-    // about. Not fatal, because everything above still works without it — and
+    // about. Not fatal, because everything above still works without it, and
     // a second livemix is now stopped long before this by the claim on the
     // application's own name, which makes this the belt to that one's braces.
     let tray_name = match conn.acquire_name(TRAY_NAME, NameFlag::DO_NOT_QUEUE).await {
@@ -158,9 +158,9 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
                 }
             }
             // The watcher appeared, so the item is registered again. Only the
-            // one name is watched, so anything decoding here is about it —
-            // asked all the same, since a signal this does not recognise must
-            // not be read as the watcher coming back.
+            // one name is watched, so anything decoding here is about it; asked
+            // all the same, since a signal this does not recognise must not be
+            // read as the watcher coming back.
             Wake::Incoming(Incoming::Signal(message)) => {
                 if let Some(changed) = NameOwnerChanged::decode(&message)?
                     && changed.name == WATCHER_NAME

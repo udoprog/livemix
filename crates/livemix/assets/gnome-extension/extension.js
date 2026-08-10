@@ -2,7 +2,7 @@
  * livemix's panel indicator.
  *
  * Stock GNOME Shell hosts no StatusNotifierItem, so livemix serves a second,
- * much smaller interface for this extension to bind — see
+ * much smaller interface for this extension to bind; see
  * `crates/systray/src/platform/linux.rs`. Everything shown here is a property of
  * that interface, already rendered on the other side: the strings are livemix's
  * words for its own state, not this file's opinion of them, which is what keeps
@@ -22,7 +22,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 /* The tray's own name, one below livemix's. `se.tedro.Livemix` is the
- * application — it is D-Bus activatable, so watching *that* would make this
+ * application: it is D-Bus activatable, so watching *that* would make this
  * extension able to start a mixer nobody asked for, and it exists whether or not
  * there is a tray to draw. This name is published only while there is one. */
 const NAME = 'se.tedro.Livemix.Tray';
@@ -63,7 +63,7 @@ class Indicator extends PanelMenu.Button {
         this._icon = new St.Icon({styleClass: 'system-status-icon'});
         this.add_child(this._icon);
 
-        /* Summary, Graph, Glitches — the three lines the tray menu carries, in
+        /* Summary, Graph, Glitches, the three lines the tray menu carries, in
          * the order it carries them: the load is what is being reported and the
          * buffer is the setting it was measured against. Inert, because they are
          * a readout and not a choice. */
@@ -130,7 +130,7 @@ export default class LivemixExtension extends Extension {
         this._hostPresent = false;
 
         /* Nothing is drawn for a mixer that is not running, and the indicator
-         * comes back on its own when one is started — the panel is not somewhere
+         * comes back on its own when one is started; the panel is not somewhere
          * a stale reading may sit. */
         this._livemixWatch = Gio.bus_watch_name(
             Gio.BusType.SESSION,

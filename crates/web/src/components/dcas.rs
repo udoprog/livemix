@@ -7,7 +7,7 @@
 //! only asked while the wiring is being changed does not belong on it.
 //!
 //! This is the only way faders are ganged. Control groups did the same job from
-//! the other side — every fader in the group moved to the same place — and the
+//! the other side (every fader in the group moved to the same place), and the
 //! trouble with that is what it leaves behind: a strip whose fader has been
 //! moved by its group says nothing about where its own hand left it. A DCA
 //! leaves every fader alone and scales what passes it, so a strip can always be
