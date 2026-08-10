@@ -234,12 +234,12 @@ impl Plugin for Echo {
 
 /// Render one of the halves of the mix into whatever is listening to it.
 fn tap_into(source: &[Vec<f32>; MAX_CHANNELS], channels: usize, tap: &mut Blocks<'_>) {
-    for channel in 0..channels.min(tap.channels()) {
+    for (channel, source) in source.iter().enumerate().take(channels.min(tap.channels())) {
         let Some(block) = tap.get_mut(channel) else {
             continue;
         };
 
-        for (slot, sample) in block.iter_mut().zip(&source[channel]) {
+        for (slot, sample) in block.iter_mut().zip(source) {
             *slot = *sample;
         }
     }

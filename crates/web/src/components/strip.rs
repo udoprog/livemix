@@ -841,7 +841,7 @@ impl Strip {
 
         let moved = look.as_ref().is_some_and(|look| {
             self.gain
-                .offer(gain::from_gain(look.fader.gain, &gain::FADER_STEPS))
+                .offer(gain::from_gain(look.fader.gain, gain::FADER_STEPS))
         });
 
         let changed = self.look != look;
@@ -977,7 +977,7 @@ impl Component for Strip {
             _plugins,
             look,
             node: NodeRef::default(),
-            gain: Knob::new(gain::from_gain(initial, &gain::FADER_STEPS)),
+            gain: Knob::new(gain::from_gain(initial, gain::FADER_STEPS)),
             chain_over: None,
             chain_add: None,
             add_anchor: NodeRef::default(),
@@ -1038,7 +1038,7 @@ impl Component for Strip {
                 self.update_state(
                     ctx,
                     Fader {
-                        gain: gain::to_gain(input, &gain::FADER_STEPS),
+                        gain: gain::to_gain(input, gain::FADER_STEPS),
                         ..look.fader
                     },
                 );
@@ -1728,7 +1728,7 @@ impl Component for Strip {
                                 .map(|_| "copying"),
                             picking.then_some("picking"),
                         )}
-                        ref={picking.then(|| self.add_anchor.clone()).unwrap_or_default()}
+                        ref={if picking { self.add_anchor.clone() } else { Default::default() }}
                         title={adding.then(|| self.l10n.text("fx-add-here"))}
                         {ondragover}
                         {ondragleave}
@@ -1983,7 +1983,7 @@ impl Component for Strip {
         let unary_gain = link.callback(|_: MouseEvent| Msg::SetInput(gain::UNARY));
         let gain_display = format!(
             "{} dB",
-            gain::to_db(gain::to_gain(self.gain.get(), &gain::FADER_STEPS))
+            gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS))
         );
 
         // Trim exists only at the head of an input port's strip, and balance

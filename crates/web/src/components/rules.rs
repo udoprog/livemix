@@ -282,6 +282,10 @@ impl Rules {
     }
 
     /// The rules on one channel of one port, and the button that adds another.
+    // Every argument is one axis of the grid or one thing drawn against it.
+    // A struct would be the same list named twice, on a function with one
+    // caller.
+    #[allow(clippy::too_many_arguments)]
     fn section(
         &self,
         ctx: &Context<Self>,

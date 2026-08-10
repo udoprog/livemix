@@ -24,6 +24,9 @@ pub(crate) use self::session_selector::SessionSelector;
 mod width;
 pub(crate) use self::width::WidthWatch;
 
+mod relocate;
+pub(crate) use self::relocate::{current_host, current_scheme, follow};
+
 mod carry;
 pub(crate) use self::carry::{Carried, Carry, Over};
 

@@ -263,7 +263,7 @@ async fn keying_a_compressor_off_another_port_says_so() -> Result<()> {
         );
 
         driver
-            .find_one_by_xpath(&format!("//*[@data-test='plugin-source'][.='input2']"))
+            .find_one_by_xpath("//*[@data-test='plugin-source'][.='input2']")
             .await?
             .click()
             .await?;

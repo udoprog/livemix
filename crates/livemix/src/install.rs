@@ -1,10 +1,27 @@
 //! Putting livemix into the desktop's own menu, and taking it out again.
 //!
-//! Two files under the user's data directory: a desktop entry so the launcher
-//! lists livemix, and the icon that entry names. Per-user rather than
+//! Three files under the user's data directory: a desktop entry so the launcher
+//! lists livemix, the icon that entry names, and a D-Bus service file so the bus
+//! can *start* livemix when something asks for it. Per-user rather than
 //! system-wide, because this is a command the user runs as themselves — writing
 //! into `/usr/share` would need privileges livemix has no business asking for,
 //! and would install it for everyone on the machine on one person's say-so.
+//!
+//! # Why the entry is named after the bus
+//!
+//! The entry is `se.tedro.Livemix.desktop` rather than `livemix.desktop`, and
+//! that is not decoration: the Desktop Entry specification says a
+//! `DBusActivatable` application's bus name *is* its desktop file name without
+//! the suffix. Rename one and the other has to move with it, which is why
+//! [`APP_ID`] names the pair and every file derived from it is derived rather
+//! than spelled twice.
+//!
+//! What it buys is the thing `--install` is for. A launcher, a keyboard shortcut
+//! or `gapplication launch se.tedro.Livemix` all reach the mixer whether or not
+//! it is running: the bus reads the service file, starts livemix if it has to,
+//! waits for the name, and calls `Activate` — which opens the web UI. A second
+//! press does not start a second mixer, because the copy already running is the
+//! one holding the name. See the `instance` crate for the other half.
 //!
 //! This is *not* autostart, which is the `autostart` crate: that entry says
 //! "launch this with the session" and lives in `autostart/`; this one says "this
@@ -35,8 +52,22 @@ use std::process::Command;
 use anyhow::{Context, Result, anyhow, bail};
 use autostart::desktop;
 
-/// What the entry and the icon are called. The icon is named without a path in
-/// the entry, so the icon theme finds it by this name in any size it has.
+/// What livemix is called on the session bus, and therefore what its desktop
+/// entry and its D-Bus service file are named.
+///
+/// The one name the three of them share. A desktop entry claiming
+/// `DBusActivatable=true` under some other file name is one the bus will never
+/// find the service for, and a service file naming a bus livemix does not claim
+/// is a launcher waiting for a name that never appears — so this is exported
+/// rather than restated, and `main` claims exactly this.
+pub const APP_ID: &str = "se.tedro.Livemix";
+
+/// What the icon is called. The icon is named without a path in the entry, so
+/// the icon theme finds it by this name in any size it has.
+///
+/// Deliberately not [`APP_ID`]: an icon name is a theme lookup rather than a bus
+/// name, `livemix` is what the frontend and the tray already call it, and a
+/// reverse-DNS icon would be the one file here nobody could guess the name of.
 const ID: &str = "livemix";
 
 const NAME: &str = "livemix";
@@ -113,19 +144,29 @@ pub fn install() -> Result<Report> {
     let data = data_home()?;
     let entry = entry_path(&data);
     let icon = icon_path(&data);
+    let service = service_path(&data);
     let extension = extension_path(&data);
 
+    let exe = current_exe()?;
+
     write(&icon, ICON.as_bytes())?;
-    write(&entry, desktop_entry()?.as_bytes())?;
+    write(&entry, desktop_entry(&exe).as_bytes())?;
+    write(&service, service_file(&exe).as_bytes())?;
 
     for (name, body) in EXTENSION {
         write(&extension.join(name), body.as_bytes())?;
     }
 
+    // The entry livemix used to install, under the name it had before it was
+    // named after its bus. Removed rather than left: it is the same entry, and
+    // two of them is livemix listed twice in the launcher — with the older one
+    // pointing at whatever binary installed it, which may be gone.
+    remove(&legacy_entry_path(&data))?;
+
     // The directory rather than the seven files in it: they are one thing to
     // GNOME, and a caller told about each of them separately is being told the
     // extension's file list rather than what happened.
-    let paths = vec![entry, icon, extension];
+    let paths = vec![entry, icon, service, extension];
     let mut notes = Vec::new();
 
     match set_enabled(true) {
@@ -176,7 +217,15 @@ pub fn uninstall() -> Result<Report> {
 
     _ = set_enabled(false);
 
-    for path in [entry_path(&data), icon_path(&data)] {
+    for path in [
+        entry_path(&data),
+        // Named here as well as in `install`, because an uninstall run by
+        // somebody who never ran the newer install would otherwise leave the one
+        // file that puts livemix in the launcher.
+        legacy_entry_path(&data),
+        icon_path(&data),
+        service_path(&data),
+    ] {
         match fs::remove_file(&path) {
             Ok(()) => paths.push(path),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -365,7 +414,24 @@ enum Enabling {
 }
 
 fn entry_path(data: &Path) -> PathBuf {
+    data.join("applications").join(format!("{APP_ID}.desktop"))
+}
+
+/// Where livemix's entry used to go, before it was named after its bus.
+///
+/// Kept only to be removed. See [`install`].
+fn legacy_entry_path(data: &Path) -> PathBuf {
     data.join("applications").join(format!("{ID}.desktop"))
+}
+
+/// Where the bus looks for what to start when somebody asks for [`APP_ID`].
+///
+/// The file name has to be the bus name exactly, like the entry's: the bus does
+/// not read these to find out what they are called, it looks one up by name.
+fn service_path(data: &Path) -> PathBuf {
+    data.join("dbus-1")
+        .join("services")
+        .join(format!("{APP_ID}.service"))
 }
 
 /// Where the icon goes.
@@ -390,21 +456,36 @@ fn extension_path(data: &Path) -> PathBuf {
         .join(EXTENSION_UUID)
 }
 
-/// The entry itself.
+/// The binary to launch, which is this one.
 ///
-/// `Exec` is whatever `current_exe` resolves to, with no arguments: the entry
-/// launches livemix exactly as it is installed, and everything else about how it
-/// runs is its own defaults. That means an entry written from a build directory
-/// points *at that build directory*, which is the honest answer — it is the
-/// binary that was asked to install itself.
-fn desktop_entry() -> Result<String> {
+/// An entry written from a build directory points *at that build directory*,
+/// which is the honest answer — it is the binary that was asked to install
+/// itself.
+fn current_exe() -> Result<String> {
     let exe = env::current_exe().context("Resolving the executable to launch")?;
 
     let Some(exe) = exe.to_str() else {
         bail!("Executable path is not valid UTF-8: {}", exe.display());
     };
 
-    Ok(format!(
+    Ok(exe.to_owned())
+}
+
+/// The entry itself.
+///
+/// `DBusActivatable=true` is what turns a launcher press into a request for
+/// *the* mixer rather than for another one: the desktop asks the bus for
+/// [`APP_ID`] instead of running `Exec`, and the bus either starts livemix or
+/// hands the request to the copy already holding the name.
+///
+/// `Exec` is still written, because it is what happens on a desktop that does
+/// not do that, and on GIO it is also the fallback when activation fails. It
+/// carries `--open` so that the two routes agree: an activation opens the web UI
+/// by calling `Activate`, and this has to open it too, or pressing the same icon
+/// would do different things on different desktops. Nothing else is passed — how
+/// the mixer runs is its own defaults, and what it is set to is in its database.
+fn desktop_entry(exe: &str) -> String {
+    format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Version=1.0\n\
@@ -413,13 +494,56 @@ fn desktop_entry() -> Result<String> {
          Exec={exec}\n\
          Icon={icon}\n\
          Terminal=false\n\
+         DBusActivatable=true\n\
          Categories={categories}\n",
         name = desktop::escape(NAME),
         description = desktop::escape(DESCRIPTION),
-        exec = desktop::exec([exe]),
+        exec = desktop::exec([exe, "--open"]),
         icon = desktop::escape(ID),
         categories = desktop::escape(CATEGORIES),
-    ))
+    )
+}
+
+/// What the bus starts when somebody asks for [`APP_ID`] and nothing owns it.
+///
+/// No `--open`: whatever asked for the name is about to call `Activate`, and
+/// that is what opens the UI. Opening one here as well would put two browsers up
+/// for one press.
+///
+/// The quoting is [`service_exec`] rather than [`desktop::exec`], for the reason
+/// that one exists at all — these are two file formats that merely look alike. A
+/// service file's `Exec` is parsed as a shell word list and a desktop entry's is
+/// not, so the desktop entry's `%%` doubling and its second layer of backslashes
+/// would arrive here as part of the path.
+fn service_file(exe: &str) -> String {
+    format!(
+        "[D-BUS Service]\n\
+         Name={APP_ID}\n\
+         Exec={exec}\n",
+        exec = service_exec(exe),
+    )
+}
+
+/// One argument as the bus's own `Exec` parser reads it: shell-like, so a path
+/// with a space in it needs quotes and a quote inside one needs a backslash.
+fn service_exec(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"', '\'', '\\', '$', '`']) {
+        return arg.to_owned();
+    }
+
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+
+    for c in arg.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+
+        out.push(c);
+    }
+
+    out.push('"');
+    out
 }
 
 /// The data directory, per the XDG Base Directory specification.
@@ -452,12 +576,23 @@ fn write(path: &Path, body: &[u8]) -> Result<()> {
     fs::write(path, body).with_context(|| anyhow!("Writing {}", path.display()))
 }
 
+/// Remove a file that may not be there, which is not an error — see
+/// [`uninstall`].
+fn remove(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| anyhow!("Removing {}", path.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::{
-        EXTENSION, EXTENSION_UUID, entry_path, extension_path, format_list, icon_path, parse_list,
+        APP_ID, EXTENSION, EXTENSION_UUID, desktop_entry, entry_path, extension_path, format_list,
+        icon_path, legacy_entry_path, parse_list, service_exec, service_file, service_path,
         with_extension,
     };
 
@@ -518,15 +653,20 @@ mod tests {
         assert_eq!(with_extension(list(&["a@b.c"]), false), None);
     }
 
-    /// Both files are named after the same identifier, because the entry finds
-    /// its icon by that name through the theme rather than by a path.
+    /// Where each file goes, which is not a matter of taste for any of them: a
+    /// launcher reads one directory, an icon theme another, and the bus finds a
+    /// service by looking for a file *named* after it.
     #[test]
-    fn the_entry_and_its_icon_go_where_the_desktop_looks() {
+    fn every_file_goes_where_the_desktop_looks_for_it() {
         let data = Path::new("/home/me/.local/share");
 
         assert_eq!(
             entry_path(data),
-            Path::new("/home/me/.local/share/applications/livemix.desktop")
+            Path::new("/home/me/.local/share/applications/se.tedro.Livemix.desktop")
+        );
+        assert_eq!(
+            service_path(data),
+            Path::new("/home/me/.local/share/dbus-1/services/se.tedro.Livemix.service")
         );
         assert_eq!(
             icon_path(data),
@@ -536,6 +676,43 @@ mod tests {
             extension_path(data),
             Path::new("/home/me/.local/share/gnome-shell/extensions/livemix@tedro.se")
         );
+        assert_eq!(
+            legacy_entry_path(data),
+            Path::new("/home/me/.local/share/applications/livemix.desktop")
+        );
+    }
+
+    /// The pair that makes activation work at all: the entry says the bus can
+    /// start livemix, and the service file says how. Either one alone is a
+    /// launcher press that goes nowhere.
+    #[test]
+    fn the_entry_and_the_service_agree_about_the_bus() {
+        let entry = desktop_entry("/usr/bin/livemix");
+
+        assert!(entry.contains("DBusActivatable=true"));
+        // The fallback for a desktop that does not activate over the bus has to
+        // open the UI, because the activation it stands in for does.
+        assert!(entry.contains("Exec=/usr/bin/livemix --open"));
+
+        let service = service_file("/usr/bin/livemix");
+
+        assert!(service.contains(&format!("Name={APP_ID}")));
+        // No `--open` here: whatever started this is about to call `Activate`.
+        assert!(service.contains("Exec=/usr/bin/livemix\n"));
+    }
+
+    /// A developer running out of a source tree is the likeliest person to have
+    /// a space in the path, and the bus parses this line as shell words.
+    #[test]
+    fn a_service_exec_survives_a_path_with_a_space_in_it() {
+        assert_eq!(service_exec("/usr/bin/livemix"), "/usr/bin/livemix");
+        assert_eq!(
+            service_exec("/home/me/my builds/livemix"),
+            "\"/home/me/my builds/livemix\""
+        );
+        // Left alone, unlike a desktop entry's, where it introduces a field code
+        // and has to be doubled. Two formats, two rules.
+        assert_eq!(service_exec("/opt/100%/livemix"), "/opt/100%/livemix");
     }
 
     /// The two files GNOME insists on, and one icon per level. An extension

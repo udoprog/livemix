@@ -220,7 +220,7 @@ impl ExampleApplication {
 fn main() -> Result<()> {
     tracing_subscriber::fmt::try_init().map_err(anyhow::Error::msg)?;
 
-    let mut poll = Poll::new()?;
+    let poll = Poll::new()?;
 
     let c = Connection::open()?;
     c.set_nonblocking(true)?;
@@ -251,7 +251,7 @@ fn main() -> Result<()> {
     };
 
     loop {
-        while let Some(ev) = stream.run(&mut poll, &mut recv)? {
+        while let Some(ev) = stream.run(&poll, &mut recv)? {
             match ev {
                 StreamEvent::Started => {
                     let mut properties = Properties::new();

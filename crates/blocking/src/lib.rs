@@ -16,6 +16,7 @@
 //! than a description of the work. That costs nothing to keep, and it is what
 //! has to be looked up afterwards.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -94,7 +95,7 @@ pub fn running() -> Vec<Running> {
             .collect::<Vec<_>>()
     };
 
-    out.sort_by(|a, b| b.elapsed.cmp(&a.elapsed));
+    out.sort_by_key(|running| Reverse(running.elapsed));
     out
 }
 

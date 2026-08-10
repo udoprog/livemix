@@ -19,9 +19,36 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Parser)]
 struct Args {
-    /// Address to bind to.
-    #[clap(long, default_value = "localhost:8140")]
+    /// Address to bind to, as `host:port`.
+    ///
+    /// A port of `0` — the default — is one the operating system picks, which is
+    /// why livemix has no well-known port to collide over. Nothing needs to know
+    /// the number: the tray icon opens the UI, so does the desktop entry, and so
+    /// does running livemix again. It is also written to the log at startup for
+    /// whoever wants it.
+    ///
+    /// Only the default: a stored address overrules this, in either direction,
+    /// and is what the settings window writes.
+    #[clap(long, default_value = "localhost:0")]
     bind: String,
+    /// Open the web UI once the server is up.
+    ///
+    /// Not the default, because the commonest way livemix starts is with the
+    /// desktop session, and a browser appearing at login is not what anybody
+    /// asked for. The desktop entry passes it, since pressing a launcher *is*
+    /// asking to see something — which is the same thing an activation over the
+    /// bus means, and that route opens the UI too.
+    #[clap(long)]
+    open: bool,
+    /// Start even if another livemix is already running in this session.
+    ///
+    /// livemix normally hands a second launch over to the copy already running —
+    /// see the `instance` crate. This gives that up, which is worth doing to run
+    /// two mixers against two databases and is worth nothing otherwise: the
+    /// second one is then reachable only through whatever address it prints,
+    /// since the tray, the desktop entry and every shortcut go to the first.
+    #[clap(long)]
+    no_single_instance: bool,
     /// Custom path to database file.
     #[clap(long)]
     db: Option<PathBuf>,
@@ -187,23 +214,74 @@ async fn run(args: Args) -> Result<Exit> {
         None => dirs.config_dir().join("livemix.db"),
     };
 
-    // Before the socket is bound: this reads and prints, and a port taken by
-    // the copy of livemix that is already running is no reason not to be able
-    // to look at what it is set to.
+    // Before everything below it, including the claim: this reads and prints,
+    // and looking at what a session is set to is not a launch of livemix. A
+    // mixer already running is no reason to refuse it, and it must not be handed
+    // over to one either.
     if let Some(session_id) = args.dump_session {
         dump_session(&db, api::SessionId::new(session_id)).await?;
         return Ok(Exit::Quit);
     }
 
-    let bind = &args.bind;
+    // The first thing a launch does, before the database is opened and before
+    // anything is bound. A launch that turns out to be a second instance has
+    // nothing to give back, and whatever asked for livemix is waiting on the
+    // name appearing before it will ask for the UI.
+    let claim = if args.no_single_instance {
+        None
+    } else {
+        match instance::acquire(livemix::install::APP_ID).await {
+            instance::Claim::Primary(claim) => Some(claim),
+            // Successfully: what was asked for has happened, it just happened
+            // somewhere else.
+            instance::Claim::Secondary => return Ok(Exit::Quit),
+        }
+    };
 
-    let listener = TcpListener::bind(bind)
+    // What is stored overrules `--bind`, exactly as it overrules `--no-realtime`
+    // and for the same reason: the flag is what livemix does before anybody has
+    // said, and this is somebody having said. Read before the socket rather than
+    // with the rest of the configuration, because it decides which socket there
+    // is to open — see `livemix::server_config`.
+    let launched = match livemix::server_config(&db).await {
+        Ok(config) => config.and_then(|config| config.bind),
+        // A database that cannot be read here is one `Application::run` is about
+        // to fail on properly, with a better message than this could give. What
+        // it must not do is stop livemix from listening at all.
+        Err(error) => {
+            tracing::warn!("Could not read the stored address: {error}");
+            None
+        }
+    };
+
+    let bind = match &launched {
+        Some(bind) => bind.to_string(),
+        None => args.bind.clone(),
+    };
+
+    let listener = TcpListener::bind(&bind)
         .await
         .with_context(|| anyhow!("Binding {bind}"))?;
 
     let url = web_url(listener.local_addr().context("Resolving bound address")?);
 
-    let mut app = Application::new(listener).with_config_path(&db);
+    // Only now is there an answer to give whoever asks for livemix, which is why
+    // the claim is made in two halves.
+    if let Some(claim) = claim {
+        claim.spawn(&url);
+    }
+
+    // After the server is listening, so that the browser opening onto it finds
+    // something there. Not conditional on anything else: `--open` is a launch
+    // saying it wants to see the mixer, and that is the same request an
+    // activation over the bus makes.
+    if args.open {
+        browser::open(&url);
+    }
+
+    let mut app = Application::new(listener)
+        .with_config_path(&db)
+        .with_launched_bind(launched);
 
     if args.no_realtime {
         app = app.without_realtime();
@@ -254,7 +332,7 @@ async fn run(args: Args) -> Result<Exit> {
 /// Each value is printed as the type it is stored as. Nothing here flattens an
 /// integer into text: `ConfigValue` is dynamic the whole way down, and a reader
 /// working out what to send back needs to know which it is looking at.
-async fn dump_session(path: &PathBuf, session_id: api::SessionId) -> Result<()> {
+async fn dump_session(path: &Path, session_id: api::SessionId) -> Result<()> {
     let settings = livemix::session_settings(path, session_id)
         .await
         .with_context(|| anyhow!("Reading {}", path.display()))?;
@@ -290,6 +368,17 @@ fn autostart_args(args: &Args) -> Option<Vec<String>> {
     if args.no_realtime {
         out.push(String::from("--no-realtime"));
     }
+
+    // Repeated for the same reason, and worth knowing what it costs: a livemix
+    // started this way is not the one a shortcut or the desktop entry reaches,
+    // because it never claimed the name they ask for. Somebody who launched a
+    // second mixer deliberately has already accepted that.
+    if args.no_single_instance {
+        out.push(String::from("--no-single-instance"));
+    }
+
+    // `--open` is deliberately *not* repeated. It says "show me the mixer", and
+    // logging in is not somebody asking to see it.
 
     Some(out)
 }

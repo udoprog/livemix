@@ -381,7 +381,7 @@ impl SharedClient {
     #[inline]
     pub(crate) fn take_samples(&self, samples: &mut Vec<(SampleTarget, MeterLevels)>) {
         let mut sampling = self.inner.sampling.lock();
-        samples.extend(sampling.samples.drain(..));
+        samples.append(&mut sampling.samples);
     }
 
     /// Get a notification for when spectra have been updated.
@@ -409,7 +409,7 @@ impl SharedClient {
         let mut push = |event| queue.push_back((ChannelId::NONE, event));
 
         for key in shared.config().lock().keys() {
-            push(ClientEvent::ConfigChanged(key.clone()));
+            push(ClientEvent::ConfigChanged(*key));
         }
 
         // Every session is listed by every client, whichever one it is in: the
@@ -502,7 +502,7 @@ impl SharedClient {
                     view_id,
                     target: view.target,
                     insertion: view.insertion,
-                    key: key.clone(),
+                    key: *key,
                     value: value.clone(),
                 });
             }

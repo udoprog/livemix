@@ -10,6 +10,13 @@ pub struct IdSet {
     layer: u128,
 }
 
+impl Default for IdSet {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IdSet {
     /// Create a new identifier allocator.
     pub const fn new() -> Self {

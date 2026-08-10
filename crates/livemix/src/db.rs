@@ -5,6 +5,12 @@
 //! the shared client (see [`Db::apply`]) rather than rewriting the whole file,
 //! and read back once at startup (see [`Db::load`]).
 
+// A `TypedStatement<Params, Row>` names the parameters and the columns of the
+// query it sits above, so what clippy reads as a complex type is the row shape
+// stated where the SQL that produces it is. Aliasing each one would move the
+// shape away from the query and leave two things to keep in step.
+#![allow(clippy::type_complexity)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -65,12 +71,32 @@ pub async fn session_settings(
     Db::open(path)?.session_settings(session_id).await
 }
 
+/// Where livemix was told to listen, read straight out of a database file.
+///
+/// The one setting that has to be known *before* the server exists, which is why
+/// it is read this way rather than out of the configuration [`Db::load`] builds:
+/// the address decides what socket to bind, and the socket is handed to the
+/// application already bound. So this opens the database, reads one row and
+/// closes it again, and the application opens it properly a moment later.
+///
+/// That is a second open of the same file at startup, and it is worth it for
+/// what it avoids — the alternative is the application binding its own socket,
+/// which would leave nothing able to name the URL until after `run` had started,
+/// and both the tray icon and the activation service need it before that.
+pub async fn server_config(path: &Path) -> Result<Option<api::ServerConfig>> {
+    Db::open(path)?.server_config().await
+}
+
 /// Read-only prepared statements.
 #[derive(Statements)]
 #[sql(read_only)]
 struct Read {
     #[sql = "SELECT key, payload FROM config"]
     select_config: TypedStatement<(), (ConfigKey, String)>,
+    // One application-level setting, for the one caller that wants a single row
+    // rather than the lot: see [`server_config`].
+    #[sql = "SELECT payload FROM config WHERE key = ?1"]
+    select_config_payload: TypedStatement<(ConfigKey,), (String,)>,
     // Keyed like every other keyed table here, so a row whose key this build has
     // no `ConfigField` for does not parse and is skipped rather than loaded as
     // something nothing can read.
@@ -822,6 +848,35 @@ impl Db {
         Ok(rows)
     }
 
+    /// The stored address to listen on, if there is one this build can read.
+    ///
+    /// Three answers collapsed into two on purpose: a row that is not there and
+    /// a row this build cannot decode both come back as `None`, because both
+    /// mean the same thing to the caller — nothing overrules how the process was
+    /// started. A stored setting that cannot be read must not be a server that
+    /// refuses to listen anywhere.
+    pub(crate) async fn server_config(&self) -> Result<Option<api::ServerConfig>> {
+        let mut r = self.pool.clone().shared().await?;
+
+        let payload = blocking::spawn("db-server-config", move || {
+            let mut q = r.select_config_payload.bind((api::ServerConfig::KEY,))?;
+            Ok::<_, anyhow::Error>(q.next()?.map(|(payload,)| payload))
+        })
+        .await??;
+
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+
+        let config = api::ServerConfig::decode(&payload);
+
+        if config.is_none() {
+            tracing::warn!("Ignoring an unreadable {} setting", api::ServerConfig::KEY);
+        }
+
+        Ok(config)
+    }
+
     /// Write one cached value.
     pub(crate) async fn store_cache(
         &self,
@@ -844,7 +899,7 @@ impl Db {
             .config
             .iter()
             .map(|(key, payload)| Op::UpsertConfig {
-                key: key.clone(),
+                key: *key,
                 payload: payload.clone(),
             })
             .collect();
@@ -862,7 +917,7 @@ impl Db {
                 .iter()
                 .map(move |(key, payload)| Op::UpsertSessionSetting {
                     id,
-                    key: key.clone(),
+                    key: *key,
                     payload: payload.clone(),
                 })
         }));
@@ -2239,7 +2294,7 @@ mod tests {
         // that grew it on only some of them would still open — and then fail
         // the first time one of the others was written.
         for table in ["ports", "buses", "bus_input_links", "dcas"] {
-            let mut q = c.prepare(&format!(
+            let mut q = c.prepare(format!(
                 "SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?"
             ))?;
             q.bind("solo_safe")?;

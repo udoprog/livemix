@@ -64,6 +64,11 @@ struct Slot {
 }
 
 impl Slot {
+    // Every argument is a column of the row this is built from, so the width
+    // here is the width of what is stored. Bundling them into a struct would
+    // be the same list under another name, one more type to keep in step with
+    // the schema.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         id: PluginId,
         kind: PluginKind,
@@ -122,7 +127,7 @@ impl Slot {
             return false;
         }
 
-        self.settings.insert(key.clone(), value.clone());
+        self.settings.insert(*key, value.clone());
         self.configured = false;
         true
     }
@@ -239,6 +244,11 @@ impl Chain {
         })
     }
 
+    // Every argument is something this cycle is being handed: the ports either
+    // side, the analysis, and the three shared scratch areas a chain may reach.
+    // A context struct would be the same list with a level of indirection over
+    // it, on the one path where that costs something.
+    #[allow(clippy::too_many_arguments)]
     /// Run every engaged plugin over `audio`, in order.
     pub(crate) fn process(
         &mut self,
@@ -570,7 +580,7 @@ impl Inserts {
                     taps: p.taps.clone(),
                     settings: p
                         .settings()
-                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .map(|(key, value)| (*key, value.clone()))
                         .collect(),
                     levels: p.levels.clone(),
                     spectrum: p.spectrum.clone(),
@@ -642,8 +652,10 @@ mod tests {
     fn setting_delta_only_invalidates_the_addressed_slot() {
         let changed = PluginId::random();
         let untouched = PluginId::random();
-        let mut chain = Chain::default();
-        chain.slots = vec![slot(changed), slot(untouched)];
+        let mut chain = Chain {
+            slots: vec![slot(changed), slot(untouched)],
+            ..Chain::default()
+        };
 
         let key = " band [ 0 ] . gain ".parse::<ConfigKey>().unwrap();
         let value = ConfigValue::Float(6.0);

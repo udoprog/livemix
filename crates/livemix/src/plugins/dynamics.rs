@@ -622,6 +622,9 @@ mod tests {
             .expect("a non-empty block reports an operating point")
     }
 
+    /// A peak and an RMS reading, or nothing where the block was empty.
+    type Reading = Option<(f32, f32)>;
+
     /// Run one block with an external key, returning what the audio meters and
     /// the operating point each read.
     fn process_keyed(
@@ -629,7 +632,7 @@ mod tests {
         config: &Config,
         audio: &mut [Vec<f32>],
         key: &[f32],
-    ) -> (Option<(f32, f32)>, Option<(f32, f32)>) {
+    ) -> (Reading, Reading) {
         let frames = audio.first().map_or(0, Vec::len);
 
         let mut blocks = Blocks::new(audio.iter_mut().map(Vec::as_mut_slice));
@@ -951,10 +954,10 @@ mod tests {
                 }
             }
 
-            for channel in 0..channels {
+            for (channel, audio) in audio.iter_mut().enumerate().take(channels) {
                 let source = if config.linked { 0 } else { channel };
 
-                for (sample, gain) in audio[channel].iter_mut().zip(gain[source].iter()) {
+                for (sample, gain) in audio.iter_mut().zip(gain[source].iter()) {
                     *sample *= *gain * config.makeup;
                 }
             }
@@ -1029,7 +1032,7 @@ mod tests {
         let left = (0..frames)
             .map(|index| {
                 let value = values[(index + block * 3) % values.len()];
-                if (index + block) % 3 == 0 {
+                if (index + block).is_multiple_of(3) {
                     -value
                 } else {
                     value
@@ -1039,7 +1042,7 @@ mod tests {
         let right = (0..frames)
             .map(|index| {
                 let value = values[(index * 5 + block + 4) % values.len()];
-                if (index + block) % 2 == 0 {
+                if (index + block).is_multiple_of(2) {
                     value * 0.73
                 } else {
                     -value * 0.73

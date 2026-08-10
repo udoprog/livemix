@@ -1233,7 +1233,7 @@ impl Stream {
 
         for _ in 0..n_items {
             let (key, value) = props.read::<(&str, &str)>()?;
-            registry.props.insert(key.to_owned(), value.to_owned());
+            registry.props.insert(key, value);
         }
 
         match registry.ty.as_str() {
@@ -1957,19 +1957,23 @@ impl Stream {
     }
 }
 
+/// A protocol value converted into the one this crate speaks in.
+///
+/// An associated function rather than a method, because every caller goes
+/// through the free [`from_protocol`] below and `from_*` naming a conversion
+/// *of* a value rather than *from* a receiver is what the name says.
 pub(crate) trait FromProtocol {
     type Output;
 
-    #[inline]
-    fn from_protocol(self) -> Result<Self::Output>;
+    fn from_protocol(value: Self) -> Result<Self::Output>;
 }
 
 impl FromProtocol for Direction {
     type Output = crate::Direction;
 
     #[inline]
-    fn from_protocol(self) -> Result<crate::Direction> {
-        match self {
+    fn from_protocol(value: Self) -> Result<crate::Direction> {
+        match value {
             Direction::INPUT => Ok(crate::Direction::Input),
             Direction::OUTPUT => Ok(crate::Direction::Output),
             this => bail!("Unsupported port direction: {this:?}"),

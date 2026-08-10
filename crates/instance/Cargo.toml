@@ -1,0 +1,23 @@
+[package]
+name = "instance"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.98"
+browser = { path = "../browser" }
+# No `time`: the deadline on a call is the connection's own, and the timer it
+# runs on is the application's runtime rather than anything asked for here.
+tokio = { version = "1.45", features = ["rt", "macros"] }
+tracing = "0.1.41"
+
+# Only the D-Bus backend claims anything, and it is the only backend that builds
+# anywhere a session bus is expected.
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-dbus = "0.2.0"
+tokio-dbus-runtime = "0.2.0"
+
+# Unconditional, because build dependencies are resolved against the host and
+# `build.rs` decides for itself whether the target wants any bindings.
+[build-dependencies]
+tokio-dbus-codegen = "0.2.0"

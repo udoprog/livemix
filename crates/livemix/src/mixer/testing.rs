@@ -30,10 +30,12 @@ use super::{
 };
 
 /// What one source hands an input port for a cycle.
+#[derive(Default)]
 enum Feed {
     /// A block of samples.
     Block(Vec<f32>),
     /// A source that did not hand over in time.
+    #[default]
     Missed,
 }
 
@@ -119,12 +121,6 @@ impl Fake {
     /// Whether the node is handed the coming cycle at all.
     pub fn set_triggered(&mut self, triggered: bool) {
         self.triggered = triggered;
-    }
-}
-
-impl Default for Feed {
-    fn default() -> Self {
-        Feed::Missed
     }
 }
 
@@ -1074,9 +1070,10 @@ fn attach_input(
     d.channels.clear();
 
     for _ in 0..channels {
-        let mut c = PortChannel::default();
-        c.format = format;
-        d.channels.push(c);
+        d.channels.push(PortChannel {
+            format,
+            ..PortChannel::default()
+        });
     }
 
     d.dynamics.attach(&state, State::default(), true);
@@ -1114,9 +1111,10 @@ fn attach_output(
     d.channels.clear();
 
     for _ in 0..channels {
-        let mut c = PortChannel::default();
-        c.format = format;
-        d.channels.push(c);
+        d.channels.push(PortChannel {
+            format,
+            ..PortChannel::default()
+        });
     }
 
     d.dynamics.attach(&state, State::default(), true);

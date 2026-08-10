@@ -127,6 +127,11 @@ impl BusData {
         );
     }
 
+    // Every argument is something this cycle is being handed: the ports either
+    // side, the analysis, and the three shared scratch areas a chain may reach.
+    // A context struct would be the same list with a level of indirection over
+    // it, on the one path where that costs something.
+    #[allow(clippy::too_many_arguments)]
     /// Sum every enabled source into the bus mix, run the chains around the
     /// bus fader, and deliver the result to every enabled destination.
     pub(crate) fn mix(

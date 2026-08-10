@@ -100,7 +100,7 @@ pub const BASE: &[Element<'static>] = &[
 #[function_component]
 pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
-    let parents = use_mut_ref(|| Vec::new());
+    let parents = use_mut_ref(Vec::new);
     let this = use_mut_ref(|| BASE);
 
     let current = &**this.borrow();

@@ -1462,7 +1462,7 @@ mod tests {
             1,
             Some(target),
             Insertion::PostFaderEffects,
-            key.clone(),
+            key,
             ConfigValue::Int(96),
         );
         engine.set_setting(
@@ -1470,7 +1470,7 @@ mod tests {
             2,
             None,
             Insertion::PostFaderEffects,
-            key.clone(),
+            key,
             ConfigValue::Int(48),
         );
         assert_eq!(engine.bands(), 96);

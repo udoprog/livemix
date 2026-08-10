@@ -126,6 +126,12 @@ impl Noise {
     /// One pink sample, at roughly the same RMS as [`Self::white`].
     ///
     /// See [`PINK_SCALE`] for why the scaling matters more than it looks.
+    // The coefficients are a published table, transcribed digit for digit. One
+    // of them carries a digit past what an `f32` distinguishes, and it stays:
+    // the value is identical either way, and a table with one entry rewritten
+    // to a different number of places is one that can no longer be checked
+    // against the source it came from at a glance.
+    #[allow(clippy::excessive_precision)]
     #[inline]
     fn pink(&mut self) -> f32 {
         let white = self.white();

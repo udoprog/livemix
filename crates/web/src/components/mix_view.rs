@@ -1095,11 +1095,17 @@ mod tests {
     /// read back by nothing.
     #[test]
     fn a_stored_view_spells_its_keys_in_kebab_case() {
+        // Every field is moved off its default, because one at its default is
+        // deliberately *not* written — so a view built any other way would be
+        // asserting that keys nobody stored are spelled correctly.
         let payload = MixConfigs::default()
             .with(
                 FIRST_VIEW,
                 MixConfig {
                     show_inputs: false,
+                    show_outputs: false,
+                    show_buses: false,
+                    show_dcas: false,
                     page_size: 8,
                     feeding: Some(super::Feeding::Bus(api::BusId::new(3))),
                     ..MixConfig::default()

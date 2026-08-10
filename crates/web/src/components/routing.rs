@@ -147,11 +147,10 @@ impl Component for Routing {
             .collect::<Vec<_>>();
 
         let buses = buses.values().flat_map(|bus| {
-            if let Some(filter_bus) = filter_bus {
-                if bus.id != filter_bus {
+            if let Some(filter_bus) = filter_bus
+                && bus.id != filter_bus {
                     return None;
                 }
-            }
 
             let bus_id = bus.id;
 

@@ -210,7 +210,7 @@ impl<'a> Blocks<'a> {
     /// One channel, for reading.
     #[inline]
     pub(crate) fn get(&self, channel: usize) -> Option<&[f32]> {
-        Some(self.channels.get(channel)?.as_deref()?)
+        self.channels.get(channel)?.as_deref()
     }
 
     /// One channel, for writing. Both channels at once, when there are two.
@@ -225,7 +225,7 @@ impl<'a> Blocks<'a> {
 
     #[inline]
     pub(crate) fn get_mut(&mut self, channel: usize) -> Option<&mut [f32]> {
-        Some(self.channels.get_mut(channel)?.as_deref_mut()?)
+        self.channels.get_mut(channel)?.as_deref_mut()
     }
 }
 

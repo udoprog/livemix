@@ -107,6 +107,7 @@ enum Changed {
     Config(Change<ConfigKey>),
     Clock,
     Autostart,
+    Server,
     Timings,
 }
 
@@ -156,6 +157,7 @@ impl Changed {
             | api::StateEvent::RuntimeLinksUpdated(..) => Changed::Graph,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
+            api::StateEvent::ServerUpdated(..) => Changed::Server,
             api::StateEvent::TimingsUpdated(..)
             | api::StateEvent::TimingsHistory(..)
             | api::StateEvent::TimingsWindows(..) => Changed::Timings,
@@ -176,6 +178,7 @@ impl Changed {
                 global.config_changed(Change::All);
                 global.clock_changed();
                 global.autostart_changed();
+                global.server_changed();
                 global.timings_changed();
             }
             Changed::Port(change) => global.port_changed(change),
@@ -197,6 +200,7 @@ impl Changed {
             Changed::Config(change) => global.config_changed(change),
             Changed::Clock => global.clock_changed(),
             Changed::Autostart => global.autostart_changed(),
+            Changed::Server => global.server_changed(),
             Changed::Timings => global.timings_changed(),
         }
     }
@@ -307,6 +311,11 @@ struct App {
     /// How soloing listens. Decoded here for the same reason the graph clock is;
     /// the server reads the same row and acts on it.
     solo: api::SoloConfig,
+    /// Where livemix is asked to listen. Decoded here like the two above, and
+    /// the only one of them the server cannot act on until it is started again —
+    /// which is why the settings page draws it against
+    /// `Global::server()`, what is actually in force.
+    server: api::ServerConfig,
     /// What the mixer is showing. Decoded here because it is a stored setting
     /// like the others, and handed down so the surface and its toolbar are
     /// looking at one value rather than at a copy each.
@@ -365,7 +374,7 @@ impl App {
     /// somebody else's therefore have to arrive by the same door, or the surface
     /// that made one of them is the only place it never reaches.
     fn reload_configs(&mut self) -> bool {
-        let (meters, graph, solo) = {
+        let (meters, graph, solo, server) = {
             let configs = self.global.configs().borrow();
 
             (
@@ -381,6 +390,10 @@ impl App {
                     .get(&api::SoloConfig::KEY)
                     .and_then(|payload| api::SoloConfig::decode(payload))
                     .unwrap_or_default(),
+                configs
+                    .get(&api::ServerConfig::KEY)
+                    .and_then(|payload| api::ServerConfig::decode(payload))
+                    .unwrap_or_default(),
             )
         };
 
@@ -393,12 +406,16 @@ impl App {
                 |(key, payload)| Some((api::mix_of(key)?, MixConfigs::decode(payload)?)),
             ));
 
-        let changed =
-            self.meters != meters || self.graph != graph || self.solo != solo || *self.mix != mix;
+        let changed = self.meters != meters
+            || self.graph != graph
+            || self.solo != solo
+            || self.server != server
+            || *self.mix != mix;
 
         self.meters = meters;
         self.graph = graph;
         self.solo = solo;
+        self.server = server;
         self.mix = Rc::new(mix);
         changed
     }
@@ -554,6 +571,7 @@ impl Component for App {
             meters: MeterConfig::default(),
             graph: api::GraphConfig::default(),
             solo: api::SoloConfig::default(),
+            server: api::ServerConfig::default(),
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
             drag: None,
@@ -1341,6 +1359,9 @@ impl Component for App {
                     api::StateEvent::GraphClockUpdated(clock) => {
                         *self.global.clock().borrow_mut() = clock;
                     }
+                    api::StateEvent::ServerUpdated(server) => {
+                        *self.global.server().borrow_mut() = server;
+                    }
                     api::StateEvent::AutostartUpdated(autostart) => {
                         *self.global.autostart().borrow_mut() = autostart;
                     }
@@ -1724,6 +1745,7 @@ impl Component for App {
                                     meters={self.meters}
                                     graph={self.graph}
                                     solo={self.solo}
+                                    server={self.server.clone()}
                                     session={self.session}
                                     {ready}
                                     onwebsocketerror={self.onwebsocketerror.clone()}

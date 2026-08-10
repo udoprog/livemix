@@ -148,13 +148,11 @@ pub(crate) fn to_gain(knob: u32, steps: &[Step]) -> f32 {
         last.db.start + (last.db.end - last.db.start) * t
     };
 
-    let value = if db.is_infinite() {
+    if db.is_infinite() {
         0.0
     } else {
         10.0_f32.powf(db / 20.0)
-    };
-
-    value
+    }
 }
 
 struct Db(f32);
@@ -235,8 +233,8 @@ fn test_trim() {
 #[test]
 fn test_gain() {
     for n in 0..=1000 {
-        let gain = crate::gain::to_gain(n, &crate::gain::FADER_STEPS);
-        let knob = crate::gain::from_gain(gain, &crate::gain::FADER_STEPS);
+        let gain = crate::gain::to_gain(n, crate::gain::FADER_STEPS);
+        let knob = crate::gain::from_gain(gain, crate::gain::FADER_STEPS);
         assert_eq!(n, knob);
     }
 }

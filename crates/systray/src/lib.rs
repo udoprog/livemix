@@ -216,20 +216,13 @@ impl Tray {
     }
 
     /// Open the web UI, which is what clicking the icon is for.
+    ///
+    /// The same call the activation service makes, and deliberately: a click on
+    /// the icon and a press of the shortcut are one request, so they cannot be
+    /// allowed to become two answers. See the `browser` crate for why it does
+    /// not wait.
     pub(crate) fn open(&self) {
-        let url = self.config.url.clone();
-
-        // Opening a browser shells out to a launcher and waits for it, which is
-        // far longer than a tray can go without answering the host it is
-        // talking to. Nothing joins the task, so a launcher that never returns
-        // is a shutdown holding on something nobody is looking at — which is
-        // exactly what the name is for.
-        blocking::spawn("systray-open-browser", move || {
-            match webbrowser::open(&url) {
-                Ok(()) => tracing::debug!("Opened {url}"),
-                Err(error) => tracing::warn!("Failed to open {url}: {error}"),
-            }
-        });
+        browser::open(&self.config.url);
     }
 
     /// Ask the application to shut down.

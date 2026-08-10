@@ -29,12 +29,24 @@ use anyhow::Result as AnyResult;
 use tokio::sync::watch;
 use tokio_dbus::org_freedesktop_dbus::{self, NameFlag};
 use tokio_dbus::{ObjectPath, Signature};
-use tokio_dbus_runtime::{Arguments, Connection, Error, Incoming, Result, Value};
+use tokio_dbus_runtime::{Connection, Error, Incoming, NameOwnerChanged, Result, Value};
 
 use crate::status::{Level, Status};
 use crate::{Pixmap, Tray};
 
-include!(concat!(env!("OUT_DIR"), "/systray.rs"));
+/// The generated bindings, in a module of their own so that the one thing they
+/// warn about can be scoped to them.
+///
+/// `org.kde.StatusNotifierItem` declares `NewTitle`, `NewIcon`, `NewStatus` and
+/// the rest, so the generated `Signal` enum has a common prefix — which is the
+/// interface's naming, not something a consumer can rename.
+mod generated {
+    #![allow(clippy::enum_variant_names)]
+
+    include!(concat!(env!("OUT_DIR"), "/systray.rs"));
+}
+
+use self::generated::{dbusmenu, status_notifier_item, status_notifier_watcher, tray};
 
 use self::dbusmenu::DbusmenuServer;
 use self::status_notifier_item::StatusNotifierItemServer;
@@ -46,14 +58,21 @@ const ITEM_PATH: &ObjectPath = ObjectPath::new_const(b"/StatusNotifierItem");
 /// The object serving `com.canonical.dbusmenu`.
 const MENU_PATH: &ObjectPath = ObjectPath::new_const(b"/MenuBar");
 /// The object serving `se.tedro.Livemix.Tray`.
-const TRAY_PATH: &ObjectPath = ObjectPath::new_const(b"/se/tedro/Livemix");
+const TRAY_PATH: &ObjectPath = ObjectPath::new_const(b"/se/tedro/Livemix/Tray");
 
 /// The name the GNOME extension looks livemix up by.
-const TRAY_NAME: &str = "se.tedro.Livemix";
-
-/// The body of a `PropertiesChanged`: the interface, the properties which
-/// changed, and the ones which merely became invalid.
-const PROPERTIES_CHANGED: &Signature = Signature::new_const(b"sa{sv}as");
+///
+/// Named after the interface it serves rather than after livemix, because
+/// `se.tedro.Livemix` is not this: that one is the *application*, claimed by the
+/// `instance` crate before anything else starts, and what is served on it is the
+/// activation interface every desktop already knows. A tray is one thing livemix
+/// happens to publish, so it is one name below.
+///
+/// The two are separate names on separate connections, which is what lets the
+/// tray come and go with `--no-systray` while the mixer stays reachable — and
+/// what keeps the extension from being able to *start* livemix by looking for
+/// it, since only the application's name is activatable.
+const TRAY_NAME: &str = "se.tedro.Livemix.Tray";
 
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &ObjectPath = ObjectPath::new_const(b"/StatusNotifierWatcher");
@@ -82,7 +101,9 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
     // extension has no process to name. So a second livemix does not get it, and
     // is told rather than queued: a tray which appears the moment the mixer
     // being looked at exits is a panel reporting on something nobody asked
-    // about. Not fatal, because everything above still works without it.
+    // about. Not fatal, because everything above still works without it — and
+    // a second livemix is now stopped long before this by the claim on the
+    // application's own name, which makes this the belt to that one's braces.
     let tray_name = match conn.acquire_name(TRAY_NAME, NameFlag::DO_NOT_QUEUE).await {
         Ok(()) => true,
         Err(error) => {
@@ -93,11 +114,7 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
 
     // So that the item can be registered again if the watcher restarts, which
     // is what happens every time the shell is reloaded.
-    conn.add_match(&format!(
-        "type='signal',sender='{DBUS}',interface='{DBUS}',member='NameOwnerChanged',arg0='{WATCHER_NAME}'",
-        DBUS = org_freedesktop_dbus::DESTINATION,
-    ))
-    .await?;
+    conn.watch_name(WATCHER_NAME).await?;
 
     let watcher = StatusNotifierWatcher::new(WATCHER_NAME, WATCHER_PATH);
     register(&watcher, &mut conn, &name).await;
@@ -137,35 +154,28 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
                 if !handled {
                     // Nothing recognised the call, so the caller is told rather
                     // than left waiting for a reply which never comes.
-                    conn.reply_error(
-                        &call,
-                        &Error::remote(
-                            org_freedesktop_dbus::UNKNOWN_METHOD_ERROR,
-                            format_args!(
-                                "No such method: {}.{}",
-                                call.interface().unwrap_or_default(),
-                                call.member()
-                            ),
-                        ),
-                    )?;
+                    conn.reply_unknown_method(&call)?;
                 }
             }
-            // The watcher appeared, so the item is registered again.
-            Wake::Incoming(Incoming::Signal(message)) if message.member() == "NameOwnerChanged" => {
-                let mut body = message.body();
-                let changed = body.read::<str>()?;
-                let _old_owner = body.read::<str>()?;
-                let new_owner = body.read::<str>()?;
-
-                if changed == WATCHER_NAME && !new_owner.is_empty() {
+            // The watcher appeared, so the item is registered again. Only the
+            // one name is watched, so anything decoding here is about it —
+            // asked all the same, since a signal this does not recognise must
+            // not be read as the watcher coming back.
+            Wake::Incoming(Incoming::Signal(message)) => {
+                if let Some(changed) = NameOwnerChanged::decode(&message)?
+                    && changed.name == WATCHER_NAME
+                    && changed.new_owner.is_some()
+                {
                     register(&watcher, &mut conn, &name).await;
                 }
             }
+            // `Incoming` is `#[non_exhaustive]`, so a message this build has no
+            // name for is one to ignore rather than one to stop over.
             Wake::Incoming(_) => {}
             Wake::Status => item.set_status(*status.borrow_and_update()),
         }
 
-        item.flush(&mut conn)?;
+        item.flush(&mut conn).await?;
     }
 
     if tray_name {
@@ -178,6 +188,12 @@ pub(crate) async fn run(tray: &Tray, status: &mut watch::Receiver<Status>) -> An
 }
 
 /// Why the loop woke, decided inside the `select!` and acted on outside it.
+///
+/// One of these exists at a time, for one turn of the loop, so the message it
+/// carries is moved rather than boxed: an allocation per received message on a
+/// connection that already copies the message out of its receive buffer would be
+/// paying twice to make a local variable smaller.
+#[allow(clippy::large_enum_variant)]
 enum Wake {
     Incoming(Incoming),
     Status,
@@ -224,7 +240,7 @@ enum Emit {
     /// The menu entries whose labels now read differently.
     Updated(Vec<i32>),
     /// The properties of `se.tedro.Livemix.Tray` which now read differently.
-    Properties(Vec<&'static str>),
+    Properties(Vec<tray::Property>),
 }
 
 /// One line of the status, which is a line of the menu *and* a property of the
@@ -235,24 +251,24 @@ enum Emit {
 /// menu quoting the same mixer differently.
 struct Line {
     id: i32,
-    property: &'static str,
+    property: tray::Property,
     read: fn(&Status) -> String,
 }
 
 static LINES: [Line; 3] = [
     Line {
         id: LOAD,
-        property: "Summary",
+        property: tray::Property::Summary,
         read: Status::summary,
     },
     Line {
         id: BUFFER,
-        property: "Graph",
+        property: tray::Property::Graph,
         read: Status::graph_text,
     },
     Line {
         id: GLITCHES,
-        property: "Glitches",
+        property: tray::Property::Glitches,
         read: Status::glitches_text,
     },
 ];
@@ -283,7 +299,7 @@ impl<'a> Item<'a> {
             // restated together.
             self.pending.push(Emit::NewIcon);
             self.pending.push(Emit::NewStatus);
-            properties.push("Level");
+            properties.push(tray::Property::Level);
         }
 
         let mut updated = Vec::new();
@@ -310,25 +326,7 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// A property of the livemix interface, by the name it is published under.
-    ///
-    /// The same answer whether it was asked for or is being announced, which is
-    /// what stops a `PropertiesChanged` from carrying a value a `Get` would
-    /// disagree with.
-    fn property(&self, name: &str) -> String {
-        match name {
-            "Title" => self.tray.config.title.clone(),
-            "Url" => self.tray.config.url.clone(),
-            "Level" => self.status.level().name().to_owned(),
-            _ => LINES
-                .iter()
-                .find(|line| line.property == name)
-                .map(|line| (line.read)(&self.status))
-                .unwrap_or_default(),
-        }
-    }
-
-    fn flush(&mut self, conn: &mut Connection) -> Result<()> {
+    async fn flush(&mut self, conn: &mut Connection) -> Result<()> {
         for emit in mem::take(&mut self.pending) {
             match emit {
                 Emit::NewIcon => {
@@ -357,34 +355,17 @@ impl<'a> Item<'a> {
                     }
                     .emit(conn, MENU_PATH)?;
                 }
-                // `PropertiesChanged` belongs to `org.freedesktop.DBus.Properties`
-                // rather than to our interface, so codegen does not write it and
-                // it is encoded here. It is worth the one hand-rolled body: it
-                // is the signal a `Gio.DBusProxy` already listens for, which is
-                // most of why the extension is as small as it is.
-                Emit::Properties(names) => {
-                    let mut arguments = Arguments::new(PROPERTIES_CHANGED)?;
-                    arguments.store(tray::INTERFACE);
-
-                    let mut changed = arguments.store_variant_dict();
-
-                    for name in names {
-                        changed.entry(name, Signature::STRING, self.property(name).as_str());
-                    }
-
-                    changed.finish();
-
-                    // Nothing is ever merely invalidated: every property here is
-                    // a string this process is already holding, so there is
-                    // never a reason to make a reader come back and ask.
-                    arguments.store(Vec::<String>::new());
-
-                    conn.emit(
-                        TRAY_PATH,
-                        org_freedesktop_dbus::PROPERTIES_INTERFACE,
-                        "PropertiesChanged",
-                        &arguments,
-                    )?;
+                // `PropertiesChanged` is the signal a `Gio.DBusProxy` already
+                // listens for, which is most of why the extension is as small as
+                // it is. Codegen reads each value back through the server trait
+                // below, so what is announced and what a `Get` would answer are
+                // the same call and cannot come to disagree.
+                //
+                // `properties_invalidated` is deliberately never used: every
+                // property here is a string this process is already holding, so
+                // there is never a reason to make a reader come back and ask.
+                Emit::Properties(properties) => {
+                    tray::properties_changed(self, conn, TRAY_PATH, &properties).await?;
                 }
             }
         }
@@ -551,31 +532,36 @@ impl StatusNotifierItemServer for Item<'_> {
     }
 }
 
-/// Every answer here goes through [`Item::property`], so that what is published
-/// on a change and what is handed back on a `Get` are the same sentence.
+/// The one place each of these properties is answered.
+///
+/// It used to matter that it was: `PropertiesChanged` was encoded by hand, so
+/// the announced value and the `Get` value were two pieces of code that could
+/// drift, and a string-keyed funnel held them together. Codegen now reads every
+/// announced value back through this trait (see `Emit::Properties`), so the two
+/// are one call and there is nothing left to keep in step.
 impl TrayServer for Item<'_> {
     async fn title(&mut self) -> Result<String> {
-        Ok(self.property("Title"))
+        Ok(self.tray.config.title.clone())
     }
 
     async fn url(&mut self) -> Result<String> {
-        Ok(self.property("Url"))
+        Ok(self.tray.config.url.clone())
     }
 
     async fn level(&mut self) -> Result<String> {
-        Ok(self.property("Level"))
+        Ok(self.status.level().name().to_owned())
     }
 
     async fn summary(&mut self) -> Result<String> {
-        Ok(self.property("Summary"))
+        Ok(self.status.summary())
     }
 
     async fn graph(&mut self) -> Result<String> {
-        Ok(self.property("Graph"))
+        Ok(self.status.graph_text())
     }
 
     async fn glitches(&mut self) -> Result<String> {
-        Ok(self.property("Glitches"))
+        Ok(self.status.glitches_text())
     }
 
     /// The same arms the menu's own entries reach, rather than a second copy of

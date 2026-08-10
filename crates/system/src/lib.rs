@@ -20,6 +20,11 @@ pub use self::timer_fd::TimerFd;
 mod unix_stream;
 pub use self::unix_stream::UnixStream;
 
+#[cfg(feature = "std")]
+mod interfaces;
+#[cfg(feature = "std")]
+pub use self::interfaces::{Interface, interfaces};
+
 mod buf;
 pub use self::buf::{AllocError, RecvBuf, SendBuf};
 

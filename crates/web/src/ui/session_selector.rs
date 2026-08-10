@@ -227,7 +227,7 @@ impl Component for SessionSelector {
                     <span class="icon rectangle-stack" />
                     <span class="session-name">
                         {joined
-                            .map(|session| name(session))
+                            .map(name)
                             .unwrap_or_else(|| self.l10n.text("session-unnamed"))}
                     </span>
                     {self.people(here)}

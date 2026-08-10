@@ -1,0 +1,41 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  The interface a D-Bus activated desktop application serves, as defined by the
+  Desktop Entry specification. It is not ours, which is the point of using it:
+  every launcher on every desktop that honours `DBusActivatable=true` already
+  knows how to start a service by name and then call Activate on it, so livemix
+  needs no launcher of its own to be startable from a shortcut and no second way
+  in to be reachable once it is running.
+
+  Both a client and a server are generated from this file, because livemix is
+  both ends of it: the copy that holds the name serves it, and a second launch
+  that finds the name taken calls it and exits.
+
+  `platform_data` carries what the launching desktop knows about the launch -
+  the startup notification id, the activation token. livemix has no window to
+  present, so it is accepted and ignored rather than declined; refusing an
+  argument the specification says will be sent is how a launcher comes to report
+  an error for a mixer that opened correctly.
+-->
+<node>
+  <interface name="org.freedesktop.Application">
+    <!-- Show yourself. For livemix that means opening the web UI, which is the
+         only thing it has to show. -->
+    <method name="Activate">
+      <arg type="a{sv}" name="platform_data" direction="in"/>
+    </method>
+    <!-- Open the named documents. livemix has no notion of a document, so this
+         is Activate with the uris ignored - see `ApplicationServer::open`. -->
+    <method name="Open">
+      <arg type="as" name="uris" direction="in"/>
+      <arg type="a{sv}" name="platform_data" direction="in"/>
+    </method>
+    <!-- Invoke one of the desktop entry's actions. livemix declares none, so
+         there is no name this can be called with that means anything. -->
+    <method name="ActivateAction">
+      <arg type="s" name="action_name" direction="in"/>
+      <arg type="av" name="parameter" direction="in"/>
+      <arg type="a{sv}" name="platform_data" direction="in"/>
+    </method>
+  </interface>
+</node>

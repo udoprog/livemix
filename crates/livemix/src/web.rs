@@ -27,6 +27,11 @@ pub(crate) struct WebState {
     /// told how to relaunch itself. Autostart is then reported as something
     /// this server cannot change, which is the truth.
     autostart: Option<Arc<autostart::Autostart>>,
+    /// Where this process is listening. Fixed for the life of the server, which
+    /// is the whole reason the setting behind it needs a restart to apply.
+    bound: Arc<Bound>,
+    /// How a client asks for that restart.
+    stopping: crate::application::Stopping,
     /// Channel identifiers, allocated across every socket rather than per
     /// socket. A channel names one browser for as long as it is connected, which
     /// is what lets a change be reported with where it came from — and so lets
@@ -39,21 +44,42 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
     router.route("/ws", any(handler).with_state(state))
 }
 
+/// Where this process is listening, and what it was told to listen on.
+///
+/// Both halves are wanted, and they are not the same fact: the first is the
+/// address a browser is actually connected through, resolved and with the port
+/// filled in even when the operating system chose it, and the second is what was
+/// *asked for* — which is what a stored setting has to be compared against to
+/// know whether it is in force yet.
+struct Bound {
+    bound: String,
+    launched: Option<api::Bind>,
+}
+
 /// Set up the server that interacts with livemix.
 pub async fn serve(
     shared: Shared,
     autostart: Option<Arc<autostart::Autostart>>,
+    launched: Option<api::Bind>,
+    stopping: crate::application::Stopping,
     listener: TcpListener,
 ) -> Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::any())
         .allow_methods(AllowMethods::any());
 
+    let bound = Arc::new(Bound {
+        bound: listener.local_addr()?.to_string(),
+        launched,
+    });
+
     let router = common_routes(
         Router::new(),
         WebState {
             shared,
             autostart,
+            bound: bound.clone(),
+            stopping,
             channels: ws::Channels::default(),
         },
     );
@@ -67,7 +93,12 @@ pub async fn serve(
 
     let router = router.layer(cors);
 
-    tracing::info!("Listening on http://{}", listener.local_addr()?);
+    // Worth a line of its own and worth it at `info`: with no stored address
+    // livemix listens on a port the operating system picked, so this is the only
+    // place the number is written down. Everything else that knows it — the tray
+    // menu, the desktop entry, the activation service — opens it for you rather
+    // than telling you what it is.
+    tracing::info!("Listening on http://{}", bound.bound);
 
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, service).await?;
@@ -109,6 +140,8 @@ async fn handler(
     State(WebState {
         shared,
         autostart,
+        bound,
+        stopping,
         channels,
     }): State<WebState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -827,6 +860,35 @@ async fn handler(
         }
     }
 
+    /// Where this server is listening, and where else it could be.
+    ///
+    /// The addresses are asked of the machine each time rather than worked out
+    /// once, because they move: a cable is plugged in, a VPN comes up, a phone
+    /// is tethered. It is one `getifaddrs` against a page somebody may have open,
+    /// which is the same trade the autostart poll beside it makes.
+    fn server_event(bound: &Bound) -> api::ServerEvent {
+        let mut addresses = system::interfaces()
+            .into_iter()
+            .map(|interface| api::ServerAddress {
+                loopback: interface.address.is_loopback(),
+                name: interface.name,
+                address: interface.address.to_string(),
+            })
+            .collect::<Vec<_>>();
+
+        // Ordered here so that the comparison below is about the addresses
+        // rather than about the order the kernel happened to list them in, and
+        // so that a settings page does not reshuffle its own list under the
+        // pointer.
+        addresses.sort_by(|a, b| (&a.name, &a.address).cmp(&(&b.name, &b.address)));
+
+        api::ServerEvent {
+            bound: bound.bound.clone(),
+            launched: bound.launched.clone(),
+            addresses,
+        }
+    }
+
     /// The wire form of a plugin instance, settings and all.
     fn plugin_event(host: api::ChainHost, p: &shared::Plugin) -> api::StateEvent {
         api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
@@ -850,6 +912,8 @@ async fn handler(
         socket: WebSocket,
         client: SharedClient,
         autostart: Option<Arc<autostart::Autostart>>,
+        bound: Arc<Bound>,
+        stopping: crate::application::Stopping,
         channels: ws::Channels,
     ) -> Result<()> {
         // Channels are allocated across every socket rather than per socket, so
@@ -861,6 +925,7 @@ async fn handler(
             MyHandler {
                 client: client.clone(),
                 autostart: autostart.clone(),
+                stopping,
             },
         )
         .with_channel_allocator(channels);
@@ -879,6 +944,14 @@ async fn handler(
         // pushed: nothing inside livemix knows when it changes.
         let mut last_autostart = autostart_event(autostart.as_ref()).await;
         server.broadcast(api::StateEvent::AutostartUpdated(last_autostart))?;
+
+        // Where this server is, which never changes while it runs, beside the
+        // addresses it could be moved to, which do. Sent as one message because
+        // the page that draws them is one page, and neither half means much
+        // without the other: a list of addresses is only a set of choices once
+        // you can see which of them is in force.
+        let mut last_server = server_event(&bound);
+        server.broadcast(api::StateEvent::ServerUpdated(last_server.clone()))?;
 
         // The whole history, once. Every client gets the same hour — including
         // the part restored from the last run — so a browser opened just now and
@@ -962,6 +1035,18 @@ async fn handler(
                         last_autostart = event;
                         server.broadcast(api::StateEvent::AutostartUpdated(event))?;
                     }
+
+                    // On the same tick and for the first of those two reasons:
+                    // nothing inside livemix is told when an interface comes up,
+                    // so a settings page offering somewhere to listen would
+                    // otherwise be offering the addresses this machine had when
+                    // the page was opened.
+                    let event = server_event(&bound);
+
+                    if event != last_server {
+                        last_server = event.clone();
+                        server.broadcast(api::StateEvent::ServerUpdated(event))?;
+                    }
                 }
                 _ = client.samples_notified() => {
                     samples.clear();
@@ -1041,7 +1126,7 @@ async fn handler(
         let future = async move {
             tracing::trace!("Connection open");
 
-            if let Err(error) = run(socket, client, autostart, channels).await {
+            if let Err(error) = run(socket, client, autostart, bound, stopping, channels).await {
                 tracing::error!("Failed to broadcast volume update: {error}");
 
                 let mut source = error.source();
@@ -1063,6 +1148,7 @@ async fn handler(
 struct MyHandler {
     client: SharedClient,
     autostart: Option<Arc<autostart::Autostart>>,
+    stopping: crate::application::Stopping,
 }
 
 impl ws::Handler for MyHandler {
@@ -1622,13 +1708,27 @@ impl ws::Handler for MyHandler {
                 // for the one that asked. A server with nowhere to install
                 // itself answers just the same, having already said as much in
                 // the state it reported.
-                if let Some(autostart) = &self.autostart {
-                    if let Err(error) = autostart.set(request.enabled).await {
-                        tracing::warn!("Failed to set autostart to {}: {error}", request.enabled);
-                    }
+                if let Some(autostart) = &self.autostart
+                    && let Err(error) = autostart.set(request.enabled).await
+                {
+                    tracing::warn!("Failed to set autostart to {}: {error}", request.enabled);
                 }
 
                 outgoing.write(api::Empty);
+            }
+            api::Request::Restart => {
+                if incoming.read::<api::RestartRequest>().is_none() {
+                    return Ok(());
+                }
+
+                // Answered before it is acted on, and acted on by the
+                // application rather than here: this socket is one of the
+                // things that goes, so a reply written after the shutdown had
+                // started would be a reply nothing was left to send.
+                outgoing.write(api::Empty);
+
+                tracing::info!("Restart requested by a client");
+                self.stopping.ask(crate::Exit::Restart);
             }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {

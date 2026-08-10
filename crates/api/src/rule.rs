@@ -192,6 +192,11 @@ impl Rule {
     /// question asked twice — and because it is how `is not unset` becomes
     /// `is set` without the parser having to spell out each of the four ways
     /// presence can be written.
+    // Named for the sibling it stands beside — `all`, `any`, `not` are how a
+    // rule is built — rather than for `std::ops::Not`, which this deliberately
+    // is not: `!` promises a wrapper, and the collapse above is the whole point
+    // of the function.
+    #[allow(clippy::should_implement_trait)]
     pub fn not(rule: Self) -> Self {
         match rule {
             Rule::Not { rule } => *rule,

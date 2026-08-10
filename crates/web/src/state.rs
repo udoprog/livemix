@@ -1243,6 +1243,15 @@ pub(crate) type GlobalClock = api::GraphClockEvent;
 /// desktop's own startup settings as readily as one made here.
 pub(crate) type GlobalAutostart = api::AutostartEvent;
 
+/// Where the server is listening and where else it could, mirrored from it.
+///
+/// Held as the wire event like the two above, and for a reason of its own: every
+/// part of it is something only the server can answer. Which addresses this
+/// machine has is not a question a browser can ask, and *which* of them livemix
+/// is actually on is not something the page can read off its own location — a
+/// dev build reaches it through a proxy on another port entirely.
+pub(crate) type GlobalServer = api::ServerEvent;
+
 /// DSP health counters, mirrored from the backend as the glitches counted over
 /// the last [`api::HEALTH_WINDOW`] windows — the last minute.
 ///
@@ -1313,6 +1322,7 @@ struct GlobalState {
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
     autostart: RefCell<GlobalAutostart>,
+    server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
     // What livemix can see of the PipeWire graph, held as it arrived: these
     // are the server's own observations, so there is nothing for this model to
@@ -1342,7 +1352,7 @@ struct GlobalState {
     /// without a channel comes back unattributed and would be applied here a
     /// second time. Waiting costs a round trip; the alternative costs the one
     /// guarantee the channel exists for.
-    pending: RefCell<VecDeque<Box<dyn FnOnce(&Rc<GlobalState>)>>>,
+    pending: RefCell<VecDeque<Pending>>,
     /// What can be watched, one part of the model at a time.
     ///
     /// Split this finely because the alternative was one counter for all of it,
@@ -1364,6 +1374,7 @@ struct GlobalState {
     config_changed: Rc<Topic<Change<ConfigKey>>>,
     clock_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
+    server_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
     /// A new connection, and with it a new channel. Anything holding a
     /// registration with the server has to ask for it again.
@@ -1439,6 +1450,7 @@ impl GlobalState {
             config_changed: Topic::new(),
             clock_changed: Topic::new(),
             autostart_changed: Topic::new(),
+            server_changed: Topic::new(),
             timings_changed: Topic::new(),
             connection_changed: Topic::new(),
             requests: RefCell::new(HashMap::new()),
@@ -1456,6 +1468,7 @@ impl GlobalState {
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
             autostart: RefCell::new(GlobalAutostart::default()),
+            server: RefCell::new(GlobalServer::default()),
             graph_links: RefCell::new(BTreeMap::new()),
             graph_nodes: RefCell::new(BTreeMap::new()),
             graph_ports: RefCell::new(BTreeMap::new()),
@@ -1464,6 +1477,10 @@ impl GlobalState {
         }
     }
 }
+
+/// One request held back until this client has a channel, as the call it will
+/// make once it has one.
+type Pending = Box<dyn FnOnce(&Rc<GlobalState>)>;
 
 /// The model, and the only way anything changes it.
 ///
@@ -1604,6 +1621,12 @@ impl Global {
         self.state.autostart_changed.listen(callback)
     }
 
+    /// Watch where the server is listening, and what it could listen on.
+    #[inline]
+    pub(crate) fn on_server(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.server_changed.listen(callback)
+    }
+
     /// Watch for the connection being remade. What the server knows about
     /// this client went with the old one.
     #[inline]
@@ -1675,6 +1698,12 @@ impl Global {
     #[inline]
     pub(crate) fn autostart_changed(&self) {
         self.state.autostart_changed.emit(());
+    }
+
+    /// Report that where the server listens, or could listen, moved.
+    #[inline]
+    pub(crate) fn server_changed(&self) {
+        self.state.server_changed.emit(());
     }
 
     /// Report that the timings moved.
@@ -2567,7 +2596,7 @@ impl Global {
             .dcas()
             .borrow_mut()
             .get_mut(&dca_id)
-            .is_some_and(|d| d.set_config(key.clone(), &value));
+            .is_some_and(|d| d.set_config(key, &value));
 
         if changed {
             self.dca_changed(Change::One(dca_id));
@@ -2837,7 +2866,7 @@ impl Global {
             .ports()
             .borrow_mut()
             .get_mut(&port_id)
-            .is_some_and(|port| port.set_config(key.clone(), &value));
+            .is_some_and(|port| port.set_config(key, &value));
 
         if changed {
             self.port_changed(Change::One(port_id));
@@ -2861,7 +2890,7 @@ impl Global {
             .buses()
             .borrow_mut()
             .get_mut(&bus_id)
-            .is_some_and(|bus| bus.set_config(key.clone(), &value));
+            .is_some_and(|bus| bus.set_config(key, &value));
 
         if changed {
             self.bus_changed(Change::One(bus_id));
@@ -3164,6 +3193,18 @@ impl Global {
         );
     }
 
+    /// Ask the server to stop and start again from the executable on disk.
+    ///
+    /// The one edit with no local half to it, and the only one that cannot be
+    /// reported back: the socket carrying the report is one of the things that
+    /// goes. What the caller does about that — waiting for the new address to
+    /// answer and going there — is the caller's, because only it knows where
+    /// livemix is expected to come back.
+    #[inline]
+    pub(crate) fn restart(&self) {
+        self.send(Message::UpdatingConfig, api::RestartRequest);
+    }
+
     /// Store one of an effect's parameters, applying it here as it goes.
     ///
     /// The local write is the point. A gesture is often several edits computed
@@ -3327,6 +3368,11 @@ impl Global {
     #[inline]
     pub(crate) fn autostart(&self) -> &RefCell<GlobalAutostart> {
         &self.state.autostart
+    }
+
+    #[inline]
+    pub(crate) fn server(&self) -> &RefCell<GlobalServer> {
+        &self.state.server
     }
 
     #[inline]

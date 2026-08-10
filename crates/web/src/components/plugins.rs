@@ -965,7 +965,7 @@ impl Plugins {
                         .map(|_| "copying"),
                     picking.then_some("picking"),
                 )}
-                ref={picking.then(|| self.add_anchor.clone()).unwrap_or_default()}
+                ref={if picking { self.add_anchor.clone() } else { Default::default() }}
                 {ondragover}
                 {ondragleave}
                 {ondrop}

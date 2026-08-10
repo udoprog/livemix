@@ -2365,7 +2365,7 @@ impl<'a> SharedState<'a> {
 
             view.target = target;
             view.insertion = insertion;
-            view.settings.insert(key.clone(), value.clone());
+            view.settings.insert(key, value.clone());
         }
 
         self.notify(ClientEvent::AnalyzerSettingChanged {
@@ -2933,6 +2933,11 @@ impl Bus {
         Some(ConfigValue::Text(value))
     }
 
+    // Every argument is a column of the row this is built from, so the width
+    // here is the width of what is stored. Bundling them into a struct would
+    // be the same list under another name, one more type to keep in step with
+    // the schema.
+    #[allow(clippy::too_many_arguments)]
     fn from_state(
         id: BusId,
         order: u32,
@@ -3152,6 +3157,11 @@ impl Plugin {
         }
     }
 
+    // Every argument is a column of the row this is built from, so the width
+    // here is the width of what is stored. Bundling them into a struct would
+    // be the same list under another name, one more type to keep in step with
+    // the schema.
+    #[allow(clippy::too_many_arguments)]
     /// Rebuild a plugin from what was stored for it.
     pub(crate) fn from_state(
         id: PluginId,
@@ -3249,7 +3259,7 @@ impl Plugin {
             return false;
         }
 
-        self.settings.insert(key.clone(), stored);
+        self.settings.insert(*key, stored);
         true
     }
 }
@@ -3725,6 +3735,11 @@ impl Port {
         )
     }
 
+    // Every argument is a column of the row this is built from, so the width
+    // here is the width of what is stored. Bundling them into a struct would
+    // be the same list under another name, one more type to keep in step with
+    // the schema.
+    #[allow(clippy::too_many_arguments)]
     /// Construct a port from an explicit state, seeding the lock-free control
     /// mirror. Used when building the shared state from persisted config.
     #[inline]

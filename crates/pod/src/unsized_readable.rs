@@ -68,7 +68,7 @@ impl<'de> UnsizedReadable<'de> for str {
     #[inline]
     fn read_content(mut reader: impl Reader<'de>, size: usize) -> Result<&'de str, Error> {
         let slice = reader.split(size).ok_or(BufferUnderflow)?;
-        Ok(read_string(slice.as_bytes())?)
+        read_string(slice.as_bytes())
     }
 }
 

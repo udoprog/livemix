@@ -287,7 +287,7 @@ impl<'a> AudioBackend<'a> {
                         self.client.initialize();
                         self.bridge.update_from_client(
                             &mut self.inner,
-                            &self.client,
+                            self.client,
                             self.current_node,
                             &mut self.stream,
                         )?;
@@ -464,7 +464,7 @@ impl<'a> AudioBackend<'a> {
                 if n > 0 {
                     self.bridge.update_from_client(
                         &mut self.inner,
-                        &self.client,
+                        self.client,
                         self.current_node,
                         &mut self.stream,
                     )?;
@@ -1172,8 +1172,8 @@ impl Bridge {
                 | ClientEvent::SessionSettingChanged(..)
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(..) => { /* not interested */ }
-                ClientEvent::PortsReordered { .. } => { /* not interested */ }
-                ClientEvent::BusesReordered { .. } => { /* not interested */ }
+                ClientEvent::PortsReordered => { /* not interested */ }
+                ClientEvent::BusesReordered => { /* not interested */ }
                 ClientEvent::GraphLinkUpdated(id) => {
                     let shared = client.shared();
                     let graph_links = shared.graph_links().lock();
@@ -1864,43 +1864,41 @@ impl Deliveries for PipeWireDeliveries<'_> {
             return None;
         }
 
-        loop {
-            let mix = self.mixes.next()?;
+        let mix = self.mixes.next()?;
 
-            // A source that has not handed over its buffer by the time this
-            // cycle runs cannot be waited for: the block is due now.
-            if !mix.have_data(self.cycle) {
-                return Some(Delivery::Missed);
-            }
-
-            let ib = match mix.next_input(self.cycle) {
-                Ok(ib) => ib,
-                Err(e) => {
-                    self.error = Some(e.into());
-                    return None;
-                }
-            };
-
-            // SAFETY: This is an input buffer the producer has handed over, so
-            // its region is initialized.
-            let Some(region) = (unsafe { ib.buffer().datas[0].valid_region() }) else {
-                self.error = Some(anyhow!("No valid memory region"));
-                return None;
-            };
-
-            let region = match region.cast_array::<f32>() {
-                Ok(region) => region,
-                Err(e) => {
-                    self.error = Some(e.into());
-                    return None;
-                }
-            };
-
-            // Stored before the slice is taken, so what the reader gets borrows
-            // from `self` and lives until the next call to `release`.
-            let (_, region) = self.current.insert((ib, region));
-            return Some(Delivery::Block(region.as_slice()));
+        // A source that has not handed over its buffer by the time this
+        // cycle runs cannot be waited for: the block is due now.
+        if !mix.have_data(self.cycle) {
+            return Some(Delivery::Missed);
         }
+
+        let ib = match mix.next_input(self.cycle) {
+            Ok(ib) => ib,
+            Err(e) => {
+                self.error = Some(e.into());
+                return None;
+            }
+        };
+
+        // SAFETY: This is an input buffer the producer has handed over, so
+        // its region is initialized.
+        let Some(region) = (unsafe { ib.buffer().datas[0].valid_region() }) else {
+            self.error = Some(anyhow!("No valid memory region"));
+            return None;
+        };
+
+        let region = match region.cast_array::<f32>() {
+            Ok(region) => region,
+            Err(e) => {
+                self.error = Some(e);
+                return None;
+            }
+        };
+
+        // Stored before the slice is taken, so what the reader gets borrows
+        // from `self` and lives until the next call to `release`.
+        let (_, region) = self.current.insert((ib, region));
+        Some(Delivery::Block(region.as_slice()))
     }
 }
 

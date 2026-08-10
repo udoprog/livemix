@@ -653,6 +653,16 @@ impl IntoBy for &str {
     }
 }
 
+/// A selector that was built rather than written out — `pick(kind)`,
+/// `slot(kind)` and the rest, which are how a test names a control whose
+/// `data-test` carries an identifier in it.
+impl IntoBy for &String {
+    #[inline]
+    fn into_by(self) -> By {
+        By::Css(self.as_str())
+    }
+}
+
 impl IntoBy for By {
     #[inline]
     fn into_by(self) -> By {

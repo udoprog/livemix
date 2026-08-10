@@ -276,13 +276,17 @@ impl Reverb {
 
     /// Render one of the halves of the mix into whatever is listening to it.
     fn tap(source: &[Vec<f32>; MAX_CHANNELS], channels: usize, into: &mut Blocks<'_>) {
-        for channel in 0..channels.min(into.channels()) {
+        for (channel, source) in source
+            .iter()
+            .enumerate()
+            .take(channels.min(into.channels()))
+        {
             let Some(block) = into.get_mut(channel) else {
                 continue;
             };
 
-            let len = block.len().min(source[channel].len());
-            block[..len].copy_from_slice(&source[channel][..len]);
+            let len = block.len().min(source.len());
+            block[..len].copy_from_slice(&source[..len]);
         }
     }
 }

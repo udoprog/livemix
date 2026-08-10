@@ -21,8 +21,12 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const NAME = 'se.tedro.Livemix';
-const PATH = '/se/tedro/Livemix';
+/* The tray's own name, one below livemix's. `se.tedro.Livemix` is the
+ * application — it is D-Bus activatable, so watching *that* would make this
+ * extension able to start a mixer nobody asked for, and it exists whether or not
+ * there is a tray to draw. This name is published only while there is one. */
+const NAME = 'se.tedro.Livemix.Tray';
+const PATH = '/se/tedro/Livemix/Tray';
 
 /* Any host implementing this is already drawing livemix's SNI item. */
 const HOST = 'org.kde.StatusNotifierWatcher';

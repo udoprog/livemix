@@ -488,6 +488,9 @@ pub(crate) struct OpenWindows {
 }
 
 impl OpenWindows {
+    // Every argument is one of the things this context carries; see the
+    // fields above, which are the same list.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         open: Rc<BTreeSet<WindowKind>>,
         revision: u64,
@@ -2517,6 +2520,9 @@ pub(crate) struct Props {
     pub(crate) meters: MeterConfig,
     pub(crate) graph: api::GraphConfig,
     pub(crate) solo: api::SoloConfig,
+    /// Where livemix is asked to listen, as stored. Passed through like the
+    /// three above: this component draws none of it, the settings window does.
+    pub(crate) server: api::ServerConfig,
     /// The session being looked through. Moving to another one is the only
     /// thing that puts the surface back to what it ships as, which is why the
     /// window manager is told which it is rather than inferring it from a layout
@@ -3847,6 +3853,7 @@ impl WindowManager {
                     meters={ctx.props().meters}
                     graph={ctx.props().graph}
                     solo={ctx.props().solo}
+                    server={ctx.props().server.clone()}
                     session={ctx.props().session}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
@@ -6082,10 +6089,11 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
-        ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, WinUi, Window, WindowKind,
-        bring_to_front, centered, contained, decode_dock, decode_layout, decode_window,
-        dock_insertion_index, dock_window_at, encode_dock, encode_layout, encode_window,
-        order_in_stack, resized, resized_dock, resized_stack, sort_for_render, stack_shares,
+        ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, WINDOW_VERSION, WinUi,
+        Window, WindowKind, bring_to_front, centered, contained, decode_dock, decode_layout,
+        decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
+        encode_window, order_in_stack, resized, resized_dock, resized_stack, sort_for_render,
+        stack_shares,
     };
 
     fn window() -> WinUi {
@@ -6299,7 +6307,18 @@ mod tests {
         .unwrap();
 
         assert!(decode_window(&payload).is_some());
-        assert!(decode_window(&payload.replace("\"version\":1", "\"version\":2")).is_none());
+
+        // Against whatever the current version is, rather than against the `1`
+        // it happened to be when this was written: pinning the number meant the
+        // substitution quietly stopped substituting the day `WINDOW_VERSION`
+        // moved, and the test went on passing while checking nothing.
+        let ahead = payload.replace(
+            &format!("\"version\":{WINDOW_VERSION}"),
+            &format!("\"version\":{}", WINDOW_VERSION + 1),
+        );
+
+        assert_ne!(ahead, payload, "the version is not spelled as expected");
+        assert!(decode_window(&ahead).is_none());
         assert!(decode_window("{}").is_none());
     }
 
@@ -6451,6 +6470,10 @@ mod tests {
     /// spelling and be read back by nothing.
     #[test]
     fn a_stored_window_spells_its_keys_in_kebab_case() {
+        // Every field asserted on below is moved off its default, because one at
+        // its default is deliberately not written at all — so a window built any
+        // other way would be asserting that keys nobody stored are spelled
+        // correctly.
         let payload = encode_window(&Window {
             kind: WindowKind::Settings,
             ui: WinUi {
@@ -6458,6 +6481,10 @@ mod tests {
                 dock_order: 2,
                 rta_attack: Attack::Medium,
                 rta_release: Release::Medium,
+                dsp_view: DspView {
+                    span: DspView::default().span + 1,
+                    ..DspView::default()
+                },
                 ..WindowKind::Settings.default_ui()
             },
             open: true,

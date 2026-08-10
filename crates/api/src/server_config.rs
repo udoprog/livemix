@@ -1,0 +1,288 @@
+//! Where livemix listens, and how a browser is meant to find it there.
+//!
+//! Like [`GraphConfig`](crate::GraphConfig) and unlike everything else stored as
+//! a JSON payload, this is not a preference about how something is drawn: the
+//! server acts on it, so it is defined here and both ends read the same
+//! envelope out of the `server` config row.
+//!
+//! It is the one setting livemix cannot apply while it runs. A listening socket
+//! is bound once, at startup, and moving it means letting go of the address the
+//! browser asking for the move is *connected through* — so what a client stores
+//! here takes effect at the next start, and asking for that start is a separate
+//! request ([`RestartRequest`](crate::RestartRequest)) rather than a consequence
+//! of writing the row. Storing without applying is the same shape the graph
+//! clock already has, for a milder version of the same reason.
+//!
+//! # Nothing stored means a port nobody chose
+//!
+//! livemix's default is a port the operating system picks, which is what
+//! `port: 0` means everywhere sockets are bound and therefore what it means
+//! here. That is deliberate and it is not a placeholder: a well-known default
+//! port is one that collides with whatever else on the machine picked the same
+//! number, and livemix does not need one — the tray icon, the desktop entry and
+//! the D-Bus activation all open the UI without anybody having to know the
+//! address. Somebody who *does* want to know it stores one, which is the whole
+//! of what this setting is for.
+
+use std::fmt;
+use std::net::IpAddr;
+use std::str::FromStr;
+
+use musli::{Decode, Encode};
+use serde::{Deserialize, Serialize};
+
+use crate::{ConfigField, ConfigKey, ConfigScope};
+
+/// Bumped only if the shape changes incompatibly; an unrecognized version falls
+/// back to the defaults, which for this setting means "wherever the server was
+/// told to listen on the command line" rather than an address somebody's stored
+/// row was half read as.
+const VERSION: u32 = 1;
+
+/// JSON envelope for [`ServerConfig`].
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Stored {
+    version: u32,
+    /// Absent is livemix having no opinion, which for this field means deferring
+    /// to how the process was launched — exactly as
+    /// [`GraphConfig::realtime`](crate::GraphConfig::realtime) does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bind: Option<Bind>,
+}
+
+/// Where livemix listens.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// The address to listen on, or `None` for however the process was started.
+    ///
+    /// The third state is a real answer rather than an absence: `--bind` is a
+    /// decision made by whoever launches the server, and a machine where livemix
+    /// is started by a script that names an address should not have that address
+    /// silently replaced by one a browser stored months ago on a different
+    /// network.
+    ///
+    /// Read back through [`ServerEvent::launched`](crate::ServerEvent::launched)
+    /// rather than drawn from directly, so a client can tell what is stored from
+    /// what is actually in force.
+    pub bind: Option<Bind>,
+}
+
+impl ServerConfig {
+    /// The configuration key these settings are stored under.
+    pub const KEY: ConfigKey = ConfigField::Server.key();
+
+    /// The address is the machine's, not one viewer's: everybody connected is
+    /// connected *through* it, and moving it moves it for all of them.
+    pub const SCOPE: ConfigScope = ConfigScope::Global;
+
+    /// Read the settings back, or `None` if the payload is not a version this
+    /// build understands.
+    pub fn decode(payload: &str) -> Option<Self> {
+        let stored: Stored = serde_json::from_str(payload).ok()?;
+
+        if stored.version != VERSION {
+            return None;
+        }
+
+        Some(Self { bind: stored.bind })
+    }
+
+    pub fn encode(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&Stored {
+            version: VERSION,
+            bind: self.bind.clone(),
+        })
+    }
+}
+
+/// One address to listen on: which interface, and which port.
+///
+/// Kept as the host *as written* rather than as a resolved [`IpAddr`], because
+/// what somebody chose is part of what they chose — `localhost` is a statement
+/// about staying off the network that survives the machine's idea of which
+/// address that is, and it is also what has to be shown back to them.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Bind {
+    /// The interface to listen on, as a host name or a literal address, without
+    /// the brackets an IPv6 literal wears in text.
+    pub host: String,
+    /// The port, where [`Bind::RANDOM`] is one the operating system picks.
+    pub port: u16,
+}
+
+impl Bind {
+    /// The host that keeps livemix off the network entirely.
+    pub const LOOPBACK: &'static str = "localhost";
+
+    /// The host that puts it on every interface the machine has, which is what
+    /// reaching livemix from another machine means.
+    pub const ANY: &'static str = "0.0.0.0";
+
+    /// The port meaning "whichever one is free".
+    ///
+    /// Zero is not a sentinel standing in for something livemix invented: it is
+    /// what a zero port means to the operating system, and asking for it is how
+    /// every program that does not want a fixed address gets one.
+    pub const RANDOM: u16 = 0;
+
+    /// What livemix listens on before anybody has said otherwise.
+    pub fn local() -> Self {
+        Self {
+            host: Self::LOOPBACK.to_owned(),
+            port: Self::RANDOM,
+        }
+    }
+
+    /// Whether this address keeps livemix reachable only from this machine.
+    ///
+    /// The question a warning hangs off: livemix has no authentication of any
+    /// kind, so anything that can reach the address can mix, mute and reconfigure
+    /// the audio. A name that is not an address at all is treated as *not* local,
+    /// which is the safe way round to be wrong — the alternative is a name that
+    /// happens to resolve off-machine going unremarked.
+    pub fn is_local(&self) -> bool {
+        match self.host.parse::<IpAddr>() {
+            Ok(ip) => ip.is_loopback(),
+            Err(_) => self.host == Self::LOOPBACK,
+        }
+    }
+
+    /// Whether the operating system picks the port, in which case nothing can
+    /// say in advance where livemix will be after a restart.
+    pub fn is_random(&self) -> bool {
+        self.port == Self::RANDOM
+    }
+}
+
+/// The form `--bind` takes and the form a socket address is written in, so that
+/// what is stored, what is typed and what is logged are one spelling.
+impl fmt::Display for Bind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // An IPv6 literal is bracketed, because the colons in it are otherwise
+        // indistinguishable from the one before the port.
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
+/// A host and port could not be read out of a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseBindError;
+
+impl fmt::Display for ParseBindError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not an address of the form host:port")
+    }
+}
+
+impl core::error::Error for ParseBindError {}
+
+impl FromStr for Bind {
+    type Err = ParseBindError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        // The bracketed form is read first and by its brackets, because the
+        // rule below — split at the last colon — is exactly wrong for an IPv6
+        // literal, whose last colon is inside the address.
+        let (host, port) = if let Some(rest) = input.strip_prefix('[') {
+            let (host, rest) = rest.split_once(']').ok_or(ParseBindError)?;
+            (host, rest.strip_prefix(':').ok_or(ParseBindError)?)
+        } else {
+            input.rsplit_once(':').ok_or(ParseBindError)?
+        };
+
+        if host.is_empty() {
+            return Err(ParseBindError);
+        }
+
+        Ok(Self {
+            host: host.to_owned(),
+            port: port.parse().map_err(|_| ParseBindError)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bind, ParseBindError, ServerConfig, VERSION};
+
+    #[test]
+    fn an_address_survives_the_round_trip() {
+        let config = ServerConfig {
+            bind: Some(Bind {
+                host: String::from("0.0.0.0"),
+                port: 8140,
+            }),
+        };
+
+        let payload = config.encode().unwrap();
+        assert_eq!(ServerConfig::decode(&payload), Some(config));
+    }
+
+    /// Absent has to read as "however the process was started" rather than as an
+    /// address of nothing, which is the difference between a row that says
+    /// nothing and a row that says livemix listens nowhere.
+    #[test]
+    fn a_row_with_no_address_has_no_opinion() {
+        let payload = format!(r#"{{"version":{VERSION}}}"#);
+        assert_eq!(
+            ServerConfig::decode(&payload),
+            Some(ServerConfig { bind: None })
+        );
+
+        let ahead = format!(r#"{{"version":{}}}"#, VERSION + 1);
+        assert_eq!(ServerConfig::decode(&ahead), None);
+    }
+
+    /// The text form is what `--bind` takes, what is logged and what a settings
+    /// page shows, so it has to round trip — including the one case that makes
+    /// splitting on a colon wrong.
+    #[test]
+    fn an_address_round_trips_through_its_text() {
+        for text in ["localhost:0", "127.0.0.1:8140", "0.0.0.0:1", "[::1]:8140"] {
+            let bind: Bind = text.parse().unwrap();
+            assert_eq!(bind.to_string(), text);
+        }
+
+        assert_eq!("[::1]:8140".parse::<Bind>().unwrap().host, "::1");
+    }
+
+    #[test]
+    fn something_that_is_not_an_address_is_refused() {
+        for text in ["", "localhost", "localhost:", ":8140", "[::1]8140", "a:b"] {
+            assert_eq!(text.parse::<Bind>(), Err(ParseBindError), "{text}");
+        }
+    }
+
+    /// What the warning about remote access hangs off. Being wrong towards
+    /// "this is on the network" is the harmless direction.
+    #[test]
+    fn only_a_loopback_address_is_local() {
+        for host in ["localhost", "127.0.0.1", "127.0.1.1", "::1"] {
+            assert!(
+                Bind {
+                    host: host.to_owned(),
+                    port: 0
+                }
+                .is_local(),
+                "{host}"
+            );
+        }
+
+        for host in ["0.0.0.0", "192.168.1.7", "::", "livemix.example"] {
+            assert!(
+                !Bind {
+                    host: host.to_owned(),
+                    port: 0
+                }
+                .is_local(),
+                "{host}"
+            );
+        }
+    }
+}

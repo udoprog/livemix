@@ -57,6 +57,9 @@ pub(crate) enum SettingsTab {
     Solo,
     /// Whether livemix starts with the desktop session.
     Startup,
+    /// Where livemix listens, which is the one setting that only takes effect
+    /// when it is started again.
+    Server,
     /// How the surface itself is arranged. Nothing to set, only the one thing
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
@@ -72,10 +75,14 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Meters,
         Self::Solo,
         Self::Graph,
+        // Beside startup rather than beside the clock: both are about how this
+        // server is reached and run rather than about what it does to audio,
+        // and both are settings livemix does not own alone.
+        Self::Server,
         Self::Startup,
         Self::Layout,
         Self::Raw,
@@ -89,6 +96,7 @@ impl SettingsTab {
             Self::Solo => "solo-title",
             Self::Graph => "clock-title",
             Self::Startup => "startup-title",
+            Self::Server => "server-title",
             Self::Layout => "layout-title",
             Self::Raw => "raw-title",
         }
@@ -105,6 +113,7 @@ impl SettingsTab {
             Self::Solo => "solo",
             Self::Graph => "graph",
             Self::Startup => "startup",
+            Self::Server => "server",
             Self::Layout => "layout",
             Self::Raw => "raw",
         }
@@ -118,6 +127,7 @@ impl SettingsTab {
             Self::Solo => "speaker-wave",
             Self::Graph => "clock",
             Self::Startup => "power",
+            Self::Server => "globe-alt",
             Self::Layout => "squares-2x2",
             // The same list the inspector draws, which is the other place
             // livemix shows what something is actually set to.
@@ -214,6 +224,20 @@ pub(crate) enum Msg {
     /// Write the graph's forced quantum now, or release it with `None`.
     Force(Option<u32>),
     SetAutostart(bool),
+    /// Listen on this host, keeping the port. Leaves the custom field, since
+    /// picking from the list is choosing something else.
+    SetHost(String),
+    /// Type an address the list does not offer. Nothing is stored by this: it
+    /// opens the field, and the field stores what is typed into it when it is
+    /// committed.
+    CustomHost,
+    /// Listen on this port, or on one the machine picks with `None`.
+    SetPort(Option<u16>),
+    /// Give the stored address up, so that whatever the server was launched
+    /// with stands again.
+    ClearBind,
+    /// Ask the server to restart onto what is stored, and follow it there.
+    ApplyRestart,
     /// Put the surface back the way it ships. Nothing happens here: the layout
     /// belongs to the window manager, and this only asks.
     ResetLayout,
@@ -266,6 +290,11 @@ pub(crate) struct Props {
     pub(crate) graph: GraphConfig,
     /// How soloing listens, as stored.
     pub(crate) solo: SoloConfig,
+    /// Where livemix is asked to listen, as stored — which is not the same as
+    /// where it *is* listening. What it is actually on comes from the server,
+    /// through `Global::server`, and the difference between the two is the
+    /// whole of what the page has to say.
+    pub(crate) server: api::ServerConfig,
     /// The session this browser is looking through, which the raw page names so
     /// that a session setting cannot be mistaken for everybody's.
     pub(crate) session: api::SessionId,
@@ -282,6 +311,7 @@ pub(crate) struct Settings {
     /// listener is how you stop watching.
     _clock: Listener<()>,
     _autostart: Listener<()>,
+    _server: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     /// The raw page draws every stored payload, and it is the one surface that
     /// has to see a value move *underneath* an edit — that is what a conflict
@@ -320,6 +350,22 @@ pub(crate) struct Settings {
     /// from another browser is seen — except on the one row being worked on,
     /// which is the one place it must not be.
     raw: BTreeMap<(bool, api::ConfigKey), Draft>,
+    /// Whether the address field is being typed into rather than picked from
+    /// the list.
+    ///
+    /// A mode rather than a draft: the field itself is controlled like every
+    /// other control on these pages, and commits when it is committed. What this
+    /// answers is the question the list cannot — an address that *is* one of the
+    /// offered ones is not custom, so pressing Custom while livemix is on
+    /// `localhost` would otherwise open a field that closed again immediately.
+    custom_host: bool,
+    /// What is being waited for, once a restart has been asked for.
+    ///
+    /// The page cannot be told when the server comes back, because the socket
+    /// that would tell it is one of the things that goes. So this is what is
+    /// drawn instead of the apply button, and `ui::follow` is what watches for
+    /// the new address on its own.
+    restarting: Option<Restarting>,
     /// The rows showing their payload as a pretty-printed block.
     ///
     /// Kept here rather than in the row, because a row is a function of the
@@ -341,6 +387,9 @@ impl Component for Settings {
 
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
         let _autostart = global.on_autostart(ctx.link().callback(|()| Msg::Changed));
+        // The addresses this machine has, which move when a cable is plugged in
+        // or a tunnel comes up, and where the server actually ended up.
+        let _server = global.on_server(ctx.link().callback(|()| Msg::Changed));
         // The solo page lists which output ports are monitors, so it follows
         // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
@@ -362,6 +411,7 @@ impl Component for Settings {
             _global_handle,
             _clock,
             _autostart,
+            _server,
             _ports,
             _config,
             _plugins,
@@ -376,6 +426,8 @@ impl Component for Settings {
             narrow: false,
             raw: BTreeMap::new(),
             expanded: BTreeSet::new(),
+            custom_host: false,
+            restarting: None,
         }
     }
 
@@ -521,6 +573,44 @@ impl Component for Settings {
                 self.global.set_autostart(enabled);
                 false
             }
+            Msg::SetHost(host) => {
+                self.custom_host = false;
+                self.store_bind(ctx, |bind| bind.host = host);
+                true
+            }
+            Msg::CustomHost => {
+                if self.custom_host {
+                    return false;
+                }
+
+                self.custom_host = true;
+                true
+            }
+            Msg::SetPort(port) => {
+                self.store_bind(ctx, |bind| bind.port = port.unwrap_or(api::Bind::RANDOM));
+                false
+            }
+            Msg::ClearBind => {
+                self.custom_host = false;
+                self.store_server(ctx, api::ServerConfig { bind: None });
+                true
+            }
+            Msg::ApplyRestart => {
+                // Started before the request rather than after it, because the
+                // first attempt is deliberately delayed and the request is the
+                // slower half: what must not happen is this page sitting on a
+                // dead socket with nothing watching for the new address.
+                self.restarting = Some(match self.restart_origin(ctx) {
+                    Some(origin) => {
+                        crate::ui::follow(origin.clone());
+                        Restarting::Following(origin)
+                    }
+                    None => Restarting::Lost,
+                });
+
+                self.global.restart();
+                true
+            }
             Msg::ResetLayout => {
                 props.onresetlayout.emit(());
                 false
@@ -646,6 +736,7 @@ impl Component for Settings {
             SettingsTab::Graph => self.graph_page(ctx),
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
+            SettingsTab::Server => self.server_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
             SettingsTab::Raw => self.raw_page(ctx),
         };
@@ -933,6 +1024,281 @@ impl Settings {
                 })}
             </div>
         }
+    }
+
+    /// Where livemix listens, which is the one setting it cannot apply to
+    /// itself while it runs.
+    ///
+    /// So the page stores and does not apply, and says so. That is the shape the
+    /// clock page already has — storing a buffer size is not writing one to the
+    /// graph — for a much stronger version of the same reason: the address is
+    /// the one this browser is connected *through*, so applying it as it was
+    /// typed would take the page away mid-word, and half a typed address is an
+    /// address nothing is reachable at.
+    ///
+    /// The apply button is therefore separate, it only appears once what is
+    /// stored differs from what is running, and it says where it will leave you
+    /// before it is pressed.
+    fn server_page(&self, ctx: &Context<Self>) -> Html {
+        let props = ctx.props();
+        let link = ctx.link();
+
+        let server = self.global.server().borrow();
+
+        let stored = props.server.bind.clone();
+        let bind = stored.clone().unwrap_or_else(api::Bind::local);
+
+        // Two named choices, and then whatever this machine actually has. The
+        // loopback addresses are left out of the list because the first choice
+        // already is one, said in words instead of in numbers — and `127.0.0.1`
+        // offered twice, once under its own name, is two ways to pick the same
+        // thing.
+        let mut offered = vec![
+            (
+                api::Bind::LOOPBACK.to_owned(),
+                self.l10n.text("server-host-local"),
+            ),
+            (api::Bind::ANY.to_owned(), self.l10n.text("server-host-any")),
+        ];
+
+        for address in &server.addresses {
+            if address.loopback {
+                continue;
+            }
+
+            offered.push((
+                address.address.clone(),
+                format!("{} — {}", address.name, address.address),
+            ));
+        }
+
+        // An address the list does not hold is being typed, or was typed on a
+        // machine that had an interface this one does not: either way the field
+        // has to be there, or the setting would be one nothing on the page could
+        // show.
+        let custom = self.custom_host || !offered.iter().any(|(host, _)| *host == bind.host);
+
+        let hosts = offered
+            .into_iter()
+            .map(|(host, label)| {
+                let active = !custom && host == bind.host;
+                let pick = host.clone();
+
+                self.choice(
+                    label,
+                    active,
+                    link.callback(move |()| Msg::SetHost(pick.clone())),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        // `onchange` rather than `oninput`: an address is only an address once
+        // it has been finished, and storing every keystroke would write `1`,
+        // `19`, `192` and so on to a row every other browser is watching.
+        let onhost = link.callback(|e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            Msg::SetHost(input.value().trim().to_owned())
+        });
+
+        let typed = custom.then(|| {
+            html! {
+                <input
+                    class="input-text"
+                    type="text"
+                    data-test="server-host-custom"
+                    value={bind.host.clone()}
+                    onchange={onhost}
+                />
+            }
+        });
+
+        let auto = bind.is_random();
+
+        // What pressing Fixed lands on. Whatever is already set, unless nothing
+        // is — and then the port livemix used to have, which is as good a
+        // starting point as any and is the number an old bookmark holds.
+        let fixed = if auto { SUGGESTED_PORT } else { bind.port };
+        let current = bind.port;
+
+        let onport = link.callback(move |e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            // Something that is not a number leaves the port where it was.
+            // Refusing it outright would need somewhere to say so, and there is
+            // nothing wrong here that the field not having changed does not say.
+            let port = input.value().trim().parse::<u16>().unwrap_or(current);
+            Msg::SetPort(Some(port))
+        });
+
+        let number = (!auto).then(|| {
+            html! {
+                <input
+                    class="input-text"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    data-test="server-port-value"
+                    value={bind.port.to_string()}
+                    onchange={onport}
+                />
+            }
+        });
+
+        // livemix has no authentication of any kind, so this is not a footnote:
+        // anything that can reach the address can mix, mute and reconfigure the
+        // audio on this machine.
+        let warning = (!bind.is_local()).then(|| {
+            html! {
+                <div class="banner banner-warning form-wide" data-test="server-remote-warning">
+                    {self.l10n.text("server-remote-warning")}
+                </div>
+            }
+        });
+
+        // Nothing stored is not the same as `localhost:0` stored, even though
+        // the controls above show the same thing for both: one is livemix's own
+        // default and moves if that default ever does, the other is a decision.
+        let unset = stored.is_none().then(|| {
+            html! {
+                <span class="form-hint form-wide" data-test="server-unset">
+                    {self.l10n.text("server-unset-hint")}
+                </span>
+            }
+        });
+
+        let pending = stored != server.launched;
+
+        let action = match &self.restarting {
+            Some(Restarting::Following(origin)) => Some(html! {
+                <span class="form-value" data-test="server-restarting">
+                    {self.l10n.msg("server-restarting", &args([("url", origin.clone())]))}
+                </span>
+            }),
+            // Nothing is watching for it, because there is nothing to watch:
+            // said plainly rather than by leaving a page that never moves.
+            Some(Restarting::Lost) => Some(html! {
+                <span class="form-value" data-test="server-restarting">
+                    {self.l10n.text("server-restarting-lost")}
+                </span>
+            }),
+            None if pending => Some(html! {
+                <>
+                    <button
+                        type="button"
+                        class="btn btn-primary"
+                        data-test="server-apply"
+                        onclick={link.callback(|_: MouseEvent| Msg::ApplyRestart)}
+                    >
+                        <span class="icon arrow-path" aria-hidden="true" />
+                        <span>{self.l10n.text("server-apply")}</span>
+                    </button>
+                    <span class="form-hint">{self.follow_hint(ctx, &stored)}</span>
+                </>
+            }),
+            None => None,
+        };
+
+        let pending_field =
+            action.map(|action| self.field("server-pending", "server-pending-hint", action));
+
+        html! {
+            <div class="form">
+                <span class="form-hint">{self.l10n.text("server-hint")}</span>
+
+                {self.setting("server-address", "server-address-hint", html! {
+                    <>
+                        <div class="segmented-column" data-test="server-host">
+                            { for hosts }
+                            {self.choice(
+                                self.l10n.text("server-host-custom"),
+                                custom,
+                                link.callback(|()| Msg::CustomHost),
+                            )}
+                        </div>
+                        {typed}
+                    </>
+                }, Some(link.callback(|()| Msg::ClearBind)))}
+
+                {self.field("server-port", "server-port-hint", html! {
+                    <>
+                        <div class="segmented-column" data-test="server-port">
+                            {self.choice(
+                                self.l10n.text("server-port-auto"),
+                                auto,
+                                link.callback(|()| Msg::SetPort(None)),
+                            )}
+                            {self.choice(
+                                self.l10n.text("server-port-fixed"),
+                                !auto,
+                                link.callback(move |()| Msg::SetPort(Some(fixed))),
+                            )}
+                        </div>
+                        {number}
+                    </>
+                })}
+
+                {warning}
+                {unset}
+
+                {self.reading("server-bound", server.bound.clone())}
+
+                {pending_field}
+            </div>
+        }
+    }
+
+    /// What pressing apply will do to this page, said before it is pressed.
+    ///
+    /// Three answers, because there are three cases and they are not shades of
+    /// each other: livemix comes back somewhere this page can be sent, it comes
+    /// back on a port nothing can know in advance, or the stored address is
+    /// being given up and what stands instead is a command line no browser has
+    /// ever seen.
+    fn follow_hint(&self, ctx: &Context<Self>, stored: &Option<api::Bind>) -> String {
+        let Some(bind) = stored else {
+            return self.l10n.text("server-follow-command-line");
+        };
+
+        if bind.is_random() {
+            return self.l10n.text("server-follow-random");
+        }
+
+        match self.restart_origin(ctx) {
+            Some(origin) => self.l10n.msg("server-follow", &args([("url", origin)])),
+            None => self.l10n.text("server-follow-random"),
+        }
+    }
+
+    /// Where livemix is expected to come back, as a whole origin this page can
+    /// be sent to, or `None` if that cannot be worked out from here.
+    fn restart_origin(&self, ctx: &Context<Self>) -> Option<String> {
+        let bind = ctx.props().server.bind.as_ref()?;
+
+        // A port the machine picks is one nothing knows until it has been
+        // picked, and the server that would have said is the one restarting.
+        if bind.is_random() {
+            return None;
+        }
+
+        // A wildcard is not somewhere a browser can be sent. It is also not a
+        // move as far as this page is concerned: a server listening on every
+        // interface is still listening on the one this page arrived over.
+        let host = if is_wildcard(&bind.host) {
+            crate::ui::current_host()?
+        } else {
+            bind.host.clone()
+        };
+
+        let host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host
+        };
+
+        Some(format!(
+            "{}{host}:{}",
+            crate::ui::current_scheme(),
+            bind.port
+        ))
     }
 
     /// How soloing listens.
@@ -1638,6 +2004,40 @@ impl Settings {
         false
     }
 
+    /// Change one part of the stored address, starting from livemix's own
+    /// default where nothing is stored yet.
+    ///
+    /// Read out of the props rather than kept here, so that an address arriving
+    /// from another browser is what the next edit is built on — the two halves
+    /// are set by two controls, and a host edited against a stale port would put
+    /// the port back.
+    fn store_bind(&mut self, ctx: &Context<Self>, edit: impl FnOnce(&mut api::Bind)) {
+        let mut bind = ctx
+            .props()
+            .server
+            .bind
+            .clone()
+            .unwrap_or_else(api::Bind::local);
+
+        edit(&mut bind);
+        self.store_server(ctx, api::ServerConfig { bind: Some(bind) });
+    }
+
+    /// Store where livemix should listen. Storing is emphatically not applying:
+    /// see [`Settings::server_page`].
+    fn store_server(&mut self, ctx: &Context<Self>, next: api::ServerConfig) {
+        if next == ctx.props().server {
+            return;
+        }
+
+        let Ok(payload) = next.encode() else {
+            return;
+        };
+
+        self.global
+            .set_config(api::ServerConfig::KEY, payload, api::ServerConfig::SCOPE);
+    }
+
     /// Store what livemix wants of the clock. Storing is not applying: what
     /// reaches the graph is the force below, or enforcement.
     fn store_graph(&mut self, ctx: &Context<Self>, next: GraphConfig) -> bool {
@@ -1654,6 +2054,34 @@ impl Settings {
 
         false
     }
+}
+
+/// What the page is waiting for, once a restart has been asked for.
+///
+/// Two answers rather than a flag, because the page has two different things to
+/// say: one of them is a link somebody may want to press early, and the other is
+/// an explanation of why there is no link.
+enum Restarting {
+    /// livemix is expected back at this origin, and this page goes there as soon
+    /// as it answers.
+    Following(String),
+    /// Where it comes back cannot be worked out from here, so nothing is
+    /// watching for it.
+    Lost,
+}
+
+/// What pressing Fixed starts from when no port has been chosen.
+///
+/// livemix's old default, which is as good a number as any and is the one an
+/// older bookmark or a script written against it still holds.
+const SUGGESTED_PORT: u16 = 8140;
+
+/// Whether a host stands for "every interface" rather than for one of them.
+///
+/// Not somewhere a browser can be sent, which is the only reason the page has to
+/// tell them apart.
+fn is_wildcard(host: &str) -> bool {
+    host == api::Bind::ANY || host == "::"
 }
 
 /// The bottom of the dim slider, and the point at which it means silence rather

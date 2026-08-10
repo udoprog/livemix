@@ -120,6 +120,9 @@ fields! {
     Graph = "graph",
     Solo = "solo",
     Layout = "layout",
+    // Where livemix listens. Global rather than session-scoped, and the one
+    // setting that cannot take effect until the next start — see `ServerConfig`.
+    Server = "server",
     // One side dock's share of the viewport — `dock.left`. A key each rather
     // than a pair inside `layout`, because a resize is a *drag*: it writes as
     // fast as the pointer moves, and what moves is one side. Packed together,

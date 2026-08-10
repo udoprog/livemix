@@ -1,3 +1,7 @@
+// `shared::shared` is deliberate and is what the architecture notes name:
+// this file is the wiring, `shared.rs` is the authoritative state itself.
+#![allow(clippy::module_inception)]
+
 mod shared;
 use self::shared::SharedState;
 pub(crate) use self::shared::{

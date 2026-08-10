@@ -22,6 +22,8 @@ api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 dsp = { path = "../dsp" }
 systray = { path = "../systray" }
 autostart = { path = "../autostart" }
+instance = { path = "../instance" }
+browser = { path = "../browser" }
 realtime = { path = "../realtime" }
 blocking = { path = "../blocking" }
 sqll = { version = "0.14.3", features = ["bundled", "pool"] }

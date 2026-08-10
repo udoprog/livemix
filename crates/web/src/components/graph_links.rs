@@ -400,6 +400,10 @@ impl GraphLinks {
     /// *is* that grid, with links in the cells. What it adds is the grouping:
     /// one `.matrix-group` per node, tinted, its head spanning the rows under
     /// it.
+    // Every argument is one axis of the grid or one thing drawn against it.
+    // A struct would be the same list named twice, on a function with one
+    // caller.
+    #[allow(clippy::too_many_arguments)]
     fn matrix(
         &self,
         ctx: &Context<Self>,

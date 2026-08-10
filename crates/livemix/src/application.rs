@@ -60,6 +60,58 @@ impl From<systray::Shutdown> for Exit {
     }
 }
 
+/// A way to end this run from inside it, as opposed to from the tray or from a
+/// signal.
+///
+/// It exists for one request, and that request could not be answered any other
+/// way: the address livemix listens on is only read at startup, so applying a
+/// new one means going away and coming back. A browser asks, and the socket it
+/// asked over is one of the things that goes.
+///
+/// The same shape as the tray's own signal, deliberately, down to the first ask
+/// winning: a process already on its way out must not have something put back in
+/// its place by a second request landing behind the first.
+#[derive(Clone)]
+pub(crate) struct Stopping {
+    inner: Arc<tokio::sync::watch::Sender<Option<Exit>>>,
+}
+
+impl Stopping {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(tokio::sync::watch::Sender::new(None)),
+        }
+    }
+
+    /// Ask for this run to end, in the given way.
+    pub(crate) fn ask(&self, exit: Exit) {
+        self.inner.send_if_modified(|current| {
+            if current.is_some() {
+                return false;
+            }
+
+            *current = Some(exit);
+            true
+        });
+    }
+
+    /// Resolves once somebody has asked, saying which way.
+    ///
+    /// A stored value rather than a change, for the reason the tray's is: a
+    /// request made before the loop got round to this arm still has to be acted
+    /// on.
+    async fn asked(&self) -> Exit {
+        let mut receiver = self.inner.subscribe();
+
+        // The sender is owned here, so it outlives the wait and the only way
+        // this resolves is with a value.
+        match receiver.wait_for(Option::is_some).await.as_deref() {
+            Ok(Some(exit)) => *exit,
+            Ok(None) | Err(_) => Exit::Quit,
+        }
+    }
+}
+
 pub struct Application<F = Pending<Exit>> {
     config_path: Option<PathBuf>,
     listener: TcpListener,
@@ -67,6 +119,7 @@ pub struct Application<F = Pending<Exit>> {
     realtime: bool,
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
+    launched: Option<api::Bind>,
     shutdown: F,
 }
 
@@ -85,6 +138,7 @@ impl Application {
             without_audio: false,
             systray: None,
             autostart: None,
+            launched: None,
             shutdown: std::future::pending(),
         }
     }
@@ -100,6 +154,21 @@ impl Application {
     #[inline]
     pub fn with_systray(mut self, systray: systray::Handle) -> Self {
         self.systray = Some(systray);
+        self
+    }
+
+    /// The stored address this server was launched from, where a stored one
+    /// overruled `--bind`.
+    ///
+    /// Handed in rather than read back out of the configuration, because the
+    /// socket was already bound by the time this application existed — and
+    /// because the *question* it answers is about this process rather than about
+    /// the model: is what is stored now the thing that is actually in force, or
+    /// is it waiting for a restart. `None` says the command line stood, which
+    /// is not the same as any particular address.
+    #[inline]
+    pub fn with_launched_bind(mut self, bind: Option<api::Bind>) -> Self {
+        self.launched = bind;
         self
     }
 
@@ -158,6 +227,7 @@ where
             realtime: self.realtime,
             systray: self.systray,
             autostart: self.autostart,
+            launched: self.launched,
             shutdown,
         }
     }
@@ -215,7 +285,17 @@ where
             }
         }
 
-        let mut serve = pin!(crate::web::serve(shared.clone(), autostart, self.listener));
+        // Asked for by a browser wanting a setting applied that is only read at
+        // startup, and answered by the loop below like any other way out.
+        let stopping = Stopping::new();
+
+        let mut serve = pin!(crate::web::serve(
+            shared.clone(),
+            autostart,
+            self.launched,
+            stopping.clone(),
+            self.listener
+        ));
 
         let audio_notify = Arc::new(EventFd::new(0)?);
         audio_notify.set_nonblocking()?;
@@ -327,6 +407,11 @@ where
                 signalled = shutdown.as_mut() => {
                     tracing::info!("Received shutdown signal, shutting down");
                     exit = signalled;
+                    break;
+                }
+                asked = stopping.asked() => {
+                    tracing::info!("A client asked for this run to end, shutting down");
+                    exit = asked;
                     break;
                 }
                 () = client.notified() => {

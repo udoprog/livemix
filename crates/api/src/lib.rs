@@ -26,6 +26,9 @@ pub use self::config_key::{
 mod graph_config;
 pub use self::graph_config::GraphConfig;
 
+mod server_config;
+pub use self::server_config::{Bind, ParseBindError, ServerConfig};
+
 mod solo_config;
 pub use self::solo_config::{SoloConfig, SoloMode, SoloRouting};
 
@@ -374,6 +377,12 @@ api::define! {
     pub type SetAutostart;
     impl Endpoint for SetAutostart {
         impl Request for SetAutostartRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type Restart;
+    impl Endpoint for Restart {
+        impl Request for RestartRequest;
         type Response<'de> = Empty;
     }
 
@@ -2708,6 +2717,10 @@ impl Color {
     }
 
     /// Returns the red component of the color.
+    // The shift by zero is the first row of a table: four accessors that differ
+    // only in their offset are read down, and dropping this one's would leave
+    // the odd one out to be worked out rather than seen.
+    #[allow(clippy::identity_op)]
     #[inline]
     pub fn red(&self) -> u8 {
         (self.0 >> 0) as u8
@@ -2733,20 +2746,12 @@ impl Color {
 
     /// Get the luminance of the color.
     pub fn luminance(&self) -> u8 {
-        let mut v = (0.2126f32 * (self.red() as f32)
+        let v = (0.2126f32 * (self.red() as f32)
             + 0.7152f32 * (self.green() as f32)
             + 0.0722f32 * (self.blue() as f32))
             .round();
 
-        if v < 0.0 {
-            v = 0.0;
-        }
-
-        if v > 255.0 {
-            v = 255.0;
-        }
-
-        v as u8
+        v.clamp(0.0, 255.0) as u8
     }
 }
 
@@ -3780,6 +3785,10 @@ pub const MAX_TRIM_DB: f32 = 24.0;
 /// this has to be one. The pair is what [`clamp_trim`] compares against, so it
 /// is checked against the conversion in `gain.rs`, where the knob that spans
 /// them lives.
+// The last digit is beyond what an `f32` distinguishes, and it is written out
+// all the same: this is the value of the conversion it stands for, and it is
+// kept whole so it can be read against `gain.rs` rather than against a rounding.
+#[allow(clippy::excessive_precision)]
 pub const MIN_TRIM: f32 = 0.063_095_734;
 
 /// [`MAX_TRIM_DB`] as a linear gain. See [`MIN_TRIM`].
@@ -4207,6 +4216,61 @@ pub struct ForceQuantumRequest {
     /// The quantum to force, or `None` to release the graph so it negotiates
     /// its own again.
     pub quantum: Option<u32>,
+}
+
+/// Stop this server and start it again from the executable on disk.
+///
+/// The one way a stored setting the server acts on at *startup* is ever applied,
+/// which today means the address it listens on. Deliberately a request of its
+/// own rather than something writing [`ServerConfig`] implies: the browser
+/// asking for it is connected through the very socket the restart closes, so it
+/// has to be able to store the address, read the warning about where that leaves
+/// it, and then ask — in that order, with a press in between.
+///
+/// The same thing the tray's Restart does, and the same thing it means: nothing
+/// is reported back, because the report would have to travel down a socket that
+/// is being closed.
+#[derive(Debug, Encode, Decode)]
+pub struct RestartRequest;
+
+/// Where this server is listening, and what it could listen on instead.
+///
+/// Reported rather than derived from the stored setting, and reported in three
+/// parts, because those are three different questions: what is *in force*, what
+/// this process was *launched* with, and what this machine can be reached *at*.
+/// A client that only knew the stored row could not tell a setting that has been
+/// applied from one that is waiting for a restart.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct ServerEvent {
+    /// The address actually bound, as the operating system resolved it. This is
+    /// where the port chosen by [`Bind::RANDOM`] can finally be read.
+    pub bound: String,
+    /// The bind configuration this process started from: the stored setting if
+    /// there was one, and otherwise nothing, meaning `--bind` stood.
+    ///
+    /// What a stored setting is compared against to answer "is this in force
+    /// yet". Comparing against [`ServerEvent::bound`] instead would compare a
+    /// host name with the address it resolved to, and report `localhost` as
+    /// pending forever.
+    pub launched: Option<Bind>,
+    /// Every address this machine has, so that choosing one is picking from a
+    /// list rather than knowing what to type.
+    pub addresses: Vec<ServerAddress>,
+}
+
+/// One address this machine can be reached at.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct ServerAddress {
+    /// The interface it belongs to, as the system names it — `lo`, `wlan0`.
+    pub name: String,
+    /// The address itself, in the form [`Bind::host`] takes: no brackets around
+    /// an IPv6 literal, since those belong to the text form and not to the
+    /// address.
+    pub address: String,
+    /// Whether binding here keeps livemix off the network. Answered by the
+    /// server, off the address itself, so that it is decided the same way
+    /// [`Bind::is_local`] decides it.
+    pub loopback: bool,
 }
 
 /// Install or remove livemix's autostart entry.
@@ -4692,6 +4756,9 @@ pub enum StateEvent {
     /// Whether livemix starts with the desktop session.
     #[musli(Text, name = "autostart-updated")]
     AutostartUpdated(AutostartEvent),
+    /// Where this server is listening, and where else it could.
+    #[musli(Text, name = "server-updated")]
+    ServerUpdated(ServerEvent),
 }
 
 impl StateEvent {
@@ -4736,6 +4803,7 @@ impl StateEvent {
             StateEvent::SessionsPresence(_) => "sessions-presence",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
             StateEvent::AutostartUpdated(_) => "autostart-updated",
+            StateEvent::ServerUpdated(_) => "server-updated",
         }
     }
 }

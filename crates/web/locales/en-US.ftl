@@ -260,6 +260,31 @@ startup-enabled-hint = Installs livemix into your desktop's startup applications
 startup-hint = This setting belongs to your desktop rather than to livemix, so your session's own startup settings can change it too — whichever of the two you use, this shows what is actually installed.
 startup-unsupported = livemix cannot install itself to start with the session on this system, so this can only be set up by hand.
 
+## Server address (settings.rs)
+
+server-title = Address
+server-hint = Where livemix listens for browsers. This is the one setting livemix cannot change while it is running, because the address is what this page is connected through — so what you set here is stored now and takes effect the next time livemix starts.
+server-address = Listen on
+server-address-hint = Which of this machine's interfaces livemix accepts connections on. Only this machine keeps it off the network entirely; all interfaces makes it reachable from anywhere that can route here. Double-click to store nothing at all, which leaves whatever address livemix was started with.
+server-host-local = Only this machine
+server-host-any = All interfaces
+server-host-custom = Custom
+server-port = Port
+server-port-hint = Chosen automatically means the system picks a free port each time livemix starts, so nothing else on the machine can collide with it — and nothing can be bookmarked either, since the number is different every run. Set a fixed port to have an address that stays put.
+server-port-auto = Chosen automatically
+server-port-fixed = Fixed
+server-remote-warning = livemix has no password and no authentication of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio — only do this on a network you trust.
+server-bound = Listening on
+server-unset-hint = Nothing is stored, so livemix is listening wherever it was started. Changing anything above stores an address of livemix's own.
+server-pending = Not yet applied
+server-pending-hint = What is stored above is not what this server is running, and only a restart can close the gap. Restarting interrupts the audio for about a second and puts everything back as it was.
+server-apply = Apply and restart
+server-follow = livemix will restart, and this page will follow it to { $url }.
+server-follow-random = livemix will restart on a port chosen for it, which nothing can know in advance, so this page cannot follow. Open it again from the tray icon, or by running livemix.
+server-follow-command-line = livemix will restart on whatever address it was started with, which this page has no way of knowing. Open it again from the tray icon, or by running livemix.
+server-restarting = Waiting for livemix at { $url }…
+server-restarting-lost = livemix is restarting. Open it again from the tray icon, or by running livemix.
+
 ## Mixer settings (settings.rs)
 
 mixer-hint = Which groups of strips are on the surface, and how many of each it shows at a time. Every group is independent, so the mixer can be narrowed to exactly what is being worked on. This belongs to the session rather than to the machine: two people on one mixer are expected to be looking at different parts of it.

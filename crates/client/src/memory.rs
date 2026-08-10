@@ -121,11 +121,14 @@ impl<T> Region<[T]> {
         }
 
         ensure!(
-            self.ptr.as_ptr().addr() % mem::align_of::<U>() == 0,
+            self.ptr
+                .as_ptr()
+                .addr()
+                .is_multiple_of(mem::align_of::<U>()),
             "Region<{}> pointer {:p} must be aligned to 0x{:x}",
             any::type_name::<U>(),
             self.ptr.as_ptr(),
-            mem::align_of::<T>()
+            mem::align_of::<U>()
         );
 
         let size = self.size.wrapping_mul(mem::size_of::<T>());
@@ -157,7 +160,10 @@ impl<T> Region<[T]> {
         }
 
         ensure!(
-            self.ptr.as_ptr().addr() % mem::align_of::<U>() == 0,
+            self.ptr
+                .as_ptr()
+                .addr()
+                .is_multiple_of(mem::align_of::<U>()),
             "Region<[{}]> pointer must be aligned to {}",
             any::type_name::<U>(),
             mem::align_of::<U>()
@@ -166,7 +172,7 @@ impl<T> Region<[T]> {
         let size = self.size.wrapping_mul(mem::size_of::<T>());
 
         ensure!(
-            size % mem::size_of::<U>() == 0,
+            size.is_multiple_of(mem::size_of::<U>()),
             "Region<[{}]> cast array size {} must evenly divide {}",
             any::type_name::<U>(),
             mem::size_of::<U>(),
@@ -203,6 +209,14 @@ impl<T> Region<[T]> {
     }
 
     /// Limit the size of the region.
+    ///
+    /// # Safety
+    ///
+    /// Nothing is checked, which is the whole of what this offers over
+    /// [`Region::slice`]: the caller must ensure that `size` elements of `T`
+    /// starting at this region's pointer are within the mapping it came from.
+    /// A larger `size` produces a region whose tail is memory belonging to
+    /// something else, or to nothing at all.
     #[inline]
     pub unsafe fn size_unchecked(&self, size: usize) -> Region<[T]> {
         Region {

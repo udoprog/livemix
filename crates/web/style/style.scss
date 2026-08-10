@@ -514,3 +514,14 @@ status {
     font-weight: bold;
     text-align: center;
 }
+
+// A banner that is a warning rather than an explanation: it is not saying what
+// a page is for, it is saying what the setting above it costs. Tinted and set
+// left, because it is a paragraph to be read rather than a heading to be taken
+// in — a sentence about giving up every protection livemix has is not something
+// to centre.
+.banner-warning {
+    font-size: 1em;
+    text-align: left;
+    color: $warning-color;
+}

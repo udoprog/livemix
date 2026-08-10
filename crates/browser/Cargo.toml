@@ -1,0 +1,9 @@
+[package]
+name = "browser"
+edition = "2024"
+publish = false
+
+[dependencies]
+blocking = { path = "../blocking" }
+tracing = "0.1.41"
+webbrowser = "1.2.1"
