@@ -1708,8 +1708,20 @@ impl Component for App {
                     <ContextProvider<MeterConfig> context={self.meters}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PortalHost> context={self.portal.clone()}>
-                    <ContextProvider<OpenWindows> context={open_windows}>
+                    // `MixView` is outside `OpenWindows`, and that nesting is
+                    // load-bearing rather than tidy. A provider notifies its
+                    // consumers as it is handed a new value, in tree order, so
+                    // the window manager hears from the outer one first — and
+                    // the one thing it does that cannot be done again is place
+                    // a window the first time it opens. A sends mixer is a
+                    // window whose dock is a fact about the *view* it shows
+                    // (`WindowManager::dock_for`), so being told the window
+                    // opened before being told the view exists is being asked
+                    // where to put a mixer it cannot yet tell from any other.
+                    // The press writes the view and opens the window in that
+                    // order; this is what makes the manager hear them in it.
                     <ContextProvider<MixView> context={mix_view}>
+                    <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<Carry> context={carry}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         // No router and no page: everything livemix shows is
@@ -1759,8 +1771,8 @@ impl Component for App {
                         </section>
                     </ContextProvider<L10n>>
                     </ContextProvider<Carry>>
-                    </ContextProvider<MixView>>
                     </ContextProvider<OpenWindows>>
+                    </ContextProvider<MixView>>
                     </ContextProvider<PortalHost>>
                     </ContextProvider<ErrorSink>>
                     </ContextProvider<MeterConfig>>

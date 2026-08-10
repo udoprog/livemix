@@ -3680,6 +3680,18 @@ impl WindowManager {
     /// Asked of the view rather than stored on the window, because the view is
     /// what says a mixer is a sends mixer, and a second place saying so is a
     /// second place to disagree.
+    ///
+    /// Which means this is only right for as long as the view has arrived by
+    /// the time the window is placed. A press writes the view and *then* opens
+    /// the window ([`MixView::sends_view`], which writes as it answers because
+    /// the window is named after the id it hands back), but the two reach this
+    /// component as two contexts rather than as one edit — so the order they
+    /// are provided in is what carries that. See the provider stack in
+    /// `main.rs`: `MixView` wraps `OpenWindows` for this reason and no other.
+    /// Read the other way round, every sends mixer is fresh (closing one takes
+    /// its view with it, so the id is never seen twice) and every one of them
+    /// docks centre, in the tabs with the mixer it was opened from — which is
+    /// the two-things-at-once this replaced a section with.
     fn dock_for(&self, kind: WindowKind) -> DockSide {
         if let WindowKind::Mix(view) = kind
             && self.view.feeding(view).is_some()
