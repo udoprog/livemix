@@ -397,6 +397,19 @@ impl Port {
         format!("{} {side}", self.name)
     }
 
+    /// The label one channel wears where the port is already named beside it:
+    /// the side alone, since the name is standing over the pair.
+    ///
+    /// The same answer [`Bus::channel_side`] gives, and for the same reason: a
+    /// mono port has nothing to group, so it keeps its name.
+    pub(crate) fn channel_side(&self, channel: usize) -> String {
+        if !self.kind.is_stereo() {
+            return self.name.clone();
+        }
+
+        if channel == 0 { "L" } else { "R" }.to_owned()
+    }
+
     /// The channels of this port, as indices.
     #[inline]
     pub(crate) fn channels(&self) -> std::ops::Range<usize> {

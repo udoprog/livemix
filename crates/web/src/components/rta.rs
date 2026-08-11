@@ -139,7 +139,7 @@ impl BallisticsDisplay {
 
 /// One analyzer trace: a name, colour, and its per-band levels in dB.
 struct Series {
-    name: String,
+    name: AttrValue,
     color: &'static str,
     db: Vec<f32>,
 }
@@ -486,7 +486,7 @@ impl Component for Rta {
         // is *read* at has to be what it was *registered* at: asking for one
         // and looking up the other is a spectrum that is published and never
         // found.
-        let mut targets: Vec<(SampleTarget, Insertion, String)> = Vec::new();
+        let mut targets: Vec<(SampleTarget, Insertion, AttrValue)> = Vec::new();
         if let Some(target) = ctx.props().target {
             targets.push((
                 target,
@@ -499,7 +499,11 @@ impl Component for Rta {
 
             for p in ports.values() {
                 if p.analyze {
-                    targets.push((SampleTarget::Port { id: p.id }, p.meter, p.name.clone()));
+                    targets.push((
+                        SampleTarget::Port { id: p.id },
+                        p.meter,
+                        AttrValue::from(p.name.clone()),
+                    ));
                 }
             }
 
@@ -508,7 +512,11 @@ impl Component for Rta {
                 // toggles, so one can be examined without the rest of the bus
                 // drawing traces beside it.
                 if b.analyze {
-                    targets.push((SampleTarget::Bus { id: b.id }, b.meter, b.name.clone()));
+                    targets.push((
+                        SampleTarget::Bus { id: b.id },
+                        b.meter,
+                        AttrValue::from(b.name.clone()),
+                    ));
                 }
 
                 // Sort links for a stable trace order across frames.
@@ -522,10 +530,10 @@ impl Component for Rta {
                 links.sort();
 
                 for (port, meter) in links {
-                    let name = match ports.get(&port) {
+                    let name = AttrValue::from(match ports.get(&port) {
                         Some(from) => format!("{} · {}", b.name, from.name),
                         None => b.name.clone(),
-                    };
+                    });
 
                     targets.push((SampleTarget::BusInput { bus: b.id, port }, meter, name));
                 }
@@ -538,7 +546,7 @@ impl Component for Rta {
         // Expand each target into one entry per channel it published, so a stereo
         // source draws a trace per side rather than being summarized by one. The
         // channel count comes from the frame itself, so it always matches the data.
-        let traces: Vec<(SampleTarget, Insertion, usize, String)> = targets
+        let traces: Vec<(SampleTarget, Insertion, usize, AttrValue)> = targets
             .iter()
             .flat_map(|(target, at, name)| {
                 let at = *at;
@@ -549,7 +557,7 @@ impl Component for Rta {
                     // matching how the mixer labels them.
                     let name = if channels > 1 {
                         let side = if channel == 0 { "L" } else { "R" };
-                        format!("{name} {side}")
+                        AttrValue::from(format!("{name} {side}"))
                     } else {
                         name.clone()
                     };
@@ -987,26 +995,26 @@ impl Component for Rta {
     }
 }
 
-fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> String {
+fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue {
     match target {
         SampleTarget::Port { id } => global
             .ports()
             .borrow()
             .get(&id)
-            .map(|port| port.name.clone())
+            .map(|port| AttrValue::from(port.name.clone()))
             .unwrap_or_else(|| l10n.text("rta-unnamed-port")),
         SampleTarget::Bus { id } => global
             .buses()
             .borrow()
             .get(&id)
-            .map(|bus| bus.name.clone())
+            .map(|bus| AttrValue::from(bus.name.clone()))
             .unwrap_or_else(|| l10n.text("rta-unnamed-bus")),
         SampleTarget::BusInput { bus, port } => {
             let bus = global
                 .buses()
                 .borrow()
                 .get(&bus)
-                .map(|bus| bus.name.clone())
+                .map(|bus| AttrValue::from(bus.name.clone()))
                 .unwrap_or_else(|| l10n.text("rta-unnamed-bus"));
             let port = global
                 .ports()
@@ -1014,7 +1022,8 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> String {
                 .get(&port)
                 .map(|port| port.name.clone());
 
-            port.map(|port| format!("{bus} · {port}")).unwrap_or(bus)
+            port.map(|port| AttrValue::from(format!("{bus} · {port}")))
+                .unwrap_or(bus)
         }
         // Only ever reached if a plugin's spectrum is drawn somewhere that names
         // its sources. Its editor does not: the plot *is* the plugin, and
@@ -1025,7 +1034,7 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> String {
             .chain(host)
             .iter()
             .find(|p| p.id == id)
-            .map(|p| p.kind.label().to_owned())
+            .map(|p| AttrValue::from(p.kind.label()))
             .unwrap_or_else(|| l10n.text("rta-unnamed-plugin")),
     }
 }

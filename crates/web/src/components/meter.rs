@@ -239,6 +239,14 @@ pub(crate) struct MeterProps {
 /// The vertical bar beside a fader.
 pub(crate) struct Meter {
     core: MeterCore,
+    /// What this meter is drawn with, merged once.
+    ///
+    /// **A meter renders every frame**, and its own class is the one thing on it
+    /// that does not move: merging the caller's list with `meter` in `view`
+    /// builds the same list sixty times a second, per meter, on a surface that
+    /// has one for every channel of every strip. It is rebuilt when the
+    /// properties say so, which is when it can have changed at all.
+    class: Classes,
 }
 
 impl Component for Meter {
@@ -248,11 +256,20 @@ impl Component for Meter {
     fn create(ctx: &Context<Self>) -> Self {
         Self {
             core: MeterCore::create(ctx),
+            class: classes!("meter", ctx.props().class.clone()),
         }
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         self.core.update(msg)
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().class != old.class {
+            self.class = classes!("meter", ctx.props().class.clone());
+        }
+
+        true
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -270,7 +287,9 @@ impl Component for Meter {
         let cover = 100.0 - bar;
 
         html! {
-            <section class={classes!("meter", ctx.props().class.clone())}>
+            // The bar and the marker are the only things here that are new every
+            // frame, because they are the only things that moved.
+            <section class={&self.class}>
                 <section class="meter-cover" style={format!("height: {cover}%")}></section>
 
                 if let Some(peak) = peak {

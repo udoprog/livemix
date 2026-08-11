@@ -9,10 +9,13 @@
 //! Only `en-US` ships today; the structure keeps room for more (add a bundle
 //! here, a `.ftl` file, and an entry to [`Locale::ALL`]).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use fluent::{FluentBundle, FluentResource};
 use unic_langid::{LanguageIdentifier, langid};
+use yew::AttrValue;
 
 pub(crate) use api::Locale;
 pub(crate) use fluent::{FluentArgs, FluentValue};
@@ -83,6 +86,29 @@ const STORAGE_KEY: &str = "lang";
 /// The full dictionary, built once and shared behind the `Rc` in [`L10n`].
 struct Inner {
     en: FluentBundle<FluentResource>,
+    /// Every message with no placeables that has been asked for, as it came
+    /// out, per language.
+    ///
+    /// **A lookup is not a cheap thing to do in `view`, and `view` is where they
+    /// all are.** Resolving one is a hash lookup into the bundle, a walk of the
+    /// message's pattern and a `String` at the end of it, and a component draws
+    /// a dozen or more of them every time anything it watches moves: a fader
+    /// under the hand rebuilds every title on its strip once per pointer event,
+    /// and none of them said anything different.
+    ///
+    /// A message with no placeables is the same text every time it is asked
+    /// for, until the language changes, so it is resolved once and handed out
+    /// as an [`AttrValue`], which is a pointer clone. That is the whole of the
+    /// amortization: the cost is paid when the answer actually changes.
+    ///
+    /// Keyed by language as well, because the handle a component holds is one
+    /// language's view of a dictionary every language shares; two handles at two
+    /// languages must not read each other's answers.
+    ///
+    /// [`L10n::msg`] is deliberately not cached: its answer depends on the
+    /// arguments it is given, so a cache keyed by the message alone would hand
+    /// back somebody else's numbers.
+    resolved: RefCell<HashMap<Locale, HashMap<Box<str>, AttrValue>>>,
 }
 
 fn bundle(lang: Locale, source: &'static str) -> FluentBundle<FluentResource> {
@@ -136,6 +162,7 @@ impl L10n {
     pub(crate) fn new(lang: Locale) -> Self {
         let inner = Inner {
             en: bundle(Locale::EN_US, include_str!("../locales/en-US.ftl")),
+            resolved: RefCell::new(HashMap::new()),
         };
 
         Self {
@@ -169,9 +196,29 @@ impl L10n {
             .unwrap_or_else(|| key.to_owned())
     }
 
-    /// A message with no placeables.
-    pub(crate) fn text(&self, key: &str) -> String {
-        self.format(key, None)
+    /// A message with no placeables, resolved once per language and handed out
+    /// as a pointer clone thereafter. See [`Inner::resolved`].
+    pub(crate) fn text(&self, key: &str) -> AttrValue {
+        if let Some(text) = self
+            .inner
+            .resolved
+            .borrow()
+            .get(&self.lang)
+            .and_then(|texts| texts.get(key))
+        {
+            return text.clone();
+        }
+
+        let text = AttrValue::from(self.format(key, None));
+
+        self.inner
+            .resolved
+            .borrow_mut()
+            .entry(self.lang)
+            .or_default()
+            .insert(Box::from(key), text.clone());
+
+        text
     }
 
     /// A message with placeables, e.g. `msg("window-routing-bus", &args)`.

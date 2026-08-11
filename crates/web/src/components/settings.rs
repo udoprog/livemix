@@ -817,7 +817,10 @@ impl Settings {
             <>
                 {self.reading("clock-quantum", frames(&self.l10n, clock.quantum, clock.rate))}
                 {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
-                {self.reading("clock-format", clock.format.clone().unwrap_or_else(|| self.l10n.text("clock-unknown")))}
+                {self.reading("clock-format", clock.format.clone().map_or_else(
+                    || self.l10n.text("clock-unknown"),
+                    AttrValue::from,
+                ))}
                 {self.reading("clock-forced", match clock.forced_quantum {
                     Some(quantum) => frames(&self.l10n, Some(quantum), clock.rate),
                     None => self.l10n.text("clock-not-forced"),
@@ -852,9 +855,10 @@ impl Settings {
         });
 
         let size_label = match config.quantum {
-            Some(quantum) => self
-                .l10n
-                .msg("clock-frames", &args([("frames", quantum.to_string())])),
+            Some(quantum) => AttrValue::from(
+                self.l10n
+                    .msg("clock-frames", &args([("frames", quantum.to_string())])),
+            ),
             None => self.l10n.text("clock-auto"),
         };
 
@@ -1269,7 +1273,7 @@ impl Settings {
     /// back on a port nothing can know in advance, or the stored address is
     /// being given up and what stands instead is a command line no browser has
     /// ever seen.
-    fn follow_hint(&self, ctx: &Context<Self>, stored: &Option<api::Bind>) -> String {
+    fn follow_hint(&self, ctx: &Context<Self>, stored: &Option<api::Bind>) -> AttrValue {
         let Some(bind) = stored else {
             return self.l10n.text("server-follow-command-line");
         };
@@ -1279,7 +1283,9 @@ impl Settings {
         }
 
         match self.restart_origin(ctx) {
-            Some(origin) => self.l10n.msg("server-follow", &args([("url", origin)])),
+            Some(origin) => {
+                AttrValue::from(self.l10n.msg("server-follow", &args([("url", origin)])))
+            }
             None => self.l10n.text("server-follow-random"),
         }
     }
@@ -1395,7 +1401,7 @@ impl Settings {
             html! {
                 <span class="form-hint" data-test="solo-mode-in-force">
                     {self.l10n.msg("solo-mode-in-force", &args([
-                        ("mode", self.l10n.text(routing_label(routing))),
+                        ("mode", self.l10n.text(routing_label(routing)).to_string()),
                     ]))}
                 </span>
             }
@@ -1531,7 +1537,7 @@ impl Settings {
             .unwrap_or_default();
 
         let global = self.l10n.text("raw-scope-global");
-        let session = self.l10n.msg("raw-scope-session", &args([("name", name)]));
+        let session = AttrValue::from(self.l10n.msg("raw-scope-session", &args([("name", name)])));
 
         html! {
             <div class="form">
@@ -1564,7 +1570,7 @@ impl Settings {
         &self,
         ctx: &Context<Self>,
         scope: api::ConfigScope,
-        name: String,
+        name: AttrValue,
         hint: &str,
     ) -> Html {
         let stored = match scope {
@@ -1941,7 +1947,9 @@ impl Settings {
     /// One reported value, named. A field of the page's own form rather than a
     /// row of a block set into it: what the graph reports and what livemix asks
     /// of it are the same shape, so they line up in the same two columns.
-    fn reading(&self, label: &str, value: String) -> Html {
+    fn reading(&self, label: &str, value: impl Into<AttrValue>) -> Html {
+        let value = value.into();
+
         html! {
             <div class="form-field">
                 <span class="form-label">{self.l10n.text(label)}</span>
@@ -2038,16 +2046,16 @@ impl Settings {
 
     /// What the wanted quantum would mean, said in the units the choice is
     /// actually made in.
-    fn wanted_hint(&self, wanted: Option<u32>, rate: Option<u32>) -> String {
+    fn wanted_hint(&self, wanted: Option<u32>, rate: Option<u32>) -> AttrValue {
         let Some(wanted) = wanted else {
             return self.l10n.text("clock-auto-hint");
         };
 
         match latency_ms(wanted, rate) {
-            Some(ms) => self.l10n.msg(
+            Some(ms) => AttrValue::from(self.l10n.msg(
                 "clock-wanted-hint",
                 &args([("frames", wanted.to_string()), ("ms", ms)]),
-            ),
+            )),
             None => self.l10n.text("clock-wanted-hint-no-rate"),
         }
     }

@@ -102,7 +102,7 @@ impl Section {
             Section::Band(index) => eq::TYPES
                 .get(plugin.at(eq::band(index, eq::BAND_TYPE)).round().max(0.0) as usize)
                 .copied()
-                .map(str::to_owned)
+                .map(AttrValue::from)
                 .unwrap_or_else(|| l10n.text("eq-band")),
         };
 
@@ -111,7 +111,7 @@ impl Section {
         l10n.msg(
             "eq-section-title",
             &args([
-                ("kind", kind),
+                ("kind", kind.to_string()),
                 ("freq", plugins::format_value(param(freq), plugin.at(freq))),
             ]),
         )

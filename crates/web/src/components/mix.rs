@@ -574,7 +574,7 @@ impl Mix {
             let label = if size == PAGE_ALL {
                 self.l10n.text("mixer-page-all")
             } else {
-                size.to_string()
+                AttrValue::from(size.to_string())
             };
 
             // Every run goes back to its first page with it; see
@@ -689,10 +689,10 @@ impl Mix {
         });
 
         let title = match what {
-            Add::Port(direction) => self.l10n.msg(
+            Add::Port(direction) => AttrValue::from(self.l10n.msg(
                 "mix-add-port-hint",
                 &args([("direction", direction.port_name())]),
-            ),
+            )),
             Add::Bus => self.l10n.text("mix-add-bus-hint"),
             Add::Dca => self.l10n.text("mix-add-dca-hint"),
         };

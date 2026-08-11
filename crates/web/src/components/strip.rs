@@ -204,13 +204,23 @@ pub(crate) enum Msg {
     /// The shared carry changed: an effect was picked up or put down, anywhere.
     SetCarry(Carry),
     SetInput(u32),
+    /// Move the fader by so many notches from wherever it is.
+    ///
+    /// A movement rather than a position, because where it *is* is this
+    /// component's answer: a press carrying the destination has to be rebuilt
+    /// every time the fader moves, which is the one render on this strip worth
+    /// keeping cheap. See [`Presses`], which is where the same reasoning put
+    /// every other toggle here.
+    NudgeInput(i32),
     SetTrim(i32),
     SetBalance(i32),
     /// Invert or restore one channel of an input port.
     SetPolarity(usize, bool),
-    SetMute(bool),
-    SetSolo(bool),
-    SetAnalyze(bool),
+    /// Mute, solo, analyze: the switch is flipped from whatever the model says
+    /// it is now, so the press that flips it carries nothing.
+    ToggleMute,
+    ToggleSolo,
+    ToggleAnalyze,
     /// Move where this strip's meter and analyzer read.
     SetMeter(Insertion),
     /// Open the edit window on this strip, and the window saying where it is
@@ -220,15 +230,15 @@ pub(crate) enum Msg {
     /// Show or hide the sources feeding this strip, where the inputs are.
     ToggleSources,
     /// Show or hide this strip in the mixer it is drawn in.
-    SetShown(bool),
+    ToggleShown,
     /// Route this send, or take the route out; assign this strip to the DCA
     /// whose targets are on show, or take it out from under it.
-    SetLinked(bool),
+    ToggleLinked,
     /// Open this strip's effects, or close them if they are already up, working
     /// on one of them if the press named one.
     TogglePlugins(Option<PluginId>),
     /// Engage or bypass one effect from the rail it sits in.
-    SetPluginEnabled(PluginId, bool),
+    TogglePluginEnabled(PluginId),
     /// An effect in the rail was picked up, hovered over a gap, or let go of.
     /// The carry itself is shared (see [`Carry`]); what a gap is *over* is not,
     /// because only the rail under the pointer redraws for it.
@@ -254,8 +264,10 @@ pub(crate) enum Msg {
     ArmRemove(bool),
     /// Remove this strip, having been asked twice.
     ConfirmRemove,
-    /// Open or dismiss the menu of points this strip's meter can read at.
+    /// Open or dismiss the menu of points this strip's meter can read at, and
+    /// the press on the button itself, which does whichever is not the case.
     OpenMeter(bool),
+    ToggleMeter,
 }
 
 /// One effect of a strip's chain, as the strip itself shows it.
@@ -821,6 +833,177 @@ pub(crate) struct Strip {
     /// strip's own button, and nothing outside the strip can say where that is.
     meter_open: bool,
     meter_anchor: NodeRef,
+    /// Every press on this strip that is the same press whatever the strip is
+    /// showing, made once.
+    presses: Presses,
+}
+
+/// The presses a strip carries that do not depend on anything it draws.
+///
+/// **A callback closing over nothing is the same callback on every render**, so
+/// building one in `view` is an allocation per button per render, and a strip
+/// carries a dozen of them. A fader under the hand re-renders on every pointer
+/// event, and rebuilt the lot each time to say what it had already said.
+///
+/// It is also why the messages behind these say *toggle* rather than carrying
+/// the value they would set: a callback holding `!mute` has to be rebuilt the
+/// moment the mute moves, which is exactly the render this exists to keep
+/// cheap. What the value is at the moment of the press is the model's answer,
+/// and `update` is where the model is to hand.
+///
+/// The presses that are *not* here are the ones naming something in a run: an
+/// effect in the rail, a gap between two of them, one channel's polarity. Those
+/// close over an identifier and are as many as the run is long, so they are
+/// built where the run is walked.
+struct Presses {
+    /// The fader: typed into, scrolled over, pressed on, and double-clicked
+    /// back to unity.
+    input: Callback<InputEvent>,
+    change: Callback<Event>,
+    wheel: Callback<WheelEvent>,
+    fader_down: Callback<MouseEvent>,
+    unary: Callback<MouseEvent>,
+    /// The two knobs, which report a position rather than a change.
+    trim: Callback<i32>,
+    balance: Callback<i32>,
+    /// The buttons, in the order they are drawn.
+    link: Callback<MouseEvent>,
+    shown: Callback<MouseEvent>,
+    arm_remove: Callback<MouseEvent>,
+    dismiss_remove: Callback<()>,
+    confirm_remove: Callback<MouseEvent>,
+    config: Callback<MouseEvent>,
+    routes: Callback<MouseEvent>,
+    sources: Callback<MouseEvent>,
+    plugins: Callback<MouseEvent>,
+    mute: Callback<MouseEvent>,
+    solo: Callback<MouseEvent>,
+    analyze: Callback<MouseEvent>,
+    /// The meter's tap point: the button that opens the menu, the menu's own
+    /// dismissal, and the point it reports back.
+    meter: Callback<MouseEvent>,
+    close_meter: Callback<()>,
+    set_meter: Callback<Insertion>,
+    /// The strip's own drag, by its name band, and the rail's end-of-drag.
+    drag_start: Callback<DragEvent>,
+    drag_end: Callback<DragEvent>,
+    drag_over: Callback<DragEvent>,
+    drop: Callback<DragEvent>,
+    chain_drag_end: Callback<DragEvent>,
+    /// The effect picker: what it answers with, and giving it up.
+    add: Callback<PluginKind>,
+    close_add: Callback<()>,
+}
+
+impl Presses {
+    fn new(link: &html::Scope<Strip>) -> Self {
+        Self {
+            input: link.batch_callback(|e: InputEvent| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                let value = str::parse::<u32>(&input.value()).ok()?;
+                e.prevent_default();
+                Some(Msg::SetInput(value))
+            }),
+            change: link.batch_callback(|e: Event| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                let value = str::parse::<u32>(&input.value()).ok()?;
+                e.prevent_default();
+                Some(Msg::SetInput(value))
+            }),
+            // The wheel moves the fader *from where it is*, which only the
+            // component knows, so what the press carries is the movement.
+            wheel: link.batch_callback(|e: WheelEvent| Some(Msg::NudgeInput(NOTCH.steps(&e)?))),
+            fader_down: link.batch_callback(|e: MouseEvent| {
+                const LIMIT: f32 = 30.0;
+
+                let fader: HtmlInputElement = e.target_unchecked_into();
+
+                // The two fader positions worth hitting exactly are unity and
+                // silence, and neither is easy to drag onto. A modifier click
+                // jumps straight to one: shift for unity, ctrl to silence. Both
+                // suppress the drag the click would otherwise begin.
+                let snap = if e.shift_key() {
+                    Some(gain::UNARY)
+                } else if e.ctrl_key() {
+                    Some(0)
+                } else {
+                    None
+                };
+
+                if let Some(value) = snap {
+                    e.prevent_default();
+                    return Some(Msg::SetInput(value));
+                }
+
+                let value = fader.value();
+                let min = fader.min();
+                let max = fader.max();
+
+                let (Ok(value), Ok(min), Ok(max)) = (
+                    str::parse::<f32>(&value),
+                    str::parse::<f32>(&min),
+                    str::parse::<f32>(&max),
+                ) else {
+                    return None;
+                };
+
+                let client_height = fader.client_height() as f32;
+                let offset_y = client_height - e.offset_y() as f32;
+                let at = client_height * (value - min) / (max - min);
+
+                if offset_y > at + LIMIT {
+                    e.prevent_default();
+                }
+
+                None
+            }),
+            unary: link.callback(|_: MouseEvent| Msg::SetInput(gain::UNARY)),
+            trim: link.callback(Msg::SetTrim),
+            balance: link.callback(Msg::SetBalance),
+            link: link.callback(|_: MouseEvent| Msg::ToggleLinked),
+            shown: link.callback(|_: MouseEvent| Msg::ToggleShown),
+            arm_remove: link.callback(|_: MouseEvent| Msg::ArmRemove(true)),
+            dismiss_remove: link.callback(|()| Msg::ArmRemove(false)),
+            confirm_remove: link.callback(|_: MouseEvent| Msg::ConfirmRemove),
+            config: link.callback(|_: MouseEvent| Msg::OpenConfig),
+            routes: link.callback(|_: MouseEvent| Msg::OpenRoutes),
+            sources: link.callback(|_: MouseEvent| Msg::ToggleSources),
+            plugins: link.callback(|_: MouseEvent| Msg::TogglePlugins(None)),
+            mute: link.callback(|_: MouseEvent| Msg::ToggleMute),
+            solo: link.callback(|_: MouseEvent| Msg::ToggleSolo),
+            analyze: link.callback(|_: MouseEvent| Msg::ToggleAnalyze),
+            meter: link.callback(|_: MouseEvent| Msg::ToggleMeter),
+            close_meter: link.callback(|()| Msg::OpenMeter(false)),
+            set_meter: link.callback(Msg::SetMeter),
+            drag_start: link.callback(|e: DragEvent| {
+                // A drag that carries nothing never starts in Firefox.
+                if let Some(transfer) = e.data_transfer() {
+                    transfer.set_effect_allowed("move");
+                    _ = transfer.set_data("text/plain", "strip");
+                }
+
+                Msg::DragStart
+            }),
+            drag_end: link.callback(|_: DragEvent| Msg::DragEnd),
+            drag_over: link.callback(|e: DragEvent| {
+                // Without this the browser refuses the drop outright.
+                e.prevent_default();
+
+                if let Some(data) = e.data_transfer() {
+                    data.set_drop_effect("move");
+                }
+
+                Msg::DragOver
+            }),
+            drop: link.callback(|e: DragEvent| {
+                e.prevent_default();
+                Msg::Drop
+            }),
+            chain_drag_end: link.callback(|_: DragEvent| Msg::ChainDragEnd),
+            add: link.callback(Msg::Add),
+            close_add: link.callback(|()| Msg::OpenAdd(None)),
+        }
+    }
 }
 
 impl Strip {
@@ -985,6 +1168,7 @@ impl Component for Strip {
             remove_anchor: NodeRef::default(),
             meter_open: false,
             meter_anchor: NodeRef::default(),
+            presses: Presses::new(link),
         }
     }
 
@@ -1047,20 +1231,43 @@ impl Component for Strip {
                 // it is redrawn here rather than when the change comes back.
                 true
             }
-            Msg::SetMute(mute) => {
-                let Some(look) = &self.look else {
-                    return false;
-                };
-
-                self.update_state(ctx, Fader { mute, ..look.fader });
+            // Resolved against the fader's own position, which is the one this
+            // component holds rather than the one the model last reported: the
+            // knob answers to the pointer first, and a wheel notch is a movement
+            // from where the hand left it.
+            Msg::NudgeInput(steps) => {
+                let value = self.gain.get().saturating_add_signed(steps).min(MAX);
+                ctx.link().send_message(Msg::SetInput(value));
                 false
             }
-            Msg::SetSolo(solo) => {
+            Msg::ToggleMute => {
                 let Some(look) = &self.look else {
                     return false;
                 };
 
-                self.update_state(ctx, Fader { solo, ..look.fader });
+                self.update_state(
+                    ctx,
+                    Fader {
+                        mute: !look.fader.mute,
+                        ..look.fader
+                    },
+                );
+
+                false
+            }
+            Msg::ToggleSolo => {
+                let Some(look) = &self.look else {
+                    return false;
+                };
+
+                self.update_state(
+                    ctx,
+                    Fader {
+                        solo: !look.fader.solo,
+                        ..look.fader
+                    },
+                );
+
                 false
             }
             Msg::SetTrim(knob) => {
@@ -1096,7 +1303,13 @@ impl Component for Strip {
 
                 false
             }
-            Msg::SetAnalyze(analyze) => {
+            Msg::ToggleAnalyze => {
+                let Some(look) = &self.look else {
+                    return false;
+                };
+
+                let analyze = !look.analyze;
+
                 match target {
                     StripTarget::Port(_, port_id) => self.global.set_port_analyze(port_id, analyze),
                     StripTarget::Send(bus_id, port) => {
@@ -1160,20 +1373,28 @@ impl Component for Strip {
                 self.windows.show(WindowKind::Mix(view));
                 false
             }
-            Msg::SetShown(shown) => {
-                self.view.set_shown(view_id, target.key(), shown);
+            Msg::ToggleShown => {
+                let Some(shown) = self.look.as_ref().and_then(|look| look.shown) else {
+                    return false;
+                };
+
+                self.view.set_shown(view_id, target.key(), !shown);
                 false
             }
             // A send's link makes or breaks the route at the natural fold:
             // made, that is what every unset route already means; broken, it is
             // the map that assigns nothing, which the route keeps rather than
             // falling back to routing everything again.
-            Msg::SetLinked(linked) if matches!(target, StripTarget::Send(..)) => {
+            Msg::ToggleLinked if matches!(target, StripTarget::Send(..)) => {
                 let StripTarget::Send(bus_id, port) = target else {
                     return false;
                 };
 
-                let channels = if linked {
+                let Some(linked) = self.look.as_ref().and_then(|look| look.linked) else {
+                    return false;
+                };
+
+                let channels = if !linked {
                     ChannelMap::AUTO
                 } else {
                     ChannelMap::NONE
@@ -1184,7 +1405,7 @@ impl Component for Strip {
             }
             // Every other link button is a DCA's, and the DCA it answers for is
             // the one whose assignments the section is showing.
-            Msg::SetLinked(linked) => {
+            Msg::ToggleLinked => {
                 let rides = match target {
                     StripTarget::Port(_, id) => DcaTarget::Port { id },
                     StripTarget::Bus(id) => DcaTarget::Bus { id },
@@ -1195,7 +1416,11 @@ impl Component for Strip {
                     return false;
                 };
 
-                self.global.assign_dca(dca_id, rides, linked);
+                let Some(linked) = self.look.as_ref().and_then(|look| look.linked) else {
+                    return false;
+                };
+
+                self.global.assign_dca(dca_id, rides, !linked);
                 false
             }
             Msg::TogglePlugins(focus) => {
@@ -1210,11 +1435,23 @@ impl Component for Strip {
 
                 false
             }
-            Msg::SetPluginEnabled(plugin_id, enabled) => {
-                if let Some(host) = target.host() {
-                    self.global.set_plugin_enabled(host, plugin_id, enabled);
-                }
+            Msg::TogglePluginEnabled(plugin_id) => {
+                let Some(host) = target.host() else {
+                    return false;
+                };
 
+                // Asked of the chain this strip last drew rather than of the
+                // press, which carried the effect and nothing else.
+                let Some(enabled) = self.look.as_ref().and_then(|look| {
+                    look.chain
+                        .iter()
+                        .find(|slot| slot.id == plugin_id)
+                        .map(|slot| slot.enabled)
+                }) else {
+                    return false;
+                };
+
+                self.global.set_plugin_enabled(host, plugin_id, !enabled);
                 false
             }
             Msg::ChainDragStart(plugin_id) => {
@@ -1340,6 +1577,10 @@ impl Component for Strip {
                 self.meter_open = open;
                 true
             }
+            Msg::ToggleMeter => {
+                self.meter_open = !self.meter_open;
+                true
+            }
         }
     }
 
@@ -1367,44 +1608,10 @@ impl Component for Strip {
         let target = ctx.props().target;
         let signal = target.signal();
 
-        let oninput = Callback::from({
-            let link = link.clone();
-
-            move |e: InputEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-
-                let Ok(value) = str::parse::<u32>(&input.value()) else {
-                    return;
-                };
-
-                e.prevent_default();
-                link.send_message(Msg::SetInput(value));
-            }
-        });
-
-        let onchange = Callback::from({
-            let link = link.clone();
-
-            move |e: Event| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-
-                let Ok(value) = str::parse::<u32>(&input.value()) else {
-                    return;
-                };
-
-                e.prevent_default();
-                link.send_message(Msg::SetInput(value));
-            }
-        });
-
-        let onwheel = {
-            let value = self.gain.get();
-
-            link.batch_callback(move |e: WheelEvent| {
-                let steps = NOTCH.steps(&e)?;
-                Some(Msg::SetInput(value.saturating_add_signed(steps).min(MAX)))
-            })
-        };
+        // Every press that is the same press whatever this strip is showing was
+        // made when the strip was; see [`Presses`]. What is left in here is the
+        // presses that name something in a run.
+        let presses = &self.presses;
 
         // Whether this view draws the strip at all, and whether the strip is
         // wired to whatever the mixer is showing the sends of. Both are about
@@ -1422,7 +1629,7 @@ impl Component for Strip {
             )
             .icon(if linked { "link" } else { "plus" })
             .pressed(linked)
-            .onclick(link.callback(move |_: MouseEvent| Msg::SetLinked(!linked)))
+            .onclick(presses.link.clone())
         });
 
         let visibility = look.shown.map(|shown| {
@@ -1437,7 +1644,7 @@ impl Component for Strip {
             )
             .icon(if shown { "eye" } else { "eye-slash" })
             .pressed(shown)
-            .onclick(link.callback(move |_: MouseEvent| Msg::SetShown(!shown)));
+            .onclick(presses.shown.clone());
 
             // The eye of a hidden strip carries the warning colour itself rather
             // than the block being tinted: the strip beside it is already faded,
@@ -1462,7 +1669,7 @@ impl Component for Strip {
             .icon("trash")
             .active(self.confirm_remove)
             .anchor(self.remove_anchor.clone())
-            .onclick(link.callback(|_: MouseEvent| Msg::ArmRemove(true)))
+            .onclick(presses.arm_remove.clone())
         });
 
         // What the strip *is* and where it is *wired*, as a pair. Both open a
@@ -1478,12 +1685,12 @@ impl Component for Strip {
         // itself.
         let config = Block::new("config", "config", self.l10n.text("strip-config"))
             .icon("adjustments-vertical")
-            .onclick(link.callback(|_: MouseEvent| Msg::OpenConfig));
+            .onclick(presses.config.clone());
 
         let routes = target.routes().map(|window| {
             Block::new("routes", "routes", self.l10n.text("strip-routes"))
                 .icon(window.icon())
-                .onclick(link.callback(|_: MouseEvent| Msg::OpenRoutes))
+                .onclick(presses.routes.clone())
         });
 
         // What feeds this strip, opened as a mixer of its own. A bus has the
@@ -1498,7 +1705,7 @@ impl Component for Strip {
 
             Block::new("sources", "sources", title)
                 .icon("view-columns")
-                .onclick(link.callback(|_: MouseEvent| Msg::ToggleSources))
+                .onclick(presses.sources.clone())
         });
 
         // A fader with no chain host has no inserts to open: a bus route is a
@@ -1518,38 +1725,33 @@ impl Component for Strip {
                 </>
             })
             .pressed(look.plugins_open)
-            .onclick(link.callback(|_: MouseEvent| Msg::TogglePlugins(None)))
+            .onclick(presses.plugins.clone())
         });
 
         // Mute and solo are one decision each and are read as a pair, so they
         // sit as a pair, initialled.
-        let mute = look.fader.mute;
-        let solo = look.fader.solo;
-
         let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
             .body(html! { { self.l10n.text("strip-mute-label") } })
-            .pressed(mute)
-            .onclick(link.callback(move |_: MouseEvent| Msg::SetMute(!mute)));
+            .pressed(look.fader.mute)
+            .onclick(presses.mute.clone());
 
         let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
             .body(html! { { self.l10n.text("strip-solo-label") } })
-            .pressed(solo)
-            .onclick(link.callback(move |_: MouseEvent| Msg::SetSolo(!solo)));
+            .pressed(look.fader.solo)
+            .onclick(presses.solo.clone());
 
         // The analyzer reads what the meter beside the fader reads, so its
         // toggle sits under them rather than up among the controls that shape
         // the signal on the way in. A strip nothing passes through keeps it,
         // unpressable, because the meter beside it is kept for the same reason.
-        let analyze = look.analyze;
-
         let analyze = {
             let block = Block::new("analyze", "analyze", self.l10n.text("strip-analyze"))
                 .icon("chart-bar")
-                .pressed(analyze && signal)
+                .pressed(look.analyze && signal)
                 .unavailable(!signal);
 
             if signal {
-                block.onclick(link.callback(move |_: MouseEvent| Msg::SetAnalyze(!analyze)))
+                block.onclick(presses.analyze.clone())
             } else {
                 block
             }
@@ -1577,10 +1779,7 @@ impl Component for Strip {
             .body(tap_glyph(meter))
             .active(self.meter_open)
             .anchor(self.meter_anchor.clone())
-            .onclick(link.callback({
-                let open = self.meter_open;
-                move |_: MouseEvent| Msg::OpenMeter(!open)
-            }))
+            .onclick(presses.meter.clone())
         });
 
         // What a strip's signal runs through, in the order it runs through it.
@@ -1599,9 +1798,14 @@ impl Component for Strip {
 
                 // The power button is the whole of what a click on it means, so
                 // it does not also select the effect it belongs to.
+                //
+                // It carries the effect and not the state to set it to, like
+                // every other toggle here: what the state *is* belongs to the
+                // model, and a press that carried it would be rebuilt every
+                // time the chain moved.
                 let onpower = link.callback(move |e: MouseEvent| {
                     e.stop_propagation();
-                    Msg::SetPluginEnabled(id, !enabled)
+                    Msg::TogglePluginEnabled(id)
                 });
 
                 let onopen = link.callback(move |_: MouseEvent| Msg::TogglePlugins(Some(id)));
@@ -1637,7 +1841,7 @@ impl Component for Strip {
                     Msg::ChainDragStart(id)
                 });
 
-                let ondragend = link.callback(|_: DragEvent| Msg::ChainDragEnd);
+                let ondragend = presses.chain_drag_end.clone();
 
                 html! {
                     <chain-slot
@@ -1788,8 +1992,8 @@ impl Component for Strip {
                         anchor={self.add_anchor.clone()}
                         l10n={self.l10n.clone()}
                         {insertion}
-                        on_close={link.callback(|()| Msg::OpenAdd(None))}
-                        on_pick={link.callback(Msg::Add)}
+                        on_close={presses.close_add.clone()}
+                        on_pick={presses.add.clone()}
                     />
                 }
             });
@@ -1824,53 +2028,7 @@ impl Component for Strip {
             Some(Reorder::Idle) | None => None,
         });
 
-        let onmousedown = Callback::from({
-            let link = link.clone();
-
-            move |e: MouseEvent| {
-                const LIMIT: f32 = 30.0;
-
-                let fader: HtmlInputElement = e.target_unchecked_into();
-
-                // The two fader positions worth hitting exactly are unity and
-                // silence, and neither is easy to drag onto. A modifier click
-                // jumps straight to one: shift for unity, ctrl to silence. Both
-                // suppress the drag the click would otherwise begin.
-                let snap = if e.shift_key() {
-                    Some(gain::UNARY)
-                } else if e.ctrl_key() {
-                    Some(0)
-                } else {
-                    None
-                };
-
-                if let Some(value) = snap {
-                    e.prevent_default();
-                    link.send_message(Msg::SetInput(value));
-                    return;
-                }
-
-                let value = fader.value();
-                let min = fader.min();
-                let max = fader.max();
-
-                let (Ok(value), Ok(min), Ok(max)) = (
-                    str::parse::<f32>(&value),
-                    str::parse::<f32>(&min),
-                    str::parse::<f32>(&max),
-                ) else {
-                    return;
-                };
-
-                let client_height = fader.client_height() as f32;
-                let offset_y = client_height - e.offset_y() as f32;
-                let at = client_height * (value - min) / (max - min);
-
-                if offset_y > at + LIMIT {
-                    e.prevent_default();
-                }
-            }
-        });
+        let onmousedown = presses.fader_down.clone();
 
         // One name per strip, and it is the name of the thing being worked: the
         // port for an input or an output, the bus for a bus strip. A route
@@ -1900,25 +2058,14 @@ impl Component for Strip {
                 title.push_str(&self.l10n.text("strip-name-drag"));
             }
 
-            let ondragstart = {
-                let link = link.clone();
-                let name = name.clone();
-
-                Callback::from(move |e: DragEvent| {
-                    // A drag that carries nothing never starts in Firefox, so
-                    // the strip puts its name on the transfer. The drop is
-                    // resolved from what the surface knows rather than read back
-                    // off this, which is only here to make the drag legal.
-                    if let Some(data) = e.data_transfer() {
-                        data.set_effect_allowed("move");
-                        _ = data.set_data("text/plain", &name);
-                    }
-
-                    link.send_message(Msg::DragStart);
-                })
-            };
-
-            let ondragend = link.callback(|_: DragEvent| Msg::DragEnd);
+            // The transfer carries a word rather than this strip's name: a drag
+            // that carries nothing never starts in Firefox, and that is the
+            // whole of what it is for. What is being dragged is resolved from
+            // what the surface knows (`MixView::drag`), so nothing reads it
+            // back, and a payload that named the strip would be one more thing
+            // rebuilt every time a strip is renamed. See [`Presses`].
+            let ondragstart = presses.drag_start.clone();
+            let ondragend = presses.drag_end.clone();
 
             html! {
                 // The whole strip rather than a channel of it: this names what
@@ -1953,25 +2100,7 @@ impl Component for Strip {
         // That is every strip rather than only the rail it came from, which is
         // the whole point of the effect being able to leave its own strip.
         let (ondragover, ondrop) = match look.reorder.filter(|_| !self.carry.is_carrying()) {
-            Some(_) => {
-                let ondragover = link.callback(|e: DragEvent| {
-                    // Without this the browser refuses the drop outright.
-                    e.prevent_default();
-
-                    if let Some(data) = e.data_transfer() {
-                        data.set_drop_effect("move");
-                    }
-
-                    Msg::DragOver
-                });
-
-                let ondrop = link.callback(|e: DragEvent| {
-                    e.prevent_default();
-                    Msg::Drop
-                });
-
-                (Some(ondragover), Some(ondrop))
-            }
+            Some(_) => (Some(presses.drag_over.clone()), Some(presses.drop.clone())),
             None => (None, None),
         };
 
@@ -1981,7 +2110,7 @@ impl Component for Strip {
         // there. The first click of the pair has moved the fader by then, so
         // what the second one undoes is its own overshoot as much as the
         // original position.
-        let unary_gain = link.callback(|_: MouseEvent| Msg::SetInput(gain::UNARY));
+        let unary_gain = presses.unary.clone();
         let gain_display = format!(
             "{} dB",
             gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS))
@@ -2004,7 +2133,7 @@ impl Component for Strip {
                     // wheel steps whole dB, and two tenths on the fine pass.
                     step={10}
                     disabled={ctx.props().disabled}
-                    onchange={link.callback(Msg::SetTrim)} />
+                    onchange={presses.trim.clone()} />
             }
         });
 
@@ -2018,7 +2147,7 @@ impl Component for Strip {
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
                     disabled={ctx.props().disabled}
-                    onchange={link.callback(Msg::SetBalance)} />
+                    onchange={presses.balance.clone()} />
             }
         });
 
@@ -2065,7 +2194,9 @@ impl Component for Strip {
                 // A layout wider than a pair has no side to name, so the button
                 // says which number it is instead.
                 let name = if channels > 2 {
-                    l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)]))
+                    AttrValue::from(
+                        l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)])),
+                    )
                 } else {
                     name
                 };
@@ -2076,7 +2207,7 @@ impl Component for Strip {
                     } else {
                         "strip-polarity-invert"
                     },
-                    &args([("channel", name.as_str())]),
+                    &args([("channel", &*name)]),
                 );
 
                 Block::new("polarity", "polarity", title)
@@ -2098,7 +2229,7 @@ impl Component for Strip {
                     icon="trash"
                     prompt={self.l10n.text("strip-remove-prompt")}
                     anchor={self.remove_anchor.clone()}
-                    on_close={link.callback(|()| Msg::ArmRemove(false))}
+                    on_close={presses.dismiss_remove.clone()}
                 >
                     <p class="form-hint">
                         {self.l10n.msg(
@@ -2109,7 +2240,7 @@ impl Component for Strip {
                     <button
                         class="btn btn-danger"
                         data-test="strip-remove-confirm"
-                        onclick={link.callback(|_: MouseEvent| Msg::ConfirmRemove)}
+                        onclick={presses.confirm_remove.clone()}
                     >
                         <span class="icon trash" />
                         <span>{self.l10n.text("strip-remove")}</span>
@@ -2122,7 +2253,7 @@ impl Component for Strip {
         // toggles the edit window uses rather than a second set that could come
         // to disagree with them about which point is which.
         let meter_menu = look.meter.filter(|_| self.meter_open).map(|meter| {
-            let on_change = link.callback(Msg::SetMeter);
+            let on_change = presses.set_meter.clone();
 
             html! {
                 <ContextMenu
@@ -2146,7 +2277,7 @@ impl Component for Strip {
                         "config-meter-hint"
                     })}
                     anchor={self.meter_anchor.clone()}
-                    on_close={link.callback(|()| Msg::OpenMeter(false))}
+                    on_close={presses.close_meter.clone()}
                 >
                     if look.meter_effects {
                         {insertion_toggle(meter, on_change)}
@@ -2197,9 +2328,9 @@ impl Component for Strip {
                         max={MAX_STRING}
                         disabled={ctx.props().disabled}
                         ondblclick={unary_gain}
-                        {onwheel}
-                        {oninput}
-                        {onchange}
+                        onwheel={presses.wheel.clone()}
+                        oninput={presses.input.clone()}
+                        onchange={presses.change.clone()}
                         {onmousedown} />
 
                     if look.channels > 1 {

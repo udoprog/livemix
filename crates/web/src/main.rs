@@ -1928,25 +1928,27 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
                 (
                     Band::Over.text(),
-                    l10n.msg(
+                    AttrValue::from(l10n.msg(
                         "status-dsp-over",
                         &args([("percent", load.percent()), ("budget", load.budget())]),
-                    ),
+                    )),
                 )
             }
             (_, 1..) => (
                 "text-danger",
-                l10n.msg("status-dsp-glitches", &args([("count", total.to_string())])),
+                AttrValue::from(
+                    l10n.msg("status-dsp-glitches", &args([("count", total.to_string())])),
+                ),
             ),
             (Some(Band::Tight), _) => {
                 let load = load.expect("a band implies a load");
 
                 (
                     Band::Tight.text(),
-                    l10n.msg(
+                    AttrValue::from(l10n.msg(
                         "status-dsp-tight",
                         &args([("percent", load.percent()), ("budget", load.budget())]),
-                    ),
+                    )),
                 )
             }
             _ => ("text-success", l10n.text("status-dsp-open")),

@@ -739,10 +739,10 @@ impl Component for Dsp {
                 // reported a fault without naming it. This is the one state
                 // worth spending a sentence on what to do about.
                 let state = matches!(band, Band::Over).then(|| {
-                    l10n.msg(
+                    AttrValue::from(l10n.msg(
                         "dsp-headroom-over",
                         &args([("percent", load.percent()), ("budget", load.budget())]),
-                    )
+                    ))
                 });
 
                 (Some(band), Some(load.worst_share()), state)
@@ -762,20 +762,20 @@ impl Component for Dsp {
         let headroom = match worst {
             Some(worst) => {
                 let left = ((1.0 - worst) * 100.0).max(0.0).floor();
-                l10n.msg("dsp-percent", &args([("percent", format!("{left:.0}"))]))
+                AttrValue::from(l10n.msg("dsp-percent", &args([("percent", format!("{left:.0}"))])))
             }
             None => l10n.text("dsp-unknown"),
         };
 
         let budget = match (load, clock.quantum, clock.rate) {
-            (Some(load), Some(quantum), Some(rate)) => l10n.msg(
+            (Some(load), Some(quantum), Some(rate)) => AttrValue::from(l10n.msg(
                 "dsp-budget-value",
                 &args([
                     ("time", load.budget()),
                     ("frames", quantum.to_string()),
                     ("rate", rate.to_string()),
                 ]),
-            ),
+            )),
             _ => l10n.text("dsp-unknown"),
         };
 
@@ -900,7 +900,7 @@ impl Dsp {
     /// same kind of answer (a run of windows with two ends), and saying them
     /// two different ways would make the panel look like it had changed subject
     /// when all that happened was that the pointer moved.
-    fn region(&self, frame: Option<&Frame>) -> String {
+    fn region(&self, frame: Option<&Frame>) -> AttrValue {
         let l10n = &self.l10n;
 
         let Some(frame) = frame else {
@@ -912,7 +912,7 @@ impl Dsp {
         // The newest end of the newest column is *now*, and "0s ago" is a
         // reading somebody has to stop and work out.
         let to = if frame.focused.end >= frame.live {
-            l10n.text("dsp-span-now")
+            l10n.text("dsp-span-now").to_string()
         } else {
             l10n.msg(
                 "dsp-span-ago",
@@ -920,7 +920,7 @@ impl Dsp {
             )
         };
 
-        l10n.msg("dsp-span", &args([("from", from), ("to", to)]))
+        AttrValue::from(l10n.msg("dsp-span", &args([("from", from), ("to", to)])))
     }
 
     /// The view a band dragged across the plot names, resolved against `was`.

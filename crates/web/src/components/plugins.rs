@@ -1384,14 +1384,14 @@ impl Plugins {
         // the wiring to be re-done against a port that may well come back.
         let (label, style) = match (current.is_keyed(), chosen) {
             (false, _) => (self.l10n.text("fx-sidechain-none"), Style::default()),
-            (true, Some(port)) => (port.name.clone(), port.style),
+            (true, Some(port)) => (AttrValue::from(port.name.clone()), port.style),
             (true, None) => (self.l10n.text("fx-sidechain-missing"), Style::default()),
         };
 
         // Changing the source keeps the point it is tapped at, and vice versa:
         // they are two halves of one link, and re-picking a port is not a
         // statement about where on it the key is taken.
-        let option = |port_id: PortId, name: String, style: Style, active: bool| {
+        let option = |port_id: PortId, name: AttrValue, style: Style, active: bool| {
             // Marked rather than merely uncoloured: "its own input" is the
             // absence of a source, so it stays an ordinary button even if a
             // default colour ever appears behind it.
@@ -1430,7 +1430,14 @@ impl Plugins {
 
         let offered = sources
             .iter()
-            .map(|p| option(p.id, p.name.clone(), p.style, p.id == current.port))
+            .map(|p| {
+                option(
+                    p.id,
+                    AttrValue::from(p.name.clone()),
+                    p.style,
+                    p.id == current.port,
+                )
+            })
             .collect::<Vec<_>>();
 
         // Where on the source the key is taken. Only once there is a source: an

@@ -2636,6 +2636,28 @@ impl Style {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PortStyle(Style);
 
+/// Written out rather than only converted, because a caller with something else
+/// to say in the same `style` attribute (which column a matrix cell stands in,
+/// how far it spans) has to be able to put the two together.
+impl fmt::Display for PortStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Style { color, text_color } = self.0;
+
+        // A colour that was never chosen is left unsaid rather than stated as a
+        // neutral one, so what an unstyled band looks like is the stylesheet's
+        // `var()` fallback to decide.
+        if color != Color::EMPTY {
+            write!(f, "--port-color: {color};")?;
+        }
+
+        if text_color != Color::EMPTY {
+            write!(f, " --port-text-color: {text_color};")?;
+        }
+
+        Ok(())
+    }
+}
+
 #[cfg(feature = "yew")]
 impl IntoPropValue<Option<IString>> for PortStyle {
     #[inline]
@@ -2646,25 +2668,9 @@ impl IntoPropValue<Option<IString>> for PortStyle {
 
 #[cfg(feature = "yew")]
 impl IntoPropValue<IString> for PortStyle {
+    #[inline]
     fn into_prop_value(self) -> IString {
-        use core::fmt::Write;
-
-        let Style { color, text_color } = self.0;
-
-        let mut s = String::with_capacity(64);
-
-        // A colour that was never chosen is left unsaid rather than stated as a
-        // neutral one, so what an unstyled band looks like is the stylesheet's
-        // `var()` fallback to decide.
-        if color != Color::EMPTY {
-            _ = write!(s, "--port-color: {color};");
-        }
-
-        if text_color != Color::EMPTY {
-            _ = write!(s, " --port-text-color: {text_color};");
-        }
-
-        s.into()
+        self.to_string().into()
     }
 }
 

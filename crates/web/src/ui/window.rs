@@ -786,28 +786,32 @@ impl WindowKind {
     /// exactly what has to be stable across renders: two routing windows on
     /// different parts of the graph are different windows and must not be
     /// reconciled against each other.
-    fn key(self) -> String {
+    fn key(self) -> AttrValue {
         match self {
-            WindowKind::Mix(view) => format!("mix:{view}"),
-            WindowKind::Rta => "rta".to_owned(),
-            WindowKind::Sidechains => "sidechains".to_owned(),
-            WindowKind::Settings => "settings".to_owned(),
-            WindowKind::Config => "config".to_owned(),
-            WindowKind::Session => "session".to_owned(),
-            WindowKind::Rules(RulesFilter::All) => "rules".to_owned(),
-            WindowKind::Rules(RulesFilter::Port(port)) => format!("rules:port:{port}"),
-            WindowKind::Rules(RulesFilter::Link(link)) => format!("rules:link:{link}"),
-            WindowKind::Inspector => "inspector".to_owned(),
-            WindowKind::Dsp => "dsp".to_owned(),
-            WindowKind::Graph(graph) => format!(
+            WindowKind::Mix(view) => AttrValue::from(format!("mix:{view}")),
+            WindowKind::Rta => AttrValue::Static("rta"),
+            WindowKind::Sidechains => AttrValue::Static("sidechains"),
+            WindowKind::Settings => AttrValue::Static("settings"),
+            WindowKind::Config => AttrValue::Static("config"),
+            WindowKind::Session => AttrValue::Static("session"),
+            WindowKind::Rules(RulesFilter::All) => AttrValue::Static("rules"),
+            WindowKind::Rules(RulesFilter::Port(port)) => {
+                AttrValue::from(format!("rules:port:{port}"))
+            }
+            WindowKind::Rules(RulesFilter::Link(link)) => {
+                AttrValue::from(format!("rules:link:{link}"))
+            }
+            WindowKind::Inspector => AttrValue::Static("inspector"),
+            WindowKind::Dsp => AttrValue::Static("dsp"),
+            WindowKind::Graph(graph) => AttrValue::from(format!(
                 "graph:{}:{}",
                 match graph.direction {
                     Direction::Input => "in",
                     Direction::Output => "out",
                 },
                 graph.port,
-            ),
-            WindowKind::Routing(filter) => format!(
+            )),
+            WindowKind::Routing(filter) => AttrValue::from(format!(
                 "routing:{}:{}:{}",
                 filter.from,
                 filter.to,
@@ -815,14 +819,18 @@ impl WindowKind {
                     Some(bus) => bus.to_string(),
                     None => String::new(),
                 },
-            ),
-            WindowKind::Plugins(ChainHost::Port { id }) => format!("plugins:port:{id}"),
-            WindowKind::Plugins(ChainHost::Bus { id }) => format!("plugins:bus:{id}"),
+            )),
+            WindowKind::Plugins(ChainHost::Port { id }) => {
+                AttrValue::from(format!("plugins:port:{id}"))
+            }
+            WindowKind::Plugins(ChainHost::Bus { id }) => {
+                AttrValue::from(format!("plugins:bus:{id}"))
+            }
             WindowKind::Plugin(ChainHost::Port { id }, plugin) => {
-                format!("plugin:port:{id}:{plugin}")
+                AttrValue::from(format!("plugin:port:{id}:{plugin}"))
             }
             WindowKind::Plugin(ChainHost::Bus { id }, plugin) => {
-                format!("plugin:bus:{id}:{plugin}")
+                AttrValue::from(format!("plugin:bus:{id}:{plugin}"))
             }
         }
     }
@@ -957,7 +965,7 @@ impl WindowKind {
     /// A routing window is titled after what it is filtered to, because that is
     /// what tells two of them apart: this is the one thing the address bar used
     /// to say and now nothing else does.
-    fn title(self, global: &Global, l10n: &L10n) -> String {
+    fn title(self, global: &Global, l10n: &L10n) -> AttrValue {
         match self {
             WindowKind::Mix(_) => l10n.text("window-mix"),
             WindowKind::Rta => l10n.text("window-rta"),
@@ -993,7 +1001,7 @@ impl WindowKind {
                 let ports = global.ports().borrow();
                 let name = ports.get(&port).map(|p| p.name.as_str()).unwrap_or("?");
 
-                l10n.msg(key, &args([("name", name)]))
+                AttrValue::from(l10n.msg(key, &args([("name", name)])))
             }
             // Named after the port when it is showing one, the same way a
             // routing window is: that is what tells two of them apart.
@@ -1013,17 +1021,19 @@ impl WindowKind {
                     .map(|p| p.name.as_str())
                     .unwrap_or("?");
 
-                l10n.msg(
+                AttrValue::from(l10n.msg(
                     "window-graph-port",
-                    &args([("side", l10n.text(side).as_str()), ("name", name)]),
-                )
+                    &args([("side", &*l10n.text(side)), ("name", name)]),
+                ))
             }
             WindowKind::Routing(filter) => {
                 if let Some(bus_id) = filter.bus {
                     let buses = global.buses().borrow();
                     let name = buses.get(&bus_id).map(|b| b.name.as_str()).unwrap_or("?");
 
-                    return l10n.msg("window-routing-bus", &args([("name", name)]));
+                    return AttrValue::from(
+                        l10n.msg("window-routing-bus", &args([("name", name)])),
+                    );
                 }
 
                 let port = [
@@ -1040,26 +1050,26 @@ impl WindowKind {
                 let ports = global.ports().borrow();
                 let name = ports.get(&port_id).map(|p| p.name.as_str()).unwrap_or("?");
 
-                l10n.msg(
+                AttrValue::from(l10n.msg(
                     "window-routing-port",
                     &args([("direction", direction.port_name()), ("name", name)]),
-                )
+                ))
             }
             WindowKind::Plugins(ChainHost::Port { id }) => {
                 let ports = global.ports().borrow();
                 let direction = ports.get(&id).map(|p| p.direction.long()).unwrap_or("?");
                 let name = ports.get(&id).map(|p| p.name.as_str()).unwrap_or("?");
 
-                l10n.msg(
+                AttrValue::from(l10n.msg(
                     "window-fx-port",
                     &args([("direction", direction), ("name", name)]),
-                )
+                ))
             }
             WindowKind::Plugins(ChainHost::Bus { id }) => {
                 let buses = global.buses().borrow();
                 let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
 
-                l10n.msg("window-fx-bus", &args([("name", name)]))
+                AttrValue::from(l10n.msg("window-fx-bus", &args([("name", name)])))
             }
             // Titled after the effect *and* the strip it runs on, because that
             // is what tells two of these apart, and the pair is what a press on
@@ -1082,10 +1092,10 @@ impl WindowKind {
                     }
                 };
 
-                l10n.msg(
+                AttrValue::from(l10n.msg(
                     "window-fx-plugin",
                     &args([("kind", plugin.kind.label().to_owned()), ("name", name)]),
-                )
+                ))
             }
         }
     }
@@ -2760,6 +2770,13 @@ pub(crate) struct WindowManager {
     /// of the graph, and each has its own answer.
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
     window_expanded: RefCell<HashMap<api::WindowId, Callback<Option<GlobalId>>>>,
+    /// The name each window is drawn under, made once per window.
+    ///
+    /// [`WindowKind::key`] spells out what a window is showing, filter and all,
+    /// and every window in the workspace was doing that again on every render of
+    /// the workspace: what it answers moves only when the window is retargeted,
+    /// which is when this is asked afresh.
+    window_keys: RefCell<HashMap<WindowKind, AttrValue>>,
     on_rta_attack: Callback<Attack>,
     on_rta_release: Callback<Release>,
     on_dsp_view: Callback<DspView>,
@@ -2985,6 +3002,16 @@ impl WindowManager {
     /// since the strip is the box's and outlives which of them is showing.
     fn group_ref(&self, refs: &RefCell<HashMap<Group, NodeRef>>, group: Group) -> NodeRef {
         refs.borrow_mut().entry(group).or_default().clone()
+    }
+
+    /// What a window is drawn under, made once per window. See
+    /// [`WindowManager::window_keys`].
+    fn window_key(&self, kind: WindowKind) -> AttrValue {
+        self.window_keys
+            .borrow_mut()
+            .entry(kind)
+            .or_insert_with(|| kind.key())
+            .clone()
     }
 
     /// One host's plugin editor's selection callback, made once. Memoised the
@@ -4316,7 +4343,7 @@ impl WindowManager {
             // thing.
             <div
                 key={id.get() as u128}
-                data-window={kind.key()}
+                data-window={self.window_key(kind)}
                 {class}
                 style={style}
                 ref={self.window_ref(id)}
@@ -4445,7 +4472,7 @@ impl WindowManager {
     /// what it is *aimed at*, which is not part of its identity the way a
     /// routing window's filter is, so the answer lives here, where the aim is,
     /// rather than being reached for from inside the id.
-    fn window_title(&self, id: WindowKind) -> String {
+    fn window_title(&self, id: WindowKind) -> AttrValue {
         // A mixer is titled after the view it is showing, which is what tells
         // two of them apart on a row of tabs. The name is the view's rather than
         // the window's: renaming a tab is a change to the arrangement it holds.
@@ -4469,9 +4496,10 @@ impl WindowManager {
                 };
 
                 if let Some(name) = name {
-                    return self
-                        .l10n
-                        .msg("window-mix-sends", &args([("name", name.as_str())]));
+                    return AttrValue::from(
+                        self.l10n
+                            .msg("window-mix-sends", &args([("name", name.as_str())])),
+                    );
                 }
             }
 
@@ -4486,9 +4514,10 @@ impl WindowManager {
                 return self.l10n.text("window-session");
             };
 
-            return self
-                .l10n
-                .msg("window-session-target", &args([("name", name.as_str())]));
+            return AttrValue::from(
+                self.l10n
+                    .msg("window-session-target", &args([("name", name.as_str())])),
+            );
         }
 
         let WindowKind::Config = id else {
@@ -4502,8 +4531,10 @@ impl WindowManager {
             return self.l10n.text("window-config");
         };
 
-        self.l10n
-            .msg("window-config-target", &args([("name", name.as_str())]))
+        AttrValue::from(
+            self.l10n
+                .msg("window-config-target", &args([("name", name.as_str())])),
+        )
     }
 
     /// What the strip the edit window is aimed at is called.
@@ -4527,7 +4558,7 @@ impl WindowManager {
     /// What a session is called, or the placeholder the picker gives an unnamed
     /// one: a session with no name is the common case right after making one,
     /// and a titlebar reading `Session · ` says less than nothing.
-    fn session_name(&self, session_id: SessionId) -> Option<String> {
+    fn session_name(&self, session_id: SessionId) -> Option<AttrValue> {
         let sessions = self.global.sessions().borrow();
         let session = sessions.get(&session_id)?;
 
@@ -4535,7 +4566,7 @@ impl WindowManager {
             return Some(self.l10n.text("session-unnamed"));
         }
 
-        Some(session.name.clone())
+        Some(AttrValue::from(session.name.clone()))
     }
 
     /// What the edit window's own buttons act on: the routes of whatever it is
@@ -4544,7 +4575,7 @@ impl WindowManager {
     /// `None` for a route through a bus, which is neither a port nor a bus: it
     /// has no routes of its own to show and nothing to delete, being the pairing
     /// of two things that do.
-    fn config_actions(&self, target: ConfigTarget) -> Option<(RoutingFilter, String)> {
+    fn config_actions(&self, target: ConfigTarget) -> Option<(RoutingFilter, AttrValue)> {
         match target {
             ConfigTarget::Port(port_id) => {
                 let ports = self.global.ports().borrow();
@@ -4998,6 +5029,7 @@ impl Component for WindowManager {
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
             window_expanded: RefCell::new(HashMap::new()),
+            window_keys: RefCell::new(HashMap::new()),
             on_rta_attack: link.callback(Msg::SetRtaAttack),
             on_rta_release: link.callback(Msg::SetRtaRelease),
             on_dsp_view: link.callback(Msg::SetDspView),

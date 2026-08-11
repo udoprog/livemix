@@ -23,6 +23,9 @@
 //! at. One aim covers both, because they are two facts about one plugin and a
 //! window that made you select it twice would be asking the same question twice.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use api::{ChainHost, ChannelMap, Direction, Insertion, PluginId, PluginKind, PortId, Sidechain};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -95,6 +98,23 @@ pub(crate) struct Sidechains {
     _l10n_handle: ContextHandle<L10n>,
     /// Which plugin is being looked at beneath the grids.
     selected: Option<(ChainHost, PluginId)>,
+    /// The press each cell of the two grids carries, made once per cell.
+    ///
+    /// These presses already named their two ends and nothing else, so they were
+    /// the same press on every render and were being built again each time
+    /// regardless: strips down the side times detectors across the top, twice.
+    /// The same memo the routing matrix and the patchbay keep.
+    presses: RefCell<HashMap<Cell, Callback<()>>>,
+}
+
+/// One tick of one of the two grids: the plugin it belongs to, and the strip or
+/// port at the other end of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Cell {
+    /// A strip feeding a detector.
+    Key(ChainHost, PluginId, PortId),
+    /// One of a plugin's outputs delivered to an output port.
+    Tap(ChainHost, PluginId, u8, PortId),
 }
 
 impl Component for Sidechains {
@@ -125,6 +145,7 @@ impl Component for Sidechains {
             l10n,
             _l10n_handle,
             selected: ctx.props().focus,
+            presses: RefCell::new(HashMap::new()),
         }
     }
 
@@ -225,6 +246,23 @@ impl Component for Sidechains {
 }
 
 impl Sidechains {
+    /// The press one cell carries, made the first time that cell is drawn and
+    /// handed out unchanged after that. See [`Sidechains::presses`].
+    fn press(&self, ctx: &Context<Self>, cell: Cell) -> Callback<()> {
+        self.presses
+            .borrow_mut()
+            .entry(cell)
+            .or_insert_with(|| {
+                ctx.link().callback(move |()| match cell {
+                    Cell::Key(host, plugin, port) => Msg::ToggleKey(host, plugin, port),
+                    Cell::Tap(host, plugin, output, port) => {
+                        Msg::ToggleTap(host, plugin, output, port)
+                    }
+                })
+            })
+            .clone()
+    }
+
     /// Look at one plugin, and say so, so that the layout remembers which one.
     ///
     /// Said on every change rather than only on a press: ticking a cell selects
@@ -437,9 +475,7 @@ impl Sidechains {
                 // server answers such a request by breaking it.
                 let own = matches!(host, ChainHost::Port { id } if id == from_id);
 
-                let onclick = ctx
-                    .link()
-                    .callback(move |()| Msg::ToggleKey(host, plugin, from_id));
+                let onclick = self.press(ctx, Cell::Key(host, plugin, from_id));
 
                 html! {
                     <section
@@ -569,9 +605,7 @@ impl Sidechains {
                         // after everything has already been mixed into it.
                         let own = matches!(host, ChainHost::Port { id } if id == to_id);
 
-                        let onclick = ctx
-                            .link()
-                            .callback(move |()| Msg::ToggleTap(host, plugin, output, to_id));
+                        let onclick = self.press(ctx, Cell::Tap(host, plugin, output, to_id));
 
                         html! {
                             <section
@@ -683,7 +717,7 @@ impl Sidechains {
         let source = ports.get(&d.sidechain.port);
 
         let source_name = source
-            .map(|p| p.name.clone())
+            .map(|p| AttrValue::from(p.name.clone()))
             .unwrap_or_else(|| self.l10n.text("fx-sidechain-missing"));
 
         let taps = Insertion::ALL.iter().copied().map(|insertion| {

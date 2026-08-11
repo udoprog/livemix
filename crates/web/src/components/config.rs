@@ -654,7 +654,7 @@ impl Config {
     /// settings window answer to. A field with no default worth naming (the
     /// name, the channel, the colours, the layout) is built inline instead and
     /// simply does not respond, which is honest: there is nothing to go back to.
-    fn setting(&self, label: &str, hint: String, control: Html, reset: Callback<()>) -> Html {
+    fn setting(&self, label: &str, hint: AttrValue, control: Html, reset: Callback<()>) -> Html {
         let ondblclick = reset.reform(|event: MouseEvent| event.prevent_default());
 
         html! {

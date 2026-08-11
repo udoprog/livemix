@@ -81,6 +81,38 @@
     grid-column-start: 1;
 }
 
+// **Which is a rule about the first cell of a row, and a row whose first cell is
+// a head spanning several rows has none of its own.** The channels under such a
+// head begin at the *second* column, and there is nothing in the flow that says
+// where a short row ended: a grid as wide as its widest row (the two sides of a
+// bus are drawn in one, so it is as wide as the wider of them) has room left
+// over on every other row, and auto-placement fills that room rather than
+// wrapping. The channel then lands in the middle of the ticks, and its own row
+// of ticks follows it there.
+//
+// So a matrix that names a *run* and then a channel of it says outright which
+// column each of the two stands in. Written against `.matrix` so it outranks
+// the rule above, which is the one it is correcting.
+.matrix .matrix-row > .matrix-cell.matrix-run {
+    grid-column-start: 1;
+}
+
+.matrix .matrix-row > .matrix-cell.matrix-name {
+    grid-column-start: 2;
+}
+
+// The same two, at the other end of the row: the patchbay puts the names after
+// the ticks on the side where the signal leaves livemix towards what they name.
+// Counted from the end, since that is the end they are anchored to, and the
+// grid has an explicit template, so the far line is known.
+.matrix.matrix-end .matrix-row > .matrix-cell.matrix-name {
+    grid-column-start: -3;
+}
+
+.matrix.matrix-end .matrix-row > .matrix-cell.matrix-run {
+    grid-column-start: -2;
+}
+
 .matrix-cell {
     // A column, so that whatever is in the cell fills the width of it (a name
     // band is as wide as the column of names) while standing in the middle of
@@ -209,37 +241,79 @@
     margin-top: $padding-xl;
 }
 
-// Rows gathered under one head: every port of one node out in the graph.
+// **What a cell names is the colour of the cell**, and of every cell of the run
+// it belongs to: a head and the channels under (or beside) it are one rectangle
+// in the colour that strip is drawn in everywhere else.
 //
-// A group is one band of colour, so its rows have to touch: a row gap would cut
-// the band into stripes, since the space between cells is the grid's and not the
-// group's. The gap between *columns* is the one a matrix is read along, and it
-// stays.
-.matrix-grouped {
-    row-gap: 0;
+// **One thing paints it, once.** The band inside carries the name and its meter
+// and nothing else (see below), because a band painting its own colour inside a
+// cell painting the same colour is two rectangles of one hue that do not line
+// up, and the moment either is translucent the overlaps read as a third. That is
+// why the colour here is the strip's own and at full strength rather than a wash
+// over the window: shading that cannot stack cannot be seen to stack.
+//
+// **Nothing here moves a cell.** The obvious way to close the gaps inside the
+// rectangle is to pull each cell back over the one before it, and it is wrong:
+// a grid item with a negative margin keeps its contents centred in a box that is
+// now bigger than its own row, so the channel's label drifts off the line of
+// ticks it names. A matrix is read along exactly those lines.
+//
+// So the gaps are *painted over* instead. A shadow with no blur and no spread is
+// the cell's own shape offset into the gap: it costs no layout, and the cell
+// stays on its row. The three below deliberately overlap each other, which is
+// free now that they are opaque.
+// **And the cell holds nothing back from its edges.** A name cell used to be
+// space around a band, which is where that space belonged while the band was the
+// coloured thing. Now that the cell is, the same padding is a ring of colour
+// around the band: the meter, ruled along the foot of the band and reaching its
+// ends exactly, stops short of the edges the block appears to have, and the name
+// sits twice as far in as it does on every other band in the application. The
+// space around a name is the band's own padding and always was.
+//
+// Which is why it is asked of the *band* rather than of the cell: a cell whose
+// name is written straight into it (the patchbay's rows are the ports of a node,
+// as bare text) has nothing else to hold that text off its edges, and keeps the
+// padding it was given.
+.matrix-cell.matrix-shade {
+    @include port-colour;
 }
 
-.matrix-group {
-    display: contents;
+.matrix-cell.matrix-shade:has(channel) {
+    padding: 0;
 }
 
-// What tints one. Written on the group rather than on each of its cells, since
-// a row belongs to a group and not the other way about, and taken from a custom
-// property because what the colour *is* is the caller's business: the patchbay
-// hashes it from the node's name so the same device is the same colour between
-// runs.
-.matrix-group > .matrix-row > .matrix-cell {
-    background-color: var(--matrix-tint, transparent);
+// The band on such a cell is the name and the meter, and the cell behind it is
+// the colour. Its own would be a second rectangle inside the first, an input
+// height tall and inset by its padding, so a row would read as a block of colour
+// with a slightly different block of the same colour sitting in it.
+.matrix-cell.matrix-shade channel {
+    background-color: transparent;
 }
 
-// The seam between two groups. Their tints say nothing about how near two nodes
-// are in the list, so neighbours can land on much the same hue; a clear line
-// keeps them apart. A margin, because nothing is painted in one: a padding is
-// inside the tint and would only make the band taller, and a border is inside
-// the box, which would take the gap out of the height of a cell that has one.
-.matrix-group + .matrix-group > .matrix-row:first-child > .matrix-cell {
-    margin-top: $padding;
+// The gap on the leading edge, where a channel continues a run across a column
+// seam, or stands under the head that names it.
+.matrix-cell.matrix-shade-column {
+    box-shadow: -$padding 0 0 0 var(--port-color, #{$input-background-color});
 }
+
+.matrix-cell.matrix-shade-row {
+    box-shadow: 0 (-$padding) 0 0 var(--port-color, #{$input-background-color});
+}
+
+// Both seams, and the corner where they cross, which is the one piece neither
+// of the two above reaches: a cell offset along one axis still stops short of
+// it.
+.matrix-cell.matrix-shade-column.matrix-shade-row {
+    box-shadow:
+        -$padding 0 0 0 var(--port-color, #{$input-background-color}),
+        0 (-$padding) 0 0 var(--port-color, #{$input-background-color}),
+        -$padding (-$padding) 0 0 var(--port-color, #{$input-background-color});
+}
+
+// Which covers a head that is part of the rectangle it stands over as well: the
+// colour runs from it into the channels it names. The patchbay's head is the
+// other kind and keeps its padding, since its rows are ports of a node rather
+// than channels of a port and carry no colour of their own.
 
 // The head of a group, standing beside every row in it rather than above them:
 // what a node is called is true of each of its ports, and a line of its own
@@ -254,33 +328,24 @@
     padding: 0 $padding;
 }
 
-// The same head over a group of *columns*: a bus's name standing on the two
-// channels it is made of, where the patchbay's stands beside the ports of one
-// node. How far it reaches is written on the cell (`grid-column: span n`) for
-// the reason the side head's reach is: only the model knows it.
+// The same head over a group of *columns*: a port's or a bus's name standing on
+// the channels it is made of, where the patchbay's stands beside the ports of
+// one node. How far it reaches is written on the cell (`grid-column: span n`)
+// for the reason the side head's reach is: only the model knows it.
+//
+// It wears `.matrix-col` as well, because it *is* a column head: it stands on
+// the foot of its row and turns its name like the rest of them, and a name laid
+// flat here would be the one word in the header reading the other way.
 //
 // **It takes the width its columns have rather than setting it**, exactly as
 // `.matrix-group-detail` does and for the same reason: an item spanning columns
 // contributes its own width to every one of them, so a long name would push
 // each of the tick columns under it apart, and the ticks are what the matrix is
 // read by. A definite width contributes nothing, and the minimum then fills the
-// columns it was given; a name longer than that is cut off, which is why it is
-// also a `title`.
+// columns it was given.
 .matrix-group-head {
     width: 0;
     min-width: 100%;
-    overflow: hidden;
-    // Against the columns it names, like every other band in a header.
-    justify-content: flex-end;
-}
-
-// A row under that head begins beside it rather than under it, which is exactly
-// where the flow has already got to: the head is standing in the first column
-// of every row but the first. So this is the one row head that must *not* be
-// sent back to column 1; the detail row is not one of them, since it comes after
-// the head has ended and spans the width.
-.matrix-group > .matrix-row:not(:first-child) > .matrix-cell:first-child:not(.matrix-group-detail) {
-    grid-column-start: auto;
 }
 
 // A row saying more about the group it is in, across the whole width of the

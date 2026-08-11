@@ -166,7 +166,7 @@ impl Component for SessionSelector {
             if session.name.is_empty() {
                 self.l10n.text("session-unnamed")
             } else {
-                session.name.clone()
+                AttrValue::from(session.name.clone())
             }
         };
 
@@ -200,7 +200,7 @@ impl Component for SessionSelector {
                     // appears wear the same picture.
                     <button
                         class="menu-option session-configure"
-                        title={self.l10n.msg("session-configure-hint", &args([("name", name(session))]))}
+                        title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}
                     >
                         <span class={classes!("icon", WindowKind::Session.icon())} />

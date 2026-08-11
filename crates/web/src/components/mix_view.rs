@@ -795,11 +795,11 @@ impl MixView {
     /// the two already on screen. A tab that renames itself because a different
     /// tab was opened is worse than two tabs alike; and naming one is a press
     /// away, which is the answer to telling them apart.
-    pub(crate) fn name_of(&self, id: MixViewId, l10n: &L10n) -> String {
+    pub(crate) fn name_of(&self, id: MixViewId, l10n: &L10n) -> AttrValue {
         let config = self.configs.get(id);
 
         if !config.name.is_empty() {
-            return config.name;
+            return AttrValue::from(config.name);
         }
 
         l10n.text("mix-untitled")

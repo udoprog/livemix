@@ -38,47 +38,51 @@ pub(crate) fn latency_ms(quantum: u32, rate: Option<u32>) -> Option<String> {
 
 /// A quantum, with the latency it amounts to at `rate`, which is the number the
 /// quantum is actually chosen for.
-pub(crate) fn frames(l10n: &L10n, quantum: Option<u32>, rate: Option<u32>) -> String {
+pub(crate) fn frames(l10n: &L10n, quantum: Option<u32>, rate: Option<u32>) -> AttrValue {
     let Some(quantum) = quantum else {
         return l10n.text("clock-unknown");
     };
 
     let Some(ms) = latency_ms(quantum, rate) else {
-        return l10n.msg("clock-frames", &args([("frames", quantum.to_string())]));
+        return AttrValue::from(l10n.msg("clock-frames", &args([("frames", quantum.to_string())])));
     };
 
-    l10n.msg(
+    AttrValue::from(l10n.msg(
         "clock-frames-latency",
         &args([("frames", quantum.to_string()), ("ms", ms)]),
-    )
+    ))
 }
 
-pub(crate) fn hz(l10n: &L10n, rate: Option<u32>) -> String {
+pub(crate) fn hz(l10n: &L10n, rate: Option<u32>) -> AttrValue {
     match rate {
-        Some(rate) => l10n.msg("clock-hz", &args([("rate", rate.to_string())])),
+        Some(rate) => AttrValue::from(l10n.msg("clock-hz", &args([("rate", rate.to_string())]))),
         None => l10n.text("clock-unknown"),
     }
 }
 
 /// The window a negotiated quantum is held to, and the ceiling nothing may
 /// pass. Reported as one line because no one of these means much alone.
-pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> String {
+pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
     let unknown = || l10n.text("clock-unknown");
 
     let (Some(min), Some(max)) = (clock.min_quantum, clock.max_quantum) else {
         return unknown();
     };
 
-    l10n.msg(
-        "clock-limits-value",
-        &args([
-            ("min", min.to_string()),
-            ("max", max.to_string()),
-            (
-                "limit",
-                clock.quantum_limit.map_or_else(unknown, |l| l.to_string()),
-            ),
-        ]),
+    AttrValue::from(
+        l10n.msg(
+            "clock-limits-value",
+            &args([
+                ("min", min.to_string()),
+                ("max", max.to_string()),
+                (
+                    "limit",
+                    clock
+                        .quantum_limit
+                        .map_or_else(|| unknown().to_string(), |l| l.to_string()),
+                ),
+            ]),
+        ),
     )
 }
 
@@ -109,7 +113,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     // The latency is the reason a size is picked at all, so it is set beside
     // each one rather than left to be worked out from the size after the fact.
-    let option = |label: String, ms: Option<String>, active: bool, quantum: Option<u32>| {
+    let option = |label: AttrValue, ms: Option<String>, active: bool, quantum: Option<u32>| {
         let on_pick = props.on_pick.clone();
         let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(quantum));
 
@@ -135,7 +139,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     let offered = GraphConfig::CHOICES.into_iter().map(|quantum| {
         option(
-            l10n.msg("clock-frames", &args([("frames", quantum.to_string())])),
+            AttrValue::from(l10n.msg("clock-frames", &args([("frames", quantum.to_string())]))),
             latency_ms(quantum, props.rate),
             props.quantum == Some(quantum),
             Some(quantum),
@@ -282,10 +286,13 @@ impl Component for ClockStatus {
         let running = clock.quantum;
 
         let title = match (running, clock.rate) {
-            (Some(quantum), rate) => self.l10n.msg(
+            (Some(quantum), rate) => AttrValue::from(self.l10n.msg(
                 "status-clock-at",
-                &args([("frames", frames(&self.l10n, Some(quantum), rate))]),
-            ),
+                &args([(
+                    "frames",
+                    frames(&self.l10n, Some(quantum), rate).to_string(),
+                )]),
+            )),
             (None, _) => self.l10n.text("status-clock"),
         };
 
