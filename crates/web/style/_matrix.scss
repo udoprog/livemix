@@ -254,6 +254,26 @@
     padding: 0 $padding;
 }
 
+// The same head over a group of *columns*: a bus's name standing on the two
+// channels it is made of, where the patchbay's stands beside the ports of one
+// node. How far it reaches is written on the cell (`grid-column: span n`) for
+// the reason the side head's reach is: only the model knows it.
+//
+// **It takes the width its columns have rather than setting it**, exactly as
+// `.matrix-group-detail` does and for the same reason: an item spanning columns
+// contributes its own width to every one of them, so a long name would push
+// each of the tick columns under it apart, and the ticks are what the matrix is
+// read by. A definite width contributes nothing, and the minimum then fills the
+// columns it was given; a name longer than that is cut off, which is why it is
+// also a `title`.
+.matrix-group-head {
+    width: 0;
+    min-width: 100%;
+    overflow: hidden;
+    // Against the columns it names, like every other band in a header.
+    justify-content: flex-end;
+}
+
 // A row under that head begins beside it rather than under it, which is exactly
 // where the flow has already got to: the head is standing in the first column
 // of every row but the first. So this is the one row head that must *not* be

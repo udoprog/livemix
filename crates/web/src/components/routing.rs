@@ -153,6 +153,25 @@ impl Component for Routing {
                 }
 
             let bus_id = bus.id;
+            let channels = bus.channels().len();
+
+            // **A stereo bus is named once, over the channels it is made of.**
+            // "Main L" beside "Main R" is the name read twice and the side read
+            // last, where what is being picked between those two columns is
+            // which side of one bus. So the name stands over the pair as the
+            // bus's own band, and each channel is left saying only which of them
+            // it is: the same grouping the patchbay gives the ports of one node,
+            // turned through ninety degrees where the bus is a column head.
+            //
+            // A mono bus has nothing to group. Its band *is* its channel, so it
+            // keeps the name and the grid is one column narrower; the head would
+            // otherwise be the same word standing over one copy of itself.
+            let grouped = channels > 1;
+
+            // The column a group head stands in, beside the rows it covers. It
+            // is a column of the grid rather than a box around the rows, because
+            // every row here stands in the same columns; see `.matrix`.
+            let names = if grouped { 2 } else { 1 };
 
             // A bus is routed a side at a time (sources onto its channels, then
             // its channels onto destinations), and the two are independent:
@@ -165,13 +184,105 @@ impl Component for Routing {
             // that begins at the same place. Two grids are two column sets, and
             // the two sides of one bus reading as two ragged tables is the same
             // fact said twice in two shapes.
-            let width = 1 + bus.channels().len().max(outputs.len());
+            let width = names + channels.max(outputs.len());
+
+            // What carries a row past the column the group heads stand in. Only
+            // the rows a head is actually *in* fill it, so every other row says
+            // it is empty: auto-placement puts the first cell of a row in the
+            // first column, and a row that skipped it would put its name where
+            // the head belongs.
+            let lead = || grouped.then(|| html! { <section class="matrix-cell" /> });
+
+            // The bus's own band, spanning the channels it is made of. Written
+            // as `bus.name` and not as a channel label because that is exactly
+            // what a group head says: what these columns are, as opposed to
+            // which of them is which.
+            let group_head = grouped.then(|| html! {
+                <section class="matrix-row">
+                    {lead()}
+                    <section class="matrix-cell" />
+                    <section
+                        class="matrix-cell matrix-group-head"
+                        style={format!("grid-column: span {channels};")}>
+                        <Channel
+                            style={bus.style}
+                            source={SampleSource::Bus(bus_id)}
+                            title={bus.name.clone()}>
+                            {bus.name.clone()}
+                        </Channel>
+                    </section>
+                </section>
+            });
+
+            // The same head on the other side of the matrix, where the bus is
+            // read down the side rather than across the top: it belongs to every
+            // row of the group, so it is written in the first of them and spans
+            // the rest.
+            let out_rows = bus.channels().map(|bus_channel| {
+                let ticks = outputs.iter().map(|&(to, to_channel)| {
+                    let to_id = to.id;
+                    let shown = bus.output_delivery(to);
+                    let checked = shown.get(bus_channel, to_channel);
+                    let channels = shown.with(bus_channel, to_channel, !checked);
+
+                    let onclick = ctx.link().callback(move |()| {
+                        Msg::SetOutputChannels(bus_id, to_id, channels)
+                    });
+
+                    html! {
+                        <section class="matrix-cell route">
+                            <Toggle {checked} {onclick} />
+                        </section>
+                    }
+                }).collect::<Vec<_>>();
+
+                html! {
+                    <section class="matrix-row">
+                        {(grouped && bus_channel == 0).then(|| html! {
+                            <section
+                                class="matrix-cell matrix-group-side"
+                                style={format!("grid-row: span {channels};")}>
+                                <Channel
+                                    style={bus.style}
+                                    source={SampleSource::Bus(bus_id)}
+                                    title={bus.name.clone()}>
+                                    {bus.name.clone()}
+                                </Channel>
+                            </section>
+                        })}
+
+                        <section class="matrix-cell matrix-side">
+                            <Channel
+                                style={bus.style}
+                                source={SampleSource::Bus(bus_id)}
+                                channel={bus_channel}>
+                                {bus.channel_side(bus_channel)}
+                            </Channel>
+                        </section>
+
+                        {for ticks}
+                    </section>
+                }
+            }).collect::<Vec<_>>();
+
+            // Gathered into a group only where there is a head to gather them
+            // under: what the wrapper does is let the rows after the first begin
+            // *beside* the head rather than being sent back to column one, and a
+            // lone row has nothing standing beside it.
+            let out_rows = if grouped {
+                html! { <div class="matrix-group">{for out_rows}</div> }
+            } else {
+                html! { <>{for out_rows}</> }
+            };
 
             let matrix = html! {
                 <section
                     class="matrix"
                     style={format!("grid-template-columns: repeat({width}, max-content);")}>
+                    {group_head}
+
                     <section class="matrix-row">
+                        {lead()}
                         <section class="matrix-cell matrix-corner">
                             <span class="matrix-axis">{self.l10n.text("matrix-in")}</span>
                         </section>
@@ -183,7 +294,7 @@ impl Component for Routing {
                                     style={bus.style}
                                     source={SampleSource::Bus(bus_id)}
                                     channel={bus_channel}>
-                                    <span class="name">{bus.channel_label(bus_channel)}</span>
+                                    <span class="name">{bus.channel_side(bus_channel)}</span>
                                 </Channel>
                             </section>
                         })}
@@ -195,6 +306,7 @@ impl Component for Routing {
 
                         html! {
                             <section class="matrix-row">
+                                {lead()}
                                 <section class="matrix-cell matrix-side">
                                     <Channel
                                         onclick={ctx.link().callback(move |()| Msg::ShowRoutes(
@@ -231,6 +343,7 @@ impl Component for Routing {
                     })}
 
                     <section class="matrix-row matrix-split">
+                        {lead()}
                         <section class="matrix-cell matrix-corner">
                             <span class="matrix-axis">{self.l10n.text("matrix-out")}</span>
                         </section>
@@ -259,35 +372,7 @@ impl Component for Routing {
                         })}
                     </section>
 
-                    {for bus.channels().map(|bus_channel| html! {
-                        <section class="matrix-row">
-                            <section class="matrix-cell matrix-side">
-                                <Channel
-                                    style={bus.style}
-                                    source={SampleSource::Bus(bus_id)}
-                                    channel={bus_channel}>
-                                    {bus.channel_label(bus_channel)}
-                                </Channel>
-                            </section>
-
-                            {for outputs.iter().map(|&(to, to_channel)| {
-                                let to_id = to.id;
-                                let shown = bus.output_delivery(to);
-                                let checked = shown.get(bus_channel, to_channel);
-                                let channels = shown.with(bus_channel, to_channel, !checked);
-
-                                let onclick = ctx.link().callback(move |()| {
-                                    Msg::SetOutputChannels(bus_id, to_id, channels)
-                                });
-
-                                html! {
-                                    <section class="matrix-cell route">
-                                        <Toggle {checked} {onclick} />
-                                    </section>
-                                }
-                            })}
-                        </section>
-                    })}
+                    {out_rows}
                 </section>
             };
 

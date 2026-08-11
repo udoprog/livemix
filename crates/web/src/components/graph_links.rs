@@ -69,9 +69,10 @@ pub(crate) enum Msg {
         rule: Rule,
     },
     RemoveLink(GraphLinkId),
-    /// Show the rules for one of livemix's ports, which is what a press on a
-    /// cell held by a rule asks for.
-    ShowRules(PortId),
+    /// Show the rule holding a cell, which is what a press on one asks for: the
+    /// cell knows which link reached it, so what opens is that rule rather than
+    /// the port's whole list with it somewhere inside.
+    ShowRule(GraphLinkId),
     /// Toggle the detailed live-link view for an external node group.
     ToggleNode(GlobalId),
     /// Narrow this window to one of livemix's own ports.
@@ -209,9 +210,9 @@ impl Component for GraphLinks {
                 self.global.add_graph_link(port, channel, rule);
                 true
             }
-            Msg::ShowRules(port) => {
+            Msg::ShowRule(link) => {
                 self.open_windows
-                    .show(WindowKind::Rules(RulesFilter::port(port)));
+                    .show(WindowKind::Rules(RulesFilter::Link(link)));
                 false
             }
             Msg::RemoveLink(id) => {
@@ -219,15 +220,14 @@ impl Component for GraphLinks {
                 true
             }
             Msg::Filter(port) => {
-                // Replaced rather than opened: what a filter names is the
-                // window's identity, and this is the same panel showing less of
-                // the graph, not a second one beside it.
+                // The same panel showing less of the graph, not a second one
+                // beside it: there is one links window per side, so asking to
+                // see one port of it is that window being navigated. It is
+                // `show` that says so, once, for every window that filters.
                 let direction = ctx.props().direction;
 
-                self.open_windows.retarget(
-                    WindowKind::Graph(GraphFilter::port(direction, ctx.props().filter_port)),
-                    WindowKind::Graph(GraphFilter::port(direction, port)),
-                );
+                self.open_windows
+                    .show(WindowKind::Graph(GraphFilter::port(direction, port)));
 
                 false
             }
@@ -558,8 +558,9 @@ impl GraphLinks {
                         // names other ports too, and unticking one of them would
                         // be deleting or narrowing something somebody wrote. The
                         // rules window is where that is done, so that is where
-                        // this goes.
-                        Cell::ByRule(_) => Some(Msg::ShowRules(port_id)),
+                        // this goes, opened on the rule that answers for this
+                        // cell.
+                        Cell::ByRule(link) => Some(Msg::ShowRule(link)),
                         Cell::Open => Some(Msg::AddLink {
                             port: port_id,
                             channel,

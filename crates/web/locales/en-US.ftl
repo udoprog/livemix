@@ -490,6 +490,7 @@ window-inspector = Inspector
 window-inspector-open = Show what the graph publishes
 window-rules = Rules
 window-rules-port = Rules · { $name }
+window-rules-link = Rule · { $name }
 window-rules-open = Show the rules behind these links
 window-session = Session
 window-session-target = Session · { $name }
@@ -502,6 +503,7 @@ window-dock = Dock
 window-float = Pop out
 window-maximize = Fill the workspace
 window-restore = Put it back where it was
+window-restore-layout = Put this window back where it opens
 window-close = Close
 window-resize-dock = Resize dock
 # The divider between two boxes down one side of the workspace. What it moves is

@@ -249,17 +249,24 @@ impl Bus {
         0..self.kind.channels()
     }
 
-    /// The label for one channel of this bus.
+    /// The label for one channel of this bus: the side alone, since wherever a
+    /// bus is read a channel at a time it is named once over the run of them.
     ///
-    /// A mono bus is just its name; a stereo one names its sides, the same way a
-    /// stereo port does.
-    pub(crate) fn channel_label(&self, channel: usize) -> String {
+    /// A mono bus keeps its name, because there is nothing to group it under: it
+    /// has one channel, so a head naming the bus above it would be the same word
+    /// twice on two lines. That is the same condition the group itself is drawn
+    /// on, which is why both are asked of the layout rather than of a flag.
+    ///
+    /// Unlike [`Port::channel_label`], which still names its port on every
+    /// channel: a port's channels are read as rows of a matrix among other
+    /// ports' rows, where a bus's are read as the two halves of the one bus the
+    /// matrix is about.
+    pub(crate) fn channel_side(&self, channel: usize) -> String {
         if !self.kind.is_stereo() {
             return self.name.clone();
         }
 
-        let side = if channel == 0 { "L" } else { "R" };
-        format!("{} {side}", self.name)
+        if channel == 0 { "L" } else { "R" }.to_owned()
     }
 
     /// The assignments an input link shows in the routing matrix: what it

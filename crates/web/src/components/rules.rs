@@ -57,10 +57,11 @@ pub(crate) enum Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Show only the links on this port, or [`PortId::EMPTY`] for every link
-    /// there is. Part of the window's identity, not a setting on it.
-    #[prop_or(PortId::EMPTY)]
-    pub(crate) filter_port: PortId,
+    /// Which rules to show: all of them, one port's, or the one rule a press on
+    /// a patchbay cell named. What the window is showing rather than a setting
+    /// on it; see [`RulesFilter`].
+    #[prop_or_default]
+    pub(crate) filter: RulesFilter,
 }
 
 pub(crate) struct Rules {
@@ -126,14 +127,12 @@ impl Component for Rules {
                 false
             }
             Msg::Filter(port) => {
-                // Replaced rather than opened: what a filter names is the
-                // window's identity, so this is the same panel showing less
-                // rather than a second one beside it: the same act as
-                // narrowing a links window to one strip.
-                self.open_windows.retarget(
-                    WindowKind::Rules(RulesFilter::port(ctx.props().filter_port)),
-                    WindowKind::Rules(RulesFilter::port(port)),
-                );
+                // The same panel showing less rather than a second one beside
+                // it, which is the same act as narrowing a links window to one
+                // strip and is said by the same call: there is one rules window,
+                // so asking to see part of what it is about navigates it.
+                self.open_windows
+                    .show(WindowKind::Rules(RulesFilter::port(port)));
 
                 false
             }
@@ -201,6 +200,25 @@ impl Component for Rules {
             }
             Msg::Remove(id) => {
                 self.drafts.remove(&id);
+
+                // A window showing one rule has nothing left to show the moment
+                // that rule is deleted, so it widens to the port the rule was
+                // on. Read before the removal, since afterwards there is nothing
+                // left to ask which port that was.
+                if ctx.props().filter == RulesFilter::Link(id) {
+                    let port = self
+                        .global
+                        .graph_links()
+                        .borrow()
+                        .get(&id)
+                        .map(|gl| gl.port);
+
+                    if let Some(port) = port {
+                        self.open_windows
+                            .show(WindowKind::Rules(RulesFilter::port(port)));
+                    }
+                }
+
                 self.global.remove_graph_link(id);
                 true
             }
@@ -216,10 +234,31 @@ impl Component for Rules {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let filter_port = ctx.props().filter_port;
+        let filter = ctx.props().filter;
 
         let ports = self.global.ports().borrow();
         let graph_links = self.global.graph_links().borrow();
+
+        // Where the window is showing one rule, which channel of which port that
+        // is. Asked of the model rather than carried in the filter, because a
+        // rule *is* on a channel of a port: two places saying so is one of them
+        // saying it wrongly the moment a link is rewritten.
+        //
+        // A rule deleted from this very window widens it to the port that rule
+        // was on (see `Msg::Remove`), so what is left here is one deleted from
+        // somewhere else: it says what an empty window says, and the titlebar's
+        // own button is what widens it.
+        let only = match filter {
+            RulesFilter::Link(id) => match graph_links.get(&id) {
+                Some(gl) => Some((id, gl.port, gl.channel)),
+                None => {
+                    return html! {
+                        <p class="config-empty">{self.l10n.text("rules-no-port")}</p>
+                    };
+                }
+            },
+            _ => None,
+        };
 
         // One section per channel of every port in scope, whether or not it has
         // any rules: a channel with none is exactly where one is most likely to
@@ -227,7 +266,14 @@ impl Component for Rules {
         // would be a channel with nowhere to press Add.
         let sections = ports
             .values()
-            .filter(|p| filter_port.is_empty() || p.id == filter_port)
+            .filter(|p| match filter {
+                RulesFilter::All => true,
+                RulesFilter::Port(port) => p.id == port,
+                // One rule is one channel of one port, so the port's other
+                // channels are no more part of what was asked for than another
+                // port's are.
+                RulesFilter::Link(_) => only.is_some_and(|(_, port, _)| p.id == port),
+            })
             .flat_map(|p| {
                 p.channels().map(move |channel| {
                     (
@@ -239,8 +285,18 @@ impl Component for Rules {
                     )
                 })
             })
+            .filter(|&(_, channel, ..)| only.is_none_or(|(_, _, on)| channel == on))
             .map(|(port, channel, label, direction, style)| {
-                self.section(ctx, port, channel, &label, direction, style, &graph_links)
+                self.section(
+                    ctx,
+                    port,
+                    channel,
+                    &label,
+                    direction,
+                    style,
+                    &graph_links,
+                    only.map(|(id, ..)| id),
+                )
             })
             .collect::<Vec<_>>();
 
@@ -283,6 +339,14 @@ impl Rules {
     }
 
     /// The rules on one channel of one port, and the button that adds another.
+    ///
+    /// `only` is the one rule the window is narrowed to, which is the whole of
+    /// what such a window shows: the section is still drawn, since a rule is
+    /// read against the channel it is on, but the rules beside it are not what
+    /// was asked for. Adding goes with them, and not because it would be
+    /// difficult: a rule added here would be one the filter immediately hides,
+    /// which is a button that appears to do nothing. Widening the window is one
+    /// press away, in the titlebar where every filter is cleared.
     // Every argument is one axis of the grid or one thing drawn against it.
     // A struct would be the same list named twice, on a function with one
     // caller.
@@ -296,10 +360,12 @@ impl Rules {
         direction: Direction,
         style: Style,
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+        only: Option<GraphLinkId>,
     ) -> Html {
         let rows = graph_links
             .iter()
             .filter(|(_, gl)| gl.port == port && gl.channel == channel)
+            .filter(|&(&id, _)| only.is_none_or(|only| id == only))
             .map(|(&id, gl)| self.rule_row(ctx, id, gl, direction))
             .collect::<Vec<_>>();
 
@@ -343,10 +409,12 @@ impl Rules {
                         })}
                     </span>
 
-                    <button class="btn btn-primary" title={self.l10n.text("rules-add-hint")} onclick={onadd}>
-                        <span class="icon plus" />
-                        <span>{self.l10n.text("rules-add")}</span>
-                    </button>
+                    if only.is_none() {
+                        <button class="btn btn-primary" title={self.l10n.text("rules-add-hint")} onclick={onadd}>
+                            <span class="icon plus" />
+                            <span>{self.l10n.text("rules-add")}</span>
+                        </button>
+                    }
                 </div>
 
                 if rows.is_empty() {

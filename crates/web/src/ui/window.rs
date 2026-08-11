@@ -41,7 +41,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SessionId};
+use api::{BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId};
 use musli_web::web03::prelude::*;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
@@ -69,8 +69,13 @@ use crate::ui::ContextMenu;
 /// Everything livemix shows is one of these. There is no router and no page
 /// beneath them: what a route used to name, a window's own identity names,
 /// which is why the routing matrix carries its filter here rather than in a
-/// path, and why two of them can be open on different parts of the graph at
-/// once.
+/// path.
+///
+/// A filter being part of the identity does *not* mean a window per filter.
+/// There is one routing window, one rules window and one links window per side
+/// of the graph, and a press naming a narrower part of what one of them is about
+/// navigates it in place; see [`WindowKind::same_window`], which is where that
+/// is decided, and [`Press::Retarget`], which is how it is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum WindowKind {
     /// One mixing surface. There may be several, each a saved arrangement of
@@ -118,9 +123,11 @@ pub(crate) enum WindowKind {
     Inspector,
     /// What one livemix port is wired to, as the rules that say so.
     ///
-    /// Filtered like the links window rather than aimed like the edit window:
-    /// two ports' rules side by side is how a stereo pair is written, and a
-    /// window per port is what makes that possible.
+    /// Filtered like the links window rather than aimed like the edit window,
+    /// and one window like it too: a press on a cell held by a rule opens *that
+    /// rule* here, and doing so beside a rules window already up would leave the
+    /// answer on a second panel while the one being read went on showing
+    /// everything.
     Rules(RulesFilter),
     /// What one strip *is*: its name, its layout, its colours, where it meters.
     ///
@@ -147,12 +154,14 @@ pub(crate) enum WindowKind {
     Session,
 }
 
-/// Which part of the graph one routing window is showing.
+/// Which part of the graph the routing window is showing.
 ///
-/// This is the window's identity, not a setting on it: opening the routes for a
-/// port twice lands on the window already showing them, and opening them for a
-/// different port is a different window. Nothing is filtered by default, which
-/// is the whole matrix.
+/// This is what the window is showing rather than a setting inside it, which is
+/// why it is part of the identity: opening the routes for a port twice lands on
+/// the window already showing them. There is one routing window all the same, so
+/// opening them for a *different* port is that window being navigated; see
+/// [`WindowKind::same_window`]. Nothing is filtered by default, which is the
+/// whole matrix.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RoutingFilter {
     /// Only the routes leaving this port, or [`PortId::EMPTY`] for all of them.
@@ -189,11 +198,14 @@ impl RoutingFilter {
 
 /// Which part of one side of the graph a links window is showing.
 ///
-/// The window's identity for the same reason a [`RoutingFilter`] is: the links
-/// for one port twice is the window already showing them, and the links for a
-/// different port is a different window. The side is part of it because the two
-/// sides are separate windows: livemix's inputs are wired from the graph, its
-/// outputs to it, and a matrix showing both at once would be two matrices.
+/// The window's identity for the same reason a [`RoutingFilter`] is, and
+/// navigated in place for the same reason too: there is one links window per
+/// side, so asking for one port of a side is that side's window narrowing to it.
+///
+/// The side is what there is one window *each* of, because the two sides are
+/// genuinely two matrices: livemix's inputs are wired from the graph and its
+/// outputs to it, so they open in the docks on either side of the surface and
+/// the patchbay reads across the workspace the way the signal travels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct GraphFilter {
     /// Which side of livemix is being wired.
@@ -219,20 +231,42 @@ impl GraphFilter {
 
 /// Which links a rules window is showing.
 ///
-/// The window's identity for the reason a [`GraphFilter`] is, and one field
-/// rather than two: a link is attached to a port, and a port is on exactly one
-/// side of livemix, so naming the port names the side with it.
+/// What the window is showing rather than a setting inside it, exactly like a
+/// [`GraphFilter`]; there is one rules window, so a press naming a narrower part
+/// of the same thing navigates it (see [`WindowKind::same_window`]).
+///
+/// Three answers and not a field per question, because the three are never
+/// asked together: a rule is attached to one channel of one port, so naming the
+/// rule names the port with it, and a port is on exactly one side of livemix, so
+/// naming the port names the side.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct RulesFilter {
-    /// Only the links on this port, or [`PortId::EMPTY`] for every link there
-    /// is.
-    pub(crate) port: PortId,
+pub(crate) enum RulesFilter {
+    /// Every rule there is.
+    #[default]
+    All,
+    /// Every rule on one livemix port.
+    Port(PortId),
+    /// One rule, which is what a cell held by one asks to see: the press names
+    /// the link that made the connection, so it is that rule the window is
+    /// opened on and not the port's whole list, where it would have to be found
+    /// again by reading.
+    Link(GraphLinkId),
 }
 
 impl RulesFilter {
-    /// The rules on one port.
+    /// The rules on one port, or every rule there is where the port names none.
+    ///
+    /// `PortId::EMPTY` is how "the whole side" is spelled wherever a filter is
+    /// built out of something already filtered, and a `Port(EMPTY)` would be a
+    /// second way of saying [`RulesFilter::All`]: one that is not equal to it,
+    /// so the window would be filtered to nothing in particular and offer to
+    /// clear it.
     pub(crate) fn port(port: PortId) -> Self {
-        Self { port }
+        if port.is_empty() {
+            Self::All
+        } else {
+            Self::Port(port)
+        }
     }
 }
 
@@ -522,8 +556,19 @@ impl OpenWindows {
     }
 
     /// Make any press on a window, for a caller that already knows which.
+    ///
+    /// A press that asks to *see* something goes through [`Self::show`] whoever
+    /// made it, because that is where "one window per thing that filters" is
+    /// kept: a titlebar button opening the rules behind these links is the same
+    /// request as a cell opening the rule behind one, and a route round it is a
+    /// second rules window.
     #[inline]
     fn press(&self, id: WindowKind, press: Press) {
+        if matches!(press, Press::Show) {
+            self.show(id);
+            return;
+        }
+
         self.press.emit((id, press));
     }
 
@@ -548,9 +593,41 @@ impl OpenWindows {
     }
 
     /// Open a window, whatever it was doing.
+    ///
+    /// **A window that filters is one window.** Where one is already open on
+    /// another part of the same thing, this is that window being navigated
+    /// rather than a second one opening beside it: the box, the dock and the
+    /// place in the column are the window's, and what a press like this changes
+    /// is only what is in them. See [`WindowKind::same_window`].
+    ///
+    /// Which also makes the widening presses work without knowing they are
+    /// widening: the status bar asks for the whole of a side, and a window
+    /// narrowed to one port answers it by going back to the whole.
     #[inline]
     pub(crate) fn show(&self, id: WindowKind) {
+        if let Some(open) = self
+            .open
+            .iter()
+            .copied()
+            .find(|open| *open != id && open.same_window(id))
+        {
+            self.retarget(open, id);
+            return;
+        }
+
         self.press.emit((id, Press::Show));
+    }
+
+    /// Whether the window that would show this is open, whatever part of the
+    /// thing it is currently showing.
+    ///
+    /// What a button standing for a window is lit by, and not the same question
+    /// as [`Self::contains`]: a links window narrowed to one port is still the
+    /// links window, and a status bar that said otherwise would be offering to
+    /// open what is already on screen.
+    #[inline]
+    pub(crate) fn showing(&self, id: WindowKind) -> bool {
+        self.open.iter().any(|open| open.same_window(id))
     }
 
     /// Put a window away. See [`Press::Close`].
@@ -717,7 +794,9 @@ impl WindowKind {
             WindowKind::Settings => "settings".to_owned(),
             WindowKind::Config => "config".to_owned(),
             WindowKind::Session => "session".to_owned(),
-            WindowKind::Rules(rules) => format!("rules:{}", rules.port),
+            WindowKind::Rules(RulesFilter::All) => "rules".to_owned(),
+            WindowKind::Rules(RulesFilter::Port(port)) => format!("rules:port:{port}"),
+            WindowKind::Rules(RulesFilter::Link(link)) => format!("rules:link:{link}"),
             WindowKind::Inspector => "inspector".to_owned(),
             WindowKind::Dsp => "dsp".to_owned(),
             WindowKind::Graph(graph) => format!(
@@ -757,13 +836,37 @@ impl WindowKind {
             WindowKind::Routing(filter) if filter != RoutingFilter::default() => {
                 Some(WindowKind::Routing(RoutingFilter::default()))
             }
-            WindowKind::Rules(rules) if !rules.port.is_empty() => {
-                Some(WindowKind::Rules(RulesFilter::default()))
+            WindowKind::Rules(rules) if rules != RulesFilter::All => {
+                Some(WindowKind::Rules(RulesFilter::All))
             }
             WindowKind::Graph(graph) if !graph.port.is_empty() => {
                 Some(WindowKind::Graph(GraphFilter::side(graph.direction)))
             }
             _ => None,
+        }
+    }
+
+    /// Whether two of these are the same window showing something else.
+    ///
+    /// **A filter says what a window is showing, and there is one window per
+    /// thing that filters.** Opening the routes for another port, another side
+    /// of the graph or another rule navigates the window already up rather than
+    /// standing a second one beside it, which is what [`OpenWindows::show`] does
+    /// with this. A window keeps its box, its dock and its place in the column
+    /// across such a move, because it is the same window; see
+    /// [`Press::Retarget`].
+    ///
+    /// The graph is the one that is not a singleton, and deliberately: livemix's
+    /// inputs are wired *from* the graph and its outputs *to* it, so the two
+    /// sides are two matrices and two windows, one on either side of the
+    /// surface. Everything else here answers for itself, so a kind with nothing
+    /// to filter is simply the same window as itself.
+    fn same_window(self, other: Self) -> bool {
+        match (self, other) {
+            (WindowKind::Routing(_), WindowKind::Routing(_)) => true,
+            (WindowKind::Rules(_), WindowKind::Rules(_)) => true,
+            (WindowKind::Graph(a), WindowKind::Graph(b)) => a.direction == b.direction,
+            (a, b) => a == b,
         }
     }
 
@@ -781,17 +884,23 @@ impl WindowKind {
     /// that where a window opens is somewhere it can be put back to rather than
     /// a position it was dropped at with nothing to dock it against.
     ///
-    /// The inputs are the exception among the matrices: they open on the left,
-    /// so that what the graph sends *in* reads into the surface from the side
-    /// the signal comes in on. That is the same reading a sends mixer is given;
-    /// see [`WindowManager::dock_for`].
+    /// **The two sides of the graph are the exception, and they are one
+    /// exception rather than two**: what the graph sends *in* opens on the left
+    /// and what livemix sends *out* opens on the right, so the patchbay reads
+    /// across the workspace in the direction the signal travels, with the
+    /// surface in the middle of it. There is one window per side now (see
+    /// [`Self::same_window`]), so each of them is a panel that stays where it
+    /// was put rather than one of an unknown number of tabs. That is the same
+    /// reading a sends mixer is given; see [`WindowManager::dock_for`].
     fn default_dock(self) -> DockSide {
         match self {
-            WindowKind::Graph(graph) if graph.direction == Direction::Input => DockSide::Left,
-            WindowKind::Mix(_)
-            | WindowKind::Routing(_)
-            | WindowKind::Graph(_)
-            | WindowKind::Sidechains => DockSide::Center,
+            WindowKind::Graph(graph) => match graph.direction {
+                Direction::Input => DockSide::Left,
+                Direction::Output => DockSide::Right,
+            },
+            WindowKind::Mix(_) | WindowKind::Routing(_) | WindowKind::Sidechains => {
+                DockSide::Center
+            }
             _ => DockSide::Right,
         }
     }
@@ -858,21 +967,33 @@ impl WindowKind {
             WindowKind::Dsp => l10n.text("window-dsp"),
             WindowKind::Session => l10n.text("window-session"),
             WindowKind::Inspector => l10n.text("window-inspector"),
-            // Named after the port it is showing, the way the links window is:
-            // that is what tells two of them apart.
+            // Named after what it is showing, the way the links window is: that
+            // is what says which part of the graph is under the title, now that
+            // it is one window that navigates rather than one window per part.
+            //
+            // A rule is named after the port it is on as well, since that is
+            // what a rule is *about*; what tells the two titles apart is the
+            // word, because "the rules on this port" and "one of them" are
+            // different things to be looking at.
             WindowKind::Rules(rules) => {
-                if rules.port.is_empty() {
-                    return l10n.text("window-rules");
-                }
+                let (key, port) = match rules {
+                    RulesFilter::All => return l10n.text("window-rules"),
+                    RulesFilter::Port(port) => ("window-rules-port", port),
+                    RulesFilter::Link(link) => {
+                        let links = global.graph_links().borrow();
+
+                        let Some(gl) = links.get(&link) else {
+                            return l10n.text("window-rules");
+                        };
+
+                        ("window-rules-link", gl.port)
+                    }
+                };
 
                 let ports = global.ports().borrow();
+                let name = ports.get(&port).map(|p| p.name.as_str()).unwrap_or("?");
 
-                let name = ports
-                    .get(&rules.port)
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("?");
-
-                l10n.msg("window-rules-port", &args([("name", name)]))
+                l10n.msg(key, &args([("name", name)]))
             }
             // Named after the port when it is showing one, the same way a
             // routing window is: that is what tells two of them apart.
@@ -1378,10 +1499,15 @@ struct StoredWindow {
     /// Which part of the graph a routing window is showing.
     #[serde(default, skip_serializing_if = "is_default")]
     filter: Option<StoredFilter>,
-    /// Which port a graph links window is showing, if it is showing one rather
-    /// than the whole of its side.
+    /// Which port a graph links or rules window is showing, if it is showing one
+    /// rather than the whole of its side.
     #[serde(default, skip_serializing_if = "is_default")]
     port: Option<String>,
+    /// Which rule a rules window is showing, when it is narrowed to one. Beside
+    /// `port` rather than instead of it, because they are two of the three
+    /// things such a window can be showing; see [`RulesFilter`].
+    #[serde(default, skip_serializing_if = "is_default")]
+    link: Option<String>,
     /// Whether a window that is opened by a press is open. The RTA's presence
     /// remains derived from whether any mixer strip has analysis enabled and
     /// the mixer is simply always there, so those two are the windows this says
@@ -1498,6 +1624,7 @@ impl StoredWindow {
 
         let mut filter = None;
         let mut port = None;
+        let mut link = None;
         let mut plugin = None;
 
         let (kind, view) = match *kind {
@@ -1510,7 +1637,12 @@ impl StoredWindow {
             WindowKind::Session => (StoredWindowKind::Session, None),
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
             WindowKind::Rules(rules) => {
-                port = (!rules.port.is_empty()).then(|| rules.port.to_string());
+                match rules {
+                    RulesFilter::All => {}
+                    RulesFilter::Port(id) => port = Some(id.to_string()),
+                    RulesFilter::Link(id) => link = Some(id.to_string()),
+                }
+
                 (StoredWindowKind::Rules, None)
             }
             WindowKind::Graph(graph) => {
@@ -1548,6 +1680,7 @@ impl StoredWindow {
             plugin,
             filter,
             port,
+            link,
             open,
             floating: ui.floating,
             dock: ui.dock,
@@ -1597,9 +1730,18 @@ impl StoredWindow {
             StoredWindowKind::Dsp => WindowKind::Dsp,
             StoredWindowKind::Session => WindowKind::Session,
             StoredWindowKind::Inspector => WindowKind::Inspector,
-            StoredWindowKind::Rules => WindowKind::Rules(RulesFilter {
-                port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
-            }),
+            // The rule first, since it is the narrower of the two and a row
+            // carrying both was written by a build that thought so as well. An
+            // identifier that no longer parses leaves the window showing
+            // everything rather than failing the load; see `StoredFilter`.
+            StoredWindowKind::Rules => WindowKind::Rules(
+                match self.link.and_then(|id| id.parse::<GraphLinkId>().ok()) {
+                    Some(link) => RulesFilter::Link(link),
+                    None => RulesFilter::port(
+                        self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+                    ),
+                },
+            ),
             // An identifier that no longer parses leaves the window showing the
             // whole side rather than failing the load; see `StoredFilter`.
             StoredWindowKind::GraphInputs => WindowKind::Graph(GraphFilter {
@@ -2460,6 +2602,10 @@ pub(crate) enum Msg {
     /// nothing out there knows which window that is; resolving one to the other
     /// is [`WindowManager::find_or_create`].
     ToggleFloat(api::WindowId),
+    /// Put a window back where it opens: the dock it belongs to, as a tab of
+    /// whatever is at the top of it. See [`WindowManager::misplaced`], which is
+    /// what says whether there is anything to put back.
+    RestoreLayout(api::WindowId),
     /// Put a window above the other floating windows.
     Focus(api::WindowId),
     /// Fill the workspace with one window, or put it back where it was.
@@ -2774,14 +2920,51 @@ impl WindowManager {
     /// The other half of [`Self::find`]: everything outside this manager asks
     /// for a window by naming what it wants to see, and this is what turns that
     /// into a window that exists.
+    ///
+    /// Where the kind is one of the ones there is only *one* window of, a record
+    /// of that window showing some other part of the same thing is taken over
+    /// rather than left behind. A live one has already been retargeted by the
+    /// press ([`OpenWindows::show`]); this is the closed ones, which are kept so
+    /// that reopening puts a window back where it was left. Without it, a rules
+    /// window closed while narrowed to one rule is a row nothing will ask for
+    /// again, and the next press opens a second window in the place the first
+    /// one had.
     fn find_or_create(&mut self, kind: WindowKind) -> api::WindowId {
         if let Some(id) = self.find(kind) {
+            return id;
+        }
+
+        let slot = self.find_slot(kind);
+
+        if let Some(id) = slot
+            && let Some(window) = self.windows.get_mut(&id)
+        {
+            window.kind = kind;
+            self.dirty.borrow_mut().insert(id);
             return id;
         }
 
         let id = new_window_id(&self.windows);
         self.windows.insert(id, Window::new(kind));
         id
+    }
+
+    /// The window that *is* the one for `kind`, whatever part of that thing it
+    /// currently shows.
+    ///
+    /// [`Self::find`] asked one step narrower, and the step is exactly the one
+    /// [`WindowKind::same_window`] makes: for everything but the three windows
+    /// that filter, this is the same question. It is what says a window is not
+    /// *fresh* as well as which record to take over, and those have to be the
+    /// same answer: a window placed afresh is one put at the top of its dock,
+    /// and doing that to a record which was merely closed is a panel that
+    /// forgets where it was left every time it is narrowed.
+    fn find_slot(&self, kind: WindowKind) -> Option<api::WindowId> {
+        self.windows
+            .iter()
+            .filter(|(_, window)| window.kind.same_window(kind))
+            .map(|(&id, _)| id)
+            .min()
     }
 
     fn window_ref(&self, id: api::WindowId) -> NodeRef {
@@ -3559,8 +3742,11 @@ impl WindowManager {
                 WindowKind::Graph(graph) => {
                     !graph.port.is_empty() && ports.get(&graph.port).is_none()
                 }
-                WindowKind::Rules(rules) => {
-                    !rules.port.is_empty() && ports.get(&rules.port).is_none()
+                // A rule can go the way a port can, and a window showing one
+                // that has been deleted is a window showing nothing at all.
+                WindowKind::Rules(RulesFilter::Port(port)) => ports.get(&port).is_none(),
+                WindowKind::Rules(RulesFilter::Link(link)) => {
+                    self.global.graph_links().borrow().get(&link).is_none()
                 }
                 WindowKind::Routing(filter) => {
                     filter.bus.is_some_and(|bus| buses.get(&bus).is_none())
@@ -3704,6 +3890,69 @@ impl WindowManager {
         kind.default_dock()
     }
 
+    /// Whether a window has been *put* somewhere other than where it opens,
+    /// which is the one thing a restore has to undo and the only reason to offer
+    /// one.
+    ///
+    /// Asked of [`Self::dock_for`] rather than of the kind's own answer, because
+    /// that is what decides where a window opens: a mixer given over to a bus's
+    /// sends opens on the left where its kind says centre, and it has not been
+    /// moved by being where it was put.
+    ///
+    /// Where it is, and never how big it is: a panel is resized by dragging its
+    /// edge or the seam beside it, and counting that would put the button on
+    /// every titlebar the moment anybody touched a divider. Being a *tab* of
+    /// another box is not counted either, and for the same reason: a window
+    /// opened into a side dock joins the box at the top of it, so it is a tab
+    /// before anybody has dragged anything.
+    ///
+    /// Maximizing is left out because it already has its own way back, in the
+    /// button that did it. Two buttons undoing one thing is two answers to
+    /// whether it has been undone.
+    fn misplaced(&self, kind: WindowKind, ui: &WinUi) -> bool {
+        ui.floating || ui.dock != self.dock_for(kind)
+    }
+
+    /// Put a window into a dock the way one that has never been placed arrives
+    /// there.
+    ///
+    /// **A window opens as a tab of what is already there.** The dock it lands
+    /// in is one column, and a window opened into a share of it is a panel that
+    /// is shorter for every one opened before it: the arrangement that used to
+    /// be answered by minimizing the rest, which left a column of titles and one
+    /// panel. As a tab it has the whole of the box, and what was there is one
+    /// press away rather than one press from being restored.
+    ///
+    /// The first box of the dock, since the top of a column is where the thing
+    /// just asked for belongs; and only when there is one, because a dock
+    /// holding nothing has no box to be a tab of.
+    ///
+    /// One method rather than two because "put it back where it opens" has to
+    /// *be* where it opens: a restore that stood a box up beside the tabs would
+    /// put the window somewhere no window has ever opened, and in the centre,
+    /// which is one box, somewhere the dock does not really have.
+    fn place_in_dock(&mut self, id: api::WindowId, side: DockSide) {
+        match self
+            .docked_stacks(side, Some(id))
+            .first()
+            .and_then(|stack| stack.first())
+            .copied()
+        {
+            Some(host) => {
+                let group = Group::of(host, &self.ui(host));
+                let index = self.group_members(group).len();
+                self.join_group(id, group, index);
+            }
+            None => {
+                let stacks = self.docked_stacks(side, Some(id));
+                dock_window_at(&mut self.windows, side, stacks, id, 0);
+                self.dirty
+                    .borrow_mut()
+                    .extend(docked_ids(&self.windows, side));
+            }
+        }
+    }
+
     /// Put a window at the front, marking every row the renumbering moved.
     ///
     /// **The only way to raise a window.** [`bring_to_front`] renumbers every
@@ -3813,6 +4062,7 @@ impl WindowManager {
         let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
         let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
         let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
+        let on_restore = link.callback(move |_| Msg::RestoreLayout(id));
         let on_close = link.callback(move |_| Msg::Close(kind));
         let on_drag_start =
             link.callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
@@ -3921,7 +4171,7 @@ impl WindowManager {
             WindowKind::Dsp => html! {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
-            WindowKind::Rules(rules) => html! { <Rules filter_port={rules.port} /> },
+            WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
             WindowKind::Inspector => {
                 let toggled = Rc::new(ui.toggled.clone());
                 let ontoggle = self.window_toggled(ctx, id);
@@ -4036,6 +4286,23 @@ impl WindowManager {
             }
         });
 
+        // The way back to where this window opens, and only where there is a way
+        // back to offer: a window sitting where its kind puts it has nothing to
+        // restore, and a button that is always there is one more thing to read
+        // on every titlebar in the workspace.
+        let restore = self.misplaced(kind, &ui).then(|| {
+            html! {
+                <span
+                    class="window-btn"
+                    title={self.l10n.text("window-restore-layout")}
+                    data-test="restore-layout"
+                    onclick={on_restore}
+                >
+                    <span class="icon arrow-uturn-left" />
+                </span>
+            }
+        });
+
         html! {
             // `data-window` is what the browser tests read to say which windows
             // are up; see `crate::e2e`. It names what the window *shows* rather
@@ -4080,6 +4347,7 @@ impl WindowManager {
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
                             {self.window_tools(ctx, kind)}
+                            {restore}
                             <span
                                 class="window-btn"
                                 title={toggle_title}
@@ -4967,7 +5235,10 @@ impl Component for WindowManager {
                         // window made, and only then is it placed: one that has
                         // been moved since keeps where it was left, and one that
                         // was merely closed keeps its box.
-                        let fresh = self.find(kind).is_none();
+                        // Asked of the *slot* and not of the exact kind, so a
+                        // window narrowing to a part of what it already shows
+                        // counts as the window it is: see `find_slot`.
+                        let fresh = self.find_slot(kind).is_none();
                         let id = self.find_or_create(kind);
 
                         if let Some(window) = self.windows.get_mut(&id) {
@@ -4991,26 +5262,7 @@ impl Component for WindowManager {
                         // no box to be a tab of.
                         if fresh {
                             let side = self.dock_for(kind);
-
-                            match self
-                                .docked_stacks(side, Some(id))
-                                .first()
-                                .and_then(|stack| stack.first())
-                                .copied()
-                            {
-                                Some(host) => {
-                                    let group = Group::of(host, &self.ui(host));
-                                    let index = self.group_members(group).len();
-                                    self.join_group(id, group, index);
-                                }
-                                None => {
-                                    let stacks = self.docked_stacks(side, Some(id));
-                                    dock_window_at(&mut self.windows, side, stacks, id, 0);
-                                    self.dirty
-                                        .borrow_mut()
-                                        .extend(docked_ids(&self.windows, side));
-                                }
-                            }
+                            self.place_in_dock(id, side);
                         }
                     }
 
@@ -5222,6 +5474,43 @@ impl Component for WindowManager {
                         .extend(docked_ids(&self.windows, ui.dock));
                 }
 
+                self.raise(id);
+                self.persist_dirty();
+                true
+            }
+            // Everything about *where* a window is, put back at once. What it is
+            // showing and what it is aimed at are untouched: this is a window
+            // that has ended up somewhere it cannot be worked with, not one
+            // showing the wrong thing.
+            Msg::RestoreLayout(id) => {
+                let Some(kind) = self.kind(id) else {
+                    return false;
+                };
+
+                let default = kind.default_ui();
+
+                // Out of the box it was taking turns in before anything else,
+                // exactly as `float_at` does it: placement is carried across
+                // every window of a box, so one put back while still naming its
+                // region takes the rest of the box along with it.
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.ui.region = None;
+                    window.ui.share = None;
+                    window.ui.maximized = false;
+                    window.ui.sized = false;
+                    window.ui.x = default.x;
+                    window.ui.y = default.y;
+                    window.ui.width = default.width;
+                    window.ui.height = default.height;
+                    self.dirty.borrow_mut().insert(id);
+                }
+
+                // Into the dock it opens in, exactly as a window that has never
+                // been placed arrives there: as a tab of the box at the top of
+                // it, or standing one up where the dock is empty. That is what
+                // `place_in_dock` is, and it is also what clears `floating`.
+                let side = self.dock_for(kind);
+                self.place_in_dock(id, side);
                 self.raise(id);
                 self.persist_dirty();
                 true
@@ -6099,7 +6388,7 @@ impl Component for WindowManager {
 mod tests {
     use std::collections::{BTreeSet, HashMap};
 
-    use api::{BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SessionId};
+    use api::{BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId};
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
@@ -6163,9 +6452,12 @@ mod tests {
             WindowKind::Dsp,
             WindowKind::Inspector,
             WindowKind::Sidechains,
-            WindowKind::Rules(RulesFilter {
-                port: PortId::new(3),
-            }),
+            WindowKind::Rules(RulesFilter::All),
+            WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
+            // The narrower of the two, and the one a row carrying both has to
+            // answer with: a window opened on one rule and restored on its
+            // port's whole list is a window that lost what it was opened for.
+            WindowKind::Rules(RulesFilter::Link(GraphLinkId::new(5))),
             WindowKind::Routing(RoutingFilter {
                 from: PortId::new(1),
                 to: PortId::new(2),

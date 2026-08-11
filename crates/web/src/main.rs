@@ -1871,7 +1871,10 @@ fn StatusBar(props: &StatusBarProps) -> Html {
     // undoing itself. A window is closed from its own titlebar, which is where
     // closing anything else lives too.
     let window_button = |id: WindowKind, hint: &'static str| {
-        let open = windows.contains(id);
+        // Lit by the window rather than by what it is showing: a links window
+        // narrowed to one port is the links window, so the button is lit and
+        // pressing it widens that window back to the whole side.
+        let open = windows.showing(id);
         let onclick = {
             let windows = windows.clone();
             Callback::from(move |_: MouseEvent| windows.show(id))
