@@ -4028,10 +4028,10 @@ impl WindowManager {
 
     /// Write one side dock's share, and only that side's.
     ///
-    /// A resize is a drag: it writes as fast as the pointer moves. Packed with
-    /// the other side, every frame of it restated a number nothing had touched
-    /// and handed both to every other screen; alone, the frame says the one
-    /// thing that changed.
+    /// Written when the drag ends, and for the side that moved and no other.
+    /// Packed with the other side it restated a number nothing had touched and
+    /// handed both to every other screen; alone, the write says the one thing
+    /// that changed.
     fn persist_dock(&mut self, side: DockSide) {
         let (Some(field), Some(index)) = (side.field(), side.width_index()) else {
             return;

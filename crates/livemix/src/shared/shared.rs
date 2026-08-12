@@ -3232,6 +3232,16 @@ impl Plugin {
         self.settings.iter()
     }
 
+    /// One setting as it now stands, or nothing where it has never been written.
+    ///
+    /// What persistence reads back at its deadline, having kept only the key of
+    /// the parameter that moved. A knob dragged for a second is one lookup here
+    /// rather than a value carried per pointer event.
+    #[inline]
+    pub(crate) fn setting(&self, key: &ConfigKey) -> Option<&ConfigValue> {
+        self.settings.get(key)
+    }
+
     /// Set one setting, returning whether it changed anything.
     ///
     /// The value is normalized through the parameter's descriptor on the way in,

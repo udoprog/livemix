@@ -2,8 +2,16 @@
 //!
 //! The configuration lives in a small SQLite database accessed through a
 //! [`sqll::Pool`]. State is written incrementally as change events arrive from
-//! the shared client (see [`Db::apply`]) rather than rewriting the whole file,
-//! and read back once at startup (see [`Db::load`]).
+//! the shared client rather than rewriting the whole file, and read back once at
+//! startup (see [`Db::load`]).
+//!
+//! Writing is two steps and not one. [`Db::drain`] takes what the client has to
+//! say into [`Pending`] as *identities*, on every wake and without touching the
+//! database; [`Db::flush`] resolves those identities against shared state and
+//! writes the lot as one transaction, at most once a second. That is what makes
+//! a drag a row rather than a row per pointer event: a key dirtied sixty times
+//! is one entry, and what it is worth writing is read at the deadline rather
+//! than carried from each move on the way there.
 
 // A `TypedStatement<Params, Row>` names the parameters and the columns of the
 // query it sits above, so what clippy reads as a complex type is the row shape
@@ -13,6 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::mem;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -24,12 +33,13 @@ use api::{
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKind, PluginTap, Polarity, PortId,
     Rule, SessionId, Sidechain, Style,
 };
+use parking_lot::Mutex;
 use rust_embed::RustEmbed;
 use sqll::{OpenOptions, Pool, PoolBuilder, Statements, TypedStatement};
 
 use crate::SharedClient;
 use crate::config::{Bus, BusInput, BusOutput, Config, Dca, GraphLink, Plugin, Port, Session};
-use crate::shared::ClientEvent;
+use crate::shared::{ClientEvent, SharedState};
 
 /// Bootstraps the bookkeeping table that records which migrations have run. Run
 /// first, before any migration; `IF NOT EXISTS` keeps it idempotent.
@@ -321,6 +331,18 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
 
 #[derive(Statements)]
 struct Write {
+    // A batch is one transaction, so a second's worth of coalesced changes is
+    // either all there on the next start or none of it is. Prepared like every
+    // other statement here rather than run as text: this pair runs on every
+    // write, and it is also the only way to reach the connection from a batch —
+    // an `ExclusiveGuard` hands out these statements and nothing else.
+    #[sql = "BEGIN"]
+    begin: TypedStatement<(), ()>,
+    #[sql = "COMMIT"]
+    commit: TypedStatement<(), ()>,
+    #[sql = "ROLLBACK"]
+    rollback: TypedStatement<(), ()>,
+
     #[sql = "INSERT INTO config (key, payload) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"]
     upsert_config: TypedStatement<(ConfigKey, String), ()>,
@@ -719,10 +741,219 @@ enum Op {
     },
 }
 
+/// The last word on one identity: that it is there and should be written down as
+/// it now stands, or that it is gone.
+///
+/// This is the whole of what a drained event carries that cannot be read back
+/// out of shared state. Every value, name and colour is left where it is and
+/// read at the deadline, which is what makes a fader held for a second one row
+/// rather than one row per pointer event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tense {
+    Present,
+    Removed,
+}
+
+/// One thing that has changed, named rather than described.
+///
+/// The declaration order is the schema's, and a [`BTreeMap`] keyed by this hands
+/// the batch back with every parent ahead of anything that references it. That
+/// is the whole of the ordering discipline, and it is deliberate that arrival
+/// order is not kept: once changes are coalesced, the order they happened in
+/// carries no information, so what a write needs is a topological order and not
+/// a chronological one.
+///
+/// Moving a variant is therefore a correctness change and not a tidy-up. A row
+/// written before the row it references fails the foreign key, which is what
+/// `a_port_created_and_routed_in_one_batch_writes` is there to catch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Config(ConfigKey),
+    Session(SessionId),
+    SessionConfig(SessionId, ConfigKey),
+    SessionSetting(SessionId, ConfigKey),
+    Port(PortId),
+    PortConfig(PortId, ConfigKey),
+    /// Every port's `ord`, restated together: a reorder moves most of them, and
+    /// which ones is not worth working out.
+    PortOrder,
+    Bus(BusId),
+    BusConfig(BusId, ConfigKey),
+    BusOrder,
+    Dca(DcaId),
+    DcaConfig(DcaId, ConfigKey),
+    DcaOrder,
+    /// Rows naming two things, so they come after both of them.
+    BusInput(BusId, PortId),
+    BusOutput(BusId, PortId),
+    /// Membership, whose tense is the assignment itself: [`Tense::Removed`] is a
+    /// strip taken back out from under a DCA, not a DCA that has gone.
+    DcaTarget(DcaId, DcaTarget),
+    GraphLink(GraphLinkId),
+    /// A whole chain restated, which is what a structural change to one means.
+    /// Ahead of anything keyed against a plugin, because this is what puts a
+    /// newly added plugin's own row down.
+    Chain(ChainHost),
+    Plugin(ChainHost, PluginId),
+    PluginSetting(ChainHost, PluginId, ConfigKey),
+}
+
+/// Everything owed to the database, coalesced.
+///
+/// One entry per identity however many times it moved, which is what turns a
+/// drag into a row. Nothing here carries a value: see [`Tense`].
+#[derive(Default)]
+struct Pending {
+    keys: BTreeMap<Key, Tense>,
+    /// Whether the knob-rate flag has been seen since the last write. Not a key,
+    /// because it names nothing: it says the mix may have moved anywhere.
+    state_dirty: bool,
+}
+
+impl Pending {
+    /// Whether there is nothing to write.
+    fn is_empty(&self) -> bool {
+        self.keys.is_empty() && !self.state_dirty
+    }
+
+    /// Take everything the client has to say, without touching the database and
+    /// without locking any of the state the events name.
+    ///
+    /// Persistence writes down every change whoever made it, so the channel it
+    /// came from says nothing it needs.
+    fn drain(&mut self, client: &SharedClient) {
+        while let Some((_, ev)) = client.next() {
+            let (key, tense) = match ev {
+                ClientEvent::ConfigChanged(key) => (Key::Config(key), Tense::Present),
+                ClientEvent::ConfigRemoved(key) => (Key::Config(key), Tense::Removed),
+                ClientEvent::SessionUpdated(id) => (Key::Session(id), Tense::Present),
+                ClientEvent::SessionRemoved(id) => (Key::Session(id), Tense::Removed),
+                ClientEvent::SessionConfigChanged(id, key) => {
+                    (Key::SessionConfig(id, key), Tense::Present)
+                }
+                ClientEvent::SessionSettingChanged(id, key) => {
+                    (Key::SessionSetting(id, key), Tense::Present)
+                }
+                ClientEvent::SessionSettingRemoved(id, key) => {
+                    (Key::SessionSetting(id, key), Tense::Removed)
+                }
+                ClientEvent::PortUpdated(id) => (Key::Port(id), Tense::Present),
+                ClientEvent::PortRemoved(id) => (Key::Port(id), Tense::Removed),
+                ClientEvent::PortConfigChanged(id, key) => {
+                    (Key::PortConfig(id, key), Tense::Present)
+                }
+                ClientEvent::PortsReordered => (Key::PortOrder, Tense::Present),
+                ClientEvent::BusUpdated(id) => (Key::Bus(id), Tense::Present),
+                ClientEvent::BusRemoved(id) => (Key::Bus(id), Tense::Removed),
+                ClientEvent::BusConfigChanged(id, key) => (Key::BusConfig(id, key), Tense::Present),
+                ClientEvent::BusesReordered => (Key::BusOrder, Tense::Present),
+                ClientEvent::DcaUpdated(id) => (Key::Dca(id), Tense::Present),
+                ClientEvent::DcaRemoved(id) => (Key::Dca(id), Tense::Removed),
+                ClientEvent::DcaConfigChanged(id, key) => (Key::DcaConfig(id, key), Tense::Present),
+                ClientEvent::DcasReordered => (Key::DcaOrder, Tense::Present),
+                // The one event whose tense is not about existing: an assignment
+                // stated rather than toggled, exactly as the row is.
+                ClientEvent::DcaAssigned(dca_id, target, assigned) => (
+                    Key::DcaTarget(dca_id, target),
+                    if assigned {
+                        Tense::Present
+                    } else {
+                        Tense::Removed
+                    },
+                ),
+                ClientEvent::BusInputUpdated(bus_id, port) => {
+                    (Key::BusInput(bus_id, port), Tense::Present)
+                }
+                ClientEvent::BusOutputUpdated(bus_id, port) => {
+                    (Key::BusOutput(bus_id, port), Tense::Present)
+                }
+                ClientEvent::GraphLinkUpdated(id) => (Key::GraphLink(id), Tense::Present),
+                ClientEvent::GraphLinkRemoved(id) => (Key::GraphLink(id), Tense::Removed),
+                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
+                    (Key::Chain(host), Tense::Present)
+                }
+                ClientEvent::PluginRemoved(host, id) => (Key::Plugin(host, id), Tense::Removed),
+                ClientEvent::PluginSettingChanged {
+                    host,
+                    plugin_id,
+                    key,
+                    ..
+                } => {
+                    // The value goes no further. What the setting is at the
+                    // deadline is the whole of what was asked for, however many
+                    // times the slider moved on the way there.
+                    (Key::PluginSetting(host, plugin_id, key), Tense::Present)
+                }
+                ClientEvent::GraphNodeUpdated(_)
+                | ClientEvent::GraphNodeRemoved(_)
+                | ClientEvent::GraphPortUpdated(_)
+                | ClientEvent::GraphPortRemoved(_)
+                | ClientEvent::RuntimeLinksChanged
+                | ClientEvent::AnalyzerSettingChanged { .. }
+                | ClientEvent::AnalyzerViewRemoved { .. }
+                | ClientEvent::SessionPresenceChanged
+                | ClientEvent::JoinSession(_)
+                | ClientEvent::ForceQuantum(_) => {
+                    // Live-only graph state, who is looking at what, and the
+                    // command that writes the graph's quantum. What livemix
+                    // *wants* of the clock is persisted as a config row like any
+                    // other setting; the act of imposing it is not a thing to
+                    // store, and neither is who is watching.
+                    continue;
+                }
+            };
+
+            self.keys.insert(key, tense);
+        }
+
+        // Control state (gain/mute/solo) arrives via a coalescing dirty flag
+        // rather than per-change events. Taken on every drain rather than at the
+        // deadline, because the flag is the client's and leaving it set would
+        // mean no further wake-up until something else moved.
+        self.state_dirty |= client.take_state_dirty().is_some();
+    }
+
+    /// Everything owed, as the ops that state it, leaving nothing behind.
+    fn resolve(&mut self, state: &SharedState<'_>) -> Vec<Op> {
+        let state_dirty = mem::take(&mut self.state_dirty);
+        let keys = mem::take(&mut self.keys);
+
+        let mut ops = Vec::new();
+        // Held back rather than written where they were found. Everything that
+        // references a row is written while the row is still there, and the
+        // schema takes the children with it when it finally goes: every foreign
+        // key in it cascades, so nothing here has to know which ones did.
+        let mut removed = Vec::new();
+
+        for (key, tense) in keys {
+            match tense {
+                Tense::Present => present_ops(state, key, &mut ops),
+                Tense::Removed => removed.push(key),
+            }
+        }
+
+        if state_dirty {
+            restate_mixer(state, &mut ops);
+        }
+
+        // Children before parents, which costs nothing and leaves the cascade a
+        // safety net rather than something relied on twice.
+        for key in removed.into_iter().rev() {
+            removed_ops(key, &mut ops);
+        }
+
+        ops
+    }
+}
+
 /// Handle to the configuration database.
 #[derive(Clone)]
 pub(crate) struct Db {
     pool: Arc<Pool<Read, Write>>,
+    /// What is owed but not yet written. Held here rather than in the loop that
+    /// drives it so that [`Op`], the schema order and [`apply_ops`] stay one
+    /// unit of knowledge; see [`Db::flush`].
+    pending: Arc<Mutex<Pending>>,
 }
 
 impl Db {
@@ -761,6 +992,7 @@ impl Db {
 
         Ok(Db {
             pool: Arc::new(pool),
+            pending: Arc::new(Mutex::new(Pending::default())),
         })
     }
 
@@ -988,287 +1220,31 @@ impl Db {
         Ok(())
     }
 
-    /// Drain pending change events from the client and persist them.
-    pub(crate) async fn apply(&self, client: &SharedClient) -> Result<()> {
-        let state = client.shared();
-        let mut ops = Vec::new();
+    /// Take everything the client has to say into the batch owed, answering
+    /// whether anything is now owed. Writes nothing.
+    ///
+    /// Called on every wake rather than at the deadline, for two reasons: the
+    /// client's queue would otherwise grow for a whole second under a drag, and
+    /// what the caller does after this reads what the drain took out.
+    pub(crate) fn drain(&self, client: &SharedClient) -> bool {
+        let mut pending = self.pending.lock();
+        pending.drain(client);
+        !pending.is_empty()
+    }
 
-        // Persistence writes down every change whoever made it, so the channel
-        // it came from says nothing it needs.
-        while let Some((_, ev)) = client.next() {
-            match ev {
-                ClientEvent::PortUpdated(id) => {
-                    let ports = state.shared_ports();
-
-                    if let Some(p) = ports.get(id) {
-                        ops.push(port_op(p));
-                    }
-                }
-                ClientEvent::PortConfigChanged(id, key) => {
-                    let ports = state.shared_ports();
-
-                    if let Some(value) = ports
-                        .get(id)
-                        .and_then(|p| ConfigField::from_key(&key).and_then(|f| p.config(f)))
-                    {
-                        ops.push(Op::UpsertPortConfig { id, key, value });
-                    }
-                }
-                ClientEvent::BusConfigChanged(id, key) => {
-                    let buses = state.shared_buses();
-
-                    if let Some(value) = buses
-                        .get(&id)
-                        .and_then(|b| ConfigField::from_key(&key).and_then(|f| b.config(f)))
-                    {
-                        ops.push(Op::UpsertBusConfig { id, key, value });
-                    }
-                }
-                ClientEvent::PortRemoved(id) => ops.push(Op::RemovePort(id)),
-                ClientEvent::BusUpdated(id) => {
-                    let buses = state.shared_buses();
-
-                    if let Some(b) = buses.get(&id) {
-                        ops.push(bus_op(b));
-                    }
-                }
-                ClientEvent::BusRemoved(id) => ops.push(Op::RemoveBus(id)),
-                ClientEvent::BusInputUpdated(bus_id, port) => {
-                    let buses = state.shared_buses();
-
-                    if let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) {
-                        ops.push(bus_input_op(bus_id, port, bi));
-                    }
-                }
-                ClientEvent::BusOutputUpdated(bus_id, port) => {
-                    let buses = state.shared_buses();
-
-                    if let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) {
-                        ops.push(Op::UpsertBusOutput {
-                            bus_id,
-                            to: port,
-                            channels: bo.channels,
-                        });
-                    }
-                }
-                ClientEvent::PortsReordered => {
-                    let ports = state.ports().lock();
-
-                    for p in ports.values() {
-                        ops.push(Op::SetPortOrder(p.id, p.order as i64));
-                    }
-                }
-                ClientEvent::BusesReordered => {
-                    let buses = state.shared_buses();
-
-                    for b in buses.values() {
-                        ops.push(Op::SetBusOrder(b.id, b.order as i64));
-                    }
-                }
-                ClientEvent::DcaUpdated(id) => {
-                    let dcas = state.dcas().lock();
-
-                    if let Some(d) = dcas.get(&id) {
-                        ops.push(dca_op(d));
-                    }
-                }
-                ClientEvent::DcaConfigChanged(id, key) => {
-                    let dcas = state.dcas().lock();
-
-                    if let Some(value) = dcas
-                        .get(&id)
-                        .and_then(|d| ConfigField::from_key(&key).and_then(|f| d.config(f)))
-                    {
-                        ops.push(Op::UpsertDcaConfig { id, key, value });
-                    }
-                }
-                ClientEvent::DcaRemoved(id) => ops.push(Op::RemoveDca(id)),
-                ClientEvent::DcasReordered => {
-                    let dcas = state.dcas().lock();
-
-                    for d in dcas.values() {
-                        ops.push(Op::SetDcaOrder(d.id, d.order as i64));
-                    }
-                }
-                ClientEvent::DcaAssigned(dca_id, target, assigned) => {
-                    ops.push(Op::AssignDcaTarget {
-                        dca_id,
-                        target,
-                        assigned,
-                    });
-                }
-                ClientEvent::GraphLinkUpdated(id) => {
-                    let graph_links = state.graph_links().lock();
-
-                    if let Some(gl) = graph_links.get(&id) {
-                        ops.push(Op::UpsertGraphLink {
-                            id,
-                            port: gl.port,
-                            channel: i64::from(gl.channel),
-                            direction: gl.direction,
-                            rule: gl.rule.clone(),
-                            enabled: gl.enabled,
-                        });
-                    }
-                }
-                ClientEvent::GraphLinkRemoved(id) => ops.push(Op::RemoveGraphLink(id)),
-                ClientEvent::ConfigChanged(key) => {
-                    let config = state.config().lock();
-
-                    if let Some(payload) = config.get(&key) {
-                        ops.push(Op::UpsertConfig {
-                            key,
-                            payload: payload.clone(),
-                        });
-                    }
-                }
-                ClientEvent::ConfigRemoved(key) => {
-                    ops.push(Op::RemoveConfig { key });
-                }
-                ClientEvent::SessionSettingRemoved(id, key) => {
-                    ops.push(Op::RemoveSessionSetting { id, key });
-                }
-                ClientEvent::SessionUpdated(id) => {
-                    // A session has no columns, so this is the whole row. Its
-                    // name and colours follow as their own events.
-                    if state.sessions().lock().contains_key(&id) {
-                        ops.push(Op::UpsertSession(id));
-                    }
-                }
-                ClientEvent::SessionConfigChanged(id, key) => {
-                    let sessions = state.sessions().lock();
-
-                    if let Some(value) = sessions
-                        .get(&id)
-                        .and_then(|s| ConfigField::from_key(&key).and_then(|f| s.config(f)))
-                    {
-                        ops.push(Op::UpsertSessionConfig { id, key, value });
-                    }
-                }
-                ClientEvent::SessionSettingChanged(id, key) => {
-                    let config = state.session_config().lock();
-
-                    if let Some(payload) = config.get(&id).and_then(|settings| settings.get(&key)) {
-                        ops.push(Op::UpsertSessionSetting {
-                            id,
-                            key,
-                            payload: payload.clone(),
-                        });
-                    }
-                }
-                ClientEvent::SessionRemoved(id) => ops.push(Op::RemoveSession(id)),
-                ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) => {
-                    // A structural change re-states the whole chain rather than
-                    // a delta: a chain is a handful of rows, and re-stating it
-                    // is what keeps `ord` consistent after a reorder without
-                    // having to work out which slots actually moved.
-                    let plugins = state.plugins().lock();
-
-                    if let Some(chain) = plugins.get(&host) {
-                        for p in chain {
-                            push_plugin_ops(&mut ops, host, p);
-                        }
-                    }
-                }
-                ClientEvent::PluginSettingChanged {
-                    host,
-                    plugin_id,
-                    key,
-                    value,
-                } => {
-                    ops.push(Op::UpsertPluginSetting {
-                        host,
-                        id: plugin_id,
-                        key: key.to_string(),
-                        value,
-                    });
-                }
-                ClientEvent::PluginRemoved(host, id) => {
-                    // The settings go with it through the foreign key's cascade.
-                    ops.push(Op::RemovePlugin { host, id });
-                }
-                ClientEvent::GraphNodeUpdated(_)
-                | ClientEvent::GraphNodeRemoved(_)
-                | ClientEvent::GraphPortUpdated(_)
-                | ClientEvent::GraphPortRemoved(_)
-                | ClientEvent::RuntimeLinksChanged
-                | ClientEvent::AnalyzerSettingChanged { .. }
-                | ClientEvent::AnalyzerViewRemoved { .. }
-                | ClientEvent::SessionPresenceChanged
-                | ClientEvent::JoinSession(_)
-                | ClientEvent::ForceQuantum(_) => {
-                    // Live-only graph state, who is looking at what, and the
-                    // command that writes the graph's quantum. What livemix
-                    // *wants* of the clock is persisted as a config row like
-                    // any other setting; the act of imposing it is not a thing
-                    // to store, and neither is who is watching.
-                }
-            }
-        }
-
-        // Control state (gain/mute/solo) arrives via a coalescing dirty flag
-        // rather than per-change events, so a knob drag is persisted as one
-        // batched write per burst instead of one exclusive write per update.
-        if client.take_state_dirty().is_some() {
-            let ports = state.ports().lock();
-
-            for p in ports.values() {
-                ops.push(port_op(p));
-            }
-
-            drop(ports);
-
-            // A DCA is nothing but a fader, so every knob-rate change it can
-            // have is exactly the kind this flag exists to batch.
-            let dcas = state.dcas().lock();
-
-            for d in dcas.values() {
-                ops.push(dca_op(d));
-            }
-
-            drop(dcas);
-
-            let buses = state.shared_buses();
-
-            for b in buses.values() {
-                ops.push(bus_op(b));
-
-                for (&port, bi) in b.inputs.iter() {
-                    ops.push(bus_input_op(b.id, port, bi));
-                }
-
-                // A destination carries no state that a knob drag can move, but
-                // it is re-stated with the rest of the bus so one pass writes
-                // everything the bus is.
-                for (&port, bo) in b.outputs.iter() {
-                    ops.push(Op::UpsertBusOutput {
-                        bus_id: b.id,
-                        to: port,
-                        channels: bo.channels,
-                    });
-                }
-            }
-
-            drop(buses);
-
-            // Turning a plugin's knob is the same kind of change as turning a
-            // fader, so it rides the same coalescing flag: a drag becomes one
-            // batched write per burst rather than one per pixel.
-            let plugins = state.plugins().lock();
-
-            for (&host, chain) in plugins.iter() {
-                for p in chain {
-                    for (key, value) in p.settings() {
-                        ops.push(Op::UpsertPluginSetting {
-                            host,
-                            id: p.id,
-                            key: key.to_string(),
-                            value: value.clone(),
-                        });
-                    }
-                }
-            }
-        }
+    /// Write everything owed, as one transaction, leaving nothing behind.
+    pub(crate) async fn flush(&self, client: &SharedClient) -> Result<()> {
+        let ops = {
+            // Resolved and emptied under the lock, and the guard dropped before
+            // the await below. Nothing here forces this future to be `Send`, so
+            // a guard held across it is a deadlock the compiler will not catch:
+            // the next drain would wait on a lock this task is not running to
+            // release. Anything landing while the write is in flight belongs to
+            // the next batch, which has already been decided by the time the
+            // block ends.
+            let mut pending = self.pending.lock();
+            pending.resolve(&client.shared())
+        };
 
         if ops.is_empty() {
             return Ok(());
@@ -1277,6 +1253,308 @@ impl Db {
         let mut w = self.pool.clone().exclusive().await?;
         blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         Ok(())
+    }
+}
+
+/// The ops that state one identity as it now stands.
+///
+/// The other half of [`Pending`]: a key says what moved and this reads what it
+/// now is. An identity whose entity has since gone answers nothing, which is
+/// what makes resolving late safe — a port removed after it was touched is not
+/// written back before the removal that follows it in the batch.
+fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
+    match key {
+        Key::Config(key) => {
+            let config = state.config().lock();
+
+            if let Some(payload) = config.get(&key) {
+                ops.push(Op::UpsertConfig {
+                    key,
+                    payload: payload.clone(),
+                });
+            }
+        }
+        Key::Session(id) => {
+            // A session has no columns, so this is the whole row. Its name and
+            // colours follow as their own keys.
+            if state.sessions().lock().contains_key(&id) {
+                ops.push(Op::UpsertSession(id));
+            }
+        }
+        Key::SessionConfig(id, key) => {
+            let sessions = state.sessions().lock();
+
+            if let Some(value) = sessions
+                .get(&id)
+                .and_then(|s| ConfigField::from_key(&key).and_then(|f| s.config(f)))
+            {
+                ops.push(Op::UpsertSessionConfig { id, key, value });
+            }
+        }
+        Key::SessionSetting(id, key) => {
+            let config = state.session_config().lock();
+
+            if let Some(payload) = config.get(&id).and_then(|settings| settings.get(&key)) {
+                ops.push(Op::UpsertSessionSetting {
+                    id,
+                    key,
+                    payload: payload.clone(),
+                });
+            }
+        }
+        Key::Port(id) => {
+            let ports = state.shared_ports();
+
+            if let Some(p) = ports.get(id) {
+                ops.push(port_op(p));
+            }
+        }
+        Key::PortConfig(id, key) => {
+            let ports = state.shared_ports();
+
+            if let Some(value) = ports
+                .get(id)
+                .and_then(|p| ConfigField::from_key(&key).and_then(|f| p.config(f)))
+            {
+                ops.push(Op::UpsertPortConfig { id, key, value });
+            }
+        }
+        Key::PortOrder => {
+            let ports = state.ports().lock();
+
+            for p in ports.values() {
+                ops.push(Op::SetPortOrder(p.id, p.order as i64));
+            }
+        }
+        Key::Bus(id) => {
+            let buses = state.shared_buses();
+
+            if let Some(b) = buses.get(&id) {
+                ops.push(bus_op(b));
+            }
+        }
+        Key::BusConfig(id, key) => {
+            let buses = state.shared_buses();
+
+            if let Some(value) = buses
+                .get(&id)
+                .and_then(|b| ConfigField::from_key(&key).and_then(|f| b.config(f)))
+            {
+                ops.push(Op::UpsertBusConfig { id, key, value });
+            }
+        }
+        Key::BusOrder => {
+            let buses = state.shared_buses();
+
+            for b in buses.values() {
+                ops.push(Op::SetBusOrder(b.id, b.order as i64));
+            }
+        }
+        Key::Dca(id) => {
+            let dcas = state.dcas().lock();
+
+            if let Some(d) = dcas.get(&id) {
+                ops.push(dca_op(d));
+            }
+        }
+        Key::DcaConfig(id, key) => {
+            let dcas = state.dcas().lock();
+
+            if let Some(value) = dcas
+                .get(&id)
+                .and_then(|d| ConfigField::from_key(&key).and_then(|f| d.config(f)))
+            {
+                ops.push(Op::UpsertDcaConfig { id, key, value });
+            }
+        }
+        Key::DcaOrder => {
+            let dcas = state.dcas().lock();
+
+            for d in dcas.values() {
+                ops.push(Op::SetDcaOrder(d.id, d.order as i64));
+            }
+        }
+        Key::BusInput(bus_id, port) => {
+            let buses = state.shared_buses();
+
+            if let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) {
+                ops.push(bus_input_op(bus_id, port, bi));
+            }
+        }
+        Key::BusOutput(bus_id, port) => {
+            let buses = state.shared_buses();
+
+            if let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) {
+                ops.push(Op::UpsertBusOutput {
+                    bus_id,
+                    to: port,
+                    channels: bo.channels,
+                });
+            }
+        }
+        Key::DcaTarget(dca_id, target) => {
+            // Read back like everything else here, and it matters more than it
+            // looks: removing a DCA drops its assignments in shared state
+            // without saying so event by event, so an assignment whose DCA has
+            // gone would otherwise be an insert against a row this batch never
+            // wrote — a foreign key failure taking the whole batch with it.
+            let dcas = state.dcas().lock();
+
+            if dcas
+                .get(&dca_id)
+                .is_some_and(|d| d.targets.contains(&target))
+            {
+                ops.push(Op::AssignDcaTarget {
+                    dca_id,
+                    target,
+                    assigned: true,
+                });
+            }
+        }
+        Key::GraphLink(id) => {
+            let graph_links = state.graph_links().lock();
+
+            if let Some(gl) = graph_links.get(&id) {
+                ops.push(Op::UpsertGraphLink {
+                    id,
+                    port: gl.port,
+                    channel: i64::from(gl.channel),
+                    direction: gl.direction,
+                    rule: gl.rule.clone(),
+                    enabled: gl.enabled,
+                });
+            }
+        }
+        Key::Chain(host) => {
+            // A structural change re-states the whole chain rather than a
+            // delta: a chain is a handful of rows, and re-stating it is what
+            // keeps `ord` consistent after a reorder without having to work out
+            // which slots actually moved.
+            let plugins = state.plugins().lock();
+
+            if let Some(chain) = plugins.get(&host) {
+                for p in chain {
+                    push_plugin_ops(ops, host, p);
+                }
+            }
+        }
+        Key::Plugin(host, id) => {
+            let plugins = state.plugins().lock();
+
+            if let Some(p) = plugins
+                .get(&host)
+                .and_then(|chain| chain.iter().find(|p| p.id == id))
+            {
+                push_plugin_ops(ops, host, p);
+            }
+        }
+        Key::PluginSetting(host, id, key) => {
+            let plugins = state.plugins().lock();
+
+            if let Some(value) = plugins
+                .get(&host)
+                .and_then(|chain| chain.iter().find(|p| p.id == id))
+                .and_then(|p| p.setting(&key))
+            {
+                ops.push(Op::UpsertPluginSetting {
+                    host,
+                    id,
+                    key: key.to_string(),
+                    value: value.clone(),
+                });
+            }
+        }
+    }
+}
+
+/// The op that states one identity is gone.
+///
+/// Nothing is read back: a removal is a fact, and it is the whole of what the
+/// tense carries. The schema's cascades take the children, so only the row
+/// itself is named here.
+fn removed_ops(key: Key, ops: &mut Vec<Op>) {
+    match key {
+        Key::Config(key) => ops.push(Op::RemoveConfig { key }),
+        Key::Session(id) => ops.push(Op::RemoveSession(id)),
+        Key::SessionSetting(id, key) => ops.push(Op::RemoveSessionSetting { id, key }),
+        Key::Port(id) => ops.push(Op::RemovePort(id)),
+        Key::Bus(id) => ops.push(Op::RemoveBus(id)),
+        Key::Dca(id) => ops.push(Op::RemoveDca(id)),
+        Key::DcaTarget(dca_id, target) => ops.push(Op::AssignDcaTarget {
+            dca_id,
+            target,
+            assigned: false,
+        }),
+        Key::GraphLink(id) => ops.push(Op::RemoveGraphLink(id)),
+        Key::Plugin(host, id) => {
+            // The settings go with it through the foreign key's cascade.
+            ops.push(Op::RemovePlugin { host, id });
+        }
+        // Nothing removes one of these. A session's name and colours go with the
+        // session, a port's and a bus's with the strip, an order is restated
+        // rather than dropped, and a chain is a restate and never a deletion.
+        Key::SessionConfig(..)
+        | Key::PortConfig(..)
+        | Key::PortOrder
+        | Key::BusConfig(..)
+        | Key::BusOrder
+        | Key::DcaConfig(..)
+        | Key::DcaOrder
+        | Key::BusInput(..)
+        | Key::BusOutput(..)
+        | Key::Chain(..)
+        | Key::PluginSetting(..) => {}
+    }
+}
+
+/// State the mix whole, which is the only thing the knob-rate flag can ask for.
+///
+/// A knob-rate change names nothing — the flag is a bool and an origin, written
+/// by every fader, mute and solo alike — so there is nothing to look up and the
+/// whole of it is restated.
+///
+/// Plugin parameters are deliberately *not* in here. A plugin knob queues an
+/// event of its own, which coalesces by key like everything else, and restating
+/// every parameter of every plugin in the mixer because a fader moved was write
+/// amplification wearing a coalescing flag's clothes.
+fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
+    let ports = state.ports().lock();
+
+    for p in ports.values() {
+        ops.push(port_op(p));
+    }
+
+    drop(ports);
+
+    // A DCA is nothing but a fader, so every knob-rate change it can have is
+    // exactly the kind this flag exists to batch.
+    let dcas = state.dcas().lock();
+
+    for d in dcas.values() {
+        ops.push(dca_op(d));
+    }
+
+    drop(dcas);
+
+    let buses = state.shared_buses();
+
+    for b in buses.values() {
+        ops.push(bus_op(b));
+
+        for (&port, bi) in b.inputs.iter() {
+            ops.push(bus_input_op(b.id, port, bi));
+        }
+
+        // A destination carries no state that a knob drag can move, but it is
+        // re-stated with the rest of the bus so one pass writes everything the
+        // bus is.
+        for (&port, bo) in b.outputs.iter() {
+            ops.push(Op::UpsertBusOutput {
+                bus_id: b.id,
+                to: port,
+                channels: bo.channels,
+            });
+        }
     }
 }
 
@@ -1405,8 +1683,38 @@ fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
     Ok(())
 }
 
-/// Apply a batch of ops to the write connection.
+/// Apply a batch of ops to the write connection, as one transaction.
+///
+/// The wrapping is here rather than in [`Db::flush`] so that every caller has
+/// it: [`Db::load`]'s default-session insert writes a session row and the config
+/// rows referencing it, and [`Db::persist_initial`] seeding half a default
+/// configuration is the worst state a fresh database can be left in.
 fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
+    w.begin.execute(())?;
+
+    match apply_batch(w, ops) {
+        Ok(()) => {
+            w.commit.execute(())?;
+            Ok(())
+        }
+        Err(error) => {
+            // A batch that failed halfway is worse than one that never ran: it
+            // is a snapshot of the mixer, so half of it is a state the mixer was
+            // never in. Rolling back leaves the last good one, and a rollback
+            // that fails in its turn is reported beside the failure that caused
+            // it rather than instead of it.
+            if let Err(error) = w.rollback.execute(()) {
+                tracing::error!("Failed to roll back a failed batch: {error}");
+            }
+
+            Err(error)
+        }
+    }
+}
+
+/// Run each op in turn. Always called inside the transaction [`apply_ops`]
+/// opens, which is what makes a failure part-way through recoverable.
+fn apply_batch(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     for op in ops {
         match op {
             Op::UpsertConfig { key, payload } => {
@@ -2180,6 +2488,373 @@ fn load_taps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::shared::Shared;
+
+    /// Everything a batch would write, resolved as the deadline would resolve
+    /// it.
+    fn batch(client: &SharedClient) -> Vec<Op> {
+        let mut pending = Pending::default();
+        pending.drain(client);
+        pending.resolve(&client.shared())
+    }
+
+    /// A drag is a row.
+    ///
+    /// The headline property, and the whole reason the accumulator holds
+    /// identities: twenty moves of one control are one entry, and what is worth
+    /// writing is read once at the end rather than carried from each move on the
+    /// way there.
+    #[test]
+    fn a_burst_of_writes_to_one_key_is_one_row() {
+        let shared = Shared::from_config(&Config::new()).unwrap();
+        let client = shared.notify_client();
+        let key = ConfigField::Meters.key();
+
+        for n in 0..20 {
+            client
+                .shared()
+                .set_config(key, format!(r#"{{"version":{n}}}"#));
+        }
+
+        let ops = batch(&client);
+
+        assert_eq!(ops.len(), 1, "twenty writes to one key are one row");
+        assert!(matches!(
+            &ops[0],
+            Op::UpsertConfig { key: k, payload } if *k == key && payload == r#"{"version":19}"#
+        ));
+    }
+
+    /// The tense is the last word and not a latch: whichever of the two came
+    /// last is what the batch says.
+    #[test]
+    fn the_last_tense_wins_whichever_way_round_it_came() {
+        let key = ConfigField::Layout.key();
+
+        let removal_last = {
+            let shared = Shared::from_config(&Config::new()).unwrap();
+            let client = shared.notify_client();
+            let state = client.shared();
+
+            state.set_session_setting(SessionId::DEFAULT, key, r#"{"version":6}"#.to_owned());
+            state.remove_session_setting(SessionId::DEFAULT, key);
+            batch(&client)
+        };
+
+        assert_eq!(removal_last.len(), 1);
+        assert!(matches!(
+            &removal_last[0],
+            Op::RemoveSessionSetting { id, key: k } if *id == SessionId::DEFAULT && *k == key
+        ));
+
+        let write_last = {
+            let shared = Shared::from_config(&Config::new()).unwrap();
+            let client = shared.notify_client();
+            let state = client.shared();
+
+            state.set_session_setting(SessionId::DEFAULT, key, r#"{"version":6}"#.to_owned());
+            state.remove_session_setting(SessionId::DEFAULT, key);
+            state.set_session_setting(SessionId::DEFAULT, key, r#"{"version":6}"#.to_owned());
+            batch(&client)
+        };
+
+        assert_eq!(write_last.len(), 1);
+        assert!(matches!(
+            &write_last[0],
+            Op::UpsertSessionSetting { id, key: k, .. } if *id == SessionId::DEFAULT && *k == key
+        ));
+    }
+
+    /// Membership is stated rather than toggled, so a strip put under a DCA and
+    /// taken back out and put under it again is one row saying where it ended
+    /// up.
+    #[test]
+    fn an_assignment_toggled_twice_is_stated_once() {
+        let config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+
+        client.shared().add_dca();
+        let dca_id = *client.shared().dcas().lock().keys().next().unwrap();
+        let target = DcaTarget::Bus { id: bus_id };
+
+        // The DCA itself was created above, so drop that from the batch first:
+        // what is being counted here is the assignment.
+        let _ = batch(&client);
+
+        for assigned in [true, false, true] {
+            client.shared().assign_dca(dca_id, target, assigned);
+        }
+
+        let ops = batch(&client);
+
+        assert_eq!(ops.len(), 1);
+        assert!(matches!(
+            &ops[0],
+            Op::AssignDcaTarget { dca_id: d, target: t, assigned: true }
+                if *d == dca_id && *t == target
+        ));
+    }
+
+    /// A DCA ridden and then removed inside one batch leaves nothing behind.
+    ///
+    /// Removing a DCA drops its assignments in shared state without saying so
+    /// assignment by assignment, so this is the one identity whose stated tense
+    /// can outlive what it names. Resolving it against live state is what keeps
+    /// the batch from inserting a row referencing a DCA it never wrote — which,
+    /// with foreign keys on and one transaction per batch, would take everything
+    /// beside it down as well.
+    #[tokio::test]
+    async fn an_assignment_whose_dca_went_away_is_not_written() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+
+        client.shared().add_dca();
+        let dca_id = *client.shared().dcas().lock().keys().next().unwrap();
+        client
+            .shared()
+            .assign_dca(dca_id, DcaTarget::Bus { id: bus_id }, true);
+        client.shared().remove_dca(dca_id);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        assert!(reloaded.dcas.is_empty(), "the DCA is gone, and so is its row");
+
+        Ok(())
+    }
+
+    /// Resolving late means reading live state, so something that went away
+    /// after it was touched is not written back before the removal that follows
+    /// it.
+    #[test]
+    fn something_that_went_away_is_not_written_back() {
+        let shared = Shared::from_config(&Config::new()).unwrap();
+        let client = shared.notify_client();
+
+        client.shared().add_port(Direction::Input, Kind::Mono);
+        let port_id = *client.shared().ports().lock().keys().next().unwrap();
+        client.shared().set_port_config(
+            port_id,
+            ConfigField::Name.key(),
+            ConfigValue::Text("moved".to_owned()),
+        );
+        client.shared().remove_port(port_id);
+
+        let ops = batch(&client);
+
+        assert!(
+            !ops.iter().any(|op| matches!(op, Op::UpsertPort { .. })),
+            "a port removed in the same batch is never inserted"
+        );
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::RemovePort(id) if *id == port_id)),
+            "the removal is what is left"
+        );
+    }
+
+    /// A knob-rate change states the mix whole, and the mix is not the plugins.
+    ///
+    /// The guard on the block that used to restate every parameter of every
+    /// plugin whenever any fader moved. Without it that comes back the next time
+    /// somebody sets out to "fix" plugin persistence.
+    #[test]
+    fn a_fader_move_does_not_restate_every_plugin() {
+        let mut config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let host = ChainHost::Bus { id: bus_id };
+
+        config.plugins.insert(
+            host,
+            vec![Plugin {
+                id: PluginId::random(),
+                kind: PluginKind::Reverb,
+                insertion: Insertion::PreFader,
+                order: 0,
+                enabled: true,
+                settings: BTreeMap::from([(
+                    ConfigField::Mix.key(),
+                    ConfigValue::Float(0.3),
+                )]),
+                sidechain: Sidechain::NONE,
+                output: 0,
+                taps: Vec::new(),
+            }],
+        );
+
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+
+        client.shared().set_bus_balance(bus_id, 0.25);
+
+        let ops = batch(&client);
+
+        assert!(
+            ops.iter().any(|op| matches!(op, Op::UpsertBus { .. })),
+            "the mix itself is restated"
+        );
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, Op::UpsertPluginSetting { .. })),
+            "a fader is not a reason to rewrite every parameter in the mixer"
+        );
+    }
+
+    /// A plugin slider is coalesced by key like anything else, which is what the
+    /// knob-rate flag was wrongly credited with doing.
+    #[test]
+    fn a_plugin_slider_drag_is_one_row_per_parameter() {
+        let mut config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let host = ChainHost::Bus { id: bus_id };
+        let plugin_id = PluginId::random();
+
+        config.plugins.insert(
+            host,
+            vec![Plugin {
+                id: plugin_id,
+                kind: PluginKind::Reverb,
+                insertion: Insertion::PreFader,
+                order: 0,
+                enabled: true,
+                settings: BTreeMap::new(),
+                sidechain: Sidechain::NONE,
+                output: 0,
+                taps: Vec::new(),
+            }],
+        );
+
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+
+        for n in 1..=20 {
+            client.shared().set_plugin_setting(
+                host,
+                plugin_id,
+                "mix",
+                &ConfigValue::Float(f64::from(n)),
+            );
+        }
+
+        let ops = batch(&client);
+
+        assert_eq!(ops.len(), 1, "twenty moves of one parameter are one row");
+        assert!(matches!(
+            &ops[0],
+            Op::UpsertPluginSetting { host: h, id, key, .. }
+                if *h == host && *id == plugin_id && key == "mix"
+        ));
+    }
+
+    /// Nothing owed writes nothing, so a deadline that fired over an empty batch
+    /// does not take the write connection to say so.
+    #[tokio::test]
+    async fn a_flush_with_nothing_pending_writes_nothing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+        let config = db.load().await?;
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+
+        assert!(!db.drain(&client), "a quiet client owes nothing");
+        db.flush(&client).await?;
+        assert!(db.pending.lock().is_empty());
+
+        Ok(())
+    }
+
+    /// The ordering property, and the reason [`Key`]'s variant order is a
+    /// correctness invariant: a port and the bus input naming it are written in
+    /// one batch, having never been written before, so the row has to go down
+    /// before the row referencing it.
+    ///
+    /// Foreign keys are on, so moving `Key::BusInput` above `Key::Port` fails
+    /// this outright rather than quietly.
+    #[tokio::test]
+    async fn a_port_created_and_routed_in_one_batch_writes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+
+        client.shared().add_port(Direction::Input, Kind::Mono);
+        let port_id = *client.shared().ports().lock().keys().next().unwrap();
+        client
+            .shared()
+            .update_bus_input(bus_id, port_id, |bi| bi.enabled = true);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+
+        assert!(
+            reloaded.ports.iter().any(|p| p.id == port_id),
+            "the port was written"
+        );
+        assert!(
+            reloaded.buses[&bus_id].inputs.contains_key(&port_id),
+            "and so was the row naming it"
+        );
+
+        Ok(())
+    }
+
+    /// A batch is all of it or none of it.
+    ///
+    /// Half a batch is a snapshot of a mixer that never existed, so a failing op
+    /// takes the rest of its batch with it rather than leaving the good half
+    /// behind.
+    #[tokio::test]
+    async fn a_failed_batch_leaves_nothing_behind() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path().join("config.db"))?;
+        db.load().await?;
+
+        let key = ConfigField::Meters.key();
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+
+            let result = apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertConfig {
+                        key,
+                        payload: r#"{"version":1}"#.to_owned(),
+                    },
+                    // No such port, so `ports_config.port_id` has nothing to
+                    // reference and the statement fails inside the transaction.
+                    Op::UpsertPortConfig {
+                        id: PortId::new(0xdead),
+                        key: ConfigField::Name.key(),
+                        value: ConfigValue::Text("nowhere".to_owned()),
+                    },
+                ],
+            );
+
+            assert!(result.is_err(), "the batch failed");
+        }
+
+        let config = db.load().await?;
+
+        assert!(
+            !config.config.contains_key(&key),
+            "the op before the failure was rolled back with it"
+        );
+
+        Ok(())
+    }
 
     #[tokio::test]
     async fn load_initializes_and_persists_default() -> Result<()> {

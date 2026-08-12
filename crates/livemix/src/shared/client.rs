@@ -152,6 +152,12 @@ pub enum ClientEvent {
     AnalyzerViewRemoved { client_id: usize, view_id: u32 },
     /// A plugin has been removed. Always followed by a `PluginsChanged` for the
     /// same host, so the deletion lands before the chain is re-stated.
+    ///
+    /// That ordering is the *broadcast* path's, which drains in arrival order.
+    /// Persistence deliberately inverts it: it coalesces to one entry per
+    /// identity and then writes every removal last, so a chain is restated while
+    /// the rows it names are still there and the schema's cascade takes the
+    /// plugin's settings with it. See `db::Pending`.
     PluginRemoved(ChainHost, PluginId),
     /// A plugin has been instantiated.
     ///

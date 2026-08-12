@@ -20,6 +20,21 @@ use crate::{AudioBackend, Config, Db, GainSampler, Shared, SharedClient, Spectru
 /// lagged the strip beside it would look like a fault of its own.
 const SYSTRAY_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How often a batch of changes is written down.
+///
+/// A rate limit and not a debounce: the deadline is a second after the last
+/// *write* rather than a second after the last change, so a fader held for a
+/// minute is written once a second throughout, where a deadline the drag kept
+/// pushing back would write nothing until the hand stopped and lose all of it to
+/// a crash in between.
+///
+/// Measuring from the last write is also what leaves an isolated change
+/// immediate: a mute, a colour, a window closed into an idle mixer finds the
+/// deadline already past and goes down at once, exactly as it did before any of
+/// this. Only a second change inside the same second waits, which is precisely
+/// the case worth waiting on.
+const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+
 /// What the audio thread is called.
 ///
 /// Not just a label: it is what `top -H`, a profiler and the kernel's own
@@ -392,6 +407,16 @@ where
         // else is sampling the timings.
         let mut systray_tick = time::interval(SYSTRAY_INTERVAL);
 
+        // The write clock. Empty is nothing owed; armed is a batch waiting for
+        // its deadline. A `Fuse` rather than an interval because an interval is
+        // always armed, and a mixer nobody is touching would then wake once a
+        // second for a database it is not writing to.
+        let mut flush = pin!(Fuse::<time::Sleep>::empty());
+        // When the last batch went down, which is what the next deadline is
+        // measured from. `None` until something has been written, so the first
+        // change of a run does not wait on a second that never started.
+        let mut last_write: Option<time::Instant> = None;
+
         // What the caller is told this run ended as. Only the shutdown future can
         // ask for anything but a plain stop: a backend that fell over is not a
         // reason to put another one in its place.
@@ -416,7 +441,18 @@ where
                 }
                 () = client.notified() => {
                     match &db {
-                        Some(db) => db.apply(&client).await.context("persisting configuration")?,
+                        Some(db) => {
+                            // Drained now and written later. The queue must not
+                            // be left to grow across the deadline: `sync_realtime`
+                            // below reads what this took out, and a setting
+                            // somebody typed must not wait on a fader's second.
+                            if db.drain(&client) && flush.is_empty() {
+                                let deadline = last_write
+                                    .map_or_else(time::Instant::now, |at| at + FLUSH_INTERVAL);
+
+                                flush.set(Fuse::new(time::sleep_until(deadline)));
+                            }
+                        }
                         None => {
                             while client.next().is_some() {}
                             client.take_state_dirty();
@@ -431,6 +467,19 @@ where
                     if let Some(thread) = audio_thread {
                         sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
                     }
+                }
+                () = flush.as_mut() => {
+                    if let Some(db) = &db {
+                        db.flush(&client).await.context("persisting configuration")?;
+                    }
+
+                    // Noted after the write rather than before it, so a write
+                    // that took its time pushes the next deadline out by what it
+                    // cost rather than eating into it. Anything queued while it
+                    // was in flight wakes the arm above on the next turn of the
+                    // loop and arms a fresh deadline: `Notify::notify_one` holds
+                    // a permit, so a wake-up that landed mid-write is not lost.
+                    last_write = Some(time::Instant::now());
                 }
                 _ = resampler.work() => {
                 }
@@ -475,9 +524,13 @@ where
             }
         }
 
-        // Flush any events that arrived after the last notification.
+        // Flush any events that arrived after the last notification, and
+        // whatever the last deadline left owed. Written without waiting for one:
+        // the loop is over, so there is no burst left to bound.
         if let Some(db) = &db {
-            if let Err(error) = db.apply(&client).await {
+            db.drain(&client);
+
+            if let Err(error) = db.flush(&client).await {
                 tracing::error!("Failed to persist configuration: {error}");
             }
 
