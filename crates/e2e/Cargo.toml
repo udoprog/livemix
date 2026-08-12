@@ -11,3 +11,9 @@ tokio = { version = "1", features = ["full", "net"] }
 livemix = { path = "../livemix", features = ["bundle"] }
 anyhow = "1.0.99"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Only the persistence test needs these: it is the one test that reads what
+# livemix wrote rather than what it is showing.
+api = { path = "../api" }
+tempfile = "3.20.0"

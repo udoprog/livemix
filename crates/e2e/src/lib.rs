@@ -21,7 +21,31 @@ pub mod prelude {
 }
 
 /// Run the given closure inside of the end to end test environment.
+///
+/// The server keeps nothing: a test that wants to see what reached the disk
+/// asks for a database with [`run_persisted`].
 pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>) -> Result<()> {
+    run_inner(None, f).await
+}
+
+/// The same, with a database at `db` for the server to write to.
+///
+/// The one thing the rest of the suite cannot observe. Everything else here is
+/// read off the page, which says what the *server* is holding; whether any of it
+/// was ever written down is a different question, and the only way to ask it is
+/// to read the file while livemix is still running (see
+/// [`livemix::session_settings`]).
+pub async fn run_persisted(
+    db: impl AsRef<std::path::Path>,
+    f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>,
+) -> Result<()> {
+    run_inner(Some(db.as_ref().to_owned()), f).await
+}
+
+async fn run_inner(
+    db: Option<std::path::PathBuf>,
+    f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()>,
+) -> Result<()> {
     _ = tracing_subscriber::fmt::try_init();
 
     let mut buf_stdout = String::new();
@@ -30,7 +54,7 @@ pub async fn run(f: impl AsyncFnOnce(&mut TestDriver, &mut Session) -> Result<()
 
     tracing::info!("Geckodriver address: {:?}", geckodriver.address);
 
-    let (driver, mut session) = Session::new(geckodriver.address).await?;
+    let (driver, mut session) = Session::new(geckodriver.address, db).await?;
     let mut driver = TestDriver {
         inner: driver,
         wait_timeout: WAIT_TIMEOUT,
@@ -528,15 +552,23 @@ pub struct Session {
 
 impl Session {
     /// Construct a new session.
-    async fn new(address: SocketAddr) -> Result<(WebDriver, Self)> {
+    async fn new(address: SocketAddr, db: Option<std::path::PathBuf>) -> Result<(WebDriver, Self)> {
         let (tx, rx) = oneshot::channel::<()>();
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
 
         let port = listener.local_addr()?.port();
 
-        let app = livemix::Application::new(listener)
-            .without_audio()
+        let mut app = livemix::Application::new(listener).without_audio();
+
+        // Absent for every test but the persistence one, which is what keeps the
+        // rest of the suite from needing a directory to write to. Set before the
+        // shutdown, which is what makes the application generic over it.
+        if let Some(db) = db {
+            app = app.with_config_path(db);
+        }
+
+        let app = app
             // A test only ever ends a session, never restarts one, so the sender
             // going away is the same answer as it being used.
             .with_shutdown(async move {
