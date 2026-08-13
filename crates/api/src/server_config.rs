@@ -31,7 +31,7 @@ use std::str::FromStr;
 use musli::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
-use crate::{ConfigField, ConfigKey, ConfigScope};
+use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means "wherever the server was
@@ -47,7 +47,7 @@ struct Stored {
     /// Absent is livemix having no opinion, which for this field means deferring
     /// to how the process was launched, exactly as
     /// [`GraphConfig::realtime`](crate::GraphConfig::realtime) does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     bind: Option<Bind>,
 }
 

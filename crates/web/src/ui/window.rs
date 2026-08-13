@@ -18,10 +18,12 @@
 //! Dropping a window on another's titlebar puts the two in one box with a row of
 //! tabs; every box answers that, floating ones included, and the centre, which
 //! has always worked this way, is simply the dock a box usually fills on its
-//! own. There is nothing to *minimize* any more: a window opened into a side
-//! dock becomes a tab of what is already at the top of it, so it has the whole
-//! of its box rather than a share of a column, and what was there is one press
-//! away.
+//! own. There is nothing to *minimize* any more: a window opens as a tab of
+//! whatever is already at the top of its dock — any of the three, the centre
+//! included — so it has the whole of its box rather than a share of a column,
+//! and what was there is one press away. That happens on **every** open until
+//! somebody moves the window themselves, after which it is left exactly where
+//! they put it; see [`WinUi::arranged`].
 //!
 //! The two side docks are given a share of the viewport each, independently, and
 //! the centre takes whatever they leave over. Down a side, the boxes divide its
@@ -919,9 +921,16 @@ impl WindowKind {
             },
             // The centre, taking its turn as a tab beside the mixers: a surface
             // is the thing being worked, not a panel beside it.
+            //
+            // The rules go there too, beside the routing matrix and the
+            // sidechain grids rather than in a column at the side: all three are
+            // read as a table of what is wired to what, and a rule is a line
+            // that would rather be read whole than wrapped into a panel a strip
+            // wide.
             WindowKind::Mix(_)
             | WindowKind::Surface(_)
             | WindowKind::Routing(_)
+            | WindowKind::Rules(_)
             | WindowKind::Sidechains => DockSide::Center,
             _ => DockSide::Right,
         }
@@ -1179,6 +1188,38 @@ struct WinUi {
     dock_order: u32,
     /// Relative stacking order. Larger values are in front.
     z: u32,
+    /// Whether a hand has ever decided where this window goes.
+    ///
+    /// **This is what says a window may be placed, and it is not the same
+    /// question as whether the window has a record.** A record is made the
+    /// moment anything asks the manager about a window — aiming the sidechain
+    /// grid at a detector, choosing an effect in a rail, setting the analyzer's
+    /// ballistics — and each of those conjures one carrying nothing but
+    /// `default_ui`: `region: None`, `dock_order: 0`. A window opened against
+    /// such a record used to count as already placed, so it stood up as a box of
+    /// its own at the top of the column and pushed what was there down, which is
+    /// the one arrangement opening a window is never supposed to make.
+    ///
+    /// So a window is placed on *every* open until somebody moves it, and after
+    /// that it is left exactly where they put it. That is what makes closing a
+    /// panel and opening it again land it back on the tabs it opens in rather
+    /// than wherever the last arrangement happened to leave it, without also
+    /// dragging a window somebody deliberately parked out of the dock they
+    /// parked it in.
+    ///
+    /// Only the gestures that *aim* a window set it — a drop, a pop-out, the
+    /// dock button — and never [`WindowManager::place_in_dock`] itself, which is
+    /// the automatic placement this is here to keep repeating. Resizing is not
+    /// one of them, for the reason [`WindowManager::misplaced`] does not count it
+    /// either: a divider dragged is not a window moved. Nor is it carried to the
+    /// rest of a box by [`WindowManager::set_group_ui`], unlike everything about
+    /// *where* that box is: it is a fact about one window's own history, and a
+    /// window that has never been touched has not been touched because another
+    /// was dropped onto it.
+    ///
+    /// [`Msg::RestoreLayout`] clears it, which is what makes that button a way
+    /// back to how the window opens rather than one more placement.
+    arranged: bool,
     /// Which effect a plugin window is editing. `None` for every other kind of
     /// window, which have nothing of the sort to remember.
     ///
@@ -1249,6 +1290,7 @@ impl Default for WinUi {
             maximized: false,
             dock_order: 0,
             z: 0,
+            arranged: false,
             selected: None,
             section: None,
             toggled: BTreeSet::new(),
@@ -1576,6 +1618,17 @@ struct StoredWindow {
     dock_order: u32,
     #[serde(default, skip_serializing_if = "is_default")]
     z: u32,
+    /// Whether a hand has ever decided where this window goes. See
+    /// [`WinUi::arranged`].
+    ///
+    /// Absent reads as never, which is what a row written by a build from before
+    /// this existed says: such a window is placed once more the next time it is
+    /// opened, and stays wherever it is put after that. No version bump for it,
+    /// since a payload missing this is read as exactly what it meant — the
+    /// arrangement itself is still whatever was stored, and all this decides is
+    /// whether the next open leaves it alone.
+    #[serde(default, skip_serializing_if = "is_default")]
+    arranged: bool,
     /// The effect a plugin window is editing. See [`WinUi::selected`].
     #[serde(default, skip_serializing_if = "is_default")]
     selected: Option<String>,
@@ -1686,7 +1739,14 @@ impl StoredWindow {
                 }
             }
             WindowKind::Routing(routing) => {
-                filter = Some(StoredFilter::from_filter(routing));
+                // A window showing the whole matrix is narrowed to nothing, and
+                // `"filter":{}` is that said at length: the field is skipped
+                // when it is `None`, so a filter with nothing in it has to
+                // *become* `None` rather than an empty object the skip cannot
+                // see. `into_window` already reads an absent filter as the whole
+                // matrix, which is what makes the two halves agree.
+                let stored = StoredFilter::from_filter(routing);
+                filter = (!is_default(&stored)).then_some(stored);
                 (StoredWindowKind::Routing, None)
             }
             WindowKind::Plugins(ChainHost::Port { id }) => {
@@ -1726,6 +1786,7 @@ impl StoredWindow {
             share: ui.share,
             dock_order: ui.dock_order,
             z: ui.z,
+            arranged: ui.arranged,
             selected: ui.selected.map(|plugin| plugin.to_string()),
             section: ui.section.map(StoredSection::from_section),
             toggled: ui.toggled.iter().map(|id| id.get()).collect(),
@@ -1843,6 +1904,7 @@ impl StoredWindow {
                         .map(|share| share.clamp(MIN_STACK_PERCENT, 100.0 - MIN_STACK_PERCENT)),
                     dock_order: self.dock_order,
                     z: self.z,
+                    arranged: self.arranged,
                     // An identifier that no longer parses is dropped rather than
                     // failing the load; see `StoredFilter::into_filter`. A
                     // selection naming an effect that has since been removed is
@@ -3006,11 +3068,14 @@ impl WindowManager {
     ///
     /// [`Self::find`] asked one step narrower, and the step is exactly the one
     /// [`WindowKind::same_window`] makes: for everything but the three windows
-    /// that filter, this is the same question. It is what says a window is not
-    /// *fresh* as well as which record to take over, and those have to be the
-    /// same answer: a window placed afresh is one put at the top of its dock,
-    /// and doing that to a record which was merely closed is a panel that
-    /// forgets where it was left every time it is narrowed.
+    /// that filter, this is the same question. What it answers is which record
+    /// to take over, so that a rules window narrowed to one rule is the rules
+    /// window rather than a second one opened beside it.
+    ///
+    /// It used to answer whether a window was *fresh* as well, and therefore
+    /// whether to place it. It cannot: a record is made by anything that merely
+    /// aims a window, long before anybody has decided where that window goes.
+    /// That question is [`WinUi::arranged`]'s.
     fn find_slot(&self, kind: WindowKind) -> Option<api::WindowId> {
         self.windows
             .iter()
@@ -3965,8 +4030,8 @@ impl WindowManager {
     /// edge or the seam beside it, and counting that would put the button on
     /// every titlebar the moment anybody touched a divider. Being a *tab* of
     /// another box is not counted either, and for the same reason: a window
-    /// opened into a side dock joins the box at the top of it, so it is a tab
-    /// before anybody has dragged anything.
+    /// opened into a dock joins the box at the top of it, so it is a tab before
+    /// anybody has dragged anything.
     ///
     /// Maximizing is left out because it already has its own way back, in the
     /// button that did it. Two buttons undoing one thing is two answers to
@@ -3975,8 +4040,12 @@ impl WindowManager {
         ui.floating || ui.dock != self.dock_for(kind)
     }
 
-    /// Put a window into a dock the way one that has never been placed arrives
-    /// there.
+    /// Put a window into a dock the way one nobody has arranged arrives there.
+    ///
+    /// Every dock, not only the sides: the centre is one box, so being tabbed
+    /// into it is the only way of being in it at all. Which is asked of
+    /// [`WinUi::arranged`] rather than of whether the window is new, and so it
+    /// happens on every open until a hand decides otherwise.
     ///
     /// **A window opens as a tab of what is already there.** The dock it lands
     /// in is one column, and a window opened into a share of it is a panel that
@@ -4012,6 +4081,20 @@ impl WindowManager {
                     .borrow_mut()
                     .extend(docked_ids(&self.windows, side));
             }
+        }
+    }
+
+    /// Record that a hand has decided where this window goes, so opening it
+    /// again leaves it there.
+    ///
+    /// One window's, never the box's: see [`WinUi::arranged`] for why this is
+    /// the one placement fact [`Self::set_group_ui`] does not carry across.
+    fn mark_arranged(&mut self, id: api::WindowId, arranged: bool) {
+        if let Some(window) = self.windows.get_mut(&id)
+            && window.ui.arranged != arranged
+        {
+            window.ui.arranged = arranged;
+            self.dirty.borrow_mut().insert(id);
         }
     }
 
@@ -5392,14 +5475,10 @@ impl Component for WindowManager {
                         // The query that keeps every "there is one of that
                         // window" rule: a press asks to see something, and this
                         // takes over the window already showing it rather than
-                        // making a second one. Only when there is none is a
-                        // window made, and only then is it placed: one that has
-                        // been moved since keeps where it was left, and one that
-                        // was merely closed keeps its box.
-                        // Asked of the *slot* and not of the exact kind, so a
-                        // window narrowing to a part of what it already shows
-                        // counts as the window it is: see `find_slot`.
-                        let fresh = self.find_slot(kind).is_none();
+                        // making a second one. Asked of the *slot* and not of
+                        // the exact kind, so a window narrowing to a part of
+                        // what it already shows counts as the window it is: see
+                        // `find_slot`.
                         let id = self.find_or_create(kind);
 
                         if let Some(window) = self.windows.get_mut(&id) {
@@ -5421,7 +5500,19 @@ impl Component for WindowManager {
                         // is where the thing just asked for belongs; and only
                         // when there is one, because a dock holding nothing has
                         // no box to be a tab of.
-                        if fresh {
+                        //
+                        // **Every open, until a hand has said otherwise.** The
+                        // gate used to be whether the window had a *record*,
+                        // which is a different question and one that answers
+                        // wrongly twice over: a record is conjured by anything
+                        // that merely aims a window (see `WinUi::arranged`), so
+                        // the sidechain grid and the effect rails opened as a
+                        // box of their own at the top of the column rather than
+                        // as a tab; and a window that was only closed came back
+                        // wherever the arrangement had since left it. What is
+                        // being kept is a placement somebody chose, and that is
+                        // exactly what `arranged` says.
+                        if !self.ui(id).arranged {
                             let side = self.dock_for(kind);
                             self.place_in_dock(id, side);
                         }
@@ -5643,6 +5734,12 @@ impl Component for WindowManager {
                         .extend(docked_ids(&self.windows, ui.dock));
                 }
 
+                // Either way round: popping a window out and putting it back are
+                // both a hand saying where it goes, and the second is the one
+                // that would otherwise be undone — a window docked by this
+                // button stands up as a box of its own at the *bottom* of the
+                // column, which the next open would tab back to the top.
+                self.mark_arranged(id, true);
                 self.raise(id);
                 self.persist_dirty();
                 true
@@ -5680,6 +5777,12 @@ impl Component for WindowManager {
                 // `place_in_dock` is, and it is also what clears `floating`.
                 let side = self.dock_for(kind);
                 self.place_in_dock(id, side);
+                // Back to a window nobody has placed, which is what this button
+                // means: not one more arrangement, but the giving up of the one
+                // that was made. Otherwise the way back would hold only until
+                // the panel was closed, and the next open would put it wherever
+                // the drag that went wrong had left it.
+                self.mark_arranged(id, false);
                 self.raise(id);
                 self.persist_dirty();
                 true
@@ -5883,7 +5986,7 @@ impl Component for WindowManager {
                 let dock_target = self.dock_target.take();
 
                 if let Some(drag) = drag {
-                    match dock_target.filter(|_| allow_dock) {
+                    let placed = match dock_target.filter(|_| allow_dock) {
                         // A box of its own, dividing the side between the stacks
                         // that were there and this one.
                         Some(DockTarget::Stack { side, index }) => {
@@ -5892,6 +5995,7 @@ impl Component for WindowManager {
                             self.dirty
                                 .borrow_mut()
                                 .extend(docked_ids(&self.windows, side));
+                            true
                         }
                         // A turn in a box that is already there. Everything
                         // about where that box is comes across with it: this is
@@ -5899,6 +6003,7 @@ impl Component for WindowManager {
                         // as its windows agree about where it is.
                         Some(DockTarget::Tab { group, index }) => {
                             self.join_group(drag.id, group, index);
+                            true
                         }
                         // Carried out of its dock and let go over nothing, which
                         // is the whole of how a window comes to float: nothing
@@ -5923,8 +6028,26 @@ impl Component for WindowManager {
                                     && self.ui(drag.id).region.is_some())) =>
                         {
                             self.float_at(drag);
+                            true
                         }
-                        None => {}
+                        // A floating box carried about the screen was already
+                        // moved as the pointer went (`Msg::DragMove` writes the
+                        // corner live, since there is no dock for it to be
+                        // taken out of), so there is nothing left to do here —
+                        // but it is still a hand deciding where the window
+                        // goes, and it is the corner it was let go at that the
+                        // next open must not undo.
+                        None => allow_dock && drag.moved && self.ui(drag.id).floating,
+                    };
+
+                    // A drop is a hand deciding where this window goes, so it
+                    // stays there from now on rather than being placed again on
+                    // the next open. Never for a drag that decided nothing: one
+                    // let go over the very box it started in, or abandoned by
+                    // the pointer leaving the browser, has left everything
+                    // exactly where it was.
+                    if placed {
+                        self.mark_arranged(drag.id, true);
                     }
 
                     self.dirty.borrow_mut().insert(drag.id);
@@ -6668,6 +6791,7 @@ mod tests {
                 sized: true,
                 dock_order: 4,
                 z: 8,
+                arranged: true,
                 ..window()
             },
             open: true,
@@ -6675,6 +6799,10 @@ mod tests {
 
         assert!(!stored.ui.floating);
         assert!(stored.ui.sized);
+        // Whether anybody put this window where it is. A row that lost it is a
+        // panel that goes back to the tabs it opens in the next time it is
+        // opened, having been dragged out of them on purpose.
+        assert!(stored.ui.arranged);
         assert_eq!(stored.ui.dock, DockSide::Left);
         // Which box this window takes its turn in, and how much of the side that
         // box has. Both are what makes a stack a stack rather than a panel with
@@ -6893,9 +7021,9 @@ mod tests {
         }
     }
 
-    /// The centre is for whatever wants the whole of the room: the surface, and
-    /// the wide matrices that are read across. Everything else is a panel beside
-    /// it.
+    /// The centre is for whatever wants the whole of the room: the surface, the
+    /// wide matrices that are read across, and the rules, which are lines read
+    /// whole. Everything else is a panel beside it.
     ///
     /// None of them opens with a height or a share of one. A window fills the
     /// box it is in and the boxes divide the side equally, so what a panel is
@@ -6907,6 +7035,8 @@ mod tests {
             WindowKind::Mix(FIRST_VIEW),
             WindowKind::Surface(SurfaceId::new(1)),
             WindowKind::Routing(RoutingFilter::default()),
+            WindowKind::Sidechains,
+            WindowKind::Rules(RulesFilter::All),
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }

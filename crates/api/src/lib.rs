@@ -23,6 +23,9 @@ pub use self::config_key::{
     ConfigKey, ConfigKeyErrorKind, ConfigSegment, MAX_SEGMENTS, ParseConfigKeyError,
 };
 
+mod stored;
+pub use self::stored::is_default;
+
 mod graph_config;
 pub use self::graph_config::GraphConfig;
 

@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConfigField, ConfigKey, ConfigScope};
+use crate::{ConfigField, ConfigKey, ConfigScope, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults rather than to a half-read setting, which for this
@@ -34,16 +34,16 @@ struct Stored {
     /// payload written before anybody picked one says by saying nothing. A
     /// field at its default is left out for that reason wherever livemix stores
     /// one: what is in the row is then what somebody actually set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     quantum: Option<u32>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_default")]
     enforce: bool,
     /// Absent is livemix having no opinion, which for this field means deferring
     /// to how the process was launched. That is what a payload written before
     /// anybody touched the switch says by saying nothing, which is why adding it
     /// is not a version bump: an older row gives this field up and keeps the
     /// rest, exactly as a row from before it existed does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     realtime: Option<bool>,
 }
 

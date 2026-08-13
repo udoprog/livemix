@@ -16,7 +16,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Insertion};
+use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the default tap rather than to a half-read setting.
@@ -140,20 +140,20 @@ impl SoloRouting {
 #[serde(rename_all = "kebab-case")]
 struct Stored {
     version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     insertion: Option<String>,
     /// Absent in a payload written before the setting existed, which reads as
     /// the default rather than as `false`: the behaviour it turns off is the one
     /// livemix had when nothing could say otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     ignores_mute: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     dim_db: Option<f32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     exclusive: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     level_db: Option<f32>,
 }
 

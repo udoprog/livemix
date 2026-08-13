@@ -17,16 +17,11 @@
 //! which is why they are written together. Where a field's default is not
 //! `Default::default()` (a flag that ships on rather than off), the predicate
 //! has to say so itself, beside the `#[serde(default = "…")]` that answers it.
+//!
+//! The predicate itself is [`api::is_default`], not one of this crate's: three
+//! of these envelopes are in `api`, because the server acts on them as well as
+//! draws them, and a rule that exists to have *one* way of asking the question
+//! cannot be spelled once per crate. It is re-exported here so that the rule and
+//! the thing it names are still read together.
 
-/// Whether a value is the one a payload that never mentioned it would read as.
-///
-/// One predicate rather than `Option::is_none`, `Vec::is_empty`,
-/// `std::ops::Not::not` and a closure per enum: those are four ways of asking
-/// the same question, and a field spelled with the wrong one of them is a field
-/// that quietly goes on being written.
-pub(crate) fn is_default<T>(value: &T) -> bool
-where
-    T: Default + PartialEq,
-{
-    *value == T::default()
-}
+pub(crate) use api::is_default;

@@ -25,6 +25,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
+use crate::stored::is_default;
 use crate::ui::Help;
 
 /// How many columns the chart draws, whatever it is looking at.
@@ -117,6 +118,13 @@ const SPANS: [(u64, &str); 5] = [
 #[serde(rename_all = "kebab-case")]
 pub(crate) struct View {
     /// Published windows across the whole chart, divided into [`COLUMNS`].
+    ///
+    /// Its own pair of predicates rather than [`is_default`], because the
+    /// default here is not `u64`'s: a span of zero is a chart showing nothing.
+    /// The whole view is skipped when it is the default, so this only says
+    /// anything on a chart that has been frozen at the width it opens at — but
+    /// that is exactly the row where a width nobody chose would be written.
+    #[serde(default = "default_span", skip_serializing_if = "is_default_span")]
     pub(crate) span: u64,
     /// The window just past the right-hand edge, or `None` to follow whatever
     /// the newest is.
@@ -125,8 +133,16 @@ pub(crate) struct View {
     /// would carry the very thing it was pointed at off the screen. Widening it
     /// by name does not, because that is a question about how much to see and
     /// not about when.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) end: Option<u64>,
+}
+
+fn default_span() -> u64 {
+    View::DEFAULT.span
+}
+
+fn is_default_span(span: &u64) -> bool {
+    *span == View::DEFAULT.span
 }
 
 impl Default for View {

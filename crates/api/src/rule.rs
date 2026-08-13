@@ -62,6 +62,8 @@ use regex_lite::Regex;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::is_default;
+
 mod lexer;
 
 mod parser;
@@ -91,7 +93,7 @@ pub enum Rule {
     #[musli(Text, name = "all")]
     #[serde(rename = "all")]
     All {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "is_default")]
         rules: Vec<Rule>,
     },
     /// Any one rule must match.
@@ -102,7 +104,7 @@ pub enum Rule {
     #[musli(Text, name = "any")]
     #[serde(rename = "any")]
     Any {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "is_default")]
         rules: Vec<Rule>,
     },
     /// The rule must not match.

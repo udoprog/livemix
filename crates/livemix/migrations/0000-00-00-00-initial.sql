@@ -24,16 +24,19 @@ CREATE TABLE config (
 ) STRICT;
 
 -- No opinion about the graph clock: livemix takes whatever quantum the graph
--- negotiates until someone asks for a specific one.
-INSERT INTO config (key, payload)
-VALUES ('graph', '{"version":1,"quantum":null,"enforce":false}');
+-- negotiates until someone asks for a specific one. A solo is likewise heard as
+-- the strip leaves it, matching every other insertion default in livemix.
+--
+-- Both rows are a version and nothing else, which is what "no opinion" already
+-- spells: every field of both envelopes reads back as livemix's own behaviour
+-- when it is absent, so a seed naming one would be saying twice what the code
+-- says once, and would be the only row in the database where a value nobody
+-- chose is written down as though somebody had. It is the same rule the
+-- encoders follow, which is why what is seeded and what is written back after
+-- an edit are the same shape rather than one shape here and another there.
+INSERT INTO config (key, payload) VALUES ('graph', '{"version":1}');
 
--- A solo is heard as the strip leaves it, matching every other insertion default
--- in livemix. The point is stored as the short string it is written as
--- everywhere else rather than as the integer the columns use, because a config
--- payload is read by people.
-INSERT INTO config (key, payload)
-VALUES ('solo', '{"version":1,"insertion":"post-fx"}');
+INSERT INTO config (key, payload) VALUES ('solo', '{"version":1}');
 
 -- A session is a saved way of looking at the mixer: which windows are open,
 -- which groups of strips are on show, how many at a time. The model itself is
