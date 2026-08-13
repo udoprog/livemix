@@ -31,6 +31,12 @@ const SURFACE: &str = "[data-test='surface']";
 const CELL: &str = "[data-test='surface-cell']";
 const CONTROL: &str = "[data-test='control']";
 
+/// Every square no cell covers, drawn only while the surface is unlocked, and
+/// the row count that decides how many of them there are. `ROW_CHOICES` leads
+/// with the shortest surface, so pressing the first is asking for two rows.
+const EMPTY: &str = "[data-test='surface-empty']";
+const ROWS: &str = "[data-test='surface-rows']";
+
 /// The switch a cell draws for a control that switches. The cell around it is
 /// what a right-click is aimed at (every cell carries its address, whatever it
 /// is drawn as); this is the part that is actually pressed and read.
@@ -428,6 +434,54 @@ async fn a_control_can_be_added_to_a_surface_that_already_exists() -> Result<()>
         raise(driver, SURFACE_TAB).await?;
         driver.wait_count(CELL, 1).await?;
         driver.wait_count(SURFACE_WINDOW, 1).await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// How many rows a surface reads in is a choice, and it is the session's.
+///
+/// The rows say how tall one square is, and a square is what one control has to
+/// live in — a fader wants two or three of them where a knob wants one — so this
+/// is the number reached for when a fader on a surface comes out a stub. It was
+/// derived from the cells and could not be asked for at all.
+///
+/// Counted through the empty squares, which are every square no cell covers:
+/// they are what the grid *is*, and the only thing on the page that says how
+/// many of them there are.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_surface_reads_in_the_rows_it_is_given() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        add_input(driver).await?;
+        mute_onto_a_new_surface(driver).await?;
+
+        raise(driver, SURFACE_TAB).await?;
+        driver
+            .find_one_by_xpath(SURFACE_EDIT)
+            .await?
+            .click()
+            .await?;
+
+        // Eight columns by four rows to begin with, one square of which the
+        // mute is standing on.
+        driver.wait_count(EMPTY, 8 * 4 - 1).await?;
+
+        driver.press_nth(ROWS, 0).await?;
+        driver.wait_count(EMPTY, 8 * 2 - 1).await?;
+
+        // And it is the surface's rather than this browser's: it comes back.
+        // The lock deliberately does not — a mode that outlived the session it
+        // was needed in is a mode nobody remembers turning on — so the pencil is
+        // pressed again to see the squares at all.
+        driver.reload().await?;
+        driver.wait_count(SURFACE_WINDOW, 1).await?;
+        raise(driver, SURFACE_TAB).await?;
+        driver.press_nth(By::XPath(SURFACE_EDIT), 0).await?;
+        driver.wait_count(EMPTY, 8 * 2 - 1).await?;
         Ok(())
     })
     .await?;

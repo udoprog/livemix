@@ -126,9 +126,10 @@ status-add-surface = Open a control surface: a grid you build by right-clicking 
 surface-edit-hint = Unlock the surface: move, resize and remove controls
 surface-editing-hint = Lock the surface again, so its controls can be worked
 surface-empty = Right-click any control, anywhere, to put it here
-surface-resize = Drag to resize
+surface-resize = Drag to resize, a square at a time
 surface-remove = Take this control off the surface
 surface-columns = How many columns the surface reads in
+surface-rows = How many rows the surface reads in, which is how tall one square is
 
 # The menu a right-click on any control opens. Pressing right-click a second time
 # gives the browser's own menu instead.

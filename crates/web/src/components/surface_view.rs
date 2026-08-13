@@ -32,9 +32,10 @@ const SURFACE_VERSION: u32 = 1;
 /// with their mutes under them.
 pub(crate) const DEFAULT_COLUMNS: usize = 8;
 
-/// The fewest rows a surface draws, so an empty one is a grid to drop into
-/// rather than a line.
-pub(crate) const MIN_ROWS: usize = 4;
+/// How many rows a surface reads in until somebody says otherwise. Four, so an
+/// empty surface is a grid to drop into rather than a line, and so a fader has
+/// somewhere to be two or three squares tall against the knobs beside it.
+pub(crate) const DEFAULT_ROWS: usize = 4;
 
 /// The widest and tallest a single cell may be, which is also as wide as a
 /// surface may be. A bound rather than a taste: the geometry is stored, and a
@@ -61,13 +62,23 @@ pub(crate) struct Cell {
 }
 
 impl Cell {
+    /// A new cell for one control, at the size that control's own widget is
+    /// worth ([`Widget::span`]) rather than at one square.
+    ///
+    /// A fader lands two rows tall because a fader one square long is a throw
+    /// nobody can read or set, and the surface it is landing on has no way of
+    /// knowing that — only the control does. Stored the same as any other size,
+    /// so it is a starting point and not a rule: the cell is dragged to whatever
+    /// suits from there.
     pub(crate) fn new(address: ControlAddress, col: usize, row: usize) -> Self {
+        let (w, h) = address.default_widget().span();
+
         Self {
             address,
             col,
             row,
-            w: 1,
-            h: 1,
+            w,
+            h,
             widget: None,
         }
     }
@@ -99,6 +110,9 @@ impl Cell {
 pub(crate) struct SurfaceConfig {
     pub(crate) name: String,
     pub(crate) columns: usize,
+    /// How many rows the surface reads in, which is the fewest it draws rather
+    /// than a cap on what is on it. See [`Self::rows`].
+    pub(crate) rows: usize,
     pub(crate) cells: Vec<Cell>,
 }
 
@@ -107,31 +121,45 @@ impl Default for SurfaceConfig {
         Self {
             name: String::new(),
             columns: DEFAULT_COLUMNS,
+            rows: DEFAULT_ROWS,
             cells: Vec::new(),
         }
     }
 }
 
 impl SurfaceConfig {
-    /// How many rows this surface draws: enough for everything on it, and never
-    /// fewer than [`MIN_ROWS`].
+    /// How many rows this surface draws: the number it was given, and never
+    /// fewer than it takes to draw everything on it.
     ///
-    /// Derived rather than stored, because it is not a choice anybody makes: a
-    /// stored row count would be a second answer to a question the cells already
-    /// answer, and the two would part company the first time a cell was moved.
+    /// This *was* derived from the cells alone, on the argument that a stored
+    /// count would be a second answer to a question they already answered. What
+    /// that missed is that the rows are what says how *tall a square is*, and a
+    /// square is what a control has to live in: a fader wants two or three of
+    /// them where a knob wants one, so how many rows a surface reads in is
+    /// exactly the question the columns already were.
+    ///
+    /// It is a floor rather than a cap, which is the one place the two axes
+    /// differ, and they differ because the surface does: it grows downwards and
+    /// never sideways (see [`Self::place`]). So a stated number smaller than
+    /// what is on the surface leaves the surface as tall as its contents rather
+    /// than pulling cells on top of one another to obey — and it takes effect on
+    /// its own the moment whatever was hanging below is moved up.
     pub(crate) fn rows(&self) -> usize {
         self.cells
             .iter()
             .map(|cell| cell.row + cell.h)
             .max()
             .unwrap_or(0)
-            .max(MIN_ROWS)
+            .max(self.rows)
     }
 
     /// Whether a rectangle is clear, ignoring one cell — the one being moved,
     /// which must not be found to collide with where it already is.
+    ///
+    /// Bounded by what is *drawn* rather than by what was asked for, so every
+    /// square somebody can see is a square they can drop into.
     pub(crate) fn free(&self, at: &Cell, ignoring: Option<usize>) -> bool {
-        if at.col + at.w > self.columns || at.w == 0 || at.h == 0 {
+        if at.col + at.w > self.columns || at.row + at.h > self.rows() || at.w == 0 || at.h == 0 {
             return false;
         }
 
@@ -142,16 +170,24 @@ impl SurfaceConfig {
             .any(|(index, cell)| Some(index) != ignoring && cell.overlaps(at))
     }
 
-    /// The first square nothing covers, reading across and then down — which is
+    /// The first place this cell fits, reading across and then down — which is
     /// where a control added from the menu lands, since the menu says *what* and
     /// the surface is left to say where.
     ///
-    /// A surface with no room grows a row, which is the only direction it can
-    /// grow in: the columns are a choice somebody made.
-    pub(crate) fn free_cell(&self) -> (usize, usize) {
+    /// A rectangle and not a square, because a cell arrives at the size its
+    /// control is worth: a fader is two rows tall the moment it lands, and
+    /// looking for one free square would put it half underneath whatever was in
+    /// the row below.
+    ///
+    /// A surface with nowhere for it grows downwards, which is the only
+    /// direction it can grow in: the columns are a choice somebody made, and so
+    /// — from below — are the rows. A control the menu was asked for and that
+    /// nothing drew would be worse than a surface a row taller than it was told
+    /// to be.
+    pub(crate) fn place(&self, cell: &Cell) -> (usize, usize) {
         for row in 0..self.rows() {
             for col in 0..self.columns {
-                if !self.cells.iter().any(|cell| cell.covers(col, row)) {
+                if self.free(&Cell { col, row, ..*cell }, None) {
                     return (col, row);
                 }
             }
@@ -166,7 +202,8 @@ impl SurfaceConfig {
         self.cells.iter().position(|cell| cell.address == address)
     }
 
-    /// The same surface with one more control on it, in the first free square.
+    /// The same surface with one more control on it, in the first place that
+    /// control fits.
     ///
     /// A control already on the surface is not added twice: two cells for one
     /// fader is two of the same control side by side, which is a surface saying
@@ -176,9 +213,31 @@ impl SurfaceConfig {
             return self.clone();
         }
 
-        let (col, row) = self.free_cell();
+        let mut cell = Cell::new(address, 0, 0);
+
+        // Never taller than the surface it is landing on. A control arriving at
+        // the size its kind is worth is worth less than a surface that grew rows
+        // nobody asked for to hold it — and on a two-row surface a fader two
+        // rows tall is what was asked for anyway.
+        cell.h = cell.h.min(self.rows());
+
+        let (col, row) = self.place(&cell);
+        cell.col = col;
+        cell.row = row;
+
         let mut next = self.clone();
-        next.cells.push(Cell::new(address, col, row));
+
+        // The stated number follows the surface down, but only where there was
+        // nowhere to put this control without rows that did not exist: it is a
+        // choice now, and one quietly disagreeing with what is drawn is a
+        // setting nobody could trust — while one raised by a control landing in
+        // a row something else was already hanging in would be a number nobody
+        // asked for either.
+        if row + cell.h > self.rows() {
+            next.rows = row + cell.h;
+        }
+
+        next.cells.push(cell);
         next
     }
 
@@ -249,6 +308,21 @@ impl SurfaceConfig {
         }
     }
 
+    /// The same surface a different number of rows tall.
+    ///
+    /// Nothing is moved, unlike [`Self::with_columns`] — and the asymmetry is
+    /// the one [`Self::rows`] states: a number smaller than what is on the
+    /// surface is a floor the contents beat, so it takes effect as whatever is
+    /// hanging below is moved up rather than by pulling cells on top of one
+    /// another to obey at once. Sideways there is nowhere to spill to, which is
+    /// why that direction is a cap and this one is not.
+    pub(crate) fn with_rows(&self, rows: usize) -> Self {
+        Self {
+            rows: rows.clamp(1, MAX_SPAN),
+            ..self.clone()
+        }
+    }
+
     /// The same surface a different number of columns wide. Cells hanging off
     /// the new right-hand edge are pulled back inside it rather than dropped: a
     /// narrower surface is a surface being tidied, not one being emptied.
@@ -270,6 +344,10 @@ impl SurfaceConfig {
             version: SURFACE_VERSION,
             name: self.name.clone(),
             columns: self.columns,
+            // What was *asked for*, never `rows()`: writing back the number the
+            // contents forced would make the next control added the reason the
+            // surface can never be short again.
+            rows: self.rows,
             cells: self
                 .cells
                 .iter()
@@ -289,6 +367,7 @@ impl SurfaceConfig {
         Self {
             name: stored.name,
             columns: stored.columns.clamp(1, MAX_SPAN),
+            rows: stored.rows.clamp(1, MAX_SPAN),
             cells: stored
                 .cells
                 .into_iter()
@@ -319,6 +398,14 @@ fn is_default_columns(columns: &usize) -> bool {
     *columns == DEFAULT_COLUMNS
 }
 
+fn default_rows() -> usize {
+    DEFAULT_ROWS
+}
+
+fn is_default_rows(rows: &usize) -> bool {
+    *rows == DEFAULT_ROWS
+}
+
 fn one() -> usize {
     1
 }
@@ -347,6 +434,13 @@ struct StoredSurface {
         skip_serializing_if = "is_default_columns"
     )]
     columns: usize,
+    /// Added after the fact and deliberately without a version bump: a payload
+    /// written before it existed has no row count, reads as [`DEFAULT_ROWS`],
+    /// and [`DEFAULT_ROWS`] is exactly what such a surface already drew. There
+    /// is nothing for an older build to read wrongly either, since it derived
+    /// this number and will go on deriving it.
+    #[serde(default = "default_rows", skip_serializing_if = "is_default_rows")]
+    rows: usize,
     #[serde(default, skip_serializing_if = "is_default")]
     cells: Vec<StoredCell>,
 }
@@ -587,13 +681,23 @@ impl SurfaceView {
 mod tests {
     use api::{Direction, PortId};
 
-    use super::{Cell, DEFAULT_COLUMNS, SurfaceConfig, SurfaceConfigs, SurfaceId};
+    use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
     use crate::components::{ControlAddress, StripControl, StripTarget, Widget};
 
     fn gain(port: u64) -> ControlAddress {
         ControlAddress::Strip(
             StripTarget::Port(Direction::Input, PortId::new(port)),
             StripControl::Gain,
+        )
+    }
+
+    /// A control worth one square, where a gain is worth two rows. Half of what
+    /// is asserted below is about *where* things land, and a fader landing at
+    /// its own size is the other half.
+    fn mute(port: u64) -> ControlAddress {
+        ControlAddress::Strip(
+            StripTarget::Port(Direction::Input, PortId::new(port)),
+            StripControl::Mute,
         )
     }
 
@@ -608,6 +712,7 @@ mod tests {
     fn a_surface_round_trips_through_its_payload() {
         let config = SurfaceConfig::default()
             .with_name("Monitors".to_owned())
+            .with_rows(3)
             .with_control(gain(1))
             .with_control(gain(2))
             .with_widget(1, Some(Widget::Knob));
@@ -701,19 +806,57 @@ mod tests {
 
         // A cell may always be moved to where it already is.
         assert_eq!(config.moved(0, 0, 0), config);
+
+        // Below the last row is as refused as on top of a neighbour: what is
+        // drawn is the whole of what can be dropped into.
+        assert_eq!(config.moved(0, 0, DEFAULT_ROWS), config);
     }
 
-    /// Resizing is bounded the same way, and off the right-hand edge is as
-    /// refused as onto a neighbour.
+    /// Resizing is bounded the same way, and off an edge is as refused as onto a
+    /// neighbour.
     #[test]
     fn a_resize_is_bounded_by_the_grid_and_its_neighbours() {
         let config = SurfaceConfig::default().with_control(gain(1));
 
+        // Two squares by two — a fader wants the height where the knobs beside
+        // it want one square, which is the whole reason a cell is resized.
         assert_eq!(config.resized(0, 2, 2).cells[0].w, 2);
+        assert_eq!(config.resized(0, 2, 2).cells[0].h, 2);
         // Wider than the surface has columns.
         assert_eq!(config.resized(0, DEFAULT_COLUMNS + 1, 1), config);
+        // Taller than it has rows.
+        assert_eq!(config.resized(0, 1, DEFAULT_ROWS + 1), config);
         // Never smaller than one square.
         assert_eq!(config.resized(0, 0, 0).cells[0].w, 1);
+    }
+
+    /// How many rows a surface reads in is a choice, and the *fewest* it draws
+    /// rather than a cap on what is on it.
+    ///
+    /// The rows are what say how tall one square is, which is what a fader has
+    /// to live in — so this is the number reached for when a fader on a surface
+    /// is a stub. A number smaller than what is already there leaves the surface
+    /// as tall as its contents instead of pulling cells on top of one another to
+    /// obey, and takes effect on its own as they are moved up.
+    #[test]
+    fn the_rows_are_a_floor_and_not_a_cap() {
+        let config = SurfaceConfig::default().with_control(gain(1)).with_rows(2);
+
+        assert_eq!(config.rows(), 2);
+
+        // A cell hanging below the stated rows holds the surface open — and the
+        // number asked for is still the number asked for, which is what the
+        // picker is lit from.
+        let hanging = SurfaceConfig::default()
+            .with_control(mute(1))
+            .moved(0, 0, 3)
+            .with_rows(2);
+
+        assert_eq!(hanging.rows, 2);
+        assert_eq!(hanging.rows(), 4);
+
+        // Obeyed again the moment that cell comes back up.
+        assert_eq!(hanging.moved(0, 0, 1).rows(), 2);
     }
 
     /// Narrowing a surface pulls its cells back inside rather than dropping
@@ -729,20 +872,58 @@ mod tests {
         assert!(config.cells[0].col + config.cells[0].w <= 4);
     }
 
-    /// A surface grows downwards when its rows are full, because the columns
-    /// are the one thing somebody chose.
+    /// A surface grows downwards when its rows are full, because that is the
+    /// only direction it can grow in.
+    ///
+    /// Switches, which are one square each: what is being counted here is the
+    /// growing, and faders landing two rows tall would be counting that instead.
     #[test]
     fn a_full_surface_grows_a_row() {
         let mut config = SurfaceConfig::default();
         let squares = DEFAULT_COLUMNS * config.rows();
 
         for port in 0..squares as u64 {
-            config = config.with_control(gain(port + 1));
+            config = config.with_control(mute(port + 1));
         }
 
         // Every square of the starting grid is taken, so the next one is the
         // first of a row that did not exist a moment ago.
-        assert_eq!(config.free_cell(), (0, squares / DEFAULT_COLUMNS));
+        assert_eq!(
+            config.place(&Cell::new(mute(0), 0, 0)),
+            (0, squares / DEFAULT_COLUMNS)
+        );
+
+        // And the stated number follows it down, because that number is a
+        // choice now: one quietly disagreeing with what is drawn would be a
+        // setting nobody could trust.
+        let grown = config.with_control(mute(squares as u64 + 1));
+        assert_eq!(grown.rows, DEFAULT_ROWS + 1);
+    }
+
+    /// A control lands at the size its own widget is worth: a fader two rows
+    /// tall, everything else a square. A fader one square long is a throw
+    /// nobody can read or set, and the surface has no way of knowing that —
+    /// only the control does.
+    #[test]
+    fn a_fader_lands_two_rows_tall() {
+        let config = SurfaceConfig::default()
+            .with_control(gain(1))
+            .with_control(mute(2));
+
+        assert_eq!((config.cells[0].w, config.cells[0].h), (1, 2));
+        assert_eq!((config.cells[1].w, config.cells[1].h), (1, 1));
+
+        // And it is *placed* as the rectangle it is: the switch beside it takes
+        // the next column rather than the square below, which is half of what
+        // the fader is standing on.
+        assert_eq!((config.cells[1].col, config.cells[1].row), (1, 0));
+
+        // Never taller than the surface it lands on, which would be a surface
+        // growing rows nobody asked for to hold one control.
+        let short = SurfaceConfig::default().with_rows(1).with_control(gain(1));
+
+        assert_eq!(short.cells[0].h, 1);
+        assert_eq!(short.rows(), 1);
     }
 
     #[test]

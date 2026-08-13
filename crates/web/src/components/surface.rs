@@ -18,6 +18,16 @@
 //! answers the pointer instead. That inertness is not decoration — it is the
 //! whole mechanism by which the gesture is unambiguous.
 //!
+//! # The grid
+//!
+//! So many columns by so many rows, both stated in the bar above and both a
+//! bound on what can be dropped where. The rows are the half that used to be
+//! derived from the cells, and they are a choice for the reason the columns
+//! are: a row is how tall one square is, and a square is what one control has
+//! to live in. A fader wants two or three of them where a knob wants one, so
+//! the row count and a cell dragged taller are the same question asked from
+//! two ends — how much room this control gets.
+//!
 //! # The drag
 //!
 //! Pointer events rather than HTML5 drag-and-drop, following
@@ -47,6 +57,11 @@ pub(crate) enum Mode {
     /// Only those three: they keep the cell's origin fixed, which halves the
     /// arithmetic and removes the question of what happens when an edge is
     /// dragged past its opposite. A cell is *moved* to change where it starts.
+    ///
+    /// Both axes, a square at a time, which is what makes a fader on a surface
+    /// possible at all: it wants two or three squares of height where the knobs
+    /// beside it want one, and how tall a square is in the first place is the
+    /// row count in the bar above (`Msg::SetRows`).
     Resize,
 }
 
@@ -87,12 +102,20 @@ pub(crate) enum Msg {
     Remove(usize),
     SetName(String),
     SetColumns(usize),
+    SetRows(usize),
 }
 
 /// The widths a surface can be. A short list rather than a free number: the
 /// columns decide how a surface *reads*, and stepping through a handful is how
 /// somebody finds the one that suits what is on it.
 const COLUMN_CHOICES: [usize; 5] = [4, 6, 8, 12, 16];
+
+/// And the heights, for the same reason — though what the rows decide is a
+/// different thing, and the shorter list says so. A row is how tall a square is,
+/// and a square is what one control has to live in: a fader wants two or three
+/// of them where a knob wants one, so this is the number somebody reaches for
+/// when a fader on the surface is a stub.
+const ROW_CHOICES: [usize; 5] = [2, 3, 4, 6, 8];
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -219,6 +242,9 @@ impl Component for Surface {
 
                 drag.moved = true;
 
+                // Whole squares, rounded, which is the whole of the snapping:
+                // what is offered is only ever a place on the grid, so the
+                // gesture is free-hand and the result never is.
                 let (sw, sh) = drag.square;
                 let across = (dx / sw).round() as i64;
                 let down = (dy / sh).round() as i64;
@@ -236,8 +262,12 @@ impl Component for Surface {
                     },
                 };
 
-                // A landing that would sit on top of another cell is simply not
-                // offered: the ghost stops following, which is what says so.
+                // A landing that would sit on top of another cell, or off the
+                // grid, is simply not offered: the ghost stops following, which
+                // is what says so. Off the *bottom* is refused like any other
+                // edge now that the rows are a number somebody chose — a drag
+                // that grew the grid under itself would reshape every square on
+                // the surface while being aimed at one of them.
                 let config = self.view.config(id);
                 let landing = config.free(&landing, Some(drag.index)).then_some(landing);
 
@@ -290,6 +320,11 @@ impl Component for Surface {
             Msg::SetColumns(columns) => {
                 self.view
                     .set_config(id, self.view.config(id).with_columns(columns));
+                false
+            }
+            Msg::SetRows(rows) => {
+                self.view
+                    .set_config(id, self.view.config(id).with_rows(rows));
                 false
             }
         }
@@ -452,6 +487,26 @@ impl Component for Surface {
                 }
             });
 
+            // Lit against the number that was *asked for*, not against the rows
+            // being drawn: a surface held taller by something hanging below the
+            // last row would otherwise show no answer at all, or worse, an
+            // answer nobody chose.
+            let heights = ROW_CHOICES.map(|rows| {
+                let active = config.rows == rows;
+                let onclick = link.callback(move |_: MouseEvent| Msg::SetRows(rows));
+
+                html! {
+                    <button
+                        class={classes!("form-toggle", active.then_some("active"))}
+                        aria-pressed={active.to_string()}
+                        data-test="surface-rows"
+                        {onclick}
+                    >
+                        {rows}
+                    </button>
+                }
+            });
+
             html! {
                 <div class="surface-bar">
                     <input
@@ -462,7 +517,20 @@ impl Component for Surface {
                         value={config.name.clone()}
                         {oninput} />
 
-                    <span class="segmented">{for widths}</span>
+                    // Columns × rows, in that order and with that sign between
+                    // them, because it is how a grid has been written down for
+                    // as long as there have been grids. Two runs of bare numbers
+                    // with nothing between them would be two settings a reader
+                    // has to guess at; the labels are on each run's own title.
+                    <span class="segmented" title={self.l10n.text("surface-columns")}>
+                        {for widths}
+                    </span>
+
+                    <span class="surface-by">{"×"}</span>
+
+                    <span class="segmented" title={self.l10n.text("surface-rows")}>
+                        {for heights}
+                    </span>
                 </div>
             }
         });

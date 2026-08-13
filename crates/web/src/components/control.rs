@@ -170,6 +170,29 @@ impl Widget {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Widget::ALL.into_iter().find(|w| w.name() == name)
     }
+
+    /// How many squares of a surface one of these is worth when it lands.
+    ///
+    /// A fader is two rows tall and everything else is a square, because a
+    /// fader is the one widget read along its own length: what it says is where
+    /// the thumb stands against the meter beside it, and a throw one square long
+    /// says that at a resolution nobody can read or set. A knob, a switch, a
+    /// button and a readout are each as legible in one square as in four.
+    ///
+    /// Only where a cell *lands*. Anything can be dragged to any size after
+    /// that, and how tall a square is in the first place is the surface's row
+    /// count — this is the answer for somebody who has set neither.
+    ///
+    /// Exhaustive with no `_`, so a widget added later has to be put on one side
+    /// or the other before it compiles.
+    pub(crate) fn span(self) -> (usize, usize) {
+        match self {
+            Widget::Fader => (1, 2),
+            Widget::Knob | Widget::Toggle | Widget::Button | Widget::Readout | Widget::Meter => {
+                (1, 1)
+            }
+        }
+    }
 }
 
 /// Every control livemix has, named so that it survives storage.

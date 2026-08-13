@@ -31,6 +31,7 @@ $surface-handle: 20px;
 .surface-bar {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: $padding;
 
@@ -38,6 +39,14 @@ $surface-handle: 20px;
     flex: 1 1 auto;
     min-width: 0;
   }
+}
+
+// The sign between the two runs of numbers, which is the whole of what says
+// which run is which: columns × rows, as a grid has always been written down.
+.surface-by {
+  flex: 0 0 auto;
+  font-size: $font-size-sm;
+  color: $hint-color;
 }
 
 .surface-grid {
@@ -189,14 +198,22 @@ $surface-handle: 20px;
   // control, and the handles are the only part of it a press means something
   // else on.
   z-index: 2;
-  width: $padding-lg;
-  height: $padding-lg;
+  // The same size as the bin, because it is the same kind of thing and because
+  // this is the gesture that gives a fader the two or three squares it wants —
+  // a corner too small to find is a cell that can only ever be one square.
+  width: $surface-handle;
+  height: $surface-handle;
   cursor: nwse-resize;
   // The corner drawn as two edges meeting, which is what it is: the right edge
   // and the bottom one are dragged together here.
   border-right: 2px solid $primary-color;
   border-bottom: 2px solid $primary-color;
   border-bottom-right-radius: $border-radius;
+  opacity: 0.7;
+
+  &:hover {
+    opacity: 1;
+  }
 }
 
 // The bin, which is a *button* holding a glyph rather than a glyph pretending to
