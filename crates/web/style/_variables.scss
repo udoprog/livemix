@@ -189,4 +189,13 @@ $channel-max: 16em;
 $strip-width: 64px;
 $knob-width: $strip-width - $padding;
 
+// The fader group at the size the mixer draws it: a strip's width, and the
+// height the artwork above was cut for. Here rather than inside `_mix.scss`
+// because a control surface draws the very same fader, and a fader that came out
+// a different size on one of the two surfaces would not be the same fader — it
+// is one control seen twice, not two drawings of one number.
+$fader-height: math.round(math.div($knob-width * $fader-base-height, $fader-base-width));
+$thumb-height: math.round($fader-height * $thumb-factor);
+$thumb-width: math.round($thumb-height * $thumb-ratio);
+
 $mobile: 768px;

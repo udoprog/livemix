@@ -1,5 +1,14 @@
+@use 'sass:math';
 @use 'variables' as *;
 @use 'mixins' as *;
+
+// The handles a cell grows while the surface is being arranged. Big enough to
+// aim at, small enough to leave the control under it readable — which is the
+// whole of what went wrong with the bin: `.icon` is `height: 100%` with a square
+// ratio, and on an absolutely positioned element that is the height of the cell,
+// so the bin was drawn the size of the control it removes and over the top of
+// it. A glyph that is the whole of a control is not a button, it is a curtain.
+$surface-handle: 20px;
 
 // The control surface: a grid of borrowed controls.
 //
@@ -98,14 +107,44 @@
   font-variant-numeric: tabular-nums;
 }
 
-.control .thumb {
+// The fader and the meters it is read against, which is the mixer's own group
+// (`_controls.scss`) given the cell's height instead of the strip's fixed one.
+//
+// The width has to follow that height rather than being stated: the notches are
+// a drawing scaled to the height (`background-size: auto 100%`), so a group made
+// taller without being made wider clips its own artwork. An aspect ratio keeps
+// the two in the strip's proportions without either number being written down
+// twice — a surface fader is the mixer's fader, larger. The height is whatever
+// the cell has left over after the label, so neither number is stated here.
+.control-fader {
   flex: 1 1 auto;
+  justify-content: center;
   min-height: 0;
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: math.div($strip-width, $fader-height);
 }
 
-.control-meter {
+// A block on a surface takes the whole cell rather than one control's height: a
+// surface is a grid whose squares somebody sized on purpose, and a mute drawn an
+// input tall in the middle of a square four times that is a control ignoring
+// what it was asked for. The glyph inside is a share of the block, so it is
+// capped at the size it wears on a strip — a picture the height of a cell says
+// no more than one the height of a button, and stops reading as something to
+// press.
+.control > block {
   flex: 1 1 auto;
-  min-height: 0;
+  width: 100%;
+  height: auto;
+  min-height: $input-height;
+
+  > .icon {
+    max-height: $input-height * 0.6;
+  }
+
+  > .tap {
+    max-height: $input-height * 0.78;
+  }
 }
 
 // A cell whose control is gone. Drawn rather than dropped, because a port that
@@ -146,6 +185,10 @@
   position: absolute;
   right: 0;
   bottom: 0;
+  // Over the control it is a handle for, never under it: a cell is a working
+  // control, and the handles are the only part of it a press means something
+  // else on.
+  z-index: 2;
   width: $padding-lg;
   height: $padding-lg;
   cursor: nwse-resize;
@@ -156,16 +199,34 @@
   border-bottom-right-radius: $border-radius;
 }
 
+// The bin, which is a *button* holding a glyph rather than a glyph pretending to
+// be one. It is sized here and the glyph is a share of it; see `$surface-handle`
+// for what a bare `.icon` does when it is positioned over a cell.
 .surface-remove {
+  display: flex;
   position: absolute;
   top: $padding-xs;
   right: $padding-xs;
+  z-index: 2;
+  align-items: center;
+  justify-content: center;
+  width: $surface-handle;
+  height: $surface-handle;
+  border-radius: $border-radius;
+  background: rgba($dark-color, 0.65);
   cursor: pointer;
-  --icon-color: #{$danger-color};
-  opacity: 0.7;
+
+  > .icon {
+    height: 60%;
+    --icon-color: #{$danger-color};
+  }
 
   &:hover {
-    opacity: 1;
+    background: $danger-color;
+
+    > .icon {
+      --icon-color: #{$light-text-color};
+    }
   }
 }
 

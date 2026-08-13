@@ -1,5 +1,4 @@
 @use 'sass:color';
-@use 'sass:math';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -142,81 +141,13 @@ strip {
         flex: 0 0 auto;
     }
 
+    // The fader group is `_controls.scss`'s, because a control surface draws the
+    // same one. What a *strip* says about it is only this: it is drawn at
+    // exactly the height its artwork was cut for, since the notches beside it
+    // and the thumb on it are images. What a strip has spare goes to the chain
+    // above instead, which is text and scales.
     >controls {
-        display: flex;
-        flex-direction: row;
-        gap: $text-gap-xs;
-
-        $height: math.round(math.div($knob-width * $fader-base-height, $fader-base-width));
-        $thumb-height: math.round($height * $thumb-factor);
-        $thumb-width: math.round($thumb-height * $thumb-ratio);
-
-        // The fader is drawn at exactly the height its artwork was cut for:
-        // the notches beside it and the thumb on it are images, and stretching
-        // the block stretches them. What a strip has spare goes to the chain
-        // above instead, which is text and scales.
-        height: $height;
-
-        >.meter {
-            top: 6%;
-            height: 88%;
-        }
-
-        .thumb {
-            flex: 1;
-            margin: 0;
-            padding: 0;
-
-            -webkit-appearance: none;
-            appearance: none;
-            writing-mode: vertical-lr;
-            direction: rtl;
-
-            vertical-align: bottom;
-
-            background-color: transparent;
-            background-image: url('/assets/notches.svg');
-            background-repeat: no-repeat;
-            background-position-x: center;
-            background-position-y: center;
-            background-size: auto 100%;
-
-            // Browser pseudo-elements, not our own naming: these are what a
-            // range input's parts are called, whatever we call the control.
-            &::-webkit-slider-thumb {
-                height: $thumb-height;
-                width: $thumb-width;
-            }
-
-            &::-moz-range-thumb {
-                height: $thumb-height;
-                width: $thumb-width;
-            }
-
-            &::-webkit-slider-runnable-track {
-                -webkit-appearance: none;
-                appearance: none;
-            }
-
-            &::-webkit-slider-thumb {
-                -webkit-appearance: none;
-                appearance: none;
-                background: url('/assets/thumb.svg') no-repeat center center;
-                background-size: auto 100%;
-                border: 0;
-                border-radius: $border-radius;
-                cursor: pointer;
-            }
-
-            &::-moz-range-thumb {
-                appearance: none;
-                background: url('/assets/thumb.svg') no-repeat center center;
-                background-size: auto 100%;
-                border: 0;
-                border-radius: $border-radius;
-                cursor: pointer;
-            }
-        }
+        height: $fader-height;
     }
 
     // How far the fader has been pushed, in decibels, and a press to put it back
@@ -254,47 +185,6 @@ strip > row {
     > block:not(:first-child) {
         border-top-left-radius: 0;
         border-bottom-left-radius: 0;
-    }
-}
-
-// One pressable block on a strip, and the whole of what a strip's buttons are.
-//
-// The cog, the routes button, mute, solo, the analyzer toggle, FX, the sources
-// button, the eye, the link and the bin are one object drawn ten ways: same
-// height, same corners, same centring, differing only in tint and glyph. They
-// were ten elements each restating that geometry, and nine ways for one of them
-// to drift out of line with the rest.
-//
-// The shape is here; what each one *is* is a tint, and those are on `workspace`
-// below so that a block reads as a control of the surface it is on.
-strip block {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    height: $input-height;
-    border-radius: $border-radius;
-    font-weight: bold;
-    user-select: none;
-    cursor: pointer;
-
-    // A block whose whole label is a glyph: inset it so it reads as a symbol on
-    // a button rather than as a filled tile, and paint it in the colour the
-    // block's own tint already sets on its text.
-    //
-    // A tap glyph is one of these: it is livemix's own drawing rather than a
-    // borrowed icon, but it is a glyph on a block like any other. It is given a
-    // little more of the block's height because it is a *diagram* (a fader, a
-    // star and a caret) where the rest are single symbols, and at 60% the
-    // caret that carries the whole meaning is the first thing to close up.
-    > .icon {
-        height: 60%;
-        --icon-color: currentColor;
-    }
-
-    > .tap {
-        height: 78%;
-        --icon-color: currentColor;
     }
 }
 
@@ -806,84 +696,10 @@ workspace {
     height: 100%;
     min-height: 0;
 
-    // What each block *is* is the whole of what it says here: one line per
-    // purpose, and the shape they share is `block`'s above.
-    //
-    // What the strip is and where it is wired are a pair of neighbouring
-    // buttons that both open a window about this strip, so they are tinted the
-    // same and told apart by their icons, each of which is the icon of the
-    // window it opens.
-    block.config,
-    block.routes,
-    block.plugins {
-        @include block-variant($text-color, $hover: true);
-    }
-
-    block.mute {
-        @include block-variant($mute-color, $hover: true);
-    }
-
-    block.solo {
-        @include block-variant($solo-color, $hover: true);
-    }
-
-    // The analyzer, and where it and the meter above it read from. Tinted
-    // alike because they are one question: moving the tap moves both, which is
-    // also why they share a row.
-    block.analyze,
-    block.meter-tap {
-        @include block-variant($primary-color, $hover: true);
-    }
-
-    // Revealing a bus's sources is a change of what the surface shows, not of
-    // the signal, so it is tinted with the bus colour the strips it reveals are
-    // grouped under rather than with a control colour.
-    block.sources {
-        @include block-variant($bus-color, $hover: true);
-    }
-
-    // Polarity, one button per channel at the head of the strip. Tinted like the
-    // plain controls rather than given a colour of its own, because the glyph is
-    // already the state: a circle with a line through it against one with a
-    // level row of dots. A colour would be saying the same thing a second time,
-    // and a lit button on a row of two says which *side* is flipped less clearly
-    // than two different pictures do.
-    block.polarity {
-        @include block-variant($text-color, $hover: true);
-    }
-
-    // Taking the strip off the surface. Drawn in the danger colour throughout
-    // rather than only on hover: it is the one control on a strip that does not
-    // change the mix but ends it, and it sits at the top, a whole strip's
-    // height away from the fader and the mutes that get used.
-    block.remove {
-        @include block-variant($danger-color, $hover: true);
-    }
-
-    // Whether this view draws the strip at all, and whether the strip is wired
-    // to whatever the mixer is showing the sends of. Both are about the surface
-    // rather than the sound, so neither is tinted like a control: they carry no
-    // colour of their own until there is something to say.
-    block.shown,
-    block.link {
-        &:hover {
-            background: $hover-background-color;
-        }
-    }
-
-    // A strip hidden in this view is still drawn while the surface is unlocked,
-    // and says so by being faded: it is here to be brought back, not to be
-    // mixed on. The eye carries the warning, not the block behind it.
-    block.shown.hidden > .icon {
-        --icon-color: #{$warning-color};
-    }
-
-    // Routed, or ridden. The tick is the same one the assignment lists use, so
-    // a strip that is in and a row that is in look alike.
-    block.link.active > .icon {
-        --icon-color: #{$success-color};
-    }
-
+    // What each block *is* — its tint — is `_controls.scss`'s, because a control
+    // surface draws the same buttons. What is left here is the one thing that is
+    // a fact about a strip rather than about a button: the FX button is the head
+    // of the chain rail hanging beneath it.
     block.plugins {
         gap: $text-gap;
 

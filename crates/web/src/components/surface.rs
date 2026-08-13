@@ -109,6 +109,11 @@ pub(crate) struct Surface {
     _l10n_handle: ContextHandle<L10n>,
     grid: NodeRef,
     drag: Option<Drag>,
+    /// Keeps a press on a handle from also being a press on the cell under it.
+    ///
+    /// Built once, in `create`, like every other press here: it closes over
+    /// nothing, since what it answers is the same wherever it is put.
+    stop: Callback<PointerEvent>,
 }
 
 impl Component for Surface {
@@ -133,6 +138,7 @@ impl Component for Surface {
             _l10n_handle,
             grid: NodeRef::default(),
             drag: None,
+            stop: Callback::from(|e: PointerEvent| e.stop_propagation()),
         }
     }
 
@@ -150,6 +156,20 @@ impl Component for Surface {
             }
             Msg::Down(index, mode, event) => {
                 if self.drag.is_some() || !self.view.editing(id) {
+                    return false;
+                }
+
+                // Only the primary button carries a cell. A right-click is how a
+                // control is *addressed* — it is what puts one on a surface and
+                // the only way to change what one is drawn as — and answering it
+                // here took that away on the one surface it is aimed at most: the
+                // gesture began a drag, the shield went up over the grid before
+                // the context menu press was dispatched, and `closest` then
+                // walked up from the shield and found no control under the
+                // pointer. The browser's own menu appeared instead of ours, so a
+                // cell on an unlocked surface could not be turned into anything
+                // else.
+                if event.button() != 0 {
                     return false;
                 }
 
@@ -294,8 +314,20 @@ impl Component for Surface {
                 let dragging = self.drag.is_some_and(|d| d.index == index && d.moved);
 
                 let handles = editing.then(|| {
-                    let ondown =
-                        link.callback(move |e: PointerEvent| Msg::Down(index, Mode::Resize, e));
+                    // Each handle answers the press itself, so the cell beneath
+                    // it never also hears it: a resize that was also a move would
+                    // be two gestures at once, and the bin's press has to survive
+                    // as far as the click. It did not — the cell took the
+                    // `pointerdown`, the shield went up to catch the drag, the
+                    // `pointerup` landed on *that*, and the click was then
+                    // delivered to the nearest ancestor of the two, which is the
+                    // surface. The bin was drawn, it was aimed at, and it did
+                    // nothing whatever.
+                    let ondown = link.callback(move |e: PointerEvent| {
+                        e.stop_propagation();
+                        Msg::Down(index, Mode::Resize, e)
+                    });
+
                     let onremove = link.callback(move |_: MouseEvent| Msg::Remove(index));
 
                     html! {
@@ -306,10 +338,14 @@ impl Component for Surface {
                             title={self.l10n.text("surface-resize")}
                             onpointerdown={ondown} />
                         <span
-                            class="surface-remove icon trash"
+                            class="surface-remove"
                             data-test="surface-remove"
                             title={self.l10n.text("surface-remove")}
-                            onclick={onremove} />
+                            onpointerdown={self.stop.clone()}
+                            onclick={onremove}
+                        >
+                            <span class="icon trash" />
+                        </span>
                         </>
                     }
                 });

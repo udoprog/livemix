@@ -175,7 +175,7 @@ impl StripTarget {
     /// controls would have, so every fader on the surface still starts and ends
     /// at the same height.
     #[inline]
-    fn signal(self) -> bool {
+    pub(crate) fn signal(self) -> bool {
         !matches!(self, StripTarget::Dca(_))
     }
 

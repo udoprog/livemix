@@ -28,9 +28,10 @@ use dsp::Unit;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
-use crate::components::{Block, Meter, Readout, Rotary, Slider, StripKey, StripTarget};
+use crate::components::{Block, Meter, Readout, Rotary, Slider, StripKey, StripTarget, tap_glyph};
 use crate::gain;
 use crate::knob::Knob;
+use crate::l10n::L10n;
 use crate::param;
 use crate::state::{Change, Fader, Global, Listener};
 use crate::wheel::Notch;
@@ -118,7 +119,9 @@ impl StripControl {
 /// among them: a control that cannot act is removed rather than offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Widget {
-    /// A vertical throw. What anything sweeping a level wears by default.
+    /// A vertical throw, drawn with the meters it is read against — which is the
+    /// mixer's own group and not a fader on its own. What anything sweeping a
+    /// level wears by default.
     Fader,
     /// A dial, which says its value in the space of its own diameter. What a
     /// correction read at a glance wears: trim, balance, and every plugin
@@ -259,6 +262,9 @@ impl ControlAddress {
                     text: param::format_value(desc, value),
                     on: value >= 0.5,
                     label: param::label_of(key),
+                    // A parameter is inside a chain rather than on a strip, so
+                    // there is no signal of its own to meter beside it.
+                    channels: 0,
                     // Against the *live* plugin, not the descriptor tables: two
                     // plugins may spell a key the same and mean different ranges
                     // by it, and a readout resolved from the tables would then
@@ -484,6 +490,13 @@ pub(crate) struct Reading {
     /// the model than the value does, and a redraw check can only see what it
     /// holds.
     pub(crate) label: String,
+    /// How many meters the strip behind this control has, which is one per
+    /// channel — and `0` for a control with no strip behind it at all, which is
+    /// every plugin parameter. A fader is drawn with its meters exactly as the
+    /// mixer draws one, so this is as much a part of what a cell looks like as
+    /// the position is, and it is here for the same reason everything else is:
+    /// a redraw check can only see what it holds.
+    pub(crate) channels: usize,
     /// How a knob drawn for this control prints its position, or `None` for one
     /// with no continuous travel to print. A cell asked to draw a knob for such
     /// a control falls back to the bare readout rather than turning a switch
@@ -573,6 +586,11 @@ fn tap_points(target: StripTarget) -> &'static [Insertion] {
 }
 
 /// A boolean control's reading, said once for the eight of them.
+///
+/// Every one of these leaves `channels` at nothing and [`read_strip`] fills it
+/// in once per strip, which is where it is known: it is a fact about the strip
+/// the control sits on rather than about the control, and stating it in each of
+/// the five constructors below would be stating it five times.
 fn switch(on: bool, label: String) -> Reading {
     Reading {
         position: i32::from(on),
@@ -582,6 +600,7 @@ fn switch(on: bool, label: String) -> Reading {
         text: if on { "on" } else { "off" }.to_owned(),
         on,
         label,
+        channels: 0,
         readout: None,
     }
 }
@@ -599,6 +618,7 @@ fn fader_reading(fader: Fader, label: String) -> Reading {
         // one should say the thing that is actually off.
         on: !fader.mute,
         label,
+        channels: 0,
         readout: Some(Readout::Gain),
     }
 }
@@ -614,6 +634,7 @@ fn trim_reading(trim: f32, label: String) -> Reading {
         text: format!("{} dB", gain::to_trim_db(position)),
         on: position != 0,
         label,
+        channels: 0,
         readout: Some(Readout::TrimDb),
     }
 }
@@ -629,6 +650,7 @@ fn balance_reading(balance: f32, label: String) -> Reading {
         text: gain::to_balance_label(position).to_string(),
         on: position != 0,
         label,
+        channels: 0,
         readout: Some(Readout::Balance),
     }
 }
@@ -645,6 +667,7 @@ fn tap_reading(target: StripTarget, meter: Insertion, label: String) -> Reading 
         text: meter.label().to_owned(),
         on: true,
         label,
+        channels: 0,
         // Four named places, not a travel. A dial pointing at "Pre-fader + FX"
         // says less than the words do, which is why a tap is never offered one.
         readout: None,
@@ -665,7 +688,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
             let name = port.name.clone();
             let input = matches!(direction, Direction::Input);
 
-            Some(match control {
+            let reading = match control {
                 StripControl::Gain => fader_reading(port.fader, name),
                 StripControl::Mute => switch(port.fader.mute, name),
                 StripControl::Solo => switch(port.fader.solo, name),
@@ -684,16 +707,22 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                     balance_reading(port.balance, name)
                 }
                 _ => return None,
+            };
+
+            Some(Reading {
+                channels: port.kind.channels(),
+                ..reading
             })
         }
         StripTarget::Send(bus_id, port_id) => {
             let buses = global.buses().borrow();
             let bus = buses.get(&bus_id)?;
             let ports = global.ports().borrow();
-            let name = ports.get(&port_id)?.name.clone();
+            let from = ports.get(&port_id)?;
+            let name = from.name.clone();
             let send = bus.inputs.get(&port_id)?;
 
-            Some(match control {
+            let reading = match control {
                 StripControl::Gain => fader_reading(send.fader, name),
                 StripControl::Mute => switch(send.fader.mute, name),
                 StripControl::Solo => switch(send.fader.solo, name),
@@ -706,6 +735,14 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                     balance_reading(send.balance, name)
                 }
                 _ => return None,
+            };
+
+            // A send is metered where it is taken from, so its meters are the
+            // source port's — the same reading the strip standing for this send
+            // shows, since it is the same signal on its way through.
+            Some(Reading {
+                channels: from.kind.channels(),
+                ..reading
             })
         }
         StripTarget::Bus(bus_id) => {
@@ -713,7 +750,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
             let bus = buses.get(&bus_id)?;
             let name = bus.name.clone();
 
-            Some(match control {
+            let reading = match control {
                 StripControl::Gain => fader_reading(bus.fader, name),
                 StripControl::Mute => switch(bus.fader.mute, name),
                 StripControl::Solo => switch(bus.fader.solo, name),
@@ -722,6 +759,11 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Tap => tap_reading(target, bus.meter, name),
                 StripControl::Balance if bus.kind.is_stereo() => balance_reading(bus.balance, name),
                 _ => return None,
+            };
+
+            Some(Reading {
+                channels: bus.kind.channels(),
+                ..reading
             })
         }
         StripTarget::Dca(dca_id) => {
@@ -732,12 +774,21 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
             // Nothing passes through a DCA, so it has no signal to meter, to
             // analyze, to trim or to place between two channels it does not
             // have. It is a fader, a mute, a solo, and where it stands in a cue.
-            Some(match control {
+            let reading = match control {
                 StripControl::Gain => fader_reading(dca.fader, name),
                 StripControl::Mute => switch(dca.fader.mute, name),
                 StripControl::Solo => switch(dca.fader.solo, name),
                 StripControl::SoloSafe => switch(dca.solo_safe, name),
                 _ => return None,
+            };
+
+            // One meter all the same, and it will read nothing. A DCA's fader is
+            // read against it exactly as every other fader is, which is why the
+            // mixer keeps the meter on a DCA strip and dims it rather than
+            // dropping it: what would go with it is the scale beside the fader.
+            Some(Reading {
+                channels: 1,
+                ..reading
             })
         }
     }
@@ -843,6 +894,125 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
     }
 }
 
+/// How one control is drawn: the class the stylesheet tints from, what the
+/// button is called, and what stands inside it. See [`face`].
+struct Face {
+    class: &'static str,
+    title: AttrValue,
+    body: Html,
+}
+
+/// The strip's own drawing of one control.
+///
+/// One answer for both surfaces, which is the whole claim a control surface
+/// makes: a mute on a surface and the mute on the strip it was taken from are
+/// one control, not two pictures of one value. Drawn any other way there are two
+/// drawings to keep in step, and the pair drift — which is the argument [`Block`]
+/// itself was lifted out of [`crate::components::Strip`] under, and the reason
+/// the tints it is drawn with moved out of the mixer's stylesheet with it.
+///
+/// The *purpose class* is what is shared and the `data-test` is not: a class is
+/// a styling decision, where a test name is a promise to a browser test. So a
+/// cell is still `control-toggle` to whatever finds it, and is tinted as the
+/// mute it is.
+fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
+    /// The value and nothing else, for a control livemix draws no button of its
+    /// own for anywhere: every plugin parameter, and anything a stored cell from
+    /// some other build has asked to be pressed that this build sweeps.
+    fn value(look: &Reading) -> Face {
+        Face {
+            class: "control-plain",
+            title: AttrValue::from(look.label.clone()),
+            body: html! { <span class="control-value">{&look.text}</span> },
+        }
+    }
+
+    /// A glyph on a block, which is what nine of the strip's ten buttons are.
+    fn glyph(class: &'static str, title: AttrValue, icon: &'static str) -> Face {
+        Face {
+            class,
+            title,
+            body: html! { <span class={classes!("icon", icon)} /> },
+        }
+    }
+
+    let ControlAddress::Strip(target, control) = address else {
+        return value(look);
+    };
+
+    match control {
+        StripControl::Mute => Face {
+            class: "mute",
+            title: l10n.text("strip-mute"),
+            body: html! { {l10n.text("strip-mute-label")} },
+        },
+        StripControl::Solo => Face {
+            class: "solo",
+            title: l10n.text("strip-solo"),
+            body: html! { {l10n.text("strip-solo-label")} },
+        },
+        StripControl::SoloSafe => glyph(
+            "solo-safe",
+            l10n.text("config-solo-safe"),
+            if look.on { "lock-closed" } else { "lock-open" },
+        ),
+        StripControl::Analyze => glyph("analyze", l10n.text("strip-analyze"), "chart-bar"),
+        StripControl::Monitor => glyph(
+            "monitor",
+            l10n.text("config-monitor"),
+            if look.on {
+                "speaker-wave"
+            } else {
+                "speaker-x-mark"
+            },
+        ),
+        // The glyph is the state here rather than a colour saying it twice: a
+        // circle with a line through it against one with a level row of dots.
+        StripControl::Polarity(_) => glyph(
+            "polarity",
+            AttrValue::from(look.label.clone()),
+            if look.on {
+                "minus-circle"
+            } else {
+                "ellipsis-horizontal-circle"
+            },
+        ),
+        // The tap glyph *is* the answer: the same strip drawn four ways, with
+        // the caret where the point is. So the button says where it reads
+        // without being pressed, exactly as it does on a strip — which is the
+        // one control here whose picture depends on what it is worth, and the
+        // reason this is resolved against the points rather than against the
+        // reading's text.
+        StripControl::Tap => Face {
+            class: "meter-tap",
+            title: l10n.text("strip-meter-tap-title"),
+            body: match tap_points(target).get(look.position.max(0) as usize) {
+                Some(&insertion) => tap_glyph(insertion),
+                None => html! { <span class="control-value">{&look.text}</span> },
+            },
+        },
+        // Swept rather than pressed, so no strip anywhere has a button for one.
+        // Only a cell stored by a build offering more than `widgets` does can ask
+        // for this, and what it gets is the reading.
+        StripControl::Gain | StripControl::Trim | StripControl::Balance => value(look),
+    }
+}
+
+/// One meter beside a borrowed control.
+///
+/// The meter is the *strip's*, not the control's: what is being read is the
+/// signal the control sits on. A strip nothing passes through keeps it and dims
+/// it, for the reason the mixer does — a fader is read by how far up its own
+/// meter the bar is, and the scale goes with the meter.
+fn meter(target: StripTarget, channel: usize) -> Html {
+    html! {
+        <Meter
+            sample_source={target.sample()}
+            {channel}
+            class={classes!((!target.signal()).then_some("unavailable"))} />
+    }
+}
+
 /// One borrowed control, drawn on a surface that is not its own.
 ///
 /// Three props, for the reason [`crate::components::Strip`] has three: a cell is
@@ -854,6 +1024,11 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
 pub(crate) struct Control {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    /// What the buttons are called, and the two of them whose whole label is a
+    /// word — a mute's `M` and a solo's `S`, which are the strip's own strings
+    /// rather than a second pair that could be translated differently.
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -880,6 +1055,7 @@ pub(crate) enum ControlMsg {
     /// choice, which are places rather than a travel.
     Step,
     SetGlobal(Global),
+    SetL10n(L10n),
 }
 
 /// The presses, built in `create` so a render never rebuilds them.
@@ -925,6 +1101,10 @@ impl Component for Control {
             .context::<Global>(link.callback(ControlMsg::SetGlobal))
             .expect_throw("missing global");
 
+        let (l10n, _l10n_handle) = link
+            .context::<L10n>(link.callback(ControlMsg::SetL10n))
+            .expect_throw("missing l10n");
+
         let address = ctx.props().address;
 
         // Filtered by the address *before* anything is read. A bus's notice
@@ -955,6 +1135,8 @@ impl Component for Control {
         Self {
             global,
             _global_handle,
+            l10n,
+            _l10n_handle,
             _ports,
             _buses,
             _dcas,
@@ -983,6 +1165,10 @@ impl Component for Control {
             ControlMsg::SetGlobal(global) => {
                 self.global = global;
                 self.reread(ctx)
+            }
+            ControlMsg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
             }
             ControlMsg::Set(position) => {
                 let Some(look) = &self.look else {
@@ -1046,18 +1232,43 @@ impl Component for Control {
         let presses = &self.presses;
 
         let body = match props.widget {
-            Widget::Fader => html! {
-                <Slider
-                    value={self.knob.get()}
-                    min={look.min}
-                    max={look.max}
-                    detent={look.detent}
-                    notch={address.notch()}
-                    disabled={props.disabled}
-                    address={Some(address)}
-                    title={look.text.clone()}
-                    onchange={presses.set.clone()} />
-            },
+            // The fader and the meters it is read against, which is the group a
+            // strip draws and not a fader on its own: a fader is read by how far
+            // up its own meter the bar is, so one drawn without it is a fader
+            // that cannot be read. A cell asked for a meter *alone* is the same
+            // group with the fader left out — which is a reading, and the one
+            // thing on a surface that is not a control.
+            Widget::Fader => {
+                let slider = html! {
+                    <Slider
+                        value={self.knob.get()}
+                        min={look.min}
+                        max={look.max}
+                        detent={look.detent}
+                        notch={address.notch()}
+                        disabled={props.disabled}
+                        address={Some(address)}
+                        title={look.text.clone()}
+                        onchange={presses.set.clone()} />
+                };
+
+                match address.strip() {
+                    Some(target) => html! {
+                        <controls class="control-fader">
+                            {meter(target, 0)}
+                            {slider}
+                            if look.channels > 1 {
+                                {meter(target, 1)}
+                            }
+                        </controls>
+                    },
+                    // A plugin's parameter is inside a chain rather than on a
+                    // strip, so there is no signal of its own to read it against.
+                    None => html! {
+                        <controls class="control-fader">{slider}</controls>
+                    },
+                }
+            }
             // A control with no travel to print cannot be a dial, so it falls
             // back to the bare reading. `widgets` never offers this, so only a
             // cell stored by another build can arrive here.
@@ -1078,27 +1289,39 @@ impl Component for Control {
                 },
                 None => readout_of(look),
             },
-            Widget::Toggle => Block::new("control-toggle", "control-toggle", look.label.clone())
-                .body(html! { <span class="control-value">{&look.text}</span> })
-                .pressed(look.on)
-                .unavailable(props.disabled)
-                .address(address)
-                .onclick(presses.toggle.clone())
-                .render(),
-            Widget::Button => Block::new("control-step", "control-step", look.label.clone())
-                .body(html! { <span class="control-value">{&look.text}</span> })
-                .unavailable(props.disabled)
-                .address(address)
-                .onclick(presses.step.clone())
-                .render(),
+            // The strip's own button, tint, glyph and all. See [`face`].
+            Widget::Toggle => {
+                let face = face(address, look, &self.l10n);
+
+                Block::new(face.class, "control-toggle", face.title)
+                    .body(face.body)
+                    .pressed(look.on)
+                    .unavailable(props.disabled)
+                    .address(address)
+                    .onclick(presses.toggle.clone())
+                    .render()
+            }
+            Widget::Button => {
+                let face = face(address, look, &self.l10n);
+
+                Block::new(face.class, "control-step", face.title)
+                    .body(face.body)
+                    .unavailable(props.disabled)
+                    .address(address)
+                    .onclick(presses.step.clone())
+                    .render()
+            }
             Widget::Readout => readout_of(look),
-            // A meter is the strip's, not the control's: what is being read is
-            // the signal the control sits on. A control with no strip behind it
-            // has nothing to meter, which is why `widgets` offers this only to a
-            // fader.
+            // A control with no strip behind it has nothing to meter, which is
+            // why `widgets` offers this only to a fader.
             Widget::Meter => match address.strip() {
                 Some(target) => html! {
-                    <Meter sample_source={target.sample()} channel={0} class="control-meter" />
+                    <controls class="control-fader">
+                        {meter(target, 0)}
+                        if look.channels > 1 {
+                            {meter(target, 1)}
+                        }
+                    </controls>
                 },
                 None => Html::default(),
             },

@@ -26,6 +26,14 @@
 //! So the duplication here is deliberate and small, and unifying the two is its
 //! own change with a browser test around it rather than something hidden inside
 //! a feature that needed a slider for a different surface.
+//!
+//! What is *not* duplicated is how the two look. Both wear `.thumb` and both
+//! stand in a `<controls>` beside the meters they are read against, and both of
+//! those are `style/_controls.scss`'s rather than the mixer's — a fader that came
+//! out a plain browser slider on one surface and livemix's own on the other
+//! would not be the same fader, which is precisely the claim a control surface
+//! makes about it. The behaviour being written twice is a risk taken knowingly;
+//! the drawing being written twice would be a bug on sight.
 
 use web_sys::HtmlInputElement;
 use yew::prelude::*;

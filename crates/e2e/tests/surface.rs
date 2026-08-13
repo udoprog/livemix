@@ -435,6 +435,90 @@ async fn a_control_can_be_added_to_a_surface_that_already_exists() -> Result<()>
     Ok(())
 }
 
+/// A cell is still addressable while the surface it sits on is being arranged.
+///
+/// The right-click is the only way a control is put on a surface, taken back off
+/// one, or drawn as something else — so the surface it has to work on above all
+/// others is the one somebody is arranging. Answering the press as the beginning
+/// of a drag took that away: the gesture began a move, the shield that catches a
+/// drag went up over the whole grid before the context press was dispatched, and
+/// `closest` then walked up from the shield and found no control under the
+/// pointer at all. The browser's own menu appeared in place of ours, and a cell
+/// on an unlocked surface could not be turned into anything else.
+#[tokio::test]
+#[tracing::instrument]
+async fn a_cell_is_addressable_while_the_surface_is_unlocked() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        add_input(driver).await?;
+        mute_onto_a_new_surface(driver).await?;
+
+        raise(driver, SURFACE_TAB).await?;
+        driver
+            .find_one_by_xpath(SURFACE_EDIT)
+            .await?
+            .click()
+            .await?;
+        driver.wait_count("[data-test='surface-name']", 1).await?;
+
+        driver.find_one_by(CONTROL).await?.context_click().await?;
+        driver.wait_count(MENU, 1).await?;
+
+        // And what it offers answers, which is the half that says the menu is
+        // the real one rather than something merely on screen.
+        driver
+            .find_one_by("[data-test='control-widget'][data-widget='readout']")
+            .await?
+            .click()
+            .await?;
+
+        driver
+            .wait_count("[data-test='control'][data-widget='readout']", 1)
+            .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// The bin on a cell takes that control off the surface.
+///
+/// A press on a handle is the handle's and never also the cell's underneath it.
+/// It was both: the cell took the `pointerdown` as the start of a move, the
+/// shield went up to catch the drag, the `pointerup` landed on *that*, and the
+/// click was delivered to the nearest ancestor of the two — the surface. So the
+/// bin was drawn, it was aimed at, and it did nothing whatever.
+#[tokio::test]
+#[tracing::instrument]
+async fn the_bin_takes_a_control_off_the_surface() -> Result<()> {
+    e2e::run(async |driver, _| {
+        driver.wait_page("page-mix").await?;
+        add_input(driver).await?;
+        mute_onto_a_new_surface(driver).await?;
+
+        raise(driver, SURFACE_TAB).await?;
+        driver
+            .find_one_by_xpath(SURFACE_EDIT)
+            .await?
+            .click()
+            .await?;
+
+        driver
+            .find_one_by("[data-test='surface-remove']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(CELL, 0).await?;
+        driver.wait_count(SURFACE_WINDOW, 1).await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
 /// A plugin's parameter is addressable exactly as a strip's control is, which is
 /// the whole claim the addressing makes: one name for any control anywhere.
 ///
