@@ -958,29 +958,49 @@ pub(crate) struct Db {
 
 impl Db {
     /// Open (creating if necessary) the configuration database at `path`.
+    ///
+    /// `path` may also be a SQLite **URI**, which is how a database that lives
+    /// only in memory is asked for: `file:name?mode=memory&cache=shared`. That
+    /// is what the browser tests use, so a run neither reads nor writes the
+    /// developer's own configuration, and each test starts from nothing.
+    ///
+    /// A shared-cache memory database exists for exactly as long as one
+    /// connection to it is open, which is why the migration connection below is
+    /// held until the pool has been built. Dropping it first would take the
+    /// freshly migrated schema with it and leave the pool opening an empty
+    /// database — a file would simply have been reopened.
     pub(crate) fn open(path: impl AsRef<Path>) -> Result<Db> {
         let path = path.as_ref();
+        let uri = is_uri(path);
 
-        if let Some(dir) = path.parent() {
+        if let Some(dir) = path.parent()
+            && !uri
+        {
             fs::create_dir_all(dir)
                 .with_context(|| format!("Creating configuration directory {}", dir.display()))?;
         }
 
+        let mut first = OpenOptions::new();
+        first.read_write().create().no_mutex();
+
+        if uri {
+            first.uri();
+        }
+
         // Bring the schema up to date before the pool prepares its statements
         // against it.
-        {
-            let c = OpenOptions::new()
-                .read_write()
-                .create()
-                .no_mutex()
-                .open(path)
-                .with_context(|| format!("Opening configuration database at {}", path.display()))?;
+        let migrated = first
+            .open(path)
+            .with_context(|| format!("Opening configuration database at {}", path.display()))?;
 
-            do_migrations(&c).context("Running migrations")?;
-        }
+        do_migrations(&migrated).context("Running migrations")?;
 
         let mut options = OpenOptions::new();
         options.no_mutex();
+
+        if uri {
+            options.uri();
+        }
 
         // Every pooled connection enforces foreign keys and uses WAL; see
         // [`configure_connection`].
@@ -989,6 +1009,10 @@ impl Db {
             .with_read_setup(configure_connection)
             .open(path)
             .with_context(|| format!("Building connection pool for {}", path.display()))?;
+
+        // The pool is holding the database up now, so the connection that
+        // migrated it has nothing left to do.
+        drop(migrated);
 
         Ok(Db {
             pool: Arc::new(pool),
@@ -1675,8 +1699,21 @@ fn record(c: &sqll::Connection, id: &str) -> Result<()> {
 /// header (so it only actually changes on the first connection to set it),
 /// while `synchronous` and `busy_timeout` are per-connection and reset to their
 /// defaults on every open, so they are set unconditionally.
+/// Whether this is a SQLite URI rather than a path to a file.
+///
+/// URIs are what asks for a database that is not a file at all — the browser
+/// tests ask for one in memory — and they have to be opened with the flag that
+/// says so, or the whole URI is taken as a filename and a file appears with a
+/// `?` in its name.
+fn is_uri(path: &Path) -> bool {
+    path.to_str().is_some_and(|path| path.starts_with("file:"))
+}
+
 fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
     c.execute("PRAGMA foreign_keys = ON;")?;
+    // Left to answer whatever it can: an in-memory database has no file to
+    // journal beside and stays on its own journal mode, which is not an error
+    // and not something a caller has any use for being told about.
     c.execute("PRAGMA journal_mode = WAL;")?;
     c.execute("PRAGMA synchronous = NORMAL;")?;
     c.execute("PRAGMA busy_timeout = 5000;")?;
@@ -2626,7 +2663,10 @@ mod tests {
         db.flush(&client).await?;
 
         let reloaded = db.load().await?;
-        assert!(reloaded.dcas.is_empty(), "the DCA is gone, and so is its row");
+        assert!(
+            reloaded.dcas.is_empty(),
+            "the DCA is gone, and so is its row"
+        );
 
         Ok(())
     }
@@ -2680,10 +2720,7 @@ mod tests {
                 insertion: Insertion::PreFader,
                 order: 0,
                 enabled: true,
-                settings: BTreeMap::from([(
-                    ConfigField::Mix.key(),
-                    ConfigValue::Float(0.3),
-                )]),
+                settings: BTreeMap::from([(ConfigField::Mix.key(), ConfigValue::Float(0.3))]),
                 sidechain: Sidechain::NONE,
                 output: 0,
                 taps: Vec::new(),

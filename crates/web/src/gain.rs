@@ -16,6 +16,14 @@ pub(crate) static FADER_STEPS: &[Step] = &[
 
 pub(crate) static UNARY: u32 = 760;
 
+/// The top of a fader's travel: where [`FADER_STEPS`] ends.
+///
+/// Stated once because more than one thing needs it — the range element the
+/// strip drives, and anything reading a fader position back as a fraction of its
+/// throw. Two numbers saying how long the travel is would be one of them left
+/// behind the first time the table is relaid.
+pub(crate) const FADER_MAX: u32 = 1000;
+
 /// Knob positions per decibel of trim, so a trim knob steps in tenths of a dB.
 pub(crate) const TRIM_PER_DB: f32 = 10.0;
 

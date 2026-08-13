@@ -52,7 +52,8 @@ use yew::prelude::*;
 use crate::components::{
     Attack, Config, ConfigTarget, Dsp, DspView, FIRST_VIEW, Feeding, GraphLinks, Inspector,
     MeterConfig, Mix, MixView, MixViewId, Plugins, PluginsMode, Release, Routing, Rta, Rules,
-    Section, SessionConfig, Settings, SettingsTab, SidechainsWindow,
+    Section, SessionConfig, Settings, SettingsTab, SidechainsWindow, Surface, SurfaceId,
+    SurfaceView,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -81,6 +82,12 @@ pub(crate) enum WindowKind {
     /// One mixing surface. There may be several, each a saved arrangement of
     /// the same mixer, so which one is part of the window's identity.
     Mix(MixViewId),
+    /// One control surface: a grid of live references to controls that live
+    /// elsewhere. There may be several, so which one is part of the identity —
+    /// exactly as a mixer's view is, and placed beside it here because the
+    /// variant order is what breaks ties in the dock and the stack, and a
+    /// surface is a working surface like a mixer.
+    Surface(SurfaceId),
     /// The realtime analyzer.
     Rta,
     /// The plugin chains of one host: the rail of slots, the gaps between them,
@@ -747,6 +754,9 @@ impl WindowKind {
             WindowKind::Session => (480.0, 560.0),
             WindowKind::Dsp => (480.0, 640.0),
             WindowKind::Mix(_) => (1024.0, 720.0),
+            // Wider than tall: a surface is read across, like the run of strips
+            // it is usually made of.
+            WindowKind::Surface(_) => (720.0, 560.0),
             WindowKind::Routing(_) | WindowKind::Graph(_) | WindowKind::Sidechains => {
                 (1024.0, 640.0)
             }
@@ -789,6 +799,7 @@ impl WindowKind {
     fn key(self) -> AttrValue {
         match self {
             WindowKind::Mix(view) => AttrValue::from(format!("mix:{view}")),
+            WindowKind::Surface(id) => AttrValue::from(format!("surface:{id}")),
             WindowKind::Rta => AttrValue::Static("rta"),
             WindowKind::Sidechains => AttrValue::Static("sidechains"),
             WindowKind::Settings => AttrValue::Static("settings"),
@@ -906,9 +917,12 @@ impl WindowKind {
                 Direction::Input => DockSide::Left,
                 Direction::Output => DockSide::Right,
             },
-            WindowKind::Mix(_) | WindowKind::Routing(_) | WindowKind::Sidechains => {
-                DockSide::Center
-            }
+            // The centre, taking its turn as a tab beside the mixers: a surface
+            // is the thing being worked, not a panel beside it.
+            WindowKind::Mix(_)
+            | WindowKind::Surface(_)
+            | WindowKind::Routing(_)
+            | WindowKind::Sidechains => DockSide::Center,
             _ => DockSide::Right,
         }
     }
@@ -921,6 +935,7 @@ impl WindowKind {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             WindowKind::Mix(_) => "adjustments-vertical",
+            WindowKind::Surface(_) => "squares-2x2",
             WindowKind::Rta => "chart-bar",
             WindowKind::Config => "adjustments-vertical",
             // The same chip the status bar's indicator wears, which is the
@@ -968,6 +983,7 @@ impl WindowKind {
     fn title(self, global: &Global, l10n: &L10n) -> AttrValue {
         match self {
             WindowKind::Mix(_) => l10n.text("window-mix"),
+            WindowKind::Surface(_) => l10n.text("window-surface"),
             WindowKind::Rta => l10n.text("window-rta"),
             WindowKind::Sidechains => l10n.text("window-sidechains"),
             WindowKind::Settings => l10n.text("window-settings"),
@@ -1426,6 +1442,11 @@ impl StoredSidechainTarget {
 #[serde(rename_all = "kebab-case")]
 enum StoredWindowKind {
     Mix,
+    /// A control surface, named in `view` as a mixer's is. A build with no name
+    /// for this reads that one row as unreadable and loses that window, which is
+    /// why no version bump is owed: rows are per window, and no *existing* row
+    /// is read wrongly by the variant existing.
+    Surface,
     Rta,
     PortPlugins,
     BusPlugins,
@@ -1639,6 +1660,7 @@ impl StoredWindow {
 
         let (kind, view) = match *kind {
             WindowKind::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
+            WindowKind::Surface(id) => (StoredWindowKind::Surface, Some(id.to_string())),
             WindowKind::Rta => (StoredWindowKind::Rta, None),
             WindowKind::Sidechains => (StoredWindowKind::Sidechains, None),
             WindowKind::Settings => (StoredWindowKind::Settings, None),
@@ -1733,6 +1755,12 @@ impl StoredWindow {
                     .and_then(|id| id.parse().ok())
                     .unwrap_or(FIRST_VIEW),
             ),
+            // No fallback, unlike a mixer: there is no first surface, because a
+            // surface is something somebody makes rather than something livemix
+            // ships. A window naming none is a window with nowhere to be put.
+            StoredWindowKind::Surface => {
+                WindowKind::Surface(self.view.as_deref().and_then(|id| id.parse().ok())?)
+            }
             StoredWindowKind::Rta => WindowKind::Rta,
             StoredWindowKind::Sidechains => WindowKind::Sidechains,
             StoredWindowKind::Settings => WindowKind::Settings,
@@ -2575,6 +2603,9 @@ pub(crate) enum Msg {
     ViewportResized,
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
+    SetSurfaceView(SurfaceView),
+    /// Unlock or lock one control surface, from the pencil in its titlebar.
+    SetSurfaceEditing(SurfaceId, bool),
     /// Unlock or lock one mixing surface, from that mixer's own titlebar.
     SetEditing(MixViewId, bool),
     /// Show the settings, on the page describing whichever window asked.
@@ -2728,6 +2759,10 @@ pub(crate) struct WindowManager {
     /// manager, and this is one of the buttons on it.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
+    /// Consulted for the same two things `view` is: what a surface is called in
+    /// its titlebar, and what closing one has to take away with it.
+    surfaces: SurfaceView,
+    _surfaces_handle: ContextHandle<SurfaceView>,
     /// Whether the edit window is asking whether to delete what it is aimed at.
     /// Never stored: a question in flight is not part of an arrangement.
     confirm_remove: bool,
@@ -4091,6 +4126,7 @@ impl WindowManager {
         let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
         let on_restore = link.callback(move |_| Msg::RestoreLayout(id));
         let on_close = link.callback(move |_| Msg::Close(kind));
+        let on_release = link.callback(|_: MouseEvent| Msg::DragEnd(true));
         let on_drag_start =
             link.callback(move |e: MouseEvent| Msg::DragStart(id, DragFrom::Titlebar, e));
 
@@ -4101,6 +4137,9 @@ impl WindowManager {
                     ready={ctx.props().ready}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                 />
+            },
+            WindowKind::Surface(surface) => html! {
+                <Surface id={surface} disabled={!ctx.props().ready} />
             },
             WindowKind::Sidechains => html! {
                 <SidechainsWindow
@@ -4307,7 +4346,12 @@ impl WindowManager {
 
         let close = kind.closable().then(|| {
             html! {
-                <span class="window-btn" title={self.l10n.text("window-close")} onclick={on_close}>
+                <span
+                    class="window-btn"
+                    title={self.l10n.text("window-close")}
+                    data-test="window-close"
+                    onclick={on_close}
+                >
                     <span class="icon x-mark" />
                 </span>
             }
@@ -4366,6 +4410,10 @@ impl WindowManager {
                         class="window-title"
                         ref={self.title_ref(id)}
                         onmousedown={on_drag_start}
+                        // See the tab's own release handler: a press that beats
+                        // the render adding the catcher has to end somewhere,
+                        // and this is the only element it can still be over.
+                        onmouseup={on_release}
                     >
                         <span class={classes!("icon", kind.icon())} aria-hidden="true" />
                         <span class="window-title-text">{self.window_title(kind)}</span>
@@ -4473,6 +4521,14 @@ impl WindowManager {
     /// routing window's filter is, so the answer lives here, where the aim is,
     /// rather than being reached for from inside the id.
     fn window_title(&self, id: WindowKind) -> AttrValue {
+        // A surface is titled after itself, for the reason a mixer is titled
+        // after its view: it is what tells two of them apart on a row of tabs,
+        // and renaming one is a change to the arrangement rather than to the
+        // box holding it.
+        if let WindowKind::Surface(surface) = id {
+            return self.surfaces.name_of(surface, &self.l10n);
+        }
+
         // A mixer is titled after the view it is showing, which is what tells
         // two of them apart on a row of tabs. The name is the view's rather than
         // the window's: renaming a tab is a change to the arrangement it holds.
@@ -4749,6 +4805,33 @@ impl WindowManager {
             };
         }
 
+        // A control surface carries the same pencil, and it earns it twice over:
+        // every cell on one is a working control, so a press is either working
+        // it or moving it, and the lock is the only thing that says which.
+        if let WindowKind::Surface(surface) = id {
+            let editing = self.surfaces.editing(surface);
+
+            return html! {
+                <span
+                    class={classes!("window-btn", editing.then_some("active"))}
+                    title={self.l10n.text(if editing {
+                        "surface-editing-hint"
+                    } else {
+                        "surface-edit-hint"
+                    })}
+                    aria-pressed={editing.to_string()}
+                    data-test="surface-edit"
+                    onclick={
+                        link.callback(move |_: MouseEvent| {
+                            Msg::SetSurfaceEditing(surface, !editing)
+                        })
+                    }
+                >
+                    <span class="icon pencil-square" />
+                </span>
+            };
+        }
+
         // The lock is this mixer's, not the mixers': the pencil is in one
         // titlebar and what it unlocks is the arrangement under it.
         let WindowKind::Mix(view) = id else {
@@ -4887,6 +4970,18 @@ impl WindowManager {
                 })
             });
 
+            // The other half of the race the comment on `Msg::DragStart`
+            // describes. The catcher is what normally hears the release, but it
+            // is put there by a render, and a quick press releases before that
+            // render lands — so the `mouseup` arrives here instead, on the very
+            // element the press started on. Without this it arrives nowhere, the
+            // gesture never ends, and the catcher that appears a moment later
+            // sits over the whole viewport swallowing every press after it.
+            //
+            // Exactly one of the two fires: while the catcher is up it is on
+            // top, and while it is not, this is.
+            let onrelease = ctx.link().callback(|_: MouseEvent| Msg::DragEnd(true));
+
             tabs.push(html! {
                 <button
                     type="button"
@@ -4898,7 +4993,18 @@ impl WindowManager {
                         drop,
                     )}
                     aria-pressed={(front == Some(id)).to_string()}
+                    // The window this raises, named the way the window's own
+                    // chrome names itself — a tab is the only handle there is on
+                    // one that is behind another.
+                    //
+                    // Under its own attribute rather than `data-window`, because
+                    // that one means *this is the window*: a box with two tabs
+                    // would otherwise answer to a window's name twice, once for
+                    // the panel and once for the tab that raises it, and every
+                    // count of them would be off by however many tabs it had.
+                    data-tab={self.window_key(kind)}
                     onmousedown={ondrag}
+                    onmouseup={onrelease}
                     {onauxclick}
                     {onclick}
                 >
@@ -4993,6 +5099,11 @@ impl Component for WindowManager {
             .context::<MixView>(ctx.link().callback(Msg::SetMixView))
             .expect("missing mix view");
 
+        let (surfaces, _surfaces_handle) = ctx
+            .link()
+            .context::<SurfaceView>(ctx.link().callback(Msg::SetSurfaceView))
+            .expect("missing surface view");
+
         // The surface as it ships, before anything stored is read over it. A
         // session that has never been arranged announces no layout at all, so
         // there is nothing arriving to put a mixer up, and a workspace that
@@ -5018,6 +5129,8 @@ impl Component for WindowManager {
             _open_windows_handle,
             view,
             _view_handle,
+            surfaces,
+            _surfaces_handle,
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             viewport_listener: None,
@@ -5126,6 +5239,22 @@ impl Component for WindowManager {
         if ctx.props().session != old.session || !old.ready {
             self.apply_layout(DecodedLayout::default());
             self.layout_payload = None;
+
+            // And what this browser had changed and not yet written goes with
+            // them. `load_layout` re-applies every dirty window *over* what
+            // arrives — rightly, since a gesture moves faster than it can be
+            // written — but a window edited in the session being left is not an
+            // unwritten edit to the session being joined: it names a window that
+            // is not in this arrangement at all.
+            //
+            // Left behind, the entry never clears (only a write clears one, and
+            // there is nothing here to write), so it is re-applied over the
+            // stored row on *every* load from then on. That is what made a
+            // session forget its arrangement after having been left once: the
+            // settings window came back from its row saying it was open, and was
+            // closed again by the record of it having been closed on the way out.
+            self.dirty.borrow_mut().clear();
+            self.stored.borrow_mut().clear();
         }
 
         self.load_layout();
@@ -5320,6 +5449,14 @@ impl Component for WindowManager {
             Msg::SetMixView(view) => {
                 self.view = view;
                 true
+            }
+            Msg::SetSurfaceView(surfaces) => {
+                self.surfaces = surfaces;
+                true
+            }
+            Msg::SetSurfaceEditing(id, editing) => {
+                self.surfaces.set_editing(id, editing);
+                false
             }
             Msg::SetEditing(view, editing) => {
                 self.view.set_editing(view, editing);
@@ -6030,6 +6167,17 @@ impl Component for WindowManager {
                             self.forget(window);
                         }
                     }
+                    // A surface is the same case, word for word: a new one is a
+                    // new identifier, so this box can never be asked for again,
+                    // and its cells are nobody else's to inherit.
+                    WindowKind::Surface(surface) => {
+                        self.open_windows.close(id);
+                        self.surfaces.remove_surface(surface);
+
+                        if let Some(window) = self.find(id) {
+                            self.forget(window);
+                        }
+                    }
                     // Closed, not toggled: a close button is only ever reachable
                     // on a window that is up, and asking to toggle it is asking
                     // for it back if that ever stops being true.
@@ -6424,8 +6572,8 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, GraphFilter, Release,
-        ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, WINDOW_VERSION, WinUi,
-        Window, WindowKind, bring_to_front, centered, contained, decode_dock, decode_layout,
+        ResizeEdges, RoutingFilter, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION,
+        WinUi, Window, WindowKind, bring_to_front, centered, contained, decode_dock, decode_layout,
         decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
         encode_window, order_in_stack, resized, resized_dock, resized_stack, sort_for_render,
         stack_shares,
@@ -6757,19 +6905,29 @@ mod tests {
     fn the_centre_takes_the_surface_and_the_matrices() {
         for id in [
             WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Surface(SurfaceId::new(1)),
             WindowKind::Routing(RoutingFilter::default()),
-            WindowKind::Graph(GraphFilter::side(Direction::Output)),
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        // What the graph sends *in* reads from the side the signal comes in on,
-        // which is the same reading a sends mixer is given.
+        // The two sides of the graph are the one exception, and they are one
+        // exception rather than two: the patchbay reads across the workspace in
+        // the direction the signal travels, with the surface in the middle of
+        // it. So the inputs open left and the outputs right, and neither is in
+        // the centre with the things that are read across.
         assert_eq!(
             WindowKind::Graph(GraphFilter::side(Direction::Input))
                 .default_ui()
                 .dock,
             DockSide::Left,
+        );
+
+        assert_eq!(
+            WindowKind::Graph(GraphFilter::side(Direction::Output))
+                .default_ui()
+                .dock,
+            DockSide::Right,
         );
 
         for id in [WindowKind::Rta, WindowKind::Settings] {

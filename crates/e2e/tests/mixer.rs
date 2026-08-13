@@ -21,6 +21,37 @@ const STRIP_SHOWN: &str = "[data-test='strip-shown']";
 const BUS_SOURCES: &str = "strip[data-target-type='bus'] [data-test='sources']";
 const SENDS_TITLE: &str = "[data-test='sends-title']";
 
+/// The Edit toggle of the mixer showing a bus's sends, and its close button,
+/// both named through the window they are in.
+///
+/// A sends mixer is a mixer of its **own**, so once one is up there are two
+/// pencils on screen and neither of them is "the" pencil: each guards the
+/// arrangement under its own titlebar, which is the whole reason the lock is
+/// asked per view. The window is found by what it is showing, since its
+/// identifier is drawn at random and is not something a test can spell.
+const SENDS_EDIT: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='mix-edit']";
+
+const SENDS_CLOSE: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='window-close']";
+
+/// The bus strip on the desk, and the sources button on it, in the mixer that is
+/// *not* showing a bus's sends.
+///
+/// Scoped for the same reason the two above are, from the other side: a sends
+/// mixer draws the bus it is showing as well, so once one is up every plain
+/// strip selector matches twice. Before one is up this still names the only
+/// mixer there is, so it reads the same either way.
+const MAIN_BUS_SOURCES: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+     //strip[@data-target-type='bus']//*[@data-test='sources']";
+
+/// The bus strip inside the sends mixer, which is the one a send strip is read
+/// *beside*. Strips line up within the run they are in; two mixers are two
+/// windows of whatever height each has been given, so across them there is
+/// nothing to line up with.
+const SENDS_BUS: &str =
+    "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='bus']";
+
 /// Every input strip, and the link button each carries while sends are being
 /// wired up.
 const INPUT_STRIPS: &str = "strip[data-target-type='bus-input']";
@@ -80,12 +111,17 @@ async fn what_a_view_shows_is_said_only_while_unlocked() -> Result<()> {
     Ok(())
 }
 
-/// Send to fader: the sends take the inputs' place and say whose they are.
-/// Unlocked, every input is there whether or not it is routed, each with the
-/// button that makes the route.
+/// Send to fader: pressing a bus's sources button opens a mixer of its own,
+/// showing the sends feeding that bus and saying whose they are. Unlocked, every
+/// input is there whether or not it is routed, each with the button that makes
+/// the route.
+///
+/// A mixer rather than the inputs section given over in place, which is what it
+/// used to be: a desk shows you the sends *and* the inputs, and a section that
+/// has to be handed back is one you cannot work either side of.
 #[tokio::test]
 #[tracing::instrument]
-async fn sends_replace_the_inputs_and_are_wired_from_there() -> Result<()> {
+async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there() -> Result<()> {
     e2e::run(async |driver, _| {
         driver.wait_page("page-mix").await?;
 
@@ -123,9 +159,10 @@ async fn sends_replace_the_inputs_and_are_wired_from_there() -> Result<()> {
         );
 
         // Locked there is nothing routed, so nothing to ride. Unlocking puts
-        // every input there with the button that would route it.
+        // every input there with the button that would route it — and it is
+        // *this* mixer's lock, not the one the inputs are drawn under.
         driver.wait_count(INPUT_STRIPS, 0).await?;
-        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
         // The input is offered even though nothing routes it yet, carrying the
         // button that would.
@@ -139,9 +176,9 @@ async fn sends_replace_the_inputs_and_are_wired_from_there() -> Result<()> {
             .await?;
 
         // Routed, so it survives the surface being locked.
-        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 1).await?;
-        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
         // And pressing it again takes the route back out, which is the half
         // that was missing: the button has to work both ways.
@@ -150,12 +187,23 @@ async fn sends_replace_the_inputs_and_are_wired_from_there() -> Result<()> {
             .wait_count("[data-test='strip-link'].active", 0)
             .await?;
 
-        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 0).await?;
-        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
-        // Pressing the bus again gives the inputs their section back.
-        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        // Pressing the bus again only ever *opens*, like every press that names
+        // what to look at: a window already up is not an answer to close it.
+        // The inputs never went anywhere, so there is nothing to hand back.
+        driver
+            .find_one_by_xpath(MAIN_BUS_SOURCES)
+            .await?
+            .click()
+            .await?;
+        driver.wait_count(SENDS_TITLE, 1).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
+
+        // It is closed from its own titlebar, like any other window.
+        driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
         driver.wait_count(SENDS_TITLE, 0).await?;
         Ok(())
     })
@@ -345,13 +393,17 @@ async fn send_to_fader_is_remembered_across_a_reload() -> Result<()> {
         driver.reload().await?;
         driver.wait_page("page-mix").await?;
 
-        // Still the bus's section, and still not the inputs': the port is
-        // there, and it is not what this column is showing.
+        // The sends mixer comes back, because what it is showing is stored with
+        // the rest of what a view shows and the window is named after it. The
+        // inputs come back too: they were never given up, which is the point of
+        // the sends being a mixer of their own.
         driver.wait_count(SENDS_TITLE, 1).await?;
-        driver.wait_count(INPUT_PORTS, 0).await?;
+        driver.wait_count(INPUT_PORTS, 1).await?;
 
-        // And handing it back is remembered the same way round.
-        driver.find_one_by(BUS_SOURCES).await?.click().await?;
+        // Closing it takes both halves: the window, and the view it was named
+        // after. Left behind, the view is read again on the next join and a
+        // mixer reopens for a bus nobody asked about.
+        driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
         driver.wait_count(SENDS_TITLE, 0).await?;
 
         driver.reload().await?;
@@ -389,6 +441,10 @@ async fn a_send_strip_is_the_same_height_as_the_strips_beside_it() -> Result<()>
             .wait_count("strip[data-target-type='port']", 1)
             .await?;
         driver.find_one_by(BUS_SOURCES).await?.click().await?;
+
+        // Unlocked, so the unrouted input is drawn: this is about how tall a
+        // send strip is, and there has to be one to measure.
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 1).await?;
 
         let send = driver
@@ -398,7 +454,7 @@ async fn a_send_strip_is_the_same_height_as_the_strips_beside_it() -> Result<()>
             .await?;
 
         let bus = driver
-            .find_one_by("strip[data-target-type='bus']")
+            .find_one_by_xpath(SENDS_BUS)
             .await?
             .prop("offsetHeight")
             .await?;
@@ -415,11 +471,10 @@ async fn a_send_strip_is_the_same_height_as_the_strips_beside_it() -> Result<()>
     Ok(())
 }
 
-/// The sends section *is* the inputs section, so a strip in it is still an
-/// input strip: it can be hidden from this view and taken off the surface, just
-/// as it can in the column it replaced. Losing those made the same port
-/// removable in one section and not in the other, which is the section lying
-/// about what it is showing.
+/// A send strip is the input port's own strip, so it is still an input strip: it
+/// can be hidden from the view and taken off the surface, just as it can in the
+/// inputs column. Losing those made the same port removable in one mixer and not
+/// in the other, which is a surface lying about what it is showing.
 #[tokio::test]
 #[tracing::instrument]
 async fn a_send_strip_keeps_the_controls_an_input_strip_has() -> Result<()> {
@@ -448,9 +503,14 @@ async fn a_send_strip_keeps_the_controls_an_input_strip_has() -> Result<()> {
             .await?;
 
         driver.find_one_by(BUS_SOURCES).await?.click().await?;
+
+        // The sends mixer comes up locked, and locked it draws only what is
+        // routed — which is nothing yet. Its own pencil is what puts every input
+        // there with the button that would route it.
+        driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
         driver.wait_count(INPUT_STRIPS, 1).await?;
 
-        // And the same strip in the sends section offers exactly the same.
+        // And the same strip in the sends mixer offers exactly the same.
         driver.wait_count(SEND_TOOLS, 1).await?;
         driver
             .wait_count(

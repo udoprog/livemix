@@ -4,6 +4,24 @@ pub(crate) use self::strip::{Strip, StripTarget};
 mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
 
+mod control;
+pub(crate) use self::control::{Control, ControlAddress, StripControl, Widget};
+
+mod block;
+pub(crate) use self::block::{Block, row};
+
+mod slider;
+pub(crate) use self::slider::Slider;
+
+mod surface_view;
+pub(crate) use self::surface_view::{Cell, SurfaceConfig, SurfaceConfigs, SurfaceId, SurfaceView};
+
+mod surface;
+pub(crate) use self::surface::Surface;
+
+mod control_menu;
+pub(crate) use self::control_menu::ControlMenu;
+
 mod mix;
 pub(crate) use self::mix::Mix;
 

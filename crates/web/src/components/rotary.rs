@@ -15,9 +15,11 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::Element;
 use yew::prelude::*;
 
+use crate::components::ControlAddress;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
+use crate::param;
 use crate::wheel::Notch;
 
 /// How far the pointer travels to sweep a knob from one end of its range to the
@@ -40,12 +42,22 @@ const HOT: f32 = 0.85;
 /// The knob owns the formatting because it owns the position: what the caller
 /// holds is a gain or a balance, and the knob is the only thing that knows
 /// which integer step the pointer has landed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The two beyond trim and balance are what a control surface asks for: a fader
+/// and a plugin parameter are both turnable once a knob is what is drawn for
+/// them, and each already has one right answer about how it reads. Deferring to
+/// [`gain::to_db`] and [`crate::param::format_value`] rather than restating
+/// either is what keeps a knob and the slider it stands in for saying the same
+/// thing about the same value.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Readout {
     /// Tenths of a decibel, signed, because a trim is a correction: `+3.0 dB`.
     TrimDb,
     /// A balance: `C` at the detent, `L20` or `R35` either side of it.
     Balance,
+    /// A fader, in the thousand steps [`gain::FADER_STEPS`] lays out.
+    Gain,
+    /// One plugin parameter, in whatever unit its descriptor carries.
+    Param(&'static dsp::ParamDesc),
 }
 
 impl Readout {
@@ -53,6 +65,16 @@ impl Readout {
         match self {
             Readout::TrimDb => format!("{} dB", gain::to_trim_db(knob)),
             Readout::Balance => gain::to_balance_label(knob).to_string(),
+            // Exactly what the strip prints under its own fader, `to_db`
+            // carrying both the precision and the `-∞` at the floor.
+            Readout::Gain => format!(
+                "{} dB",
+                gain::to_db(gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS))
+            ),
+            // Through `value_at` rather than straight to `from_slider`, so a
+            // parameter counted in whole things reads as the thing it is on
+            // rather than as a thousandth of its travel.
+            Readout::Param(desc) => param::format_value(desc, param::value_at(desc, knob)),
         }
     }
 }
@@ -99,6 +121,10 @@ pub(crate) struct Props {
     pub(crate) step: i32,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// Which control this knob is, so a right-click on it can be resolved by the
+    /// one delegated handler. See [`crate::components::Block`] for the argument.
+    #[prop_or_default]
+    pub(crate) address: Option<ControlAddress>,
     /// Fired with the position the knob has been turned to.
     #[prop_or_default]
     pub(crate) onchange: Callback<i32>,
@@ -255,6 +281,7 @@ impl Component for Rotary {
                     props.class.clone(),
                 )}
                 data-test="rotary"
+                data-control={props.address.map(|a| a.to_token())}
                 title={self.l10n.msg(
                     "rotary-hint",
                     &args([

@@ -136,6 +136,11 @@ fields! {
     // moving one window writes one small row and tells the other screens about
     // that window rather than about the whole arrangement.
     Window = "window",
+    // One control surface, addressed by its identifier: `surface[0x1f]`. A row
+    // per surface for the reason a mixer has one — arranging one surface is not
+    // a reason to restate every other surface the session has. A new word rather
+    // than a reuse: nothing else here means a grid of borrowed controls.
+    Surface = "surface",
 }
 
 /// A field name no [`ConfigField`] answers to.
@@ -285,6 +290,30 @@ pub fn mix_of(key: &ConfigKey) -> Option<crate::MixId> {
     }
 }
 
+/// The key one control surface's arrangement is stored under: `surface[0x1f]`.
+///
+/// By identifier and one row each, for the two reasons [`mix_key`] gives: a
+/// surface outlives the run of tabs it happens to be in, and moving one cell on
+/// one surface is not a reason to hand every other surface to every other
+/// screen.
+#[inline]
+pub fn surface_key(surface: crate::SurfaceId) -> ConfigKey {
+    ConfigKey::field(ConfigField::Surface).with_id(surface.into())
+}
+
+/// Which control surface a key names, if it names one at all. The inverse of
+/// [`surface_key`].
+#[inline]
+pub fn surface_of(key: &ConfigKey) -> Option<crate::SurfaceId> {
+    match key.as_slice() {
+        [
+            ConfigSegment::Field(ConfigField::Surface),
+            ConfigSegment::Id(id),
+        ] => Some((*id).into()),
+        _ => None,
+    }
+}
+
 impl fmt::Display for ConfigField {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -322,8 +351,8 @@ pub fn as_color(value: &ConfigValue) -> Option<Color> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigField, UnknownConfigField, window_key, window_of};
-    use crate::{ConfigKey, WindowId};
+    use super::{ConfigField, UnknownConfigField, surface_key, surface_of, window_key, window_of};
+    use crate::{ConfigKey, SurfaceId, WindowId};
 
     /// One window's key, and the only way it is read back. A second spelling
     /// anywhere is two rows for one window the first time the two drift.
@@ -349,6 +378,34 @@ mod tests {
             "window[0x1f].gain".parse().unwrap(),
         ] {
             assert_eq!(window_of(&key), None, "{key}");
+        }
+    }
+
+    /// One surface's key, read back the one way, for the reason the window key
+    /// above is: a second spelling is two rows for one surface the moment the
+    /// two drift.
+    #[test]
+    fn a_surface_key_round_trips_through_its_text() {
+        let id = SurfaceId::new(0x1f);
+        let key = surface_key(id);
+
+        assert_eq!(key.to_string(), "surface[0x1f]");
+        assert_eq!(key.to_string().parse::<ConfigKey>(), Ok(key));
+        assert_eq!(surface_of(&key), Some(id));
+    }
+
+    /// A surface's rows arrive by the same door every other session-scoped
+    /// setting does, so what tells one apart is that it answers here.
+    #[test]
+    fn only_a_surface_key_names_a_surface() {
+        for key in [
+            ConfigField::Layout.key(),
+            ConfigField::Surface.key(),
+            window_key(WindowId::new(0x1f)),
+            "surface[0]".parse().unwrap(),
+            "surface[0x1f].gain".parse().unwrap(),
+        ] {
+            assert_eq!(surface_of(&key), None, "{key}");
         }
     }
 

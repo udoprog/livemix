@@ -116,6 +116,38 @@ mix-untitled = Mixer
 # surface rather than another view of it.
 window-mix-sends = Sends · { $name }
 
+## Control surface (surface.rs, control.rs, control_menu.rs)
+
+# A grid of live references to controls that live elsewhere. Nothing on one is a
+# copy: a fader here and the fader on its strip are the same fader.
+window-surface = Surface
+surface-untitled = Surface
+status-add-surface = Open a control surface: a grid you build by right-clicking controls
+surface-edit-hint = Unlock the surface: move, resize and remove controls
+surface-editing-hint = Lock the surface again, so its controls can be worked
+surface-empty = Right-click any control, anywhere, to put it here
+surface-resize = Drag to resize
+surface-remove = Take this control off the surface
+surface-columns = How many columns the surface reads in
+
+# The menu a right-click on any control opens. Pressing right-click a second time
+# gives the browser's own menu instead.
+control-menu = Control
+control-add-to = Add to { $name }
+control-add-to-new = Add to a new surface
+control-remove-from = Remove from { $name }
+control-reset = Reset to default
+control-copy-address = Copy address
+# What a cell draws the control as. "Default" is not a seventh kind: it clears
+# the cell's own choice, so the control goes back to answering for itself.
+control-widget-default = Default
+control-widget-fader = Fader
+control-widget-knob = Knob
+control-widget-toggle = Switch
+control-widget-button = Button
+control-widget-readout = Readout
+control-widget-meter = Meter
+
 ## Mixer strip (strip.rs)
 
 strip-name-feeding = { $name } feeding { $bus }: the fader, mute and solo here are the send's, not { $name }'s

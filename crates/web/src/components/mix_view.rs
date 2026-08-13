@@ -308,7 +308,10 @@ impl StripKey {
         }
     }
 
-    fn to_token(self) -> String {
+    /// Shared with [`crate::components::ControlAddress`], which names a control
+    /// on a strip and so has to name the strip: a second spelling of a port id
+    /// in a stored payload is a second thing to keep in step with the tables.
+    pub(crate) fn to_token(self) -> String {
         match self {
             StripKey::Port(Direction::Input, id) => format!("pi:{}", id.get()),
             StripKey::Port(Direction::Output, id) => format!("po:{}", id.get()),
@@ -320,7 +323,7 @@ impl StripKey {
     /// A token this build does not recognize answers `None` and is dropped:
     /// a strip kind added later must not make an older build refuse the whole
     /// arrangement, and a strip nothing hides is simply shown.
-    fn from_token(token: &str) -> Option<Self> {
+    pub(crate) fn from_token(token: &str) -> Option<Self> {
         let (kind, raw) = token.split_once(':')?;
         let raw = raw.parse::<u64>().ok()?;
 

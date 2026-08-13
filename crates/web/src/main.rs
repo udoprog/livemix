@@ -4,6 +4,7 @@ mod error;
 mod gain;
 mod knob;
 mod l10n;
+mod param;
 mod session;
 mod state;
 mod stored;
@@ -29,8 +30,8 @@ use crate::ui::{
 };
 
 use self::components::{
-    Band, ClockStatus, ConfigTarget, Drag, FIRST_VIEW, Feeding, Load, MeterConfig, MixConfigs,
-    MixView, MixViewId,
+    Band, ClockStatus, ConfigTarget, ControlMenu, Drag, FIRST_VIEW, Feeding, Load, MeterConfig,
+    MixConfigs, MixView, MixViewId, SurfaceConfigs, SurfaceId, SurfaceView,
 };
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
 
@@ -61,6 +62,10 @@ enum Msg {
     SetMixConfig(MixConfigs),
     /// Unlock or lock one mixer for rearranging.
     SetEditing(MixViewId, bool),
+    /// Change what is on a control surface, and remember it.
+    SetSurfaceConfig(SurfaceConfigs),
+    /// Unlock or lock one control surface for rearranging.
+    SetSurfaceEditing(SurfaceId, bool),
     /// A strip was picked up somewhere on the surface, aimed at a new place, or
     /// let go of. Here for the reason [`Msg::SetCarried`] is: a drop lands on a
     /// strip that knows nothing about the one being dropped onto it.
@@ -269,6 +274,8 @@ struct App {
     onsetopenwindows: Callback<Rc<BTreeSet<WindowKind>>>,
     onsetmixconfig: Callback<MixConfigs>,
     onsetediting: Callback<(MixViewId, bool)>,
+    onsetsurfaceconfig: Callback<SurfaceConfigs>,
+    onsetsurfaceediting: Callback<(SurfaceId, bool)>,
     onsetdrag: Callback<Option<Drag>>,
     onsetcarried: Callback<Option<Carried>>,
     /// Which of the windows that are opened by a press are open. View state, so
@@ -327,6 +334,13 @@ struct App {
     /// By mixer, because the pencil is in one mixer's titlebar and what it
     /// guards is that mixer's own arrangement.
     editing: Rc<BTreeSet<MixViewId>>,
+    /// What is on each control surface. Stored, decoded and handed down exactly
+    /// as `mix` is, because a surface is the same kind of thing a mixer view is:
+    /// one person's arrangement of a mixer everyone is sharing.
+    surfaces: Rc<SurfaceConfigs>,
+    /// Which control surfaces are unlocked for rearranging. Not persisted, for
+    /// the reason `editing` is not.
+    surface_editing: Rc<BTreeSet<SurfaceId>>,
     /// The strip a drag has picked up, and where it would land. Here for the
     /// reason `carried` is: a drop lands on the destination, and nothing the
     /// destination holds says what was picked up. Never persisted: it is a
@@ -406,17 +420,26 @@ impl App {
                 |(key, payload)| Some((api::mix_of(key)?, MixConfigs::decode(payload)?)),
             ));
 
+        // A row per surface, scanned through the same door and refused the same
+        // way: one surface this build cannot read costs that surface alone.
+        let surfaces =
+            SurfaceConfigs::from_rows(self.global.session_configs().borrow().iter().filter_map(
+                |(key, payload)| Some((api::surface_of(key)?, SurfaceConfigs::decode(payload)?)),
+            ));
+
         let changed = self.meters != meters
             || self.graph != graph
             || self.solo != solo
             || self.server != server
-            || *self.mix != mix;
+            || *self.mix != mix
+            || *self.surfaces != surfaces;
 
         self.meters = meters;
         self.graph = graph;
         self.solo = solo;
         self.server = server;
         self.mix = Rc::new(mix);
+        self.surfaces = Rc::new(surfaces);
         changed
     }
 
@@ -558,6 +581,8 @@ impl Component for App {
             onsetopenwindows: link.callback(Msg::SetOpenWindows),
             onsetmixconfig: link.callback(Msg::SetMixConfig),
             onsetediting: link.callback(|(view, editing)| Msg::SetEditing(view, editing)),
+            onsetsurfaceconfig: link.callback(Msg::SetSurfaceConfig),
+            onsetsurfaceediting: link.callback(|(id, editing)| Msg::SetSurfaceEditing(id, editing)),
             onsetdrag: link.callback(Msg::SetDrag),
             onsetcarried: link.callback(Msg::SetCarried),
             open_windows: Rc::new(BTreeSet::new()),
@@ -574,6 +599,8 @@ impl Component for App {
             server: api::ServerConfig::default(),
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
+            surfaces: Rc::new(SurfaceConfigs::default()),
+            surface_editing: Rc::new(BTreeSet::new()),
             drag: None,
             session: session::load(),
         }
@@ -1227,6 +1254,25 @@ impl Component for App {
                             // with the settings above.
                             self.editing = Rc::new(BTreeSet::new());
 
+                            // Which windows are open is the session's too, and
+                            // for a sharper reason than the lock: kept, it is
+                            // the *previous* session's answer, and the window
+                            // manager reads a window missing from it as one that
+                            // has just been closed. The arrangement arriving for
+                            // the new session then puts a window up and this
+                            // immediately closes it again — which is what made a
+                            // session forget what it was showing after having
+                            // been left once.
+                            //
+                            // Emptied rather than guessed at: the manager
+                            // publishes what it holds the moment it has read the
+                            // new session's rows, so this is only ever blank for
+                            // the instant between.
+                            self.open_windows = Rc::new(BTreeSet::new());
+                            self.shown = None;
+                            self.config_target = None;
+                            self.session_target = None;
+
                             self.session = session_id;
                             session::store(session_id);
                         }
@@ -1651,6 +1697,64 @@ impl Component for App {
 
                 true
             }
+            Msg::SetSurfaceConfig(surfaces) => {
+                if *self.surfaces == surfaces {
+                    return false;
+                }
+
+                // Only the surfaces that actually moved, a row each, exactly as
+                // the mixers above: moving one cell writes that surface and
+                // hands that surface to the other screens.
+                for id in surfaces.ids() {
+                    if self.surfaces.ids().contains(&id)
+                        && self.surfaces.get(id) == surfaces.get(id)
+                    {
+                        continue;
+                    }
+
+                    match surfaces.encode(id) {
+                        Some(Ok(payload)) => {
+                            self.global.set_config(
+                                api::surface_key(id),
+                                payload,
+                                SurfaceConfigs::SCOPE,
+                            );
+                        }
+                        Some(Err(error)) => {
+                            self.error =
+                                Some(RcError::from(Error::new(Message::UpdatingConfig, error)));
+                        }
+                        None => {}
+                    }
+                }
+
+                // A surface that is gone is a row that is gone; left behind, it
+                // is read back on the next join and the window comes back.
+                for id in self.surfaces.ids() {
+                    if !surfaces.ids().contains(&id) {
+                        self.global
+                            .remove_config(api::surface_key(id), SurfaceConfigs::SCOPE);
+                    }
+                }
+
+                self.surfaces = Rc::new(surfaces);
+                true
+            }
+            Msg::SetSurfaceEditing(id, editing) => {
+                if self.surface_editing.contains(&id) == editing {
+                    return false;
+                }
+
+                let unlocked = Rc::make_mut(&mut self.surface_editing);
+
+                if editing {
+                    unlocked.insert(id);
+                } else {
+                    unlocked.remove(&id);
+                }
+
+                true
+            }
             Msg::SetDrag(drag) => {
                 if self.drag == drag {
                     return false;
@@ -1700,6 +1804,13 @@ impl Component for App {
             self.onsetdrag.clone(),
         );
 
+        let surface_view = SurfaceView::new(
+            self.surfaces.clone(),
+            self.surface_editing.clone(),
+            self.onsetsurfaceconfig.clone(),
+            self.onsetsurfaceediting.clone(),
+        );
+
         let carry = Carry::new(self.carried, self.onsetcarried.clone());
 
         html! {
@@ -1721,6 +1832,11 @@ impl Component for App {
                     // The press writes the view and opens the window in that
                     // order; this is what makes the manager hear them in it.
                     <ContextProvider<MixView> context={mix_view}>
+                    // Outside `OpenWindows` for the reason `MixView` is: adding
+                    // a control to a new surface writes the surface and then
+                    // opens the window showing it, and the manager places a
+                    // window exactly once.
+                    <ContextProvider<SurfaceView> context={surface_view}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<Carry> context={carry}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
@@ -1768,10 +1884,16 @@ impl Component for App {
                                     <span>{self.l10n.text("loading")}</span>
                                 </div>
                             }
+                            // Draws nothing until a control is right-clicked.
+                            // Inside every provider it reads, and outside the
+                            // ready check, because a right-click is answered
+                            // wherever a control is drawn.
+                            <ControlMenu />
                         </section>
                     </ContextProvider<L10n>>
                     </ContextProvider<Carry>>
                     </ContextProvider<OpenWindows>>
+                    </ContextProvider<SurfaceView>>
                     </ContextProvider<MixView>>
                     </ContextProvider<PortalHost>>
                     </ContextProvider<ErrorSink>>
@@ -1859,6 +1981,20 @@ fn StatusBar(props: &StatusBarProps) -> Html {
 
         Callback::from(move |_: MouseEvent| {
             windows.show(WindowKind::Mix(mix_view.add_view()));
+        })
+    };
+
+    // A control surface is made here for the reason a mixer is: there is no
+    // first surface and every one of them can be closed, so a button living on
+    // one would be unreachable from a workspace with none left.
+    let surface_view = use_context::<SurfaceView>().expect("Expected surface view in context");
+
+    let on_add_surface = {
+        let windows = windows.clone();
+        let surface_view = surface_view.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            windows.show(WindowKind::Surface(surface_view.add_surface()));
         })
     };
 
@@ -2025,6 +2161,17 @@ fn StatusBar(props: &StatusBarProps) -> Html {
                     onclick={on_add_mix}
                 />
 
+                <span
+                    class={classes!(
+                        "icon",
+                        "clickable",
+                        WindowKind::Surface(SurfaceId::EMPTY).icon(),
+                    )}
+                    title={l10n.text("status-add-surface")}
+                    data-test="status-add-surface"
+                    onclick={on_add_surface}
+                />
+
                 {window_button(WindowKind::Settings, "status-settings")}
                 {window_button(
                     WindowKind::Graph(GraphFilter::side(Direction::Input)),
@@ -2044,7 +2191,10 @@ fn StatusBar(props: &StatusBarProps) -> Html {
             // this browser, not readings from the running system, so they are
             // kept away from the indicators that are.
             <span class="status-end">
-                <SessionSelector current={props.session} onselect={props.onsetsession.clone()} />
+                <SessionSelector
+                    current={props.session}
+                    ready={props.ready}
+                    onselect={props.onsetsession.clone()} />
 
                 <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
             </span>

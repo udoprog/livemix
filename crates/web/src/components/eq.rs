@@ -15,8 +15,8 @@ use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::components::plugin_curve::Viewport;
-use crate::components::plugins;
 use crate::l10n::{L10n, args};
+use crate::param;
 use crate::state::Plugin;
 
 /// One thing an equalizer's editor works on at a time.
@@ -112,7 +112,7 @@ impl Section {
             "eq-section-title",
             &args([
                 ("kind", kind.to_string()),
-                ("freq", plugins::format_value(param(freq), plugin.at(freq))),
+                ("freq", param::format_value(param(freq), plugin.at(freq))),
             ]),
         )
     }

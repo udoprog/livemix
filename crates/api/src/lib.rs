@@ -15,7 +15,7 @@ use yew::virtual_dom::{Key, VNode};
 mod config_field;
 pub use self::config_field::{
     ConfigField, UnknownConfigField, as_channel, as_color, as_name, dock_key, dock_of, mix_key,
-    mix_of, window_key, window_of,
+    mix_of, surface_key, surface_of, window_key, window_of,
 };
 
 mod config_key;
@@ -571,6 +571,13 @@ id! {
     /// past the highest is two browsers opening one at the same moment and each
     /// taking the other's stored arrangement for its own.
     pub struct MixId;
+    /// One control surface of the workspace: a grid of live references to
+    /// controls that live somewhere else.
+    ///
+    /// Opaque and drawn at random for the reason a [`MixId`] is: a session is
+    /// looked at from more than one screen, and a surface numbered one past the
+    /// highest is two browsers each taking the other's arrangement for its own.
+    pub struct SurfaceId;
     /// One box of the workspace that several windows take turns in.
     ///
     /// A region is *found* rather than stored (it is the set of windows naming

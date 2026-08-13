@@ -33,8 +33,9 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Channel, ConfigTarget, Feeding, Landing, Meter, MixView, MixViewId, PluginPicker, Readout,
-    Rotary, SampleSource, StripKey, fader_toggle, insertion_toggle, tap_glyph,
+    Block, Channel, ConfigTarget, ControlAddress, Feeding, Landing, Meter, MixView, MixViewId,
+    PluginPicker, Readout, Rotary, SampleSource, StripControl, StripKey, fader_toggle,
+    insertion_toggle, row, tap_glyph,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -44,7 +45,7 @@ use crate::ui::{Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilte
 use crate::wheel::Notch;
 
 const MAX_STRING: &str = "1000";
-const MAX: u32 = 1000;
+const MAX: u32 = gain::FADER_MAX;
 
 /// One notch of the wheel on a fader: a two-hundredth of its travel, which is
 /// about a fifth of a decibel over the region a fader is ridden in. This is the
@@ -63,7 +64,10 @@ const NOTCH: Notch = Notch::new(5);
 /// A DCA's assignments take the same section over, and a strip drawn there is
 /// simply [`StripTarget::Port`]: the fader under it is that port's own, so it is
 /// that port's strip, with the one button that says whether the DCA rides it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Ordered and hashed because a `ControlAddress` names one of these and is a key
+// in its own right: it is compared, sorted and looked up wherever a cell holds
+// one. Free to derive, since every field is an identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum StripTarget {
     /// An input or output port.
     Port(Direction, PortId),
@@ -79,7 +83,7 @@ impl StripTarget {
     /// The one name this strip has on the surface: what a view stores to hide
     /// it, what a drag carries, and what the bin removes.
     #[inline]
-    fn key(self) -> StripKey {
+    pub(crate) fn key(self) -> StripKey {
         match self {
             StripTarget::Port(direction, id) => StripKey::Port(direction, id),
             // A send is drawn in the inputs' place, so it is the input's strip.
@@ -91,7 +95,7 @@ impl StripTarget {
 
     /// The fader this strip rides, as [`api::UpdateStateRequest`] names it.
     #[inline]
-    fn control(self) -> ControlTarget {
+    pub(crate) fn control(self) -> ControlTarget {
         match self {
             StripTarget::Port(_, id) => ControlTarget::Port { id },
             StripTarget::Send(bus, port) => ControlTarget::BusInput { bus, port },
@@ -114,7 +118,7 @@ impl StripTarget {
 
     /// Where the meter beside the fader reads its frames.
     #[inline]
-    fn sample(self) -> SampleSource {
+    pub(crate) fn sample(self) -> SampleSource {
         match self {
             StripTarget::Port(_, id) => SampleSource::Port(id),
             StripTarget::Send(bus, port) => SampleSource::BusInput(bus, port),
@@ -130,7 +134,7 @@ impl StripTarget {
     /// processing can be inserted. Nor does a DCA, which carries no signal at
     /// all.
     #[inline]
-    fn host(self) -> Option<ChainHost> {
+    pub(crate) fn host(self) -> Option<ChainHost> {
         match self {
             StripTarget::Port(_, id) => Some(ChainHost::Port { id }),
             StripTarget::Bus(id) => Some(ChainHost::Bus { id }),
@@ -619,163 +623,6 @@ impl Look {
         }
 
         Some(look)
-    }
-}
-
-/// One pressable block on a strip, and the whole of what one is.
-///
-/// Every button here is the same object: a block an input tall, centred,
-/// rounded, and tinted by what it does. What differs between the config button,
-/// the mute, the removal and the rest is a colour and a glyph, so that is all
-/// each one states: the `purpose` class is what the stylesheet tints from, and
-/// the shape is written once. Ten separate elements said the same geometry ten
-/// times and could disagree about it in nine ways.
-struct Block {
-    /// The class the stylesheet tints and the reader tells them apart by.
-    purpose: &'static str,
-    /// The `data-test` a browser test finds it with. The class would do, but a
-    /// class is a styling decision and can be restyled out from under a test.
-    test: &'static str,
-    title: AttrValue,
-    /// The glyph, for a button whose whole label is one. `None` for the three
-    /// that spell themselves out: mute, solo, and FX with its count.
-    icon: Option<&'static str>,
-    /// Whatever is inside it, for the buttons that are not a bare glyph.
-    body: Html,
-    /// Lit, because what it switches is on.
-    active: bool,
-    /// Whether being lit means being *pressed*, which is a narrower thing: a
-    /// button that switches something says so to a screen reader, and one that
-    /// opens a window or arms a prompt does not, however it is drawn.
-    toggle: bool,
-    /// Present but with nothing to act on, so drawn and not pressable.
-    unavailable: bool,
-    /// Pressed only when there is something behind it. Absent for the marker
-    /// that is only ever read.
-    onclick: Option<Callback<MouseEvent>>,
-    /// Set when the block itself needs holding onto: the removal prompt hangs
-    /// off its own button.
-    anchor: Option<NodeRef>,
-    /// A class beyond the purpose and the states above, for the one button
-    /// whose glyph carries its own colour.
-    extra: Option<&'static str>,
-}
-
-impl Block {
-    fn new(purpose: &'static str, test: &'static str, title: impl Into<AttrValue>) -> Self {
-        Self {
-            purpose,
-            test,
-            title: title.into(),
-            icon: None,
-            body: Html::default(),
-            active: false,
-            toggle: false,
-            unavailable: false,
-            onclick: None,
-            anchor: None,
-            extra: None,
-        }
-    }
-
-    fn icon(mut self, icon: &'static str) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    fn body(mut self, body: Html) -> Self {
-        self.body = body;
-        self
-    }
-
-    /// Lit, without claiming to be a switch. The removal button uses this: it
-    /// stays lit while its prompt is up, which is not the same as being on.
-    fn active(mut self, active: bool) -> Self {
-        self.active = active;
-        self
-    }
-
-    /// Lit, and a switch: drawn the same and said aloud as pressed.
-    fn pressed(mut self, pressed: bool) -> Self {
-        self.active = pressed;
-        self.toggle = true;
-        self
-    }
-
-    fn unavailable(mut self, unavailable: bool) -> Self {
-        self.unavailable = unavailable;
-        self
-    }
-
-    fn onclick(mut self, onclick: Callback<MouseEvent>) -> Self {
-        self.onclick = Some(onclick);
-        self
-    }
-
-    fn anchor(mut self, anchor: NodeRef) -> Self {
-        self.anchor = Some(anchor);
-        self
-    }
-
-    fn extra(mut self, extra: &'static str) -> Self {
-        self.extra = Some(extra);
-        self
-    }
-
-    fn render(self) -> Html {
-        let Self {
-            purpose,
-            test,
-            title,
-            icon,
-            body,
-            active,
-            toggle,
-            unavailable,
-            onclick,
-            anchor,
-            extra,
-        } = self;
-
-        html! {
-            <block
-                ref={anchor.unwrap_or_default()}
-                class={classes!(
-                    purpose,
-                    extra,
-                    active.then_some("active"),
-                    unavailable.then_some("unavailable"),
-                )}
-                data-test={test}
-                aria-pressed={toggle.then(|| active.to_string())}
-                {title}
-                {onclick}
-            >
-                if let Some(icon) = icon {
-                    <span class={classes!("icon", icon)} />
-                }
-                {body}
-            </block>
-        }
-    }
-}
-
-/// A run of blocks across one line of a strip.
-///
-/// Every row on a strip is the same row: the blocks in it share the width
-/// between them, whether there are two of them or one. It is a row even for a
-/// single block so that a strip carrying one is exactly as tall there as a
-/// strip carrying two, which is the whole reason a run of strips can be read
-/// across at all.
-fn row(blocks: impl IntoIterator<Item = Block>) -> Html {
-    let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
-
-    if blocks.is_empty() {
-        return Html::default();
-    }
-
-    html! {
-        <row>{for blocks}</row>
     }
 }
 
@@ -1730,14 +1577,19 @@ impl Component for Strip {
 
         // Mute and solo are one decision each and are read as a pair, so they
         // sit as a pair, initialled.
+        // Each says which control it is, which is the whole of what a button
+        // needs to do to be addressable: the right-click menu walks up from
+        // whatever was pressed and reads it off. See `components::ControlMenu`.
         let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
             .body(html! { { self.l10n.text("strip-mute-label") } })
             .pressed(look.fader.mute)
+            .address(ControlAddress::Strip(target, StripControl::Mute))
             .onclick(presses.mute.clone());
 
         let solo = Block::new("solo", "solo", self.l10n.text("strip-solo"))
             .body(html! { { self.l10n.text("strip-solo-label") } })
             .pressed(look.fader.solo)
+            .address(ControlAddress::Strip(target, StripControl::Solo))
             .onclick(presses.solo.clone());
 
         // The analyzer reads what the meter beside the fader reads, so its
@@ -1748,6 +1600,7 @@ impl Component for Strip {
             let block = Block::new("analyze", "analyze", self.l10n.text("strip-analyze"))
                 .icon("chart-bar")
                 .pressed(look.analyze && signal)
+                .address(ControlAddress::Strip(target, StripControl::Analyze))
                 .unavailable(!signal);
 
             if signal {
@@ -1779,6 +1632,7 @@ impl Component for Strip {
             .body(tap_glyph(meter))
             .active(self.meter_open)
             .anchor(self.meter_anchor.clone())
+            .address(ControlAddress::Strip(target, StripControl::Tap))
             .onclick(presses.meter.clone())
         });
 
@@ -2126,6 +1980,7 @@ impl Component for Strip {
                     name={self.l10n.text("strip-trim")}
                     label={self.l10n.text("strip-trim-label")}
                     readout={Readout::TrimDb}
+                    address={Some(ControlAddress::Strip(target, StripControl::Trim))}
                     value={gain::trim_from_gain(value)}
                     min={gain::TRIM_MIN}
                     max={gain::TRIM_MAX}
@@ -2143,6 +1998,7 @@ impl Component for Strip {
                     name={self.l10n.text("strip-balance")}
                     label={self.l10n.text("strip-balance-label")}
                     readout={Readout::Balance}
+                    address={Some(ControlAddress::Strip(target, StripControl::Balance))}
                     value={gain::balance_from_value(value)}
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
@@ -2217,6 +2073,10 @@ impl Component for Strip {
                         "ellipsis-horizontal-circle"
                     })
                     .pressed(inverted)
+                    .address(ControlAddress::Strip(
+                        target,
+                        StripControl::Polarity(channel),
+                    ))
                     .onclick(
                         link.callback(move |_: MouseEvent| Msg::SetPolarity(channel, !inverted)),
                     )
@@ -2327,6 +2187,9 @@ impl Component for Strip {
                         min="0"
                         max={MAX_STRING}
                         disabled={ctx.props().disabled}
+                        data-control={
+                            ControlAddress::Strip(target, StripControl::Gain).to_token()
+                        }
                         ondblclick={unary_gain}
                         onwheel={presses.wheel.clone()}
                         oninput={presses.input.clone()}

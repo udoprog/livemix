@@ -39,6 +39,21 @@ const LAYOUT_SAVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][t
 /// Enter, as the driver spells it.
 const ENTER: &str = "\u{e007}";
 
+/// A layout payload with something in it that livemix itself would never write,
+/// so what comes back proves the write rather than the value having always been
+/// that.
+///
+/// **Written with its keys in the order they are stored in**, which is sorted:
+/// a payload goes to the server as text and comes back re-serialized, and
+/// nothing promises that a JSON object keeps the order it was typed in. Spelling
+/// these the canonical way is what makes the comparison about the round trip
+/// rather than about how `serde_json` happens to order a map.
+const NOTED: &str = "{\"note\":1,\"version\":6}";
+
+/// The same, for the row Enter stores. A different value so the two tests cannot
+/// pass on each other's leavings.
+const ENTERED: &str = "{\"note\":2,\"version\":6}";
+
 /// Replace what a field holds.
 ///
 /// End, then enough backspaces to empty the longest payload here, then the
@@ -115,9 +130,7 @@ async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
         // the write rather than the value having always been that. Typing does
         // not store it; the press does.
         let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-        field
-            .send_keys(&retype("{\"version\":6,\"note\":1}"))
-            .await?;
+        field.send_keys(&retype(NOTED)).await?;
         driver.wait_count(INVALID, 0).await?;
         driver.find_one_by_xpath(LAYOUT_SAVE).await?.click().await?;
 
@@ -137,7 +150,7 @@ async fn a_stored_payload_can_be_edited_and_saved() -> Result<()> {
         driver
             .wait_until("the stored payload to be what was saved", async || {
                 let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-                Ok(field.value().await? == "{\"version\":6,\"note\":1}")
+                Ok(field.value().await? == NOTED)
             })
             .await?;
 
@@ -159,7 +172,7 @@ async fn enter_stores_the_payload_being_edited() -> Result<()> {
 
         let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
         field
-            .send_keys(&format!("{}{ENTER}", retype("{\"version\":6,\"note\":2}")))
+            .send_keys(&format!("{}{ENTER}", retype(ENTERED)))
             .await?;
 
         driver.reload().await?;
@@ -169,7 +182,7 @@ async fn enter_stores_the_payload_being_edited() -> Result<()> {
         driver
             .wait_until("the stored payload to be what Enter stored", async || {
                 let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
-                Ok(field.value().await? == "{\"version\":6,\"note\":2}")
+                Ok(field.value().await? == ENTERED)
             })
             .await?;
 

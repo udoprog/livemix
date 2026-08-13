@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::FutureExt;
@@ -380,6 +381,33 @@ impl TestElement {
         Ok(())
     }
 
+    /// Right-click the element.
+    ///
+    /// The one gesture in the application that is not a plain press: a
+    /// right-click over any control is what puts it on a control surface. It
+    /// goes through an action chain because that is the only way to say *which*
+    /// button, and it is aimed at the element rather than at a point so the
+    /// press lands where the control is however the surface has been arranged.
+    pub async fn context_click(&self) -> Result<()> {
+        tracing::info!("Context-clicking element");
+
+        // Brought on screen first. An ordinary click is aimed at an element and
+        // the driver scrolls to it on the way; an action chain is aimed at a
+        // *point*, and a control that has been scrolled past inside a panel is a
+        // point outside the viewport, which is refused outright rather than
+        // scrolled to.
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .context_click_element(&self.inner)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Get the text contents for this element.
     pub async fn text(&self) -> Result<String> {
         tracing::info!("Getting element text");
@@ -394,6 +422,17 @@ impl TestElement {
     pub async fn prop(&self, name: &str) -> Result<String> {
         tracing::info!(name, "Getting element property");
         Ok(self.inner.prop(name).await?.unwrap_or_default())
+    }
+
+    /// One of the element's DOM *attributes*, or the empty string when it has
+    /// none.
+    ///
+    /// The attribute and not the property: what the markup says is what the
+    /// application wrote there, which for the `data-` names is the whole point
+    /// of writing them.
+    pub async fn attr(&self, name: &str) -> Result<String> {
+        tracing::info!(name, "Getting element attribute");
+        Ok(self.inner.attr(name).await?.unwrap_or_default())
     }
 
     /// The element's `value` property.
@@ -561,12 +600,29 @@ impl Session {
 
         let mut app = livemix::Application::new(listener).without_audio();
 
-        // Absent for every test but the persistence one, which is what keeps the
-        // rest of the suite from needing a directory to write to. Set before the
-        // shutdown, which is what makes the application generic over it.
-        if let Some(db) = db {
-            app = app.with_config_path(db);
-        }
+        // A file only for the persistence test, which is the one that asks what
+        // was actually written down. Everything else gets a database of its own
+        // **in memory**.
+        //
+        // Not merely for speed. Left unset this fell back to the default
+        // configuration path, which is the developer's own `livemix.db`: a run
+        // read whatever was in it, wrote to it, and left its sessions and ports
+        // behind for the next run and for the next test. Tests that passed on a
+        // clean machine failed on one that had been used, and the suite could
+        // not be trusted to be telling the truth about the code.
+        //
+        // Named per session so tests running side by side cannot see each
+        // other's rows, and `cache=shared` because the pool opens several
+        // connections and a plain `:memory:` would give each of them a private,
+        // empty database.
+        app = match db {
+            Some(db) => app.with_config_path(db),
+            None => {
+                static NEXT: AtomicU64 = AtomicU64::new(0);
+                let id = NEXT.fetch_add(1, Ordering::Relaxed);
+                app.with_config_path(format!("file:e2e-{id}-{port}?mode=memory&cache=shared"))
+            }
+        };
 
         let app = app
             // A test only ever ends a session, never restarts one, so the sender

@@ -37,6 +37,17 @@ impl Notch {
         }
     }
 
+    /// How far one ordinary notch goes, for a control that takes its step size
+    /// as a number rather than taking the notch itself ([`Rotary`] builds its
+    /// own from `step`). Asking here rather than restating the number is what
+    /// keeps the wheel and the drag agreeing about one control's travel.
+    ///
+    /// [`Rotary`]: crate::components::Rotary
+    #[inline]
+    pub(crate) const fn coarse(self) -> i32 {
+        self.coarse
+    }
+
     /// How many steps a wheel event moves the control by, or `None` when there is
     /// nothing in it to act on.
     ///

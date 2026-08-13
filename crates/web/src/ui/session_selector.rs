@@ -36,6 +36,13 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     /// The session this client is in, as the server last confirmed it.
     pub(crate) current: SessionId,
+    /// Whether the surface is up and able to be asked for a window.
+    ///
+    /// Here for one reason, and it is a timing one; see [`SessionSelector::
+    /// changed`]. Joining a session takes the workspace down until the new one
+    /// has been stated, and a window asked for while it is down is asked of
+    /// nothing.
+    pub(crate) ready: bool,
     pub(crate) onselect: Callback<SessionId>,
 }
 
@@ -100,8 +107,20 @@ impl Component for SessionSelector {
     /// opened to name it with everything else. So the aim waits here, for the
     /// join to actually land, rather than being made at the moment the session
     /// comes back.
-    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if ctx.props().current != old.current
+    ///
+    /// It waits for the surface to be **ready**, and not merely for the session
+    /// to have moved, because those are not the same moment: a join takes the
+    /// workspace down (`App::ready`) until the new session has been stated, and
+    /// the window manager that comes back publishes what *it* holds over
+    /// whatever was asked for while it was away. A window asked for in that gap
+    /// is therefore asked of nothing — which is what left a new session
+    /// joined, named `session1`, and never opened to be named.
+    ///
+    /// Waiting cannot fire twice or fire for the wrong session: the aim is taken
+    /// only when the session it names is the one now current, and taking it is
+    /// what clears it.
+    fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
+        if ctx.props().ready
             && self
                 .naming
                 .take_if(|&mut id| id == ctx.props().current)

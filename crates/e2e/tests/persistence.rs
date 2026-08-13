@@ -70,8 +70,7 @@ async fn an_arrangement_reaches_the_database_while_livemix_is_running() -> Resul
         // The window is its own row beside the marker, which is what keeps
         // moving one window from rewriting the arrangement of all of them.
         ensure!(
-            rows.iter()
-                .any(|(key, _)| api::window_of(key).is_some()),
+            rows.iter().any(|(key, _)| api::window_of(key).is_some()),
             "the window that was opened has a row of its own: {rows:?}"
         );
 

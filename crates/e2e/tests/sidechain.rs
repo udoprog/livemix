@@ -30,6 +30,15 @@ const EDITOR: &str = "[data-test='plugin-editor']";
 /// produced the next thing.
 const ADD: &str = "[data-test='plugin-add']";
 
+/// The tab that raises the chain rail, named the way every window is named on
+/// its own chrome. A prefix match because the rail's key carries the host it
+/// belongs to, which the test has no reason to know.
+const CHAIN_TAB: &str = "[data-tab^='plugins:']";
+
+/// One effect editor's tab. A window behind another is still open; this is the
+/// only thing on screen that says so.
+const EDITOR_TAB: &str = "[data-tab^='plugin:']";
+
 /// The gaps, once Add has revealed them. `.adding` is the chain's own class for
 /// being in add mode, which is what tells a revealed gap from a resting one.
 const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
@@ -138,10 +147,29 @@ async fn open_link(driver: &mut TestDriver) -> Result<()> {
 /// after Add, and the menu is placed only once it has been measured.
 async fn add_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
     let pick = pick(kind);
+    raise_chain(driver).await?;
     driver.find_one_by(ADD).await?.click().await?;
     driver.press_nth(GAP, 0).await?;
     driver.wait_count(&pick, 1).await?;
     driver.find_one_by(&pick).await?.click().await?;
+    Ok(())
+}
+
+/// Bring the chain rail back to the front of the box it is in.
+///
+/// The rail and an effect's own window are two windows on purpose, and a window
+/// opened into a side dock joins the box already there — so opening an effect
+/// puts the rail behind it as a tab, and the rail's Add button leaves the page
+/// with it. Pressing that tab is what a hand would do, and it is what has to
+/// happen before there is a gap to aim at.
+///
+/// Silent when there is no tab strip yet: one window in a box has nothing to
+/// take turns with, which is the state the first effect is added from.
+async fn raise_chain(driver: &mut TestDriver) -> Result<()> {
+    for tab in driver.find_all(By::Css(CHAIN_TAB)).await? {
+        tab.click().await?;
+    }
+
     Ok(())
 }
 
@@ -475,14 +503,18 @@ async fn only_a_plugin_with_several_outputs_chooses_one() -> Result<()> {
         driver.wait_count(EDITOR, 1).await?;
         driver.wait_count(PLUGIN_OUTPUT, 0).await?;
 
-        // A reverb has three. Its own window, opened by its own slot: the
-        // compressor's stays up beside it, and only one of the two offers a
-        // choice of output.
+        // A reverb has three, and its own window opened by its own slot. The
+        // compressor's editor is still open, but the two share a box and take
+        // turns in it, so what is on screen is the one just opened — which is
+        // also what makes the count of three below the reverb's alone.
         add_plugin(driver, REVERB).await?;
         open_plugin(driver, REVERB).await?;
 
-        driver.wait_count(EDITOR, 2).await?;
+        driver.wait_count(EDITOR, 1).await?;
         driver.wait_count(PLUGIN_OUTPUT, 3).await?;
+
+        // Both are open all the same: two effects, two editors, two tabs.
+        driver.wait_count(EDITOR_TAB, 2).await?;
 
         // The main output is what a plugin carries until it is told otherwise.
         let main = "[data-test='plugin-output'][data-output='0']";
@@ -509,7 +541,13 @@ async fn only_a_plugin_with_several_outputs_chooses_one() -> Result<()> {
         // away everything drawn here.
         driver.reload().await?;
         driver.wait_page("page-mix").await?;
-        press_effects(driver).await?;
+
+        // The arrangement comes back with it, so the rail is already open —
+        // behind the editor that was in front when the page was left. It is
+        // raised rather than asked for again: the strip's FX button opens the
+        // *editor* once there are effects to edit, which is not what holds the
+        // slots.
+        raise_chain(driver).await?;
         driver
             .find_one_by("[data-test='plugin-slot'][data-kind='builtin:reverb']")
             .await?

@@ -1,0 +1,212 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// The control surface: a grid of borrowed controls.
+//
+// The tracks are written inline by the component, because only the model knows
+// how many columns a surface has and auto-placement never *creates* columns —
+// the same rule `_matrix.scss` is written under.
+
+.surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: $padding;
+  height: 100%;
+  padding: $padding;
+  overflow: auto;
+}
+
+// What the surface *is* — its name and how wide it reads — as opposed to what
+// is on it. Only while unlocked.
+.surface-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: $padding;
+
+  .input-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+.surface-grid {
+  display: grid;
+  flex: 1 1 auto;
+  gap: $padding-sm;
+  // Every square the same size, so a run of faders can be read across for the
+  // reason a run of strips can: they start and end at the same height.
+  grid-auto-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.surface-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: $text-gap-sm;
+  min-width: 0;
+  min-height: 0;
+  padding: $padding-sm;
+  border-radius: $border-radius;
+  background-color: $input-background-color;
+  overflow: hidden;
+
+  // Only while the surface is being arranged. A cell that offers to be dragged
+  // whenever the pointer is over it is a cell that cannot be worked.
+  &.arranging {
+    cursor: grab;
+    @include dashed-ring($hint-color, $ring-width);
+  }
+
+  // The cell stays exactly where it is for the whole gesture; what moves is the
+  // ghost. See `components/surface.rs`.
+  &.dragging {
+    opacity: 0.4;
+  }
+}
+
+.control {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: $text-gap-sm;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+// What the control is called, which is the strip's name or the parameter's. One
+// line: a surface is read by where the controls are, not by reading labels.
+.control-label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: $font-size-sm;
+  color: $hint-color;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.control-readout,
+.control-value {
+  font-size: $font-size-sm;
+  font-variant-numeric: tabular-nums;
+}
+
+.control .thumb {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.control-meter {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+// A cell whose control is gone. Drawn rather than dropped, because a port that
+// has come and gone is a cell somebody put there on purpose, and it is theirs to
+// take away.
+.control-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: $padding-sm;
+  font-size: $font-size-sm;
+  color: $hint-color;
+  opacity: 0.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+// The empty squares, shown only while arranging. What reveals them is a mode,
+// never a hover.
+.surface-empty {
+  border-radius: $border-radius;
+  @include dashed-ring($hint-color, $ring-width);
+  opacity: 0.35;
+}
+
+// Where the cell would land. Over the grid rather than in it, so nothing it says
+// takes any room and the square being aimed at stays where it was.
+.surface-ghost {
+  pointer-events: none;
+  border-radius: $border-radius;
+  background-color: rgba($primary-color, 0.15);
+  outline: 2px solid $primary-color;
+  outline-offset: -1px;
+}
+
+.surface-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: $padding-lg;
+  height: $padding-lg;
+  cursor: nwse-resize;
+  // The corner drawn as two edges meeting, which is what it is: the right edge
+  // and the bottom one are dragged together here.
+  border-right: 2px solid $primary-color;
+  border-bottom: 2px solid $primary-color;
+  border-bottom-right-radius: $border-radius;
+}
+
+.surface-remove {
+  position: absolute;
+  top: $padding-xs;
+  right: $padding-xs;
+  cursor: pointer;
+  --icon-color: #{$danger-color};
+  opacity: 0.7;
+
+  &:hover {
+    opacity: 1;
+  }
+}
+
+.surface-hint {
+  margin: 0;
+  padding: $padding;
+  font-size: $font-size-sm;
+  color: $hint-color;
+  text-align: center;
+}
+
+// One element over the grid takes the pointer for the whole gesture, so a move
+// that leaves the cell it began on is still heard. The same idiom the window
+// manager's drag catcher and the equalizer's handle shield use.
+.surface-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  cursor: grabbing;
+  background: transparent;
+}
+
+// The zero-size element a pointer-placed menu is anchored to. It exists so that
+// `ui::popover::place` — which measures an element and clamps it to the viewport
+// — can place a menu at a *point* without a second positioning path being
+// written for it.
+.context-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.control-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: $padding-xs;
+
+  & + & {
+    margin-top: $padding-sm;
+    padding-top: $padding-sm;
+    border-top: $ring-width solid $input-background-color;
+  }
+}

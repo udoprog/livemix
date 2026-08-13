@@ -37,6 +37,9 @@ features = [
     "Element",
     "EventTarget",
     "HtmlElement",
+    # Reached only to copy a control's address, which is a debugging affordance
+    # and best effort: a browser that refuses it is not an error worth raising.
+    "Clipboard",
     "Location",
     "MouseEvent",
     "Navigator",

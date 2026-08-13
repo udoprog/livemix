@@ -1,0 +1,487 @@
+//! The menu a right-click on any control opens.
+//!
+//! # Why this is one handler and not one per control
+//!
+//! Every control that can be put on a surface carries `data-control`, its
+//! [`ControlAddress`] as a token, and this component listens for
+//! `contextmenu` once — over the whole workspace — walking up from whatever was
+//! pressed with `closest("[data-control]")`.
+//!
+//! Wiring a handler per control would be twenty-odd callbacks rebuilt on every
+//! render of every strip, which is the cost the `Presses` convention exists to
+//! avoid. But the real argument is the other one: with delegation, **a control
+//! added later gets this menu by saying what it is**, where a per-control
+//! handler is a hand-written list, and this codebase knows what hand-written
+//! lists become.
+//!
+//! The caveat noted on [`crate::ui::ContextMenu`]'s `anchor` — that event
+//! targets are unreliable under Yew's delegated dispatch — is about assuming
+//! `event.target()` *is* the element a handler was written on. Nothing here
+//! assumes that: it walks up from the real DOM target, which is what `closest`
+//! is for.
+//!
+//! # Two presses
+//!
+//! The first right-click over a control opens this and suppresses the browser's
+//! own menu. The second gives the browser's, because `prevent_default` is called
+//! on exactly one path — the one that opens this — and a press arriving while
+//! the menu is up takes the early return instead. That check comes *first*, and
+//! not only for tidiness: the menu's backdrop covers the viewport, so the second
+//! press lands on that and `closest` would find nothing under it anyway.
+
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{Element, MouseEvent};
+use yew::prelude::*;
+
+use crate::components::{ControlAddress, SurfaceId, SurfaceView, Widget};
+use crate::l10n::{L10n, args};
+use crate::ui::{ContextMenu, OpenWindows, WindowKind};
+
+/// What the menu is aimed at, and where the pointer was when it was asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Aim {
+    address: ControlAddress,
+    x: f64,
+    y: f64,
+}
+
+pub(crate) enum Msg {
+    Open(Aim),
+    Close,
+    /// Nothing was under the pointer, so the browser's menu is what was asked
+    /// for and nothing here answers.
+    Ignore,
+    Add(SurfaceId),
+    AddToNew,
+    Remove(SurfaceId),
+    SetWidget(Option<Widget>),
+    Reset,
+    Copy,
+    SetView(SurfaceView),
+    SetL10n(L10n),
+}
+
+pub(crate) struct ControlMenu {
+    view: SurfaceView,
+    _view_handle: ContextHandle<SurfaceView>,
+    windows: OpenWindows,
+    _windows_handle: ContextHandle<OpenWindows>,
+    global: crate::Global,
+    _global_handle: ContextHandle<crate::Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
+    /// The zero-size element the menu is placed against. See [`Self::view`].
+    pointer: NodeRef,
+    aim: Option<Aim>,
+    /// Whether the menu is up, as the listener sees it. Shared because the
+    /// listener must answer that question while the event is still live; see
+    /// [`Self::rendered`].
+    open: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The one `contextmenu` listener, on the document.
+    ///
+    /// On the document rather than on an element of this component's own,
+    /// because a delegated handler has to be *above* everything it delegates
+    /// for — and an element covering the workspace to catch the press would
+    /// swallow every ordinary click on the way. Held so it can be taken off
+    /// again: a listener outliving the component that answers it is a press
+    /// dispatched into a dead scope.
+    listener: Option<Closure<dyn FnMut(MouseEvent)>>,
+}
+
+impl Component for ControlMenu {
+    type Message = Msg;
+    type Properties = ();
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let link = ctx.link();
+
+        let (view, _view_handle) = link
+            .context::<SurfaceView>(link.callback(Msg::SetView))
+            .expect("missing surface view");
+
+        let (windows, _windows_handle) = link
+            .context::<OpenWindows>(link.callback(|_| Msg::Ignore))
+            .expect("missing open windows");
+
+        let (global, _global_handle) = link
+            .context::<crate::Global>(link.callback(|_| Msg::Ignore))
+            .expect("missing global");
+
+        let (l10n, _l10n_handle) = link
+            .context::<L10n>(link.callback(Msg::SetL10n))
+            .expect("missing l10n");
+
+        Self {
+            view,
+            _view_handle,
+            windows,
+            _windows_handle,
+            global,
+            _global_handle,
+            l10n,
+            _l10n_handle,
+            pointer: NodeRef::default(),
+            aim: None,
+            open: std::rc::Rc::new(std::cell::Cell::new(false)),
+            listener: None,
+        }
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, first: bool) {
+        if !first {
+            return;
+        }
+
+        let link = ctx.link().clone();
+        let open = self.open.clone();
+
+        let closure = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
+            // Asked first, and *synchronously*: whether to suppress the
+            // browser's menu has to be decided while the event is still being
+            // dispatched, which is why this is a shared cell rather than a read
+            // of the component's own state — a message would be answered a turn
+            // too late, with the browser's menu already suppressed or already
+            // shown.
+            //
+            // A menu that is up means this press is the browser's. It is also
+            // why nothing below would find anything: the menu's backdrop covers
+            // the viewport, so `closest` walks up through that instead.
+            if open.get() {
+                link.send_message(Msg::Close);
+                return;
+            }
+
+            let address = event
+                .target()
+                .and_then(|target| target.dyn_into::<Element>().ok())
+                .and_then(|element| element.closest("[data-control]").ok().flatten())
+                .and_then(|element| element.get_attribute("data-control"))
+                .and_then(|token| ControlAddress::from_token(&token));
+
+            // Not over a control: the browser's menu, exactly as before this
+            // existed. `prevent_default` is reached on one path and one only.
+            let Some(address) = address else {
+                return;
+            };
+
+            event.prevent_default();
+
+            link.send_message(Msg::Open(Aim {
+                address,
+                x: f64::from(event.client_x()),
+                y: f64::from(event.client_y()),
+            }));
+        });
+
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            let _ = document
+                .add_event_listener_with_callback("contextmenu", closure.as_ref().unchecked_ref());
+        }
+
+        self.listener = Some(closure);
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        let Some(closure) = self.listener.take() else {
+            return;
+        };
+
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            let _ = document.remove_event_listener_with_callback(
+                "contextmenu",
+                closure.as_ref().unchecked_ref(),
+            );
+        }
+    }
+
+    fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
+        let aimed = self.aim.as_ref().map(|aim| aim.address);
+        let redraw = self.answer(msg, aimed);
+
+        // The listener reads this rather than the field, so the two are put back
+        // in step here — once, at the end, rather than in each of the arms that
+        // clears the aim.
+        self.open.set(self.aim.is_some());
+        redraw
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        self.render(ctx)
+    }
+}
+
+impl ControlMenu {
+    /// What one press means. Split out so [`Component::update`] has one place to
+    /// put the shared open-flag back in step afterwards.
+    fn answer(&mut self, msg: Msg, aimed: Option<ControlAddress>) -> bool {
+        match msg {
+            Msg::Open(aim) => {
+                self.aim = Some(aim);
+                true
+            }
+            Msg::Close => {
+                if self.aim.is_none() {
+                    return false;
+                }
+
+                self.aim = None;
+                true
+            }
+            Msg::Ignore => false,
+            Msg::SetView(view) => {
+                self.view = view;
+                self.aim.is_some()
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                self.aim.is_some()
+            }
+            Msg::Add(id) => {
+                if let Some(address) = aimed {
+                    self.view.add_control(id, address);
+                }
+
+                self.aim = None;
+                true
+            }
+            // The surface is made and then shown, in that order, which is what
+            // the provider nesting in `main.rs` is arranged around: the window
+            // manager places a window exactly once, and it cannot place one
+            // showing a surface it has not been told about.
+            Msg::AddToNew => {
+                if let Some(address) = aimed {
+                    let id = self.view.add_surface();
+                    self.view.add_control(id, address);
+                    self.windows.show(WindowKind::Surface(id));
+                }
+
+                self.aim = None;
+                true
+            }
+            Msg::Remove(id) => {
+                if let Some(address) = aimed {
+                    self.view.remove_control(id, address);
+                }
+
+                self.aim = None;
+                true
+            }
+            Msg::SetWidget(widget) => {
+                if let Some(address) = aimed {
+                    for id in self.view.holding(address) {
+                        let config = self.view.config(id);
+
+                        if let Some(index) = config.find(address) {
+                            self.view.set_config(id, config.with_widget(index, widget));
+                        }
+                    }
+                }
+
+                self.aim = None;
+                true
+            }
+            // The control's own default value, read and written through the same
+            // resolver everything else goes through.
+            Msg::Reset => {
+                if let Some(address) = aimed
+                    && let Some(reading) = address.read(&self.global)
+                {
+                    address.write(&self.global, reading.detent);
+                }
+
+                self.aim = None;
+                true
+            }
+            Msg::Copy => {
+                if let Some(address) = aimed {
+                    copy(&address.to_token());
+                }
+
+                self.aim = None;
+                true
+            }
+        }
+    }
+
+    /// The menu itself. Nothing is drawn until a control has been right-clicked:
+    /// the press arrives through the document listener, not through anything
+    /// rendered here.
+    fn render(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let Some(aim) = &self.aim else {
+            return Html::default();
+        };
+
+        let address = aim.address;
+        let reading = address.read(&self.global);
+        let holders = self.view.holding(address);
+
+        let label = reading
+            .as_ref()
+            .map(|r| r.label.clone())
+            .unwrap_or_else(|| address.to_token());
+
+        let current = holders
+            .first()
+            .and_then(|&id| {
+                let config = self.view.config(id);
+                config
+                    .find(address)
+                    .map(|index| config.cells[index].widget())
+            })
+            .unwrap_or_else(|| address.default_widget());
+
+        // Where it can go: every surface not already holding it, and always a
+        // new one — a workspace with no surfaces yet is the ordinary case, since
+        // a surface is something somebody makes.
+        let elsewhere = self
+            .view
+            .ids()
+            .into_iter()
+            .filter(|id| !holders.contains(id));
+
+        let add = elsewhere.map(|id| {
+            let name = self.view.name_of(id, &self.l10n);
+            let onclick = link.callback(move |_: MouseEvent| Msg::Add(id));
+
+            html! {
+                <button class="btn" data-test="control-add" {onclick}>
+                    {self.l10n.msg("control-add-to", &args([("name", name.to_string())]))}
+                </button>
+            }
+        });
+
+        let remove = holders.iter().map(|&id| {
+            let name = self.view.name_of(id, &self.l10n);
+            let onclick = link.callback(move |_: MouseEvent| Msg::Remove(id));
+
+            html! {
+                <button class="btn danger" data-test="control-remove" {onclick}>
+                    {self.l10n.msg("control-remove-from", &args([("name", name.to_string())]))}
+                </button>
+            }
+        });
+
+        // Only the widgets this control can honestly wear. A fader standing for
+        // a mute is not among them, so it is not offered — a control that cannot
+        // act is removed rather than drawn inert.
+        let widgets = address.widgets().iter().map(|&widget| {
+            let onclick = link.callback(move |_: MouseEvent| Msg::SetWidget(Some(widget)));
+
+            html! {
+                <button
+                    class={classes!("btn", (widget == current).then_some("active"))}
+                    aria-pressed={(widget == current).to_string()}
+                    data-test="control-widget"
+                    data-widget={widget.name()}
+                    {onclick}
+                >
+                    {self.l10n.text(widget_key(widget))}
+                </button>
+            }
+        });
+
+        html! {
+            <>
+            // A zero-size marker at the pointer, so the menu is placed by the
+            // one function that places every popover in the application and
+            // clamps it to the viewport the same way. `popover::place` measures
+            // an element, and this is the smallest honest one.
+            <span
+                ref={&self.pointer}
+                class="context-anchor"
+                style={format!("left: {}px; top: {}px;", aim.x, aim.y)} />
+
+            // Keyed by the address: the popover re-places itself only when its
+            // measured size changes, so a menu moved to a new anchor at the same
+            // size would otherwise stay where it was.
+            <ContextMenu
+                key={address.to_token()}
+                icon="squares-2x2"
+                class="control-menu"
+                prompt={self.l10n.text("control-menu")}
+                label={label}
+                anchor={self.pointer.clone()}
+                on_close={link.callback(|()| Msg::Close)}
+            >
+                <div class="control-menu-group" data-test="control-menu">
+                    {for add}
+
+                    <button
+                        class="btn"
+                        data-test="control-add-new"
+                        onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
+                    >
+                        {self.l10n.text("control-add-to-new")}
+                    </button>
+
+                    {for remove}
+                </div>
+
+                if !holders.is_empty() {
+                    <div class="control-menu-group segmented">
+                        {for widgets}
+
+                        <button
+                            class="btn"
+                            data-test="control-widget-default"
+                            onclick={link.callback(|_: MouseEvent| Msg::SetWidget(None))}
+                        >
+                            {self.l10n.text("control-widget-default")}
+                        </button>
+                    </div>
+                }
+
+                <div class="control-menu-group">
+                    if reading.is_some() {
+                        <button
+                            class="btn"
+                            data-test="control-reset"
+                            onclick={link.callback(|_: MouseEvent| Msg::Reset)}
+                        >
+                            {self.l10n.text("control-reset")}
+                        </button>
+                    }
+
+                    <button
+                        class="btn"
+                        title={address.to_token()}
+                        data-test="control-copy-address"
+                        onclick={link.callback(|_: MouseEvent| Msg::Copy)}
+                    >
+                        {self.l10n.text("control-copy-address")}
+                    </button>
+                </div>
+            </ContextMenu>
+            </>
+        }
+    }
+}
+
+/// The l10n key naming one widget. A `match` rather than a formatted key, so a
+/// widget added later is a compile error here rather than a missing string.
+fn widget_key(widget: Widget) -> &'static str {
+    match widget {
+        Widget::Fader => "control-widget-fader",
+        Widget::Knob => "control-widget-knob",
+        Widget::Toggle => "control-widget-toggle",
+        Widget::Button => "control-widget-button",
+        Widget::Readout => "control-widget-readout",
+        Widget::Meter => "control-widget-meter",
+    }
+}
+
+/// Put one address on the clipboard.
+///
+/// Best effort and deliberately quiet: this is a debugging affordance, and a
+/// browser that refuses the clipboard is not a reason to raise an error at
+/// somebody who was mixing.
+fn copy(token: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+
+    let _ = window.navigator().clipboard().write_text(token);
+}
